@@ -11,6 +11,7 @@ interface TitleBarProps {
   onQuickSaveReplay: () => void;
   onStartBuffer: () => void;
   onAddBookmark: () => void;
+  onRequestClose: () => void;
 }
 
 export function TitleBar({
@@ -21,6 +22,7 @@ export function TitleBar({
   onQuickSaveReplay,
   onStartBuffer,
   onAddBookmark,
+  onRequestClose,
 }: TitleBarProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const isBuffering = status.state === 'Buffering';
@@ -152,9 +154,9 @@ export function TitleBar({
             <Square className="w-3 h-3" />
           </button>
           <button
-            onClick={() => api.closeToTray()}
+            onClick={onRequestClose}
             className="btn-press w-7 h-7 rounded flex items-center justify-center text-[#9B9C9E] hover:text-[#F03A38] hover:bg-[#F03A38]/15 cursor-pointer"
-            title="縮小至系統匣"
+            title="關閉視窗"
           >
             <X className="w-3.5 h-3.5" />
           </button>

@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { api, bridge } from './api/bridge';
+import { CloseConfirmModal } from './components/CloseConfirmModal';
 import { bumpGameIconVersion, configureGameIconServer } from './components/GameIcon';
 import { Sidebar, type NavTab } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { ClipDetailPage } from './pages/ClipDetailPage';
 import { GamesPage } from './pages/GamesPage';
 import { LibraryPage } from './pages/LibraryPage';
-import { SettingsPage } from './pages/SettingsPage';
+import { SettingsPage, type SettingsSection } from './pages/SettingsPage';
 import type {
   AppSettings,
   AudioDeviceInfo,
@@ -22,7 +23,7 @@ import type {
 
 export function App() {
   const [tab, setTab] = useState<NavTab>('library');
-  const [appVersion, setAppVersion] = useState('1.0.0');
+  const [appVersion, setAppVersion] = useState('1.0.1');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [status, setStatus] = useState<RecorderStatusSnapshot | null>(null);
   const [mediaBaseUrl, setMediaBaseUrl] = useState('');
@@ -46,16 +47,41 @@ export function App() {
   const [updateDownloading, setUpdateDownloading] = useState<DownloadProgress | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
+  const [closeModalOpen, setCloseModalOpen] = useState(false);
+  const noticeTimerRef = useRef<number | null>(null);
 
   const notify = useCallback((msg: string) => {
     setBannerNotice(msg);
-    window.setTimeout(() => setBannerNotice(null), 3000);
+    if (noticeTimerRef.current) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => setBannerNotice(null), 3000);
   }, []);
 
   const reloadAllClips = useCallback(async () => {
     const allRes = await api.listClips({});
     setAllKnownClips(allRes.clips);
     setUsedStorageBytes(allRes.usedStorageBytes);
+  }, []);
+
+  // Block Ctrl+Scroll & Ctrl++/Ctrl+- browser zoom; zoom is controlled cleanly in Settings.
+  useEffect(() => {
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && ['+', '-', '=', '_', '0'].includes(e.key)) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
   // Bootstrap + event listeners run ONCE — never on search keystrokes!
@@ -65,7 +91,7 @@ export function App() {
     void (async () => {
       const boot = await api.getBootstrap();
       if (!active) return;
-      setAppVersion(boot.appVersion || '1.0.0');
+      setAppVersion(boot.appVersion || '1.0.1');
       setSettings(boot.settings);
       setStatus(boot.status);
       setMediaBaseUrl(boot.mediaServerBaseUrl);
@@ -99,11 +125,14 @@ export function App() {
     const offUpdateAvail = bridge.on<UpdateCheckResult>('update:available', (res) => {
       setUpdateInfo(res);
       if (res.hasUpdate) {
-        notify(`發現新版本 OWLREC v${res.latestVersion}，可至設定頁一鍵更新`);
+        notify(`發現新版本 OWLREC v${res.latestVersion}，可至「系統與更新」一鍵更新`);
       }
     });
     const offUpdateDl = bridge.on<DownloadProgress>('update:downloadProgress', (dp) => {
       setUpdateDownloading(dp);
+    });
+    const offCloseReq = bridge.on('window:closeRequested', () => {
+      setCloseModalOpen(true);
     });
 
     return () => {
@@ -116,6 +145,7 @@ export function App() {
       offGameIcons();
       offUpdateAvail();
       offUpdateDl();
+      offCloseReq();
     };
   }, [notify, reloadAllClips]);
 
@@ -159,6 +189,38 @@ export function App() {
   const handleSaveSettings = async (next: AppSettings) => {
     const saved = await api.saveSettings(next);
     setSettings(saved);
+  };
+
+  const handleResetSettings = async () => {
+    const defaults = await api.resetSettings();
+    setSettings(defaults);
+    notify('已恢復所有預設設定');
+  };
+
+  const handleRequestClose = () => {
+    if (!settings) {
+      void api.closeToTray();
+      return;
+    }
+    if (settings.closeBehavior === 'HideToTray') {
+      void api.closeToTray();
+    } else if (settings.closeBehavior === 'ExitApp') {
+      void api.exitApp();
+    } else {
+      setCloseModalOpen(true);
+    }
+  };
+
+  const handleConfirmClose = async (action: 'HideToTray' | 'ExitApp', remember: boolean) => {
+    setCloseModalOpen(false);
+    if (remember && settings) {
+      await handleSaveSettings({ ...settings, closeBehavior: action });
+    }
+    if (action === 'HideToTray') {
+      await api.closeToTray();
+    } else {
+      await api.exitApp();
+    }
   };
 
   const handleDownloadFfmpeg = async () => {
@@ -238,8 +300,17 @@ export function App() {
     );
   }
 
+  const isSettingsTab =
+    tab === 'settings-general' || tab === 'settings-recording' || tab === 'settings-system';
+  const settingsSection: SettingsSection =
+    tab === 'settings-recording'
+      ? 'recording'
+      : tab === 'settings-system'
+      ? 'system'
+      : 'general';
+
   return (
-    <div className="h-full flex flex-col dpm-ambient-bg text-[#E8E8E8] overflow-hidden">
+    <div className="h-full flex flex-col dpm-ambient-bg text-[#E8E8E8] overflow-hidden relative">
       <TitleBar
         status={status}
         replayBufferSeconds={settings.replayBufferSeconds}
@@ -254,6 +325,7 @@ export function App() {
         onQuickSaveReplay={() => void api.saveReplay()}
         onStartBuffer={() => void api.startBuffer()}
         onAddBookmark={() => void api.addBookmark()}
+        onRequestClose={handleRequestClose}
       />
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -326,8 +398,12 @@ export function App() {
                 darktideActiveLog={darktideActiveLog}
                 onSaveSettings={handleSaveSettings}
               />
-            ) : (
+            ) : isSettingsTab ? (
               <SettingsPage
+                section={settingsSection}
+                onSelectSection={(s) =>
+                  setTab(s === 'general' ? 'settings-general' : s === 'recording' ? 'settings-recording' : 'settings-system')
+                }
                 appVersion={appVersion}
                 settings={settings}
                 status={status}
@@ -339,6 +415,7 @@ export function App() {
                 checkingUpdates={checkingUpdates}
                 updateDownloading={updateDownloading}
                 onSaveSettings={handleSaveSettings}
+                onResetSettings={handleResetSettings}
                 onReprobeEncoders={async () => {
                   await api.reprobeEncoders();
                   const boot = await api.getBootstrap();
@@ -348,16 +425,22 @@ export function App() {
                 onCheckUpdates={handleCheckUpdates}
                 onInstallUpdate={handleInstallUpdate}
               />
-            )}
+            ) : null}
           </div>
-
-          {bannerNotice && (
-            <div className="modal-enter fixed bottom-5 right-6 z-50 px-3.5 py-2 rounded-md dpm-glass neon-edge-left neon-edge-left--purple text-xs font-medium text-white shadow-xl">
-              {bannerNotice}
-            </div>
-          )}
         </main>
       </div>
+
+      {bannerNotice && (
+        <div className="modal-enter fixed bottom-5 right-6 z-50 max-w-sm pointer-events-none px-4 py-2.5 rounded-md bg-[#101420]/95 backdrop-blur-xl border border-white/[0.15] border-l-[3px] border-l-[#C084FC] text-xs font-semibold text-white shadow-2xl">
+          {bannerNotice}
+        </div>
+      )}
+
+      <CloseConfirmModal
+        open={closeModalOpen}
+        onCancel={() => setCloseModalOpen(false)}
+        onConfirm={(action, remember) => void handleConfirmClose(action, remember)}
+      />
     </div>
   );
 }

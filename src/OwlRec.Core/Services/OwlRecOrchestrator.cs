@@ -185,6 +185,13 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         return _settings;
     }
 
+    public async Task<AppSettings> ResetSettingsToDefaultsAsync(CancellationToken ct = default)
+    {
+        var defaults = new AppSettings();
+        defaults.Normalize();
+        return await SaveSettingsAsync(defaults, ct);
+    }
+
     public async Task StartManualBufferAsync(CancellationToken ct = default)
     {
         await _opGate.WaitAsync(ct);
@@ -213,7 +220,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 gameName,
                 RecordingMode.ReplayBufferAndHighlights,
                 hwnd,
-                ct);
+                ct,
+                _currentGame?.ProcessId);
 
             ToastRequested?.Invoke(new ToastNotificationEvent("重播緩衝已開啟", $"持續緩衝最近 {_settings.ReplayBufferSeconds} 秒", "info"));
             PublishStatus();
@@ -290,7 +298,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 gameName,
                 RecordingMode.FullMatch,
                 hwnd,
-                ct);
+                ct,
+                _currentGame?.ProcessId);
 
             ToastRequested?.Invoke(new ToastNotificationEvent("開始手動錄影", gameName, "record"));
             PublishStatus();
@@ -602,7 +611,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     game.Profile.GameId,
                     game.Profile.DisplayName,
                     game.Profile.RecordingMode,
-                    game.MainWindowHandle);
+                    game.MainWindowHandle,
+                    CancellationToken.None,
+                    game.ProcessId);
 
                 ToastRequested?.Invoke(new ToastNotificationEvent(
                     $"偵測到 {game.Profile.DisplayName}",
@@ -699,7 +710,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     info.GameId,
                     info.GameName,
                     RecordingMode.FullMatch,
-                    _currentGame.MainWindowHandle);
+                    _currentGame.MainWindowHandle,
+                    CancellationToken.None,
+                    _currentGame.ProcessId);
 
                 ToastRequested?.Invoke(new ToastNotificationEvent(
                     $"{info.GameName} 對局開始",

@@ -7,7 +7,7 @@ public static class StartupManager
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ValueName = "OWLREC";
 
-    public static void SetStartWithWindows(bool enabled)
+    public static void SetStartWithWindows(bool enabled, bool startMinimized = true)
     {
         try
         {
@@ -19,7 +19,8 @@ public static class StartupManager
                 var exePath = Environment.ProcessPath;
                 if (!string.IsNullOrWhiteSpace(exePath))
                 {
-                    key.SetValue(ValueName, $"\"{exePath}\" --minimized");
+                    var args = startMinimized ? " --minimized" : string.Empty;
+                    key.SetValue(ValueName, $"\"{exePath}\"{args}");
                 }
             }
             else

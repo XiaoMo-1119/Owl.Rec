@@ -166,6 +166,9 @@ public partial class MainWindow : Window
 
             WebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
             WebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            WebView.CoreWebView2.Settings.IsZoomControlEnabled = false;
+            WebView.CoreWebView2.Settings.IsPinchZoomEnabled = false;
+            ApplyZoomFactor(_orchestrator.CurrentSettings.UiZoomPercent);
             _bridge.Attach(WebView.CoreWebView2);
 
             var devUrl = Environment.GetEnvironmentVariable("OWLREC_DEV_URL");
@@ -233,11 +236,19 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ApplyZoomFactor(int zoomPercent)
+    {
+        if (WebView.CoreWebView2 is null) return;
+        var clamped = Math.Clamp(zoomPercent, 100, 300);
+        WebView.ZoomFactor = clamped / 100.0;
+    }
+
     private void ApplySettingsSideEffects()
     {
         var settings = _orchestrator.CurrentSettings;
         _hotkeys?.ApplySettings(settings.Hotkeys);
-        StartupManager.SetStartWithWindows(settings.StartWithWindows);
+        StartupManager.SetStartWithWindows(settings.StartWithWindows, settings.StartMinimizedToTray);
+        ApplyZoomFactor(settings.UiZoomPercent);
     }
 
     private void OnStatusChanged(RecorderStatusSnapshot status)
@@ -294,7 +305,19 @@ public partial class MainWindow : Window
         if (!_isExiting)
         {
             e.Cancel = true;
-            Hide();
+            switch (_orchestrator.CurrentSettings.CloseBehavior)
+            {
+                case CloseWindowBehavior.ExitApp:
+                    ExitApplication();
+                    break;
+                case CloseWindowBehavior.HideToTray:
+                    Hide();
+                    break;
+                default:
+                    RestoreFromTray();
+                    _bridge.PushEvent("window:closeRequested", null);
+                    break;
+            }
             return;
         }
         base.OnClosing(e);

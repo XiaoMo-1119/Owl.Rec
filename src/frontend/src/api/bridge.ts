@@ -102,7 +102,7 @@ class OwlRecBridge {
   private async handleMock<T>(method: string, _params?: unknown): Promise<T> {
     if (method === 'app:getBootstrap') {
       const mock: BootstrapPayload = {
-        appVersion: '1.0.0',
+        appVersion: '1.0.1',
         mediaServerBaseUrl: 'http://127.0.0.1:0',
         usedStorageBytes: 2.4 * 1024 * 1024 * 1024,
         monitors: [{ index: 0, name: '\\\\.\\DISPLAY1 (1920x1080)', width: 1920, height: 1080, isPrimary: true }],
@@ -135,6 +135,7 @@ class OwlRecBridge {
           encoderPreference: 'Auto',
           audio: {
             captureSystemAudio: true,
+            captureGameAudioOnly: false,
             systemDeviceId: '',
             systemVolume: 1,
             captureMicrophone: true,
@@ -143,9 +144,9 @@ class OwlRecBridge {
             trackMode: 'SingleMixed',
           },
           hotkeys: {
-            saveReplay: 'Alt+F10',
-            toggleRecording: 'Alt+F9',
-            addBookmark: 'Alt+B',
+            saveReplay: 'F8',
+            toggleRecording: 'Ctrl+F4',
+            addBookmark: 'F9',
           },
           outputDirectory: 'C:\\Users\\Player\\Videos\\OWLREC',
           maxStorageGb: 30,
@@ -158,6 +159,8 @@ class OwlRecBridge {
           customFfmpegPath: '',
           gitHubRepo: 'Kaice1119/OWLREC',
           autoCheckUpdates: true,
+          uiZoomPercent: 100,
+          closeBehavior: 'Ask',
           gameProfiles: [
             {
               gameId: 'lol',
@@ -263,6 +266,7 @@ export const api = {
   addBookmark: (label?: string) => bridge.invoke('recorder:addBookmark', { label }),
 
   saveSettings: (settings: AppSettings) => bridge.invoke<AppSettings>('settings:save', settings),
+  resetSettings: () => bridge.invoke<AppSettings>('settings:resetDefaults'),
   reprobeEncoders: () => bridge.invoke<string[]>('settings:reprobeEncoders'),
   downloadFfmpeg: () => bridge.invoke<{ isReady: boolean; ffmpegPath: string }>('settings:downloadFfmpeg'),
   pickFolder: () => bridge.invoke<string | null>('settings:pickFolder'),
@@ -284,6 +288,7 @@ export const api = {
   minimizeWindow: () => bridge.invoke('window:minimize'),
   maximizeWindow: () => bridge.invoke('window:maximize'),
   closeToTray: () => bridge.invoke('window:hideToTray'),
+  exitApp: () => bridge.invoke('window:exitApp'),
 };
 
 export function formatDuration(seconds: number): string {

@@ -1,8 +1,24 @@
-import { Film, Gamepad2, Settings, Play, Square, HardDrive, Disc, ArrowUpCircle } from 'lucide-react';
+import {
+  Film,
+  Gamepad2,
+  Play,
+  Square,
+  HardDrive,
+  Disc,
+  ArrowUpCircle,
+  SlidersHorizontal,
+  Video,
+  Cpu,
+} from 'lucide-react';
 import { formatBytes } from '../api/bridge';
 import type { AppSettings, RecorderStatusSnapshot, UpdateCheckResult } from '../types/models';
 
-export type NavTab = 'library' | 'games' | 'settings';
+export type NavTab =
+  | 'library'
+  | 'games'
+  | 'settings-general'
+  | 'settings-recording'
+  | 'settings-system';
 
 interface SidebarProps {
   appVersion: string;
@@ -52,7 +68,7 @@ export function Sidebar({
               <p className="text-[10px] font-mono-stats text-[#82DBF7]/90 font-semibold">v{appVersion}</p>
               {updateInfo?.hasUpdate && (
                 <button
-                  onClick={() => onSelectTab('settings')}
+                  onClick={() => onSelectTab('settings-system')}
                   className="btn-press inline-flex items-center gap-0.5 px-1.5 py-px rounded bg-[#FFD47D]/20 border border-[#FFD47D]/50 text-[#FFD47D] text-[9px] font-bold cursor-pointer"
                   title={`點擊更新至 v${updateInfo.latestVersion}`}
                 >
@@ -99,16 +115,42 @@ export function Sidebar({
               SYSTEM
             </p>
             <button
-              onClick={() => onSelectTab('settings')}
+              onClick={() => onSelectTab('settings-general')}
+              className={`btn-press w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md text-[13px] font-semibold cursor-pointer ${
+                activeTab === 'settings-general'
+                  ? 'bg-[#A6B0F2]/14 text-white border-l-2 border-[#A6B0F2] shadow-[inset_2px_0_12px_rgba(166,176,242,0.18)]'
+                  : 'text-[#9B9C9E] hover:text-white hover:bg-white/[0.05]'
+              }`}
+            >
+              <SlidersHorizontal
+                className={`w-4 h-4 ${activeTab === 'settings-general' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`}
+              />
+              通用設定
+            </button>
+            <button
+              onClick={() => onSelectTab('settings-recording')}
+              className={`btn-press w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md text-[13px] font-semibold cursor-pointer ${
+                activeTab === 'settings-recording'
+                  ? 'bg-[#A6B0F2]/14 text-white border-l-2 border-[#A6B0F2] shadow-[inset_2px_0_12px_rgba(166,176,242,0.18)]'
+                  : 'text-[#9B9C9E] hover:text-white hover:bg-white/[0.05]'
+              }`}
+            >
+              <Video
+                className={`w-4 h-4 ${activeTab === 'settings-recording' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`}
+              />
+              錄影與音訊
+            </button>
+            <button
+              onClick={() => onSelectTab('settings-system')}
               className={`btn-press w-full flex items-center justify-between px-2.5 py-2 rounded-md text-[13px] font-semibold cursor-pointer ${
-                activeTab === 'settings'
+                activeTab === 'settings-system'
                   ? 'bg-[#A6B0F2]/14 text-white border-l-2 border-[#A6B0F2] shadow-[inset_2px_0_12px_rgba(166,176,242,0.18)]'
                   : 'text-[#9B9C9E] hover:text-white hover:bg-white/[0.05]'
               }`}
             >
               <span className="flex items-center gap-2.5">
-                <Settings className={`w-4 h-4 ${activeTab === 'settings' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`} />
-                系統與錄影設定
+                <Cpu className={`w-4 h-4 ${activeTab === 'settings-system' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`} />
+                系統與更新
               </span>
               {updateInfo?.hasUpdate && <span className="w-2 h-2 rounded-full bg-[#FFD47D] shadow-[0_0_8px_#FFD47D]" />}
             </button>

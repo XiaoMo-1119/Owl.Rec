@@ -57,7 +57,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.0.0";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.0.1";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -293,6 +293,18 @@ public sealed class WebBridgeService
                 return saved;
             }
 
+            case "settings:resetDefaults":
+            {
+                var saved = await _orchestrator.ResetSettingsToDefaultsAsync();
+                _window.Dispatcher.Invoke(_applySettingsSideEffects);
+                _ = Task.Run(() =>
+                {
+                    _iconExtractor.PrimeProfiles(saved.GameProfiles);
+                    PushEvent("game-icons:updated", new { all = true });
+                });
+                return saved;
+            }
+
             case "settings:reprobeEncoders":
                 return await _orchestrator.ReprobeEncodersAsync();
 
@@ -406,6 +418,10 @@ public sealed class WebBridgeService
             case "window:close":
             case "window:hideToTray":
                 _window.Dispatcher.Invoke(() => _window.Hide());
+                return new { ok = true };
+
+            case "window:exitApp":
+                _ = _window.Dispatcher.BeginInvoke(_requestAppExit);
                 return new { ok = true };
 
             default:

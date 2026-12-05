@@ -67,7 +67,7 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
         return (playback, recording);
     }
 
-    public void Start(AudioSettings settings)
+    public void Start(AudioSettings settings, int? targetProcessId = null)
     {
         if (!_timerPeriodAcquired)
         {
@@ -79,7 +79,11 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
             settings.CaptureSystemAudio &&
             settings.CaptureMicrophone)
         {
-            var sysSrc = AudioSourceStream.TryCreateLoopback(settings.SystemDeviceId, (float)settings.SystemVolume);
+            var sysSrc = AudioSourceStream.TryCreateLoopback(
+                settings.SystemDeviceId,
+                (float)settings.SystemVolume,
+                settings.CaptureGameAudioOnly,
+                targetProcessId);
             var micSrc = AudioSourceStream.TryCreateMicrophone(settings.MicrophoneDeviceId, (float)settings.MicrophoneVolume);
 
             if (sysSrc is not null && micSrc is not null)
@@ -116,7 +120,11 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
 
         if (settings.CaptureSystemAudio)
         {
-            var sysSrc = AudioSourceStream.TryCreateLoopback(settings.SystemDeviceId, (float)settings.SystemVolume);
+            var sysSrc = AudioSourceStream.TryCreateLoopback(
+                settings.SystemDeviceId,
+                (float)settings.SystemVolume,
+                settings.CaptureGameAudioOnly,
+                targetProcessId);
             if (sysSrc is not null)
             {
                 var pipeName = $"owlrec_sys_{Guid.NewGuid():N}";
@@ -208,8 +216,21 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
             _capture.StartRecording();
         }
 
-        public static AudioSourceStream? TryCreateLoopback(string deviceId, float volume)
+        public static AudioSourceStream? TryCreateLoopback(
+            string deviceId,
+            float volume,
+            bool gameAudioOnly = false,
+            int? targetProcessId = null)
         {
+            if (gameAudioOnly && targetProcessId is > 0)
+            {
+                var procLoopback = ProcessLoopbackCapture.TryCreate(targetProcessId.Value);
+                if (procLoopback is not null)
+                {
+                    return new AudioSourceStream(procLoopback, volume);
+                }
+            }
+
             try
             {
                 using var enumerator = new MMDeviceEnumerator();

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using OwlRec.Core.Models;
 using OwlRec.Core.Storage;
 
@@ -55,7 +56,8 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         string gameName,
         RecordingMode mode,
         IntPtr targetWindowHandle,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        int? targetProcessId = null)
     {
         await _lifecycleGate.WaitAsync(ct);
         try
@@ -96,16 +98,16 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             var started = false;
             if (canTryZeroCopy)
             {
-                started = await TryLaunchPipelineAsync(settings, targetWindowHandle, useZeroCopyGpu: true, useGdigrabFallback: false, ct);
+                started = await TryLaunchPipelineAsync(settings, targetWindowHandle, targetProcessId, useZeroCopyGpu: true, useGdigrabFallback: false, ct);
             }
             if (!started)
             {
-                started = await TryLaunchPipelineAsync(settings, targetWindowHandle, useZeroCopyGpu: false, useGdigrabFallback: false, ct);
+                started = await TryLaunchPipelineAsync(settings, targetWindowHandle, targetProcessId, useZeroCopyGpu: false, useGdigrabFallback: false, ct);
             }
             if (!started)
             {
                 // Fallback automatically to gdigrab if ddagrab fails in the current environment.
-                started = await TryLaunchPipelineAsync(settings, targetWindowHandle, useZeroCopyGpu: false, useGdigrabFallback: true, ct);
+                started = await TryLaunchPipelineAsync(settings, targetWindowHandle, targetProcessId, useZeroCopyGpu: false, useGdigrabFallback: true, ct);
             }
 
             if (!started)
@@ -122,12 +124,20 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     private async Task<bool> TryLaunchPipelineAsync(
         AppSettings settings,
         IntPtr targetWindowHandle,
+        int? targetProcessId,
         bool useZeroCopyGpu,
         bool useGdigrabFallback,
         CancellationToken ct)
     {
+        var resolvedPid = targetProcessId;
+        if ((!resolvedPid.HasValue || resolvedPid.Value <= 0) && targetWindowHandle != IntPtr.Zero)
+        {
+            GetWindowThreadProcessId(targetWindowHandle, out var pid);
+            if (pid > 0) resolvedPid = (int)pid;
+        }
+
         _audioMixer = new WasapiAudioPipeMixer();
-        _audioMixer.Start(settings.Audio);
+        _audioMixer.Start(settings.Audio, resolvedPid);
 
         var useWgc = !useGdigrabFallback &&
                      settings.CaptureSource == CaptureSourceMode.GameWindowWgc &&
@@ -779,6 +789,9 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         var cleaned = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
         return string.IsNullOrWhiteSpace(cleaned) ? "Clip" : cleaned;
     }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     public async ValueTask DisposeAsync()
     {

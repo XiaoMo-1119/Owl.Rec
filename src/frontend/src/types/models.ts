@@ -15,6 +15,7 @@ export type TimelineEventType =
   | 'MissionEnd'
   | 'Custom';
 export type RecorderState = 'Idle' | 'Buffering' | 'RecordingMatch' | 'Error';
+export type CloseWindowBehavior = 'Ask' | 'HideToTray' | 'ExitApp';
 
 export interface TimelineEvent {
   id: string;
@@ -98,6 +99,7 @@ export interface HotkeySettings {
 
 export interface AudioSettings {
   captureSystemAudio: boolean;
+  captureGameAudioOnly: boolean;
   systemDeviceId: string;
   systemVolume: number;
   captureMicrophone: boolean;
@@ -107,6 +109,7 @@ export interface AudioSettings {
 }
 
 export interface AppSettings {
+  settingsSchemaVersion?: number;
   captureSource: CaptureSourceMode;
   monitorIndex: number;
   resolution: VideoResolutionPreset;
@@ -127,6 +130,8 @@ export interface AppSettings {
   customFfmpegPath: string;
   gitHubRepo: string;
   autoCheckUpdates: boolean;
+  uiZoomPercent: number;
+  closeBehavior: CloseWindowBehavior;
   gameProfiles: GameProfile[];
 }
 

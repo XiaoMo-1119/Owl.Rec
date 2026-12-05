@@ -77,6 +77,14 @@ public enum RecorderState
     Error
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum CloseWindowBehavior
+{
+    Ask,
+    HideToTray,
+    ExitApp
+}
+
 public sealed record TimelineEvent(
     string Id,
     string ClipId,
@@ -218,14 +226,15 @@ public sealed class GameProfile
 
 public sealed class HotkeySettings
 {
-    public string SaveReplay { get; set; } = "Alt+F10";
-    public string ToggleRecording { get; set; } = "Alt+F9";
-    public string AddBookmark { get; set; } = "Alt+B";
+    public string SaveReplay { get; set; } = "F8";
+    public string ToggleRecording { get; set; } = "Ctrl+F4";
+    public string AddBookmark { get; set; } = "F9";
 }
 
 public sealed class AudioSettings
 {
     public bool CaptureSystemAudio { get; set; } = true;
+    public bool CaptureGameAudioOnly { get; set; } = false;
     public string SystemDeviceId { get; set; } = string.Empty;
     public double SystemVolume { get; set; } = 1.0;
     public bool CaptureMicrophone { get; set; } = true;
@@ -236,6 +245,7 @@ public sealed class AudioSettings
 
 public sealed class AppSettings
 {
+    public int SettingsSchemaVersion { get; set; } = 2;
     public CaptureSourceMode CaptureSource { get; set; } = CaptureSourceMode.AutoGameMonitorDxgi;
     public int MonitorIndex { get; set; } = 0;
     public VideoResolutionPreset Resolution { get; set; } = VideoResolutionPreset.P1080;
@@ -258,6 +268,8 @@ public sealed class AppSettings
     public string CustomFfmpegPath { get; set; } = string.Empty;
     public string GitHubRepo { get; set; } = "Kaice1119/OWLREC";
     public bool AutoCheckUpdates { get; set; } = true;
+    public int UiZoomPercent { get; set; } = 100;
+    public CloseWindowBehavior CloseBehavior { get; set; } = CloseWindowBehavior.Ask;
     public List<GameProfile> GameProfiles { get; set; } = GameProfile.CreateDefaultProfiles();
 
     public void Normalize()
@@ -266,10 +278,24 @@ public sealed class AppSettings
         Fps = Fps <= 30 ? 30 : 60;
         VideoBitrateKbps = Math.Clamp(VideoBitrateKbps, 2000, 60000);
         MaxStorageGb = Math.Clamp(MaxStorageGb, 2.0, 2000.0);
+        UiZoomPercent = Math.Clamp((int)(Math.Round(UiZoomPercent / 25.0) * 25), 100, 300);
         Audio ??= new AudioSettings();
         Audio.SystemVolume = Math.Clamp(Audio.SystemVolume, 0.0, 2.0);
         Audio.MicrophoneVolume = Math.Clamp(Audio.MicrophoneVolume, 0.0, 2.0);
         Hotkeys ??= new HotkeySettings();
+
+        if (SettingsSchemaVersion < 2)
+        {
+            if (string.Equals(Hotkeys.SaveReplay, "Alt+F10", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(Hotkeys.ToggleRecording, "Alt+F9", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(Hotkeys.AddBookmark, "Alt+B", StringComparison.OrdinalIgnoreCase))
+            {
+                Hotkeys.SaveReplay = "F8";
+                Hotkeys.ToggleRecording = "Ctrl+F4";
+                Hotkeys.AddBookmark = "F9";
+            }
+            SettingsSchemaVersion = 2;
+        }
 
         if (string.IsNullOrWhiteSpace(OutputDirectory))
         {
@@ -278,11 +304,8 @@ public sealed class AppSettings
                 "OWLREC");
         }
 
-        if (string.IsNullOrWhiteSpace(GitHubRepo) ||
-            string.Equals(GitHubRepo.Trim(), "Kaice_TW/OWLREC", StringComparison.OrdinalIgnoreCase))
-        {
-            GitHubRepo = "Kaice1119/OWLREC";
-        }
+        // Enforce locked release repository
+        GitHubRepo = "Kaice1119/OWLREC";
 
         GameProfiles ??= [];
         foreach (var builtIn in GameProfile.CreateDefaultProfiles())
