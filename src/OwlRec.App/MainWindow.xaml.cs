@@ -168,6 +168,10 @@ public partial class MainWindow : Window
             WebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
             WebView.CoreWebView2.Settings.IsZoomControlEnabled = false;
             WebView.CoreWebView2.Settings.IsPinchZoomEnabled = false;
+            WebView.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = false;
+#if !DEBUG
+            WebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
+#endif
             ApplyZoomFactor(_orchestrator.CurrentSettings.UiZoomPercent);
             _bridge.Attach(WebView.CoreWebView2);
 
@@ -248,6 +252,7 @@ public partial class MainWindow : Window
         var settings = _orchestrator.CurrentSettings;
         _hotkeys?.ApplySettings(settings.Hotkeys);
         StartupManager.SetStartWithWindows(settings.StartWithWindows, settings.StartMinimizedToTray);
+        _trayService.SetLanguage(settings.Language);
         ApplyZoomFactor(settings.UiZoomPercent);
     }
 

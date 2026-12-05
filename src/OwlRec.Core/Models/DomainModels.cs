@@ -194,24 +194,6 @@ public sealed class GameProfile
         },
         new GameProfile
         {
-            GameId = "darktide",
-            DisplayName = "戰鎚 40K：黑潮",
-            ProcessNames = ["Darktide"],
-            RecordingMode = RecordingMode.FullMatch,
-            IsBuiltIn = true,
-            EventFilter = new GameEventFilter
-            {
-                RecordKills = true,
-                RecordDeaths = true,
-                RecordAssists = true,
-                RecordMultikills = true,
-                RecordObjectives = true
-            },
-            PreRollSeconds = 20,
-            PostRollSeconds = 10
-        },
-        new GameProfile
-        {
             GameId = "generic",
             DisplayName = "通用遊戲",
             ProcessNames = [],
@@ -245,7 +227,11 @@ public sealed class AudioSettings
 
 public sealed class AppSettings
 {
-    public int SettingsSchemaVersion { get; set; } = 2;
+    public static string GetDefaultOutputDirectory() =>
+        Path.Combine(AppContext.BaseDirectory, "Videos");
+
+    public int SettingsSchemaVersion { get; set; } = 3;
+    public string Language { get; set; } = "zh-TW";
     public CaptureSourceMode CaptureSource { get; set; } = CaptureSourceMode.AutoGameMonitorDxgi;
     public int MonitorIndex { get; set; } = 0;
     public VideoResolutionPreset Resolution { get; set; } = VideoResolutionPreset.P1080;
@@ -255,9 +241,7 @@ public sealed class AppSettings
     public EncoderPreference EncoderPreference { get; set; } = EncoderPreference.Auto;
     public AudioSettings Audio { get; set; } = new();
     public HotkeySettings Hotkeys { get; set; } = new();
-    public string OutputDirectory { get; set; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
-        "OWLREC");
+    public string OutputDirectory { get; set; } = GetDefaultOutputDirectory();
     public double MaxStorageGb { get; set; } = 30.0;
     public bool AutoCleanStorage { get; set; } = true;
     public bool StartWithWindows { get; set; } = false;
@@ -279,10 +263,17 @@ public sealed class AppSettings
         VideoBitrateKbps = Math.Clamp(VideoBitrateKbps, 2000, 60000);
         MaxStorageGb = Math.Clamp(MaxStorageGb, 2.0, 2000.0);
         UiZoomPercent = Math.Clamp((int)(Math.Round(UiZoomPercent / 25.0) * 25), 100, 300);
+        Language = Language switch
+        {
+            "zh-CN" => "zh-CN",
+            "en" => "en",
+            _ => "zh-TW"
+        };
         Audio ??= new AudioSettings();
         Audio.SystemVolume = Math.Clamp(Audio.SystemVolume, 0.0, 2.0);
         Audio.MicrophoneVolume = Math.Clamp(Audio.MicrophoneVolume, 0.0, 2.0);
         Hotkeys ??= new HotkeySettings();
+        GameProfiles ??= [];
 
         if (SettingsSchemaVersion < 2)
         {
@@ -294,14 +285,29 @@ public sealed class AppSettings
                 Hotkeys.ToggleRecording = "Ctrl+F4";
                 Hotkeys.AddBookmark = "F9";
             }
-            SettingsSchemaVersion = 2;
+        }
+
+        if (SettingsSchemaVersion < 3)
+        {
+            var legacyDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+                "OWLREC");
+            if (string.IsNullOrWhiteSpace(OutputDirectory) ||
+                string.Equals(OutputDirectory.TrimEnd('\\', '/'), legacyDir.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+            {
+                OutputDirectory = GetDefaultOutputDirectory();
+            }
+
+            GameProfiles.RemoveAll(g =>
+                string.Equals(g.GameId, "darktide", StringComparison.OrdinalIgnoreCase) &&
+                string.IsNullOrWhiteSpace(g.ExecutablePath));
+
+            SettingsSchemaVersion = 3;
         }
 
         if (string.IsNullOrWhiteSpace(OutputDirectory))
         {
-            OutputDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
-                "OWLREC");
+            OutputDirectory = GetDefaultOutputDirectory();
         }
 
         // Enforce locked release repository

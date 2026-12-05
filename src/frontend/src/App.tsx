@@ -5,6 +5,8 @@ import { CloseConfirmModal } from './components/CloseConfirmModal';
 import { bumpGameIconVersion, configureGameIconServer } from './components/GameIcon';
 import { Sidebar, type NavTab } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
+import { UpdateReadyModal } from './components/UpdateReadyModal';
+import { I18nProvider } from './i18n';
 import { ClipDetailPage } from './pages/ClipDetailPage';
 import { GamesPage } from './pages/GamesPage';
 import { LibraryPage } from './pages/LibraryPage';
@@ -18,12 +20,13 @@ import type {
   DownloadProgress,
   MonitorInfo,
   RecorderStatusSnapshot,
+  ReleaseChangelogEntry,
   UpdateCheckResult,
 } from './types/models';
 
 export function App() {
   const [tab, setTab] = useState<NavTab>('library');
-  const [appVersion, setAppVersion] = useState('1.0.1');
+  const [appVersion, setAppVersion] = useState('1.1.0');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [status, setStatus] = useState<RecorderStatusSnapshot | null>(null);
   const [mediaBaseUrl, setMediaBaseUrl] = useState('');
@@ -46,6 +49,11 @@ export function App() {
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [updateDownloading, setUpdateDownloading] = useState<DownloadProgress | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [pendingUpdateVersion, setPendingUpdateVersion] = useState<string | null>(null);
+  const [updateReadyModalOpen, setUpdateReadyModalOpen] = useState(false);
+  const [changelog, setChangelog] = useState<ReleaseChangelogEntry[]>([]);
+  const [loadingChangelog, setLoadingChangelog] = useState(false);
+
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const noticeTimerRef = useRef<number | null>(null);
@@ -64,7 +72,17 @@ export function App() {
     setUsedStorageBytes(allRes.usedStorageBytes);
   }, []);
 
-  // Block Ctrl+Scroll & Ctrl++/Ctrl+- browser zoom; zoom is controlled cleanly in Settings.
+  const loadChangelog = useCallback(async () => {
+    setLoadingChangelog(true);
+    try {
+      const list = await api.getChangelog();
+      setChangelog(list);
+    } finally {
+      setLoadingChangelog(false);
+    }
+  }, []);
+
+  // Block all browser zoom & irrelevant browser shortcuts (Ctrl+F, Ctrl+R, F5, Ctrl+P, etc.)
   useEffect(() => {
     const onWheel = (e: WheelEvent) => {
       if (e.ctrlKey || e.metaKey) {
@@ -72,15 +90,35 @@ export function App() {
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && ['+', '-', '=', '_', '0'].includes(e.key)) {
+      const target = e.target as HTMLElement | null;
+      if (target?.dataset?.hotkeyCapture === 'true') return;
+
+      const key = e.key.toLowerCase();
+      if (e.ctrlKey || e.metaKey) {
+        // Keep Ctrl+K (OWLREC search) and normal editing keys (C/V/X/A/Z/Y) inside inputs
+        const isEditingKey = ['c', 'v', 'x', 'a', 'z', 'y'].includes(key);
+        if (key === 'k' || (isEditingKey && (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA'))) {
+          return;
+        }
+        e.preventDefault();
+        return;
+      }
+
+      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        return;
+      }
+
+      if (/^F([1-9]|1[0-2])$/i.test(e.key)) {
         e.preventDefault();
       }
     };
+
     window.addEventListener('wheel', onWheel, { passive: false });
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
       window.removeEventListener('wheel', onWheel);
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
     };
   }, []);
 
@@ -91,7 +129,7 @@ export function App() {
     void (async () => {
       const boot = await api.getBootstrap();
       if (!active) return;
-      setAppVersion(boot.appVersion || '1.0.1');
+      setAppVersion(boot.appVersion || '1.1.0');
       setSettings(boot.settings);
       setStatus(boot.status);
       setMediaBaseUrl(boot.mediaServerBaseUrl);
@@ -104,6 +142,7 @@ export function App() {
       setDarktideLogsDir(boot.darktideLogsDir);
       setDarktideActiveLog(boot.darktideActiveLog ?? null);
       await reloadAllClips();
+      void loadChangelog();
     })();
 
     const offStatus = bridge.on<RecorderStatusSnapshot>('status:updated', (s) => setStatus(s));
@@ -125,11 +164,15 @@ export function App() {
     const offUpdateAvail = bridge.on<UpdateCheckResult>('update:available', (res) => {
       setUpdateInfo(res);
       if (res.hasUpdate) {
-        notify(`發現新版本 OWLREC v${res.latestVersion}，可至「系統與更新」一鍵更新`);
+        notify(`發現新版本 OWLREC v${res.latestVersion}`);
       }
     });
     const offUpdateDl = bridge.on<DownloadProgress>('update:downloadProgress', (dp) => {
-      setUpdateDownloading(dp);
+      setUpdateDownloading(dp.percent >= 100 ? null : dp);
+    });
+    const offPendingReady = bridge.on<{ version: string }>('update:pendingReady', (p) => {
+      setPendingUpdateVersion(p.version);
+      setUpdateReadyModalOpen(true);
     });
     const offCloseReq = bridge.on('window:closeRequested', () => {
       setCloseModalOpen(true);
@@ -145,9 +188,10 @@ export function App() {
       offGameIcons();
       offUpdateAvail();
       offUpdateDl();
+      offPendingReady();
       offCloseReq();
     };
-  }, [notify, reloadAllClips]);
+  }, [loadChangelog, notify, reloadAllClips]);
 
   // Synchronous zero-latency filtering for instant search & tab switching
   const clips = useMemo(() => {
@@ -217,9 +261,9 @@ export function App() {
       await handleSaveSettings({ ...settings, closeBehavior: action });
     }
     if (action === 'HideToTray') {
-      await api.closeToTray();
+      void api.closeToTray();
     } else {
-      await api.exitApp();
+      void api.exitApp();
     }
   };
 
@@ -229,7 +273,7 @@ export function App() {
       await api.downloadFfmpeg();
       const boot = await api.getBootstrap();
       setStatus(boot.status);
-      notify('FFmpeg 安裝完成，已準備就緒！');
+      notify('FFmpeg 已就緒');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'FFmpeg 下載失敗');
     } finally {
@@ -240,12 +284,12 @@ export function App() {
   const handleCheckUpdates = async () => {
     setCheckingUpdates(true);
     try {
-      const res = await api.checkForUpdates();
+      const [res] = await Promise.all([api.checkForUpdates(), loadChangelog()]);
       setUpdateInfo(res);
       if (res.error) {
         notify(`檢查更新失敗：${res.error}`);
       } else if (res.hasUpdate) {
-        notify(`發現新版本 v${res.latestVersion}！`);
+        notify(`發現新版本 v${res.latestVersion}`);
       } else {
         notify(`OWLREC v${res.currentVersion} 已是最新版本`);
       }
@@ -257,11 +301,22 @@ export function App() {
   const handleInstallUpdate = async (res: UpdateCheckResult) => {
     setUpdateDownloading({ percent: 1, bytesReceived: 0, statusText: '準備下載更新...' });
     try {
-      await api.downloadAndInstallUpdate(res);
+      const outcome = await api.downloadAndInstallUpdate(res);
+      if (outcome.deferred) {
+        const ver = outcome.version ?? res.latestVersion;
+        setPendingUpdateVersion(ver);
+        setUpdateReadyModalOpen(true);
+      }
     } catch (err) {
-      setUpdateDownloading(null);
       notify(err instanceof Error ? err.message : '自動更新失敗');
+    } finally {
+      setUpdateDownloading(null);
     }
+  };
+
+  const handleApplyPendingRestart = async () => {
+    setUpdateReadyModalOpen(false);
+    await api.applyPendingUpdateRestart();
   };
 
   const handleToggleFavorite = async (clip: ClipRecord) => {
@@ -269,6 +324,16 @@ export function App() {
     await api.toggleFavorite(clip.id, nextFav);
     setAllKnownClips((prev) => prev.map((c) => (c.id === clip.id ? { ...c, isFavorite: nextFav } : c)));
     setSelectedClip((cur) => (cur && cur.id === clip.id ? { ...cur, isFavorite: nextFav } : cur));
+  };
+
+  const handleSetFavoriteBatch = async (clipIds: string[], isFavorite: boolean) => {
+    await api.setFavoriteBatch(clipIds, isFavorite);
+    const idSet = new Set(clipIds);
+    setAllKnownClips((prev) => prev.map((c) => (idSet.has(c.id) ? { ...c, isFavorite } : c)));
+    if (selectedClip && idSet.has(selectedClip.id)) {
+      setSelectedClip({ ...selectedClip, isFavorite });
+    }
+    notify(isFavorite ? `已收藏 ${clipIds.length} 部影片` : `已取消收藏 ${clipIds.length} 部影片`);
   };
 
   const handleCopyFile = async (clip: ClipRecord) => {
@@ -301,147 +366,176 @@ export function App() {
   }
 
   const isSettingsTab =
-    tab === 'settings-general' || tab === 'settings-recording' || tab === 'settings-system';
+    tab === 'settings-general' ||
+    tab === 'settings-recording' ||
+    tab === 'settings-storage' ||
+    tab === 'settings-system';
   const settingsSection: SettingsSection =
     tab === 'settings-recording'
       ? 'recording'
+      : tab === 'settings-storage'
+      ? 'storage'
       : tab === 'settings-system'
       ? 'system'
       : 'general';
 
   return (
-    <div className="h-full flex flex-col dpm-ambient-bg text-[#E8E8E8] overflow-hidden relative">
-      <TitleBar
-        status={status}
-        replayBufferSeconds={settings.replayBufferSeconds}
-        searchQuery={searchQuery}
-        onSearchChange={(q) => {
-          setSearchQuery(q);
-          if (tab !== 'library' || selectedClip) {
-            setTab('library');
-            setSelectedClip(null);
-          }
-        }}
-        onQuickSaveReplay={() => void api.saveReplay()}
-        onStartBuffer={() => void api.startBuffer()}
-        onAddBookmark={() => void api.addBookmark()}
-        onRequestClose={handleRequestClose}
-      />
-
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        <Sidebar
-          appVersion={appVersion}
-          updateInfo={updateInfo}
-          activeTab={tab}
-          onSelectTab={(t) => {
-            setTab(t);
-            setSelectedClip(null);
-          }}
+    <I18nProvider language={settings.language}>
+      <div className="h-full flex flex-col dpm-ambient-bg text-[#E8E8E8] overflow-hidden relative">
+        <TitleBar
           status={status}
-          settings={settings}
-          usedStorageBytes={usedStorageBytes}
+          replayBufferSeconds={settings.replayBufferSeconds}
+          searchQuery={searchQuery}
+          onSearchChange={(q) => {
+            setSearchQuery(q);
+            if (tab !== 'library' || selectedClip) {
+              setTab('library');
+              setSelectedClip(null);
+            }
+          }}
+          onQuickSaveReplay={() => void api.saveReplay()}
           onStartBuffer={() => void api.startBuffer()}
-          onStopRecorder={() => void api.stopRecorder()}
-          onToggleManualRecording={() => void api.toggleRecording()}
+          onAddBookmark={() => void api.addBookmark()}
+          onRequestClose={handleRequestClose}
         />
 
-        <main className="flex-1 min-w-0 relative overflow-hidden flex flex-col">
-          {status.lastError && (
-            <div className="shrink-0 mx-6 mt-3 px-3.5 py-2 rounded-md dpm-glass neon-edge-left neon-edge-left--loss flex items-center gap-2 text-xs text-[#FCA5A5]">
-              <AlertTriangle className="w-4 h-4 text-[#F03A38] shrink-0" />
-              <span className="truncate">{status.lastError}</span>
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          <Sidebar
+            appVersion={appVersion}
+            updateInfo={updateInfo}
+            activeTab={tab}
+            onSelectTab={(t) => {
+              setTab(t);
+              setSelectedClip(null);
+            }}
+            status={status}
+            settings={settings}
+            usedStorageBytes={usedStorageBytes}
+            onStartBuffer={() => void api.startBuffer()}
+            onStopRecorder={() => void api.stopRecorder()}
+            onToggleManualRecording={() => void api.toggleRecording()}
+          />
+
+          <main className="flex-1 min-w-0 relative overflow-hidden flex flex-col">
+            {status.lastError && (
+              <div className="shrink-0 mx-6 mt-3 px-3.5 py-2 rounded-md dpm-glass neon-edge-left neon-edge-left--loss flex items-center gap-2 text-xs text-[#FCA5A5]">
+                <AlertTriangle className="w-4 h-4 text-[#F03A38] shrink-0" />
+                <span className="truncate">{status.lastError}</span>
+              </div>
+            )}
+
+            <div className="flex-1 min-h-0 overflow-hidden">
+              {tab === 'library' && selectedClip ? (
+                <ClipDetailPage
+                  clip={selectedClip}
+                  mediaServerBaseUrl={mediaBaseUrl}
+                  onBack={() => setSelectedClip(null)}
+                  onClipUpdated={(updated) => {
+                    setSelectedClip(updated);
+                    setAllKnownClips((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+                  }}
+                  onClipDeleted={(id) => {
+                    setSelectedClip(null);
+                    setAllKnownClips((prev) => prev.filter((c) => c.id !== id));
+                    void reloadAllClips();
+                  }}
+                  onNotify={notify}
+                />
+              ) : tab === 'library' ? (
+                <LibraryPage
+                  clips={clips}
+                  allKnownClips={allKnownClips}
+                  gameProfiles={settings.gameProfiles}
+                  status={status}
+                  mediaServerBaseUrl={mediaBaseUrl}
+                  selectedGame={selectedGame}
+                  selectedType={selectedType}
+                  ffmpegDownloading={ffmpegDownloading}
+                  onSelectGame={setSelectedGame}
+                  onSelectType={setSelectedType}
+                  onOpenClip={setSelectedClip}
+                  onToggleFavorite={handleToggleFavorite}
+                  onSetFavoriteBatch={handleSetFavoriteBatch}
+                  onCopyFile={handleCopyFile}
+                  onDeleteClip={handleDeleteClip}
+                  onDeleteClipsBatch={handleDeleteClipsBatch}
+                  onDownloadFfmpeg={handleDownloadFfmpeg}
+                />
+              ) : tab === 'games' ? (
+                <GamesPage
+                  settings={settings}
+                  status={status}
+                  darktideDiagnostics={darktideDiagnostics}
+                  darktideLogsDir={darktideLogsDir}
+                  darktideActiveLog={darktideActiveLog}
+                  onSaveSettings={handleSaveSettings}
+                />
+              ) : isSettingsTab ? (
+                <SettingsPage
+                  section={settingsSection}
+                  onSelectSection={(s) =>
+                    setTab(
+                      s === 'general'
+                        ? 'settings-general'
+                        : s === 'recording'
+                        ? 'settings-recording'
+                        : s === 'storage'
+                        ? 'settings-storage'
+                        : 'settings-system'
+                    )
+                  }
+                  appVersion={appVersion}
+                  settings={settings}
+                  status={status}
+                  monitors={monitors}
+                  playbackDevices={playbackDevices}
+                  recordingDevices={recordingDevices}
+                  usedStorageBytes={usedStorageBytes}
+                  ffmpegDownloading={ffmpegDownloading}
+                  updateInfo={updateInfo}
+                  checkingUpdates={checkingUpdates}
+                  updateDownloading={updateDownloading}
+                  pendingUpdateVersion={pendingUpdateVersion}
+                  changelog={changelog}
+                  loadingChangelog={loadingChangelog}
+                  onSaveSettings={handleSaveSettings}
+                  onResetSettings={handleResetSettings}
+                  onReprobeEncoders={async () => {
+                    await api.reprobeEncoders();
+                    const boot = await api.getBootstrap();
+                    setStatus(boot.status);
+                  }}
+                  onDownloadFfmpeg={handleDownloadFfmpeg}
+                  onCheckUpdates={handleCheckUpdates}
+                  onInstallUpdate={handleInstallUpdate}
+                  onApplyPendingRestart={handleApplyPendingRestart}
+                  onRefreshChangelog={loadChangelog}
+                />
+              ) : null}
             </div>
-          )}
-
-          <div className="flex-1 min-h-0 overflow-hidden">
-            {tab === 'library' && selectedClip ? (
-              <ClipDetailPage
-                clip={selectedClip}
-                mediaServerBaseUrl={mediaBaseUrl}
-                onBack={() => setSelectedClip(null)}
-                onClipUpdated={(updated) => {
-                  setSelectedClip(updated);
-                  setAllKnownClips((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-                }}
-                onClipDeleted={(id) => {
-                  setSelectedClip(null);
-                  setAllKnownClips((prev) => prev.filter((c) => c.id !== id));
-                  void reloadAllClips();
-                }}
-                onNotify={notify}
-              />
-            ) : tab === 'library' ? (
-              <LibraryPage
-                clips={clips}
-                allKnownClips={allKnownClips}
-                gameProfiles={settings.gameProfiles}
-                status={status}
-                mediaServerBaseUrl={mediaBaseUrl}
-                selectedGame={selectedGame}
-                selectedType={selectedType}
-                ffmpegDownloading={ffmpegDownloading}
-                onSelectGame={setSelectedGame}
-                onSelectType={setSelectedType}
-                onOpenClip={setSelectedClip}
-                onToggleFavorite={handleToggleFavorite}
-                onCopyFile={handleCopyFile}
-                onDeleteClip={handleDeleteClip}
-                onDeleteClipsBatch={handleDeleteClipsBatch}
-                onDownloadFfmpeg={handleDownloadFfmpeg}
-              />
-            ) : tab === 'games' ? (
-              <GamesPage
-                settings={settings}
-                status={status}
-                darktideDiagnostics={darktideDiagnostics}
-                darktideLogsDir={darktideLogsDir}
-                darktideActiveLog={darktideActiveLog}
-                onSaveSettings={handleSaveSettings}
-              />
-            ) : isSettingsTab ? (
-              <SettingsPage
-                section={settingsSection}
-                onSelectSection={(s) =>
-                  setTab(s === 'general' ? 'settings-general' : s === 'recording' ? 'settings-recording' : 'settings-system')
-                }
-                appVersion={appVersion}
-                settings={settings}
-                status={status}
-                monitors={monitors}
-                playbackDevices={playbackDevices}
-                recordingDevices={recordingDevices}
-                ffmpegDownloading={ffmpegDownloading}
-                updateInfo={updateInfo}
-                checkingUpdates={checkingUpdates}
-                updateDownloading={updateDownloading}
-                onSaveSettings={handleSaveSettings}
-                onResetSettings={handleResetSettings}
-                onReprobeEncoders={async () => {
-                  await api.reprobeEncoders();
-                  const boot = await api.getBootstrap();
-                  setStatus(boot.status);
-                }}
-                onDownloadFfmpeg={handleDownloadFfmpeg}
-                onCheckUpdates={handleCheckUpdates}
-                onInstallUpdate={handleInstallUpdate}
-              />
-            ) : null}
-          </div>
-        </main>
-      </div>
-
-      {bannerNotice && (
-        <div className="modal-enter fixed bottom-5 right-6 z-50 max-w-sm pointer-events-none px-4 py-2.5 rounded-md bg-[#101420]/95 backdrop-blur-xl border border-white/[0.15] border-l-[3px] border-l-[#C084FC] text-xs font-semibold text-white shadow-2xl">
-          {bannerNotice}
+          </main>
         </div>
-      )}
 
-      <CloseConfirmModal
-        open={closeModalOpen}
-        onCancel={() => setCloseModalOpen(false)}
-        onConfirm={(action, remember) => void handleConfirmClose(action, remember)}
-      />
-    </div>
+        {bannerNotice && (
+          <div className="modal-enter fixed bottom-5 right-6 z-50 max-w-sm pointer-events-none px-4 py-2.5 rounded-md bg-[#101420]/95 backdrop-blur-xl border border-white/[0.15] border-l-[3px] border-l-[#C084FC] text-xs font-semibold text-white shadow-2xl">
+            {bannerNotice}
+          </div>
+        )}
+
+        <CloseConfirmModal
+          open={closeModalOpen}
+          onCancel={() => setCloseModalOpen(false)}
+          onConfirm={(action, remember) => void handleConfirmClose(action, remember)}
+        />
+
+        <UpdateReadyModal
+          open={updateReadyModalOpen && Boolean(pendingUpdateVersion)}
+          version={pendingUpdateVersion ?? ''}
+          onLater={() => setUpdateReadyModalOpen(false)}
+          onRestartNow={() => void handleApplyPendingRestart()}
+        />
+      </div>
+    </I18nProvider>
   );
 }
 

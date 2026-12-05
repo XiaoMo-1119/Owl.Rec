@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.1"
+  #define MyAppVersion "1.1.0"
 #endif
 
 [Setup]
@@ -22,13 +22,19 @@ UninstallDisplayIcon={app}\OwlRec.exe
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+ShowLanguageDialog=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
 RestartApplications=yes
 
 [Languages]
+Name: "zh_tw"; MessagesFile: "Languages\ChineseTraditional.isl"
+Name: "zh_cn"; MessagesFile: "Languages\ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[CustomMessages]
+english.UninstallApp=Uninstall OWLREC
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -38,7 +44,7 @@ Source: "..\dist\OWLREC\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdir
 
 [Icons]
 Name: "{group}\OWLREC"; Filename: "{app}\OwlRec.exe"; IconFilename: "{app}\OwlRec.exe"
-Name: "{group}\解除安裝 OWLREC"; Filename: "{uninstallexe}"
+Name: "{group}\{cm:UninstallApp}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\OWLREC"; Filename: "{app}\OwlRec.exe"; IconFilename: "{app}\OwlRec.exe"; Tasks: desktopicon
 
 [Run]

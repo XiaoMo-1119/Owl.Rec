@@ -552,6 +552,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         return deletedCount;
     }
 
+    public Task<int> SetFavoriteBatchAsync(IEnumerable<string> clipIds, bool isFavorite, CancellationToken ct = default)
+        => _clipRepo.SetFavoriteBatchAsync(clipIds, isFavorite, ct);
+
     private async void OnGameStarted(ActiveGameProcess game)
     {
         await _opGate.WaitAsync();

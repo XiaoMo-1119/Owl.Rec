@@ -48,5 +48,6 @@ jobs:
         with:
           generate_release_notes: true
           files: |
+            dist/releases/OWLREC-*-patch.zip
             dist/releases/OWLREC-*-Setup.exe
             dist/releases/OWLREC-*-win-x64.zip

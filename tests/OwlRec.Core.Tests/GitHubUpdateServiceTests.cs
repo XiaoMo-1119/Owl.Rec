@@ -18,12 +18,26 @@ public class GitHubUpdateServiceTests
     }
 
     [Fact]
-    public void SelectBestWindowsAsset_PrefersSetupForInstalledMode_AndZipForPortableMode()
+    public void SelectBestWindowsAsset_PrefersPatchZipWhenAvailable()
     {
         var assets = new List<GitHubReleaseAsset>
         {
-            new("OWLREC-v1.1.0-win-x64.zip", "https://example.com/app.zip", 50_000_000),
-            new("OWLREC-v1.1.0-Setup.exe", "https://example.com/setup.exe", 45_000_000),
+            new("OWLREC-v1.1.0-win-x64.zip", "https://example.com/app.zip", 160_000_000),
+            new("OWLREC-v1.1.0-Setup.exe", "https://example.com/setup.exe", 115_000_000),
+            new("OWLREC-v1.1.0-patch.zip", "https://example.com/patch.zip", 2_500_000),
+        };
+
+        Assert.Equal("OWLREC-v1.1.0-patch.zip", GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: true)?.Name);
+        Assert.Equal("OWLREC-v1.1.0-patch.zip", GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: false)?.Name);
+    }
+
+    [Fact]
+    public void SelectBestWindowsAsset_PrefersSetupForInstalledMode_AndZipForPortableMode_WhenNoPatch()
+    {
+        var assets = new List<GitHubReleaseAsset>
+        {
+            new("OWLREC-v1.1.0-win-x64.zip", "https://example.com/app.zip", 160_000_000),
+            new("OWLREC-v1.1.0-Setup.exe", "https://example.com/setup.exe", 115_000_000),
         };
 
         var installedPick = GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: true);
@@ -38,7 +52,7 @@ public class GitHubUpdateServiceTests
     {
         var onlySetup = new List<GitHubReleaseAsset>
         {
-            new("OWLREC-v1.1.0-Setup.exe", "https://example.com/setup.exe", 45_000_000),
+            new("OWLREC-v1.1.0-Setup.exe", "https://example.com/setup.exe", 115_000_000),
         };
 
         var pick = GitHubUpdateService.SelectBestWindowsAsset(onlySetup, isInstalledViaSetup: false);

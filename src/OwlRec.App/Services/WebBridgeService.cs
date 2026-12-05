@@ -20,6 +20,7 @@ public sealed class WebBridgeService
     private readonly Window _window;
     private readonly Action _applySettingsSideEffects;
     private readonly Action _requestAppExit;
+    private (string DownloadedPath, bool IsInstaller, bool IsPatch, string Version)? _pendingUpdate;
     private CoreWebView2? _webView;
 
     public WebBridgeService(
@@ -39,7 +40,15 @@ public sealed class WebBridgeService
         _applySettingsSideEffects = applySettingsSideEffects;
         _requestAppExit = requestAppExit;
 
-        _orchestrator.StatusChanged += status => PushEvent("status:updated", status);
+        _orchestrator.StatusChanged += status =>
+        {
+            PushEvent("status:updated", status);
+            if (_pendingUpdate is { } pending &&
+                status.State is not (RecorderState.Buffering or RecorderState.RecordingMatch))
+            {
+                PushEvent("update:pendingReady", new { version = pending.Version });
+            }
+        };
         _orchestrator.ClipCreated += clip => PushEvent("clip:created", clip);
         _orchestrator.ClipUpdated += clip => PushEvent("clip:updated", clip);
         _orchestrator.ClipDeleted += id => PushEvent("clip:deleted", new { clipId = id });
@@ -57,7 +66,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.0.1";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.1.0";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -177,6 +186,16 @@ public sealed class WebBridgeService
                 var isFav = p.TryGetProperty("isFavorite", out var f) && f.GetBoolean();
                 await _orchestrator.Repository.SetFavoriteAsync(clipId, isFav);
                 return new { ok = true };
+            }
+
+            case "clips:setFavoriteBatch":
+            {
+                var ids = p.TryGetProperty("clipIds", out var arr) && arr.ValueKind == JsonValueKind.Array
+                    ? arr.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList()
+                    : [];
+                var isFav = p.TryGetProperty("isFavorite", out var f) && f.GetBoolean();
+                var updatedCount = await _orchestrator.SetFavoriteBatchAsync(ids, isFav);
+                return new { updatedCount };
             }
 
             case "clips:delete":
@@ -340,6 +359,9 @@ public sealed class WebBridgeService
                 });
             }
 
+            case "games:scanSteam":
+                return SteamGameScanner.ScanInstalledGames(_orchestrator.CurrentSettings.GameProfiles);
+
             case "games:getDarktideDiagnostics":
                 return new
                 {
@@ -381,10 +403,47 @@ public sealed class WebBridgeService
                     ?? throw new InvalidOperationException("更新資訊無效");
                 var progress = new Progress<DownloadProgress>(dp => PushEvent("update:downloadProgress", dp));
                 var downloadedPath = await _updateService.DownloadUpdateAssetAsync(update, progress);
-                _updateService.LaunchUpdateAndPrepareExit(downloadedPath, update.IsInstallerAsset, Environment.ProcessId);
+
+                var currentState = _orchestrator.GetStatusSnapshot().State;
+                if (currentState is RecorderState.RecordingMatch or RecorderState.Buffering)
+                {
+                    _pendingUpdate = (downloadedPath, update.IsInstallerAsset, update.IsPatchAsset, update.LatestVersion);
+                    return new { ok = true, deferred = true, version = update.LatestVersion };
+                }
+
+                _updateService.ApplyStagedUpdateAndRestart(
+                    downloadedPath,
+                    update.IsInstallerAsset,
+                    update.IsPatchAsset,
+                    Environment.ProcessId);
+                _ = _window.Dispatcher.BeginInvoke(_requestAppExit);
+                return new { ok = true, deferred = false, version = update.LatestVersion };
+            }
+
+            case "update:applyPendingRestart":
+            {
+                if (_pendingUpdate is not { } pending)
+                {
+                    return new { ok = false };
+                }
+
+                if (_orchestrator.GetStatusSnapshot().State is RecorderState.RecordingMatch or RecorderState.Buffering)
+                {
+                    await _orchestrator.StopRecorderAsync();
+                }
+
+                _pendingUpdate = null;
+                _updateService.ApplyStagedUpdateAndRestart(
+                    pending.DownloadedPath,
+                    pending.IsInstaller,
+                    pending.IsPatch,
+                    Environment.ProcessId);
                 _ = _window.Dispatcher.BeginInvoke(_requestAppExit);
                 return new { ok = true };
             }
+
+            case "update:getChangelog":
+                return await _updateService.GetReleaseChangelogAsync(_orchestrator.CurrentSettings.GitHubRepo);
 
             case "update:openReleasePage":
             {

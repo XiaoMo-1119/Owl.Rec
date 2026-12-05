@@ -2,6 +2,8 @@
     [switch]$SkipFfmpegDownload,
     [switch]$SkipRestore,
     [switch]$SkipInstaller,
+    [ValidateSet("none", "patch", "minor", "major")]
+    [string]$Bump = "none",
     [bool]$SelfContained = $true
 )
 
@@ -15,10 +17,23 @@ $releasesDir = Join-Path $repoRoot "dist\releases"
 $toolsDir = Join-Path $repoRoot "tools\ffmpeg"
 $issPath = Join-Path $repoRoot "installer\OWLREC.iss"
 
+if ($Bump -ne "none") {
+    & (Join-Path $PSScriptRoot "bump-version.ps1") -Type $Bump | Out-Null
+}
+
+# Ensure .isl files have UTF-8 BOM for Inno Setup 6 Unicode loading
+foreach ($islName in @("ChineseTraditional.isl", "ChineseSimplified.isl")) {
+    $islFile = Join-Path $repoRoot "installer\Languages\$islName"
+    if (Test-Path $islFile) {
+        $text = [System.IO.File]::ReadAllText($islFile, [System.Text.UTF8Encoding]::new($false))
+        [System.IO.File]::WriteAllText($islFile, $text, [System.Text.UTF8Encoding]::new($true))
+    }
+}
+
 # Read <Version> from OwlRec.App.csproj
 [xml]$projXml = Get-Content $appProj
 $appVersion = ($projXml.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
-if ([string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = "1.0.0" }
+if ([string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = "1.1.0" }
 
 Write-Host "[OWLREC] 目標版本：v$appVersion" -ForegroundColor Cyan
 
@@ -77,6 +92,45 @@ if (Test-Path $toolsDir) {
     Copy-Item -Path (Join-Path $toolsDir "*.exe") -Destination $distTools -Force -ErrorAction SilentlyContinue
 }
 
+# Create lightweight differential patch ZIP (only OWLREC app assemblies, Config, and wwwroot)
+$patchStage = Join-Path $releasesDir "_patch_stage"
+if (Test-Path $patchStage) { Remove-Item -Recurse -Force $patchStage }
+New-Item -ItemType Directory -Force -Path $patchStage | Out-Null
+
+$patchRootFiles = @(
+    "OwlRec.exe",
+    "OwlRec.dll",
+    "OwlRec.Core.dll",
+    "OwlRec.deps.json",
+    "OwlRec.runtimeconfig.json"
+)
+foreach ($f in $patchRootFiles) {
+    $src = Join-Path $distDir $f
+    if (Test-Path $src) { Copy-Item -Path $src -Destination $patchStage -Force }
+}
+foreach ($sub in @("Config", "wwwroot")) {
+    $srcSub = Join-Path $distDir $sub
+    if (Test-Path $srcSub) {
+        Copy-Item -Path $srcSub -Destination (Join-Path $patchStage $sub) -Recurse -Force
+    }
+}
+
+$manifestItems = Get-ChildItem -Path $patchStage -Recurse -File | ForEach-Object {
+    [pscustomobject]@{
+        path = $_.FullName.Substring($patchStage.Length).TrimStart('\', '/').Replace('\', '/')
+        size = $_.Length
+        sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+    }
+}
+@{ version = $appVersion; files = $manifestItems } | ConvertTo-Json -Depth 4 |
+    Set-Content -Path (Join-Path $patchStage "manifest.json") -Encoding UTF8
+
+$patchZipPath = Join-Path $releasesDir "OWLREC-v$appVersion-patch.zip"
+if (Test-Path $patchZipPath) { Remove-Item -Force $patchZipPath }
+Write-Host "[OWLREC] 封裝輕量增量更新包：$patchZipPath" -ForegroundColor Cyan
+Compress-Archive -Path (Join-Path $patchStage "*") -DestinationPath $patchZipPath -CompressionLevel Optimal
+Remove-Item -Recurse -Force $patchStage
+
 # Create Portable ZIP
 $zipPath = Join-Path $releasesDir "OWLREC-v$appVersion-win-x64.zip"
 if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
@@ -95,7 +149,7 @@ if (-not $SkipInstaller) {
 
     $iscc = $isccCandidates | Select-Object -First 1
     if ($iscc -and (Test-Path $issPath)) {
-        Write-Host "[OWLREC] 使用 Inno Setup 封裝安裝檔 ($iscc)..." -ForegroundColor Cyan
+        Write-Host "[OWLREC] 使用 Inno Setup 封裝多語系安裝檔 ($iscc)..." -ForegroundColor Cyan
         & $iscc "/DMyAppVersion=$appVersion" $issPath
         if ($LASTEXITCODE -ne 0) { throw "Inno Setup 編譯失敗" }
         $candidateSetup = Join-Path $releasesDir "OWLREC-v$appVersion-Setup.exe"
@@ -110,6 +164,7 @@ Write-Host ""
 Write-Host "=========================================" -ForegroundColor Green
 Write-Host " OWLREC v$appVersion 封裝完成！" -ForegroundColor Green
 Write-Host " 執行檔目錄：$distDir\OwlRec.exe" -ForegroundColor Green
+Write-Host " 增量更新包：$patchZipPath" -ForegroundColor Green
 Write-Host " 攜帶版 ZIP：$zipPath" -ForegroundColor Green
 if ($setupPath) {
     Write-Host " 安裝檔 EXE：$setupPath" -ForegroundColor Green

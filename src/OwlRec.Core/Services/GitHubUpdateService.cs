@@ -11,6 +11,15 @@ namespace OwlRec.Core.Services;
 
 public sealed record GitHubReleaseAsset(string Name, string DownloadUrl, long SizeBytes);
 
+public sealed record ReleaseChangelogEntry(
+    string TagName,
+    string Version,
+    string Name,
+    string Body,
+    string HtmlUrl,
+    DateTimeOffset PublishedAtUtc
+);
+
 public sealed record UpdateCheckResult(
     string CurrentVersion,
     string LatestVersion,
@@ -23,7 +32,8 @@ public sealed record UpdateCheckResult(
     long AssetSizeBytes,
     bool IsInstallerAsset,
     DateTimeOffset CheckedAtUtc,
-    string? Error = null
+    string? Error = null,
+    bool IsPatchAsset = false
 );
 
 public sealed class GitHubUpdateService
@@ -86,6 +96,18 @@ public sealed class GitHubUpdateService
         bool isInstalledViaSetup)
     {
         if (assets.Count == 0) return null;
+
+        // First preference for BOTH installed and portable editions: differential patch ZIP (~1-4 MB)
+        var patchZip = assets.FirstOrDefault(a =>
+            a.Name.EndsWith("-patch.zip", StringComparison.OrdinalIgnoreCase))
+            ?? assets.FirstOrDefault(a =>
+                a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
+                a.Name.Contains("patch", StringComparison.OrdinalIgnoreCase));
+
+        if (patchZip is not null)
+        {
+            return patchZip;
+        }
 
         var setupExe = assets.FirstOrDefault(a =>
             a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
@@ -181,6 +203,9 @@ public sealed class GitHubUpdateService
             var hasUpdate = IsNewerVersion(currentVersion, tagName);
             var best = SelectBestWindowsAsset(assets, IsInstalledViaSetup());
             var isInstaller = best?.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ?? false;
+            var isPatch = best is not null &&
+                          best.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
+                          best.Name.Contains("patch", StringComparison.OrdinalIgnoreCase);
 
             return new UpdateCheckResult(
                 NormalizeVersionString(currentVersion),
@@ -193,7 +218,9 @@ public sealed class GitHubUpdateService
                 best?.Name,
                 best?.SizeBytes ?? 0,
                 isInstaller,
-                DateTimeOffset.UtcNow);
+                DateTimeOffset.UtcNow,
+                null,
+                isPatch);
         }
         catch (Exception ex)
         {
@@ -211,6 +238,61 @@ public sealed class GitHubUpdateService
                 DateTimeOffset.UtcNow,
                 ex.Message);
         }
+    }
+
+    public async Task<List<ReleaseChangelogEntry>> GetReleaseChangelogAsync(
+        string repo,
+        int limit = 10,
+        CancellationToken ct = default)
+    {
+        var safeRepo = string.IsNullOrWhiteSpace(repo) ? "Kaice1119/OWLREC" : repo.Trim().Trim('/');
+        var apiUrl = $"https://api.github.com/repos/{safeRepo}/releases?per_page={Math.Clamp(limit, 1, 20)}";
+        var entries = new List<ReleaseChangelogEntry>();
+
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("OWLREC/1.1.0");
+            http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+
+            using var resp = await http.GetAsync(apiUrl, ct);
+            if (!resp.IsSuccessStatusCode) return entries;
+
+            var json = await resp.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return entries;
+
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                var isDraft = item.TryGetProperty("draft", out var dEl) && dEl.GetBoolean();
+                if (isDraft) continue;
+
+                var tag = item.TryGetProperty("tag_name", out var tEl) ? tEl.GetString() ?? "" : "";
+                var name = item.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? tag : tag;
+                var body = item.TryGetProperty("body", out var bEl) ? bEl.GetString() ?? "" : "";
+                var url = item.TryGetProperty("html_url", out var uEl)
+                    ? uEl.GetString() ?? $"https://github.com/{safeRepo}/releases"
+                    : $"https://github.com/{safeRepo}/releases";
+                var published = item.TryGetProperty("published_at", out var pEl) &&
+                                DateTimeOffset.TryParse(pEl.GetString(), out var dt)
+                    ? dt
+                    : DateTimeOffset.UtcNow;
+
+                entries.Add(new ReleaseChangelogEntry(
+                    tag,
+                    NormalizeVersionString(tag),
+                    name,
+                    body,
+                    url,
+                    published));
+            }
+        }
+        catch
+        {
+            // Keep UI resilient offline.
+        }
+
+        return entries;
     }
 
     public async Task<string> DownloadUpdateAssetAsync(
@@ -261,7 +343,32 @@ public sealed class GitHubUpdateService
         return destPath;
     }
 
-    public void LaunchUpdateAndPrepareExit(string downloadedPath, bool isInstallerAsset, int currentProcessId)
+    public string StagePatchOrZipUpdate(string downloadedZipPath)
+    {
+        var stagingDir = Path.Combine(_paths.UpdatesDir, "staging");
+        if (Directory.Exists(stagingDir))
+        {
+            Directory.Delete(stagingDir, recursive: true);
+        }
+        Directory.CreateDirectory(stagingDir);
+        ZipFile.ExtractToDirectory(downloadedZipPath, stagingDir, overwriteFiles: true);
+
+        // If the zip contains a single top-level OWLREC folder, unwrap it.
+        var payloadRoot = stagingDir;
+        var entries = Directory.GetFileSystemEntries(stagingDir);
+        if (entries.Length == 1 && Directory.Exists(entries[0]) && File.Exists(Path.Combine(entries[0], "OwlRec.exe")))
+        {
+            payloadRoot = entries[0];
+        }
+
+        return payloadRoot;
+    }
+
+    public void ApplyStagedUpdateAndRestart(
+        string downloadedPath,
+        bool isInstallerAsset,
+        bool isPatchAsset,
+        int currentProcessId)
     {
         if (!File.Exists(downloadedPath))
         {
@@ -279,22 +386,7 @@ public sealed class GitHubUpdateService
             return;
         }
 
-        var stagingDir = Path.Combine(_paths.UpdatesDir, "staging");
-        if (Directory.Exists(stagingDir))
-        {
-            Directory.Delete(stagingDir, recursive: true);
-        }
-        Directory.CreateDirectory(stagingDir);
-        ZipFile.ExtractToDirectory(downloadedPath, stagingDir, overwriteFiles: true);
-
-        // If the zip contains a single top-level OWLREC folder, unwrap it.
-        var payloadRoot = stagingDir;
-        var entries = Directory.GetFileSystemEntries(stagingDir);
-        if (entries.Length == 1 && Directory.Exists(entries[0]) && File.Exists(Path.Combine(entries[0], "OwlRec.exe")))
-        {
-            payloadRoot = entries[0];
-        }
-
+        var payloadRoot = StagePatchOrZipUpdate(downloadedPath);
         var targetDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var exeToRestart = Path.Combine(targetDir, "OwlRec.exe");
         var psScriptPath = Path.Combine(_paths.UpdatesDir, "apply-update.ps1");
@@ -302,11 +394,35 @@ public sealed class GitHubUpdateService
         var script = new StringBuilder();
         script.AppendLine("$ErrorActionPreference = 'SilentlyContinue'");
         script.AppendLine($"$pidToWait = {currentProcessId}");
-        script.AppendLine("for ($i = 0; $i -lt 40; $i++) {");
+        script.AppendLine("for ($i = 0; $i -lt 48; $i++) {");
         script.AppendLine("    if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }");
         script.AppendLine("    Start-Sleep -Milliseconds 250");
         script.AppendLine("}");
-        script.AppendLine($"Copy-Item -Path \"{payloadRoot}\\*\" -Destination \"{targetDir}\" -Recurse -Force");
+        script.AppendLine($"$srcRoot = \"{payloadRoot}\"");
+        script.AppendLine($"$dstRoot = \"{targetDir}\"");
+        if (isPatchAsset)
+        {
+            // Clean stale Vite hashed bundle files when applying a delta wwwroot update
+            script.AppendLine("if (Test-Path (Join-Path $srcRoot 'wwwroot')) {");
+            script.AppendLine("    $dstWww = Join-Path $dstRoot 'wwwroot'");
+            script.AppendLine("    if (Test-Path $dstWww) { Remove-Item -Recurse -Force $dstWww }");
+            script.AppendLine("}");
+        }
+        // Differential file copy: compare SHA-256 hashes and only overwrite changed or new files
+        script.AppendLine("$files = Get-ChildItem -Path $srcRoot -Recurse -File | Where-Object { $_.Name -ne 'manifest.json' }");
+        script.AppendLine("foreach ($f in $files) {");
+        script.AppendLine("    $rel = $f.FullName.Substring($srcRoot.Length).TrimStart('\\', '/')");
+        script.AppendLine("    $dstFile = Join-Path $dstRoot $rel");
+        script.AppendLine("    $dstParent = Split-Path -Parent $dstFile");
+        script.AppendLine("    if (-not (Test-Path $dstParent)) { New-Item -ItemType Directory -Force -Path $dstParent | Out-Null }");
+        script.AppendLine("    $needCopy = $true");
+        script.AppendLine("    if (Test-Path $dstFile) {");
+        script.AppendLine("        $h1 = (Get-FileHash $f.FullName -Algorithm SHA256).Hash");
+        script.AppendLine("        $h2 = (Get-FileHash $dstFile -Algorithm SHA256).Hash");
+        script.AppendLine("        if ($h1 -eq $h2) { $needCopy = $false }");
+        script.AppendLine("    }");
+        script.AppendLine("    if ($needCopy) { Copy-Item -Path $f.FullName -Destination $dstFile -Force }");
+        script.AppendLine("}");
         script.AppendLine($"Start-Process -FilePath \"{exeToRestart}\"");
         File.WriteAllText(psScriptPath, script.ToString(), new UTF8Encoding(false));
 
@@ -317,5 +433,12 @@ public sealed class GitHubUpdateService
             UseShellExecute = false,
             CreateNoWindow = true
         });
+    }
+
+    public void LaunchUpdateAndPrepareExit(string downloadedPath, bool isInstallerAsset, int currentProcessId)
+    {
+        var isPatch = downloadedPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
+                      downloadedPath.Contains("patch", StringComparison.OrdinalIgnoreCase);
+        ApplyStagedUpdateAndRestart(downloadedPath, isInstallerAsset, isPatch, currentProcessId);
     }
 }

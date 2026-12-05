@@ -4,7 +4,9 @@ import type {
   ClipQueryFilter,
   ClipRecord,
   DarktideDiagnosticEntry,
+  DiscoveredSteamGame,
   RecorderStatusSnapshot,
+  ReleaseChangelogEntry,
   UpdateCheckResult,
 } from '../types/models';
 
@@ -102,7 +104,7 @@ class OwlRecBridge {
   private async handleMock<T>(method: string, _params?: unknown): Promise<T> {
     if (method === 'app:getBootstrap') {
       const mock: BootstrapPayload = {
-        appVersion: '1.0.1',
+        appVersion: '1.1.0',
         mediaServerBaseUrl: 'http://127.0.0.1:0',
         usedStorageBytes: 2.4 * 1024 * 1024 * 1024,
         monitors: [{ index: 0, name: '\\\\.\\DISPLAY1 (1920x1080)', width: 1920, height: 1080, isPrimary: true }],
@@ -126,6 +128,7 @@ class OwlRecBridge {
           webhookPort: 54321,
         },
         settings: {
+          language: 'zh-TW',
           captureSource: 'AutoGameMonitorDxgi',
           monitorIndex: 0,
           resolution: 'P1080',
@@ -148,7 +151,7 @@ class OwlRecBridge {
             toggleRecording: 'Ctrl+F4',
             addBookmark: 'F9',
           },
-          outputDirectory: 'C:\\Users\\Player\\Videos\\OWLREC',
+          outputDirectory: 'C:\\Program Files\\OWLREC\\Videos',
           maxStorageGb: 30,
           autoCleanStorage: true,
           startWithWindows: false,
@@ -248,6 +251,8 @@ export const api = {
   renameClip: (clipId: string, title: string) => bridge.invoke<ClipRecord>('clips:rename', { clipId, title }),
   toggleFavorite: (clipId: string, isFavorite: boolean) =>
     bridge.invoke('clips:toggleFavorite', { clipId, isFavorite }),
+  setFavoriteBatch: (clipIds: string[], isFavorite: boolean) =>
+    bridge.invoke<{ updatedCount: number }>('clips:setFavoriteBatch', { clipIds, isFavorite }),
   deleteClip: (clipId: string) =>
     bridge.invoke<{ ok: boolean; usedStorageBytes: number }>('clips:delete', { clipId }),
   deleteClipsBatch: (clipIds: string[]) =>
@@ -272,6 +277,7 @@ export const api = {
   pickFolder: () => bridge.invoke<string | null>('settings:pickFolder'),
   pickExe: (filter?: string) => bridge.invoke<string | null>('settings:pickExe', { filter }),
 
+  scanSteamGames: () => bridge.invoke<DiscoveredSteamGame[]>('games:scanSteam'),
   getDarktideDiagnostics: () =>
     bridge.invoke<{ entries: DarktideDiagnosticEntry[]; logsDir: string; activeLog?: string | null }>(
       'games:getDarktideDiagnostics'
@@ -281,7 +287,9 @@ export const api = {
 
   checkForUpdates: () => bridge.invoke<UpdateCheckResult>('update:check'),
   downloadAndInstallUpdate: (update: UpdateCheckResult) =>
-    bridge.invoke<{ ok: boolean }>('update:downloadAndInstall', update),
+    bridge.invoke<{ ok: boolean; deferred?: boolean; version?: string }>('update:downloadAndInstall', update),
+  applyPendingUpdateRestart: () => bridge.invoke<{ ok: boolean }>('update:applyPendingRestart'),
+  getChangelog: () => bridge.invoke<ReleaseChangelogEntry[]>('update:getChangelog'),
   openReleasePage: (url: string) => bridge.invoke('update:openReleasePage', { url }),
 
   startWindowDrag: () => bridge.invoke('window:startDrag'),

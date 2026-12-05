@@ -12,22 +12,29 @@ import {
   SlidersHorizontal,
   Video,
   Cpu,
+  Database,
+  History,
 } from 'lucide-react';
 import { api, formatBytes } from '../api/bridge';
+import { SelectDropdown } from '../components/SelectDropdown';
+import { useI18n } from '../i18n';
 import type {
+  AppLanguage,
   AppSettings,
   AudioDeviceInfo,
+  AudioTrackMode,
   CaptureSourceMode,
   CloseWindowBehavior,
   DownloadProgress,
   EncoderPreference,
   MonitorInfo,
   RecorderStatusSnapshot,
+  ReleaseChangelogEntry,
   UpdateCheckResult,
   VideoResolutionPreset,
 } from '../types/models';
 
-export type SettingsSection = 'general' | 'recording' | 'system';
+export type SettingsSection = 'general' | 'recording' | 'storage' | 'system';
 
 interface SettingsPageProps {
   section: SettingsSection;
@@ -38,24 +45,33 @@ interface SettingsPageProps {
   monitors: MonitorInfo[];
   playbackDevices: AudioDeviceInfo[];
   recordingDevices: AudioDeviceInfo[];
+  usedStorageBytes: number;
   ffmpegDownloading: DownloadProgress | null;
   updateInfo: UpdateCheckResult | null;
   checkingUpdates: boolean;
   updateDownloading: DownloadProgress | null;
+  pendingUpdateVersion: string | null;
+  changelog: ReleaseChangelogEntry[];
+  loadingChangelog: boolean;
   onSaveSettings: (next: AppSettings) => Promise<void>;
   onResetSettings: () => Promise<void>;
   onReprobeEncoders: () => Promise<void>;
   onDownloadFfmpeg: () => Promise<void>;
   onCheckUpdates: () => Promise<void>;
   onInstallUpdate: (update: UpdateCheckResult) => Promise<void>;
+  onApplyPendingRestart: () => Promise<void>;
+  onRefreshChangelog: () => Promise<void>;
 }
 
-const ZOOM_OPTIONS = [100, 125, 150, 175, 200, 225, 250, 275, 300];
+const ZOOM_OPTIONS = [100, 125, 150, 175, 200, 225, 250, 275, 300].map((v) => ({
+  value: v,
+  label: `${v}%`,
+}));
 
-const SECTION_TABS: { id: SettingsSection; label: string; icon: typeof SlidersHorizontal }[] = [
-  { id: 'general', label: '通用設定', icon: SlidersHorizontal },
-  { id: 'recording', label: '錄影與音訊', icon: Video },
-  { id: 'system', label: '系統與更新', icon: Cpu },
+const LANGUAGE_OPTIONS: { value: AppLanguage; label: string }[] = [
+  { value: 'zh-TW', label: '繁體中文' },
+  { value: 'zh-CN', label: '简体中文' },
+  { value: 'en', label: 'English' },
 ];
 
 export function SettingsPage({
@@ -67,21 +83,35 @@ export function SettingsPage({
   monitors,
   playbackDevices,
   recordingDevices,
+  usedStorageBytes,
   ffmpegDownloading,
   updateInfo,
   checkingUpdates,
   updateDownloading,
+  pendingUpdateVersion,
+  changelog,
+  loadingChangelog,
   onSaveSettings,
   onResetSettings,
   onReprobeEncoders,
   onDownloadFfmpeg,
   onCheckUpdates,
   onInstallUpdate,
+  onApplyPendingRestart,
+  onRefreshChangelog,
 }: SettingsPageProps) {
+  const { t } = useI18n();
   const [recordingHotkeyField, setRecordingHotkeyField] = useState<'saveReplay' | 'toggleRecording' | 'addBookmark' | null>(null);
   const [probing, setProbing] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [resetting, setResetting] = useState(false);
+
+  const sectionTabs: { id: SettingsSection; label: string; icon: typeof SlidersHorizontal }[] = [
+    { id: 'general', label: t('nav.general'), icon: SlidersHorizontal },
+    { id: 'recording', label: t('nav.recording'), icon: Video },
+    { id: 'storage', label: t('nav.storage'), icon: Database },
+    { id: 'system', label: t('nav.system'), icon: Cpu },
+  ];
 
   const patch = (partial: Partial<AppSettings>) => {
     void onSaveSettings({ ...settings, ...partial });
@@ -120,7 +150,7 @@ export function SettingsPage({
   };
 
   const handlePickFfmpeg = async () => {
-    const picked = await api.pickExe('ffmpeg.exe|ffmpeg.exe|所有檔案 (*.*)|*.*');
+    const picked = await api.pickExe('ffmpeg.exe|ffmpeg.exe|All files (*.*)|*.*');
     if (picked) {
       patch({ customFfmpegPath: picked });
     }
@@ -145,30 +175,35 @@ export function SettingsPage({
     }
   };
 
-  const sectionTitle =
+  const sectionHeader =
     section === 'general'
-      ? { title: '通用設定', subtitle: '介面縮放比例、關閉行為記憶、開機自動啟動與桌面提示設定。' }
+      ? { title: t('settings.general'), subtitle: t('settings.general.sub') }
       : section === 'recording'
-      ? { title: '錄影與音訊', subtitle: '畫面擷取、硬體編碼器、WASAPI 遊戲音訊隔離與全域快捷鍵。' }
-      : { title: '系統與更新', subtitle: '儲存空間配額、FFmpeg 核心路徑、軟體版本與 GitHub 自動更新。' };
+      ? { title: t('settings.recording'), subtitle: t('settings.recording.sub') }
+      : section === 'storage'
+      ? { title: t('settings.storage'), subtitle: t('settings.storage.sub') }
+      : { title: t('settings.system'), subtitle: t('settings.system.sub') };
+
+  const maxBytes = settings.maxStorageGb * 1024 * 1024 * 1024;
+  const usedPct = maxBytes > 0 ? Math.min(100, (usedStorageBytes / maxBytes) * 100) : 0;
 
   return (
     <div className="h-full overflow-y-auto p-6 pb-14 space-y-6 max-w-4xl mx-auto">
       {/* Header + Split Category Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
         <div>
-          <h1 className="text-base font-bold text-white">{sectionTitle.title}</h1>
-          <p className="text-xs text-[#9B9C9E] mt-0.5">{sectionTitle.subtitle}</p>
+          <h1 className="text-base font-bold text-white">{sectionHeader.title}</h1>
+          <p className="text-xs text-[#9B9C9E] mt-0.5">{sectionHeader.subtitle}</p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-md dpm-glass">
-          {SECTION_TABS.map((t) => {
-            const Icon = t.icon;
-            const active = section === t.id;
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-md dpm-glass">
+          {sectionTabs.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
             return (
               <button
-                key={t.id}
-                onClick={() => onSelectSection(t.id)}
+                key={item.id}
+                onClick={() => onSelectSection(item.id)}
                 className={`btn-press flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold cursor-pointer ${
                   active
                     ? 'bg-[#A6B0F2]/20 text-white border border-[#A6B0F2]/45'
@@ -176,7 +211,7 @@ export function SettingsPage({
                 }`}
               >
                 <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#A6B0F2]' : ''}`} />
-                {t.label}
+                {item.label}
               </button>
             );
           })}
@@ -186,50 +221,54 @@ export function SettingsPage({
       {/* SECTION 1: GENERAL */}
       {section === 'general' && (
         <div className="space-y-5">
-          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--indigo rounded-md p-5 space-y-4 text-xs">
-            <h2 className="text-[11px] font-bold text-[#A6B0F2] uppercase tracking-[0.08em]">介面與視窗</h2>
+          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--indigo rounded-md p-5 space-y-4 text-xs overflow-visible">
+            <h2 className="text-[11px] font-bold text-[#A6B0F2] uppercase tracking-[0.08em]">{t('settings.uiWindow')}</h2>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <label className="space-y-1.5">
-                <span className="text-[#9B9C9E]">介面縮放比例</span>
-                <select
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="space-y-1.5">
+                <span className="text-[#9B9C9E] block">{t('settings.language')}</span>
+                <SelectDropdown
+                  value={settings.language}
+                  options={LANGUAGE_OPTIONS}
+                  onChange={(lang) => patch({ language: lang })}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-[#9B9C9E] block">{t('settings.zoom')}</span>
+                <SelectDropdown
                   value={settings.uiZoomPercent}
-                  onChange={(e) => patch({ uiZoomPercent: Number(e.target.value) })}
-                  className="w-full px-3 py-2 rounded-md bg-[#0A0D16]/90 border border-white/[0.1] text-white font-mono-stats"
-                >
-                  {ZOOM_OPTIONS.map((pct) => (
-                    <option key={pct} value={pct}>
-                      {pct}%
-                    </option>
-                  ))}
-                </select>
-                <p className="text-[11px] text-[#686B6E]">已停用 Ctrl+滾輪縮放，請固定由此調整介面比例。</p>
-              </label>
+                  options={ZOOM_OPTIONS}
+                  mono
+                  onChange={(val) => patch({ uiZoomPercent: val })}
+                />
+                <p className="text-[11px] text-[#686B6E]">{t('settings.zoomHint')}</p>
+              </div>
 
-              <label className="space-y-1.5">
-                <span className="text-[#9B9C9E]">關閉視窗時動作</span>
-                <select
+              <div className="space-y-1.5">
+                <span className="text-[#9B9C9E] block">{t('settings.closeBehavior')}</span>
+                <SelectDropdown
                   value={settings.closeBehavior}
-                  onChange={(e) => patch({ closeBehavior: e.target.value as CloseWindowBehavior })}
-                  className="w-full px-3 py-2 rounded-md bg-[#0A0D16]/90 border border-white/[0.1] text-white"
-                >
-                  <option value="Ask">每次詢問（彈出確認視窗）</option>
-                  <option value="HideToTray">縮小到系統匣繼續背景運作</option>
-                  <option value="ExitApp">直接關閉結束 OWLREC</option>
-                </select>
-                <p className="text-[11px] text-[#686B6E]">若在關閉確認視窗勾選「記住選擇」，可隨時在此重新修改。</p>
-              </label>
+                  options={[
+                    { value: 'Ask' as CloseWindowBehavior, label: t('settings.close.ask') },
+                    { value: 'HideToTray' as CloseWindowBehavior, label: t('settings.close.hide') },
+                    { value: 'ExitApp' as CloseWindowBehavior, label: t('settings.close.exit') },
+                  ]}
+                  onChange={(val) => patch({ closeBehavior: val })}
+                />
+                <p className="text-[11px] text-[#686B6E]">{t('settings.closeHint')}</p>
+              </div>
             </div>
           </section>
 
           <section className="dpm-glass neon-edge-bottom neon-edge-bottom--cyan rounded-md p-5 space-y-4 text-xs">
-            <h2 className="text-[11px] font-bold text-[#82DBF7] uppercase tracking-[0.08em]">開機啟動與通知</h2>
+            <h2 className="text-[11px] font-bold text-[#82DBF7] uppercase tracking-[0.08em]">{t('settings.startupNotify')}</h2>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <label className="flex items-center justify-between p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
                 <div>
-                  <p className="font-semibold text-white">開機自動啟動</p>
-                  <p className="text-[11px] text-[#686B6E] mt-0.5">登入 Windows 時自動啟動 OWLREC</p>
+                  <p className="font-semibold text-white">{t('settings.startWithWin')}</p>
+                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.startWithWinDesc')}</p>
                 </div>
                 <input
                   type="checkbox"
@@ -245,8 +284,8 @@ export function SettingsPage({
                 }`}
               >
                 <div>
-                  <p className="font-semibold text-white">開機自啟時縮到系統匣</p>
-                  <p className="text-[11px] text-[#686B6E] mt-0.5">不彈出主視窗，直接於背景待命</p>
+                  <p className="font-semibold text-white">{t('settings.startMin')}</p>
+                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.startMinDesc')}</p>
                 </div>
                 <input
                   type="checkbox"
@@ -259,8 +298,8 @@ export function SettingsPage({
 
               <label className="flex items-center justify-between p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
                 <div>
-                  <p className="font-semibold text-white">存檔 / 標記提示音</p>
-                  <p className="text-[11px] text-[#686B6E] mt-0.5">儲存即時重播或標記書籤時播放音效</p>
+                  <p className="font-semibold text-white">{t('settings.soundFeedback')}</p>
+                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.soundFeedbackDesc')}</p>
                 </div>
                 <input
                   type="checkbox"
@@ -272,8 +311,8 @@ export function SettingsPage({
 
               <label className="flex items-center justify-between p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
                 <div>
-                  <p className="font-semibold text-white">角落通知 OSD</p>
-                  <p className="text-[11px] text-[#686B6E] mt-0.5">遊戲內顯示無干擾儲存通知</p>
+                  <p className="font-semibold text-white">{t('settings.toastOverlay')}</p>
+                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.toastOverlayDesc')}</p>
                 </div>
                 <input
                   type="checkbox"
@@ -290,94 +329,92 @@ export function SettingsPage({
       {/* SECTION 2: RECORDING & AUDIO */}
       {section === 'recording' && (
         <div className="space-y-5">
-          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--indigo rounded-md p-5 space-y-4">
-            <h2 className="text-[11px] font-bold text-[#A6B0F2] uppercase tracking-[0.08em]">畫面擷取與編碼</h2>
+          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--indigo rounded-md p-5 space-y-4 overflow-visible">
+            <h2 className="text-[11px] font-bold text-[#A6B0F2] uppercase tracking-[0.08em]">{t('settings.captureCodec')}</h2>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <label className="space-y-1.5">
-                <span className="text-[#9B9C9E]">擷取來源</span>
-                <select
+              <div className="space-y-1.5">
+                <span className="text-[#9B9C9E] block">{t('settings.captureSource')}</span>
+                <SelectDropdown
                   value={settings.captureSource}
-                  onChange={(e) => patch({ captureSource: e.target.value as CaptureSourceMode })}
-                  className="w-full px-3 py-2 rounded-md bg-[#0A0D16]/90 border border-white/[0.1] text-white"
-                >
-                  <option value="AutoGameMonitorDxgi">自動跟隨遊戲螢幕 (DXGI GPU 零拷貝)</option>
-                  <option value="SpecificMonitorDxgi">指定螢幕 (DXGI)</option>
-                  <option value="GameWindowWgc">僅擷取遊戲視窗 (WGC)</option>
-                </select>
-              </label>
+                  options={[
+                    { value: 'AutoGameMonitorDxgi' as CaptureSourceMode, label: '自動跟隨遊戲螢幕 (DXGI GPU 零拷貝)' },
+                    { value: 'SpecificMonitorDxgi' as CaptureSourceMode, label: '指定螢幕 (DXGI)' },
+                    { value: 'GameWindowWgc' as CaptureSourceMode, label: '僅擷取遊戲視窗 (WGC)' },
+                  ]}
+                  onChange={(val) => patch({ captureSource: val })}
+                />
+              </div>
 
-              <label className="space-y-1.5">
-                <span className="text-[#9B9C9E]">目標螢幕</span>
-                <select
+              <div className="space-y-1.5">
+                <span className="text-[#9B9C9E] block">{t('settings.monitor')}</span>
+                <SelectDropdown
                   value={settings.monitorIndex}
-                  onChange={(e) => patch({ monitorIndex: Number(e.target.value) })}
-                  className="w-full px-3 py-2 rounded-md bg-[#0A0D16]/90 border border-white/[0.1] text-white"
-                >
-                  {monitors.map((m) => (
-                    <option key={m.index} value={m.index}>
-                      #{m.index + 1} {m.name} {m.isPrimary ? '(主螢幕)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  options={monitors.map((m) => ({
+                    value: m.index,
+                    label: `#${m.index + 1} ${m.name} ${m.isPrimary ? '(Primary)' : ''}`,
+                  }))}
+                  onChange={(val) => patch({ monitorIndex: val })}
+                />
+              </div>
 
-              <label className="space-y-1.5">
-                <span className="text-[#9B9C9E]">解析度</span>
-                <select
+              <div className="space-y-1.5">
+                <span className="text-[#9B9C9E] block">{t('settings.resolution')}</span>
+                <SelectDropdown
                   value={settings.resolution}
-                  onChange={(e) => patch({ resolution: e.target.value as VideoResolutionPreset })}
-                  className="w-full px-3 py-2 rounded-md bg-[#0A0D16]/90 border border-white/[0.1] text-white"
-                >
-                  <option value="P720">720p</option>
-                  <option value="P1080">1080p</option>
-                  <option value="P1440">1440p</option>
-                  <option value="Native">原生解析度</option>
-                </select>
-              </label>
+                  options={[
+                    { value: 'P720' as VideoResolutionPreset, label: '720p' },
+                    { value: 'P1080' as VideoResolutionPreset, label: '1080p' },
+                    { value: 'P1440' as VideoResolutionPreset, label: '1440p' },
+                    { value: 'Native' as VideoResolutionPreset, label: t('sidebar.native') },
+                  ]}
+                  onChange={(val) => patch({ resolution: val })}
+                />
+              </div>
 
-              <label className="space-y-1.5">
-                <span className="text-[#9B9C9E]">幀率 (FPS)</span>
-                <select
+              <div className="space-y-1.5">
+                <span className="text-[#9B9C9E] block">{t('settings.fps')}</span>
+                <SelectDropdown
                   value={settings.fps}
-                  onChange={(e) => patch({ fps: Number(e.target.value) })}
-                  className="w-full px-3 py-2 rounded-md bg-[#0A0D16]/90 border border-white/[0.1] text-white"
-                >
-                  <option value={60}>60 FPS</option>
-                  <option value={30}>30 FPS</option>
-                </select>
-              </label>
+                  mono
+                  options={[
+                    { value: 60, label: '60 FPS' },
+                    { value: 30, label: '30 FPS' },
+                  ]}
+                  onChange={(val) => patch({ fps: val })}
+                />
+              </div>
 
-              <label className="space-y-1.5">
-                <span className="text-[#9B9C9E]">硬體編碼器</span>
+              <div className="space-y-1.5">
+                <span className="text-[#9B9C9E] block">{t('settings.encoder')}</span>
                 <div className="flex gap-2">
-                  <select
+                  <SelectDropdown
+                    className="flex-1"
                     value={settings.encoderPreference}
-                    onChange={(e) => patch({ encoderPreference: e.target.value as EncoderPreference })}
-                    className="flex-1 px-3 py-2 rounded-md bg-[#0A0D16]/90 border border-white/[0.1] text-white"
-                  >
-                    <option value="Auto">自動選擇最佳 GPU</option>
-                    <option value="Nvenc">NVIDIA NVENC</option>
-                    <option value="Amf">AMD AMF</option>
-                    <option value="Qsv">Intel QuickSync</option>
-                    <option value="X264">CPU x264</option>
-                  </select>
+                    options={[
+                      { value: 'Auto' as EncoderPreference, label: 'Auto (Best GPU)' },
+                      { value: 'Nvenc' as EncoderPreference, label: 'NVIDIA NVENC' },
+                      { value: 'Amf' as EncoderPreference, label: 'AMD AMF' },
+                      { value: 'Qsv' as EncoderPreference, label: 'Intel QuickSync' },
+                      { value: 'X264' as EncoderPreference, label: 'CPU x264' },
+                    ]}
+                    onChange={(val) => patch({ encoderPreference: val })}
+                  />
                   <button
                     onClick={handleReprobe}
                     className="btn-press px-2.5 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] text-white cursor-pointer"
-                    title="重新偵測硬體編碼器"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${probing ? 'animate-spin' : ''}`} />
                   </button>
                 </div>
                 <p className="text-[11px] font-mono-stats text-[#82DBF7]">
-                  可用：{status.availableEncoders.length > 0 ? status.availableEncoders.join(', ') : '尚未探測'}
+                  {status.availableEncoders.length > 0 ? status.availableEncoders.join(', ') : '—'}
                 </p>
-              </label>
+              </div>
 
               <label className="space-y-1.5">
                 <div className="flex justify-between">
-                  <span className="text-[#9B9C9E]">視訊碼率</span>
+                  <span className="text-[#9B9C9E]">{t('settings.bitrate')}</span>
                   <span className="font-mono-stats text-[#FFD47D]">{(settings.videoBitrateKbps / 1000).toFixed(1)} Mbps</span>
                 </div>
                 <input
@@ -394,8 +431,10 @@ export function SettingsPage({
 
             <div className="pt-2 border-t border-white/[0.07]">
               <div className="flex justify-between text-xs mb-1.5">
-                <span className="text-[#9B9C9E]">一鍵重播緩衝長度</span>
-                <span className="font-mono-stats text-[#4AC97E] font-bold">{settings.replayBufferSeconds} 秒</span>
+                <span className="text-[#9B9C9E]">{t('settings.replayLen')}</span>
+                <span className="font-mono-stats text-[#4AC97E] font-bold">
+                  {settings.replayBufferSeconds} {t('settings.seconds')}
+                </span>
               </div>
               <input
                 type="range"
@@ -409,13 +448,13 @@ export function SettingsPage({
             </div>
           </section>
 
-          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--violet rounded-md p-5 space-y-4 text-xs">
-            <h2 className="text-[11px] font-bold text-[#DECCFB] uppercase tracking-[0.08em]">音訊裝置 (WASAPI)</h2>
+          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--violet rounded-md p-5 space-y-4 text-xs overflow-visible">
+            <h2 className="text-[11px] font-bold text-[#DECCFB] uppercase tracking-[0.08em]">{t('settings.audioTitle')}</h2>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-2.5">
                 <label className="flex items-center justify-between cursor-pointer">
-                  <span className="font-semibold text-white">系統 / 遊戲音訊</span>
+                  <span className="font-semibold text-white">{t('settings.sysAudio')}</span>
                   <input
                     type="checkbox"
                     checked={settings.audio.captureSystemAudio}
@@ -432,8 +471,8 @@ export function SettingsPage({
                   }`}
                 >
                   <div>
-                    <span className="text-[#E8E8E8] font-medium">只錄製遊戲音訊</span>
-                    <p className="text-[10px] text-[#686B6E]">隔離遊戲進程音效，排除 Discord 與網頁聲</p>
+                    <span className="text-[#E8E8E8] font-medium">{t('settings.gameAudioOnly')}</span>
+                    <p className="text-[10px] text-[#686B6E]">{t('settings.gameAudioOnlyDesc')}</p>
                   </div>
                   <input
                     type="checkbox"
@@ -446,21 +485,18 @@ export function SettingsPage({
                   />
                 </label>
 
-                <select
+                <SelectDropdown
                   value={settings.audio.systemDeviceId}
                   disabled={!settings.audio.captureSystemAudio || settings.audio.captureGameAudioOnly}
-                  onChange={(e) => patch({ audio: { ...settings.audio, systemDeviceId: e.target.value } })}
-                  className="w-full px-2.5 py-1.5 rounded bg-[#101420] border border-white/[0.09] text-[#E8E8E8] disabled:opacity-45"
-                >
-                  <option value="">系統預設播放裝置</option>
-                  {playbackDevices.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: '', label: 'Default Playback Device' },
+                    ...playbackDevices.map((d) => ({ value: d.id, label: d.name })),
+                  ]}
+                  onChange={(val) => patch({ audio: { ...settings.audio, systemDeviceId: val } })}
+                />
+
                 <div className="flex items-center gap-2">
-                  <span className="text-[#9B9C9E]">增益</span>
+                  <span className="text-[#9B9C9E]">{t('settings.gain')}</span>
                   <input
                     type="range"
                     min={0}
@@ -478,7 +514,7 @@ export function SettingsPage({
 
               <div className="p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-2.5">
                 <label className="flex items-center justify-between cursor-pointer">
-                  <span className="font-semibold text-white">麥克風輸入</span>
+                  <span className="font-semibold text-white">{t('settings.micInput')}</span>
                   <input
                     type="checkbox"
                     checked={settings.audio.captureMicrophone}
@@ -488,21 +524,19 @@ export function SettingsPage({
                     className="accent-[#A6B0F2]"
                   />
                 </label>
-                <select
+
+                <SelectDropdown
                   value={settings.audio.microphoneDeviceId}
                   disabled={!settings.audio.captureMicrophone}
-                  onChange={(e) => patch({ audio: { ...settings.audio, microphoneDeviceId: e.target.value } })}
-                  className="w-full px-2.5 py-1.5 rounded bg-[#101420] border border-white/[0.09] text-[#E8E8E8] disabled:opacity-45"
-                >
-                  <option value="">系統預設麥克風</option>
-                  {recordingDevices.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: '', label: 'Default Microphone' },
+                    ...recordingDevices.map((d) => ({ value: d.id, label: d.name })),
+                  ]}
+                  onChange={(val) => patch({ audio: { ...settings.audio, microphoneDeviceId: val } })}
+                />
+
                 <div className="flex items-center gap-2">
-                  <span className="text-[#9B9C9E]">增益</span>
+                  <span className="text-[#9B9C9E]">{t('settings.gain')}</span>
                   <input
                     type="range"
                     min={0}
@@ -519,31 +553,28 @@ export function SettingsPage({
               </div>
             </div>
 
-            <label className="flex items-center gap-3">
-              <span className="text-[#9B9C9E]">音軌輸出：</span>
-              <select
+            <div className="flex items-center gap-3">
+              <span className="text-[#9B9C9E] shrink-0">{t('settings.trackMode')}</span>
+              <SelectDropdown
+                className="w-72"
                 value={settings.audio.trackMode}
-                onChange={(e) =>
-                  patch({
-                    audio: { ...settings.audio, trackMode: e.target.value as 'SingleMixed' | 'DualTrack' },
-                  })
-                }
-                className="px-3 py-1.5 rounded-md bg-[#0A0D16]/90 border border-white/[0.1] text-white"
-              >
-                <option value="SingleMixed">單音軌混音（Discord / 瀏覽器直接有聲）</option>
-                <option value="DualTrack">雙獨立音軌（遊戲與麥克風分離）</option>
-              </select>
-            </label>
+                options={[
+                  { value: 'SingleMixed' as AudioTrackMode, label: 'Single Mixed (Discord / Web Ready)' },
+                  { value: 'DualTrack' as AudioTrackMode, label: 'Dual Track (Game + Mic Separate)' },
+                ]}
+                onChange={(val) => patch({ audio: { ...settings.audio, trackMode: val } })}
+              />
+            </div>
           </section>
 
           <section className="dpm-glass neon-edge-bottom neon-edge-bottom--gold rounded-md p-5 space-y-3 text-xs">
-            <h2 className="text-[11px] font-bold text-[#FFD47D] uppercase tracking-[0.08em]">全域快捷鍵</h2>
+            <h2 className="text-[11px] font-bold text-[#FFD47D] uppercase tracking-[0.08em]">{t('settings.hotkeys')}</h2>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {(
                 [
-                  ['saveReplay', '儲存前 N 秒重播'],
-                  ['toggleRecording', '開始 / 停止手動錄影'],
-                  ['addBookmark', '新增時間軸書籤'],
+                  ['saveReplay', t('settings.hotkeySave')],
+                  ['toggleRecording', t('settings.hotkeyToggle')],
+                  ['addBookmark', t('settings.hotkeyBookmark')],
                 ] as const
               ).map(([field, label]) => {
                 const listening = recordingHotkeyField === field;
@@ -551,6 +582,7 @@ export function SettingsPage({
                   <div key={field} className="p-3 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
                     <p className="text-[#9B9C9E]">{label}</p>
                     <button
+                      data-hotkey-capture="true"
                       onClick={() => setRecordingHotkeyField(field)}
                       onKeyDown={(e) => listening && handleHotkeyKeyDown(field, e)}
                       onBlur={() => setRecordingHotkeyField(null)}
@@ -560,7 +592,7 @@ export function SettingsPage({
                           : 'bg-[#101420] border-white/[0.1] text-white hover:border-[#A6B0F2]/50'
                       }`}
                     >
-                      {listening ? '請按下按鍵組合...' : settings.hotkeys[field]}
+                      {listening ? t('settings.hotkeyPrompt') : settings.hotkeys[field]}
                     </button>
                   </div>
                 );
@@ -570,14 +602,14 @@ export function SettingsPage({
         </div>
       )}
 
-      {/* SECTION 3: SYSTEM, STORAGE & GITHUB UPDATES */}
-      {section === 'system' && (
+      {/* SECTION 3: STORAGE */}
+      {section === 'storage' && (
         <div className="space-y-5">
-          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--cyan rounded-md p-5 space-y-4 text-xs">
-            <h2 className="text-[11px] font-bold text-[#82DBF7] uppercase tracking-[0.08em]">儲存空間與 FFmpeg 核心</h2>
+          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--cyan rounded-md p-5 space-y-5 text-xs">
+            <h2 className="text-[11px] font-bold text-[#82DBF7] uppercase tracking-[0.08em]">{t('settings.storageTitle')}</h2>
 
             <div className="space-y-1.5">
-              <span className="text-[#9B9C9E]">輸出資料夾</span>
+              <span className="text-[#9B9C9E]">{t('settings.outputFolder')}</span>
               <div className="flex gap-2">
                 <input
                   readOnly
@@ -589,15 +621,32 @@ export function SettingsPage({
                   className="btn-press flex items-center gap-1.5 px-3 py-2 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] text-white font-semibold cursor-pointer"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
-                  瀏覽
+                  {t('settings.browse')}
                 </button>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-2">
+              <div className="flex justify-between items-center">
+                <span className="text-[#9B9C9E]">{t('settings.currentUsed')}</span>
+                <span className="font-mono-stats text-white font-semibold">
+                  {formatBytes(usedStorageBytes)} / {settings.maxStorageGb} GB
+                </span>
+              </div>
+              <div className="h-2 rounded-full bg-white/[0.07] overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-[width] duration-200 ${
+                    usedPct > 90 ? 'bg-[#F03A38]' : usedPct > 70 ? 'bg-[#FFD47D]' : 'bg-[#82DBF7]'
+                  }`}
+                  style={{ width: `${usedPct}%` }}
+                />
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
               <div>
                 <div className="flex justify-between mb-1">
-                  <span className="text-[#9B9C9E]">容量上限</span>
+                  <span className="text-[#9B9C9E]">{t('settings.maxStorage')}</span>
                   <span className="font-mono-stats text-[#82DBF7]">{settings.maxStorageGb} GB</span>
                 </div>
                 <input
@@ -611,24 +660,36 @@ export function SettingsPage({
                 />
               </div>
 
-              <label className="flex items-center justify-between p-3 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
-                <span>超額自動清理最舊未收藏片段</span>
+              <label className="flex items-center justify-between p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+                <div>
+                  <p className="font-semibold text-white">{t('settings.autoClean')}</p>
+                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.autoCleanDesc')}</p>
+                </div>
                 <input
                   type="checkbox"
                   checked={settings.autoCleanStorage}
                   onChange={(e) => patch({ autoCleanStorage: e.target.checked })}
-                  className="accent-[#A6B0F2]"
+                  className="w-4 h-4 accent-[#A6B0F2]"
                 />
               </label>
             </div>
+          </section>
+        </div>
+      )}
 
-            <div className="pt-3 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+      {/* SECTION 4: SYSTEM, FFMPEG, UPDATES & CHANGELOG */}
+      {section === 'system' && (
+        <div className="space-y-5">
+          {/* FFmpeg Card */}
+          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--indigo rounded-md p-5 space-y-3 text-xs">
+            <h2 className="text-[11px] font-bold text-[#A6B0F2] uppercase tracking-[0.08em]">{t('settings.ffmpegCore')}</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[#9B9C9E]">
                 FFmpeg：
                 {status.ffmpegReady ? (
                   <span className="text-[#4AC97E] ml-1 font-mono-stats">{status.ffmpegPath}</span>
                 ) : (
-                  <span className="text-[#F03A38] ml-1">尚未找到</span>
+                  <span className="text-[#F03A38] ml-1">{t('settings.ffmpegNotFound')}</span>
                 )}
               </span>
 
@@ -637,7 +698,7 @@ export function SettingsPage({
                   onClick={handlePickFfmpeg}
                   className="btn-press px-2.5 py-1.5 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-[#E8E8E8] cursor-pointer"
                 >
-                  指定路徑
+                  {t('settings.pickPath')}
                 </button>
                 <button
                   onClick={() => void onDownloadFfmpeg()}
@@ -652,7 +713,7 @@ export function SettingsPage({
                   ) : (
                     <>
                       <Download className="w-3.5 h-3.5" />
-                      下載 / 更新 FFmpeg
+                      {t('settings.downloadFfmpeg')}
                     </>
                   )}
                 </button>
@@ -660,12 +721,17 @@ export function SettingsPage({
             </div>
           </section>
 
+          {/* Auto-Updater Card */}
           <section className="dpm-glass neon-edge-bottom neon-edge-bottom--win rounded-md p-5 space-y-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-[11px] font-bold text-[#4AC97E] uppercase tracking-[0.08em]">軟體版本與 GitHub 自動更新</h2>
+                <h2 className="text-[11px] font-bold text-[#4AC97E] uppercase tracking-[0.08em]">{t('settings.updateTitle')}</h2>
                 <p className="text-[#9B9C9E] mt-1">
-                  目前版本：<span className="font-mono-stats text-white font-bold">v{appVersion}</span>
+                  {t('settings.currentVer')}
+                  <span className="font-mono-stats text-white font-bold">v{appVersion}</span>
+                  <span className="ml-2 px-1.5 py-0.5 rounded bg-[#4AC97E]/12 border border-[#4AC97E]/30 text-[#4AC97E] text-[10px]">
+                    {t('settings.deltaBadge')}
+                  </span>
                 </p>
               </div>
 
@@ -676,7 +742,7 @@ export function SettingsPage({
                   className="btn-press flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] text-white font-semibold disabled:opacity-45 cursor-pointer"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdates ? 'animate-spin' : ''}`} />
-                  {checkingUpdates ? '檢查中...' : '檢查更新'}
+                  {checkingUpdates ? t('settings.checking') : t('settings.checkUpdate')}
                 </button>
 
                 {updateInfo?.hasUpdate && updateInfo.downloadUrl && (
@@ -693,7 +759,7 @@ export function SettingsPage({
                     ) : (
                       <>
                         <ArrowUpCircle className="w-3.5 h-3.5" />
-                        一鍵更新至 v{updateInfo.latestVersion}
+                        {t('settings.oneClickUpdate', { v: updateInfo.latestVersion })}
                       </>
                     )}
                   </button>
@@ -701,9 +767,24 @@ export function SettingsPage({
               </div>
             </div>
 
+            {pendingUpdateVersion && (
+              <div className="p-3.5 rounded-md bg-[#4AC97E]/12 border border-[#4AC97E]/45 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="font-bold text-white">{t('settings.pendingRestartTitle', { v: pendingUpdateVersion })}</p>
+                  <p className="text-[11px] text-[#CDCECF] mt-0.5">{t('settings.pendingRestartDesc')}</p>
+                </div>
+                <button
+                  onClick={() => void onApplyPendingRestart()}
+                  className="btn-press dpm-gold-cta px-3 py-1.5 rounded-md font-bold cursor-pointer"
+                >
+                  {t('settings.applyRestartNow')}
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <span className="text-[#9B9C9E]">GitHub Release 來源 (owner/repo)</span>
+                <span className="text-[#9B9C9E]">{t('settings.updateSource')}</span>
                 <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-[#0A0D16]/60 border border-white/[0.08] font-mono-stats text-[#9B9C9E] select-none cursor-not-allowed">
                   <Lock className="w-3.5 h-3.5 text-[#686B6E] shrink-0" />
                   <span className="truncate">{settings.gitHubRepo || 'Kaice1119/OWLREC'}</span>
@@ -711,7 +792,7 @@ export function SettingsPage({
               </div>
 
               <label className="flex items-center justify-between p-3 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer self-end">
-                <span>啟動時自動檢查 GitHub 更新</span>
+                <span>{t('settings.autoCheck')}</span>
                 <input
                   type="checkbox"
                   checked={settings.autoCheckUpdates}
@@ -742,24 +823,77 @@ export function SettingsPage({
                   <span className="inline-flex items-center gap-1.5 font-semibold text-white">
                     <Sparkles className={`w-3.5 h-3.5 ${updateInfo.hasUpdate ? 'text-[#FFD47D]' : 'text-[#4AC97E]'}`} />
                     {updateInfo.error
-                      ? `更新檢查失敗：${updateInfo.error}`
+                      ? updateInfo.error
                       : updateInfo.hasUpdate
-                      ? `發現新版本：v${updateInfo.latestVersion} (${updateInfo.assetName ?? 'GitHub Release'}${
+                      ? `${t('settings.foundUpdateText', { v: updateInfo.latestVersion })} (${updateInfo.assetName ?? 'GitHub Release'}${
                           updateInfo.assetSizeBytes > 0 ? ` · ${formatBytes(updateInfo.assetSizeBytes)}` : ''
                         })`
-                      : `目前已是最新版本 (v${updateInfo.currentVersion})`}
+                      : t('settings.latestText', { v: updateInfo.currentVersion })}
                   </span>
                   <button
                     onClick={() => void api.openReleasePage(updateInfo.releaseUrl)}
                     className="btn-press inline-flex items-center gap-1 text-[#82DBF7] hover:underline cursor-pointer"
                   >
-                    Release 頁面
+                    {t('settings.releasePage')}
                     <ExternalLink className="w-3 h-3" />
                   </button>
                 </div>
-                {updateInfo.hasUpdate && updateInfo.releaseNotes && (
-                  <p className="text-[11px] text-[#CDCECF] whitespace-pre-line line-clamp-4">{updateInfo.releaseNotes}</p>
-                )}
+              </div>
+            )}
+          </section>
+
+          {/* Release Changelog Card (synced with GitHub Releases) */}
+          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--violet rounded-md p-5 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[11px] font-bold text-[#DECCFB] uppercase tracking-[0.08em] flex items-center gap-1.5">
+                <History className="w-3.5 h-3.5" />
+                {t('settings.changelogTitle')}
+              </h2>
+              <button
+                onClick={() => void onRefreshChangelog()}
+                disabled={loadingChangelog}
+                className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-[#CDCECF] text-[11px] cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${loadingChangelog ? 'animate-spin' : ''}`} />
+                {t('settings.changelogRefresh')}
+              </button>
+            </div>
+
+            {loadingChangelog && changelog.length === 0 ? (
+              <div className="py-6 flex items-center justify-center gap-2 text-[#9B9C9E]">
+                <Loader2 className="w-4 h-4 animate-spin" />
+              </div>
+            ) : changelog.length === 0 ? (
+              <p className="text-[#686B6E] py-3">{t('settings.changelogEmpty')}</p>
+            ) : (
+              <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
+                {changelog.map((rel) => (
+                  <div
+                    key={rel.tagName}
+                    className="p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-[#A6B0F2]/18 border border-[#A6B0F2]/40 text-[#A6B0F2] font-mono-stats font-bold text-[11px]">
+                          {rel.tagName}
+                        </span>
+                        <span className="font-semibold text-white">{rel.name}</span>
+                      </div>
+                      <button
+                        onClick={() => void api.openReleasePage(rel.htmlUrl)}
+                        className="btn-press inline-flex items-center gap-1 text-[11px] text-[#82DBF7] hover:underline font-mono-stats cursor-pointer"
+                      >
+                        {new Date(rel.publishedAtUtc).toLocaleDateString()}
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    </div>
+                    {rel.body && (
+                      <pre className="text-[11px] text-[#CDCECF] whitespace-pre-wrap font-sans leading-relaxed">
+                        {rel.body}
+                      </pre>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </section>
@@ -768,9 +902,7 @@ export function SettingsPage({
 
       {/* Footer: Restore Default Settings */}
       <div className="dpm-glass rounded-md px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <span className="text-[#9B9C9E]">
-          重設所有畫質、音訊、快捷鍵（F8 / Ctrl+F4 / F9）、縮放與關閉行為至出廠預設值（保留已錄製影片）。
-        </span>
+        <span className="text-[#9B9C9E]">{t('settings.resetDesc')}</span>
 
         {!confirmingReset ? (
           <button
@@ -778,23 +910,23 @@ export function SettingsPage({
             className="btn-press flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/[0.05] hover:bg-[#F03A38]/15 border border-white/[0.1] hover:border-[#F03A38]/40 text-[#E8E8E8] hover:text-[#FCA5A5] font-semibold cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            恢復默認設置
+            {t('settings.resetBtn')}
           </button>
         ) : (
           <div className="flex items-center gap-2">
-            <span className="text-[#FFD47D] font-semibold">確定恢復預設？</span>
+            <span className="text-[#FFD47D] font-semibold">{t('settings.resetConfirmAsk')}</span>
             <button
               onClick={() => setConfirmingReset(false)}
               className="btn-press px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.1] text-[#CDCECF] cursor-pointer"
             >
-              取消
+              {t('library.cancel')}
             </button>
             <button
               onClick={() => void handleConfirmReset()}
               disabled={resetting}
               className="btn-press px-3 py-1 rounded bg-[#F03A38] hover:bg-[#DC2626] text-white font-bold disabled:opacity-50 cursor-pointer"
             >
-              {resetting ? '重設中...' : '確認恢復'}
+              {resetting ? t('settings.resetting') : t('settings.resetConfirm')}
             </button>
           </div>
         )}

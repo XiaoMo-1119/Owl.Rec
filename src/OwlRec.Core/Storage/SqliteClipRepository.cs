@@ -255,6 +255,29 @@ public sealed class SqliteClipRepository
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
+    public async Task<int> SetFavoriteBatchAsync(IEnumerable<string> clipIds, bool isFavorite, CancellationToken ct = default)
+    {
+        var ids = clipIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
+        if (ids.Count == 0) return 0;
+
+        await using var conn = OpenConnection();
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+        var updated = 0;
+
+        foreach (var id in ids)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "UPDATE clips SET is_favorite = $fav WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$fav", isFavorite ? 1 : 0);
+            cmd.Parameters.AddWithValue("$id", id);
+            updated += await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+        return updated;
+    }
+
     public async Task UpdateClipMetadataAsync(string clipId, ClipMetadata metadata, CancellationToken ct = default)
     {
         await using var conn = OpenConnection();

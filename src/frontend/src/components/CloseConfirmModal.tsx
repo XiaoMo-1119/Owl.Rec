@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Minimize2, Power, X } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 interface CloseConfirmModalProps {
   open: boolean;
@@ -8,6 +9,7 @@ interface CloseConfirmModalProps {
 }
 
 export function CloseConfirmModal({ open, onCancel, onConfirm }: CloseConfirmModalProps) {
+  const { t } = useI18n();
   const [remember, setRemember] = useState(false);
 
   if (!open) return null;
@@ -17,10 +19,8 @@ export function CloseConfirmModal({ open, onCancel, onConfirm }: CloseConfirmMod
       <div className="modal-enter dpm-glass neon-edge-bottom neon-edge-bottom--indigo w-full max-w-md rounded-lg p-5 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h3 className="text-sm font-bold text-white">關閉 OWLREC 視窗</h3>
-            <p className="text-xs text-[#9B9C9E] mt-1">
-              要將 OWLREC 縮小到工作列系統匣繼續於背景偵測錄影，還是直接結束程式？
-            </p>
+            <h3 className="text-sm font-bold text-white">{t('close.title')}</h3>
+            <p className="text-xs text-[#9B9C9E] mt-1">{t('close.desc')}</p>
           </div>
           <button
             onClick={onCancel}
@@ -37,7 +37,7 @@ export function CloseConfirmModal({ open, onCancel, onConfirm }: CloseConfirmMod
             onChange={(e) => setRemember(e.target.checked)}
             className="accent-[#A6B0F2]"
           />
-          <span>記住我的選擇，下次不再詢問（可於「通用設定」更改）</span>
+          <span>{t('close.remember')}</span>
         </label>
 
         <div className="grid grid-cols-2 gap-2.5 pt-1">
@@ -46,14 +46,14 @@ export function CloseConfirmModal({ open, onCancel, onConfirm }: CloseConfirmMod
             className="btn-press flex items-center justify-center gap-2 py-2.5 px-3 rounded-md bg-[#A6B0F2]/18 hover:bg-[#A6B0F2]/28 border border-[#A6B0F2]/45 text-white text-xs font-semibold cursor-pointer"
           >
             <Minimize2 className="w-3.5 h-3.5 text-[#A6B0F2]" />
-            縮小到系統匣
+            {t('close.hide')}
           </button>
           <button
             onClick={() => onConfirm('ExitApp', remember)}
             className="btn-press flex items-center justify-center gap-2 py-2.5 px-3 rounded-md bg-[#F03A38]/18 hover:bg-[#F03A38]/28 border border-[#F03A38]/45 text-[#FCA5A5] text-xs font-semibold cursor-pointer"
           >
             <Power className="w-3.5 h-3.5 text-[#F03A38]" />
-            直接關閉程式
+            {t('close.exit')}
           </button>
         </div>
       </div>

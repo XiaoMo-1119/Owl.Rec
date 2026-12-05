@@ -16,6 +16,7 @@ export type TimelineEventType =
   | 'Custom';
 export type RecorderState = 'Idle' | 'Buffering' | 'RecordingMatch' | 'Error';
 export type CloseWindowBehavior = 'Ask' | 'HideToTray' | 'ExitApp';
+export type AppLanguage = 'zh-TW' | 'zh-CN' | 'en';
 
 export interface TimelineEvent {
   id: string;
@@ -110,6 +111,7 @@ export interface AudioSettings {
 
 export interface AppSettings {
   settingsSchemaVersion?: number;
+  language: AppLanguage;
   captureSource: CaptureSourceMode;
   monitorIndex: number;
   resolution: VideoResolutionPreset;
@@ -179,6 +181,25 @@ export interface DarktideDiagnosticEntry {
   action: string;
 }
 
+export interface ReleaseChangelogEntry {
+  tagName: string;
+  version: string;
+  name: string;
+  body: string;
+  htmlUrl: string;
+  publishedAtUtc: string;
+}
+
+export interface DiscoveredSteamGame {
+  appId: string;
+  name: string;
+  gameId: string;
+  installDir: string;
+  executablePath: string;
+  processName: string;
+  alreadyAdded: boolean;
+}
+
 export interface UpdateCheckResult {
   currentVersion: string;
   latestVersion: string;
@@ -190,6 +211,7 @@ export interface UpdateCheckResult {
   assetName?: string | null;
   assetSizeBytes: number;
   isInstallerAsset: boolean;
+  isPatchAsset?: boolean;
   checkedAtUtc: string;
   error?: string | null;
 }

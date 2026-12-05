@@ -19,6 +19,7 @@ import { formatBytes, formatDuration } from '../api/bridge';
 import { ClipCard, groupClipEvents } from '../components/ClipCard';
 import { EventIcon, getEventVisual } from '../components/EventIcon';
 import { GameIcon } from '../components/GameIcon';
+import { useI18n } from '../i18n';
 import type { ClipRecord, ClipType, DownloadProgress, GameProfile, RecorderStatusSnapshot } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
 
@@ -35,41 +36,25 @@ interface LibraryPageProps {
   onSelectType: (t: ClipType | 'ALL' | 'FAVORITES') => void;
   onOpenClip: (clip: ClipRecord) => void;
   onToggleFavorite: (clip: ClipRecord) => void;
+  onSetFavoriteBatch: (clipIds: string[], isFavorite: boolean) => Promise<void>;
   onCopyFile: (clip: ClipRecord) => void;
   onDeleteClip: (clip: ClipRecord) => void;
   onDeleteClipsBatch: (clipIds: string[]) => Promise<void>;
   onDownloadFfmpeg: () => void;
 }
 
-const TYPE_TABS: { id: ClipType | 'ALL' | 'FAVORITES'; label: string }[] = [
-  { id: 'ALL', label: '全部' },
-  { id: 'AutoHighlight', label: '對局精華' },
-  { id: 'ManualReplay', label: '即時重播' },
-  { id: 'FullMatch', label: '完整對局' },
-  { id: 'FAVORITES', label: '已收藏' },
-];
-
-function formatDateHeading(iso: string): string {
+function formatDateHeading(iso: string, todayLabel: string, yesterdayLabel: string): string {
   const d = new Date(iso);
   const now = new Date();
   const sameDay = (a: Date, b: Date) =>
     a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
-  if (sameDay(d, now)) return '今天';
+  if (sameDay(d, now)) return todayLabel;
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
-  if (sameDay(d, yesterday)) return '昨天';
+  if (sameDay(d, yesterday)) return yesterdayLabel;
 
   return d.toLocaleDateString('zh-TW', { month: 'short', day: 'numeric' });
-}
-
-function formatRelativeTime(iso: string): string {
-  const diffMin = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
-  if (diffMin < 1) return '剛剛';
-  if (diffMin < 60) return `${diffMin} 分鐘前`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr} 小時前`;
-  return `${Math.floor(diffHr / 24)} 天前`;
 }
 
 function MatchRow({
@@ -93,6 +78,7 @@ function MatchRow({
   onCopyFile: (clip: ClipRecord) => void;
   onDeleteClip: (clip: ClipRecord) => void;
 }) {
+  const { t } = useI18n();
   const result = clip.metadata?.result;
   const isWin = result === 'Win';
   const isLose = result === 'Lose';
@@ -114,14 +100,24 @@ function MatchRow({
 
   const typeText =
     clip.clipType === 'FullMatch'
-      ? '完整對局'
+      ? t('library.tab.fullMatch')
       : clip.clipType === 'AutoHighlight'
       ? chapterCount > 1
-        ? `對局精華 · ${chapterCount} 段`
-        : '自動精華'
+        ? `${t('library.tab.highlights')} · ${chapterCount}`
+        : t('library.tab.highlights')
       : clip.clipType === 'TrimmedExport'
-      ? '剪輯匯出'
-      : '即時重播';
+      ? 'Export'
+      : t('library.tab.replay');
+
+  const diffMin = Math.max(0, Math.floor((Date.now() - new Date(clip.createdAtUtc).getTime()) / 60000));
+  const relTime =
+    diffMin < 1
+      ? t('library.justNow')
+      : diffMin < 60
+      ? t('library.minsAgo', { n: diffMin })
+      : diffMin < 1440
+      ? t('library.hoursAgo', { n: Math.floor(diffMin / 60) })
+      : t('library.daysAgo', { n: Math.floor(diffMin / 1440) });
 
   return (
     <div
@@ -172,7 +168,7 @@ function MatchRow({
           )}
         </div>
 
-        {/* LoL Champion Portrait Square (Outplayed + DPM style) */}
+        {/* LoL Champion Portrait Square */}
         {clip.gameId === 'lol' && champIconUrl && (
           <img
             src={champIconUrl}
@@ -181,7 +177,7 @@ function MatchRow({
           />
         )}
 
-        {/* Left Match Info */}
+        {/* Match Info */}
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-center gap-2">
             <span className="text-[13px] font-bold text-white truncate">{clip.title}</span>
@@ -201,7 +197,7 @@ function MatchRow({
                 {clip.metadata.championName}
               </span>
             )}
-            <span className="text-[#686B6E] font-mono-stats">{formatRelativeTime(clip.createdAtUtc)}</span>
+            <span className="text-[#686B6E] font-mono-stats">{relTime}</span>
           </div>
         </div>
 
@@ -262,7 +258,6 @@ function MatchRow({
                 className={`btn-press p-1.5 rounded hover:bg-white/[0.08] cursor-pointer ${
                   clip.isFavorite ? 'text-[#FFD47D]' : 'text-[#9B9C9E] hover:text-[#FFD47D]'
                 }`}
-                title="收藏"
               >
                 <Star className={`w-3.5 h-3.5 ${clip.isFavorite ? 'fill-current' : ''}`} />
               </button>
@@ -272,7 +267,6 @@ function MatchRow({
                   onCopyFile(clip);
                 }}
                 className="btn-press p-1.5 rounded hover:bg-white/[0.08] text-[#9B9C9E] hover:text-white cursor-pointer"
-                title="複製影片檔案（直接貼上 Discord）"
               >
                 <Copy className="w-3.5 h-3.5" />
               </button>
@@ -282,7 +276,6 @@ function MatchRow({
                   onDeleteClip(clip);
                 }}
                 className="btn-press p-1.5 rounded hover:bg-[#F03A38]/15 text-[#9B9C9E] hover:text-[#F03A38] cursor-pointer"
-                title="刪除"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -313,18 +306,28 @@ export function LibraryPage({
   onSelectType,
   onOpenClip,
   onToggleFavorite,
+  onSetFavoriteBatch,
   onCopyFile,
   onDeleteClip,
   onDeleteClipsBatch,
   onDownloadFfmpeg,
 }: LibraryPageProps) {
+  const { t } = useI18n();
   const [viewMode, setViewMode] = useState<'rows' | 'grid'>('rows');
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [batchDeleting, setBatchDeleting] = useState(false);
+  const [batchBusy, setBatchBusy] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [lastPickedGameId, setLastPickedGameId] = useState<string>('lol');
   const dropdownRef = useRef<HTMLDivElement>(null);
+
+  const typeTabs: { id: ClipType | 'ALL' | 'FAVORITES'; label: string }[] = [
+    { id: 'ALL', label: t('library.tab.all') },
+    { id: 'AutoHighlight', label: t('library.tab.highlights') },
+    { id: 'ManualReplay', label: t('library.tab.replay') },
+    { id: 'FullMatch', label: t('library.tab.fullMatch') },
+    { id: 'FAVORITES', label: t('library.tab.favorites') },
+  ];
 
   useEffect(() => {
     const onOutsideClick = (e: MouseEvent) => {
@@ -336,7 +339,7 @@ export function LibraryPage({
     return () => window.removeEventListener('mousedown', onOutsideClick);
   }, []);
 
-  // Build available games for the Outplayed-style single dropdown
+  // Build available games dynamically from recorded clips + configured non-generic profiles
   const availableGames = useMemo(() => {
     const countMap = new Map<string, { id: string; label: string; count: number }>();
 
@@ -348,13 +351,9 @@ export function LibraryPage({
 
     for (const prof of gameProfiles) {
       if (prof.gameId === 'generic') continue;
-      if (!countMap.has(prof.gameId) && (prof.gameId === 'lol' || prof.gameId === 'darktide')) {
+      if (!countMap.has(prof.gameId)) {
         countMap.set(prof.gameId, { id: prof.gameId, label: prof.displayName, count: 0 });
       }
-    }
-
-    if (!countMap.has('generic') && allKnownClips.some((c) => c.gameId !== 'lol' && c.gameId !== 'darktide')) {
-      countMap.set('generic', { id: 'generic', label: '其他遊戲', count: 0 });
     }
 
     const list = Array.from(countMap.values());
@@ -375,13 +374,27 @@ export function LibraryPage({
     [selectedIds, visibleIdSet]
   );
 
-  const selectedTotalBytes = useMemo(
-    () =>
-      clips
-        .filter((c) => activeSelectedIds.includes(c.id))
-        .reduce((sum, c) => sum + c.fileSizeBytes, 0),
+  // Select All excludes favorited clips UNLESS currently viewing FAVORITES tab
+  const selectAllCandidates = useMemo(
+    () => (selectedType === 'FAVORITES' ? clips : clips.filter((c) => !c.isFavorite)),
+    [clips, selectedType]
+  );
+
+  const isAllCandidatesSelected =
+    selectAllCandidates.length > 0 && selectAllCandidates.every((c) => selectedIds.has(c.id));
+
+  const selectedClips = useMemo(
+    () => clips.filter((c) => activeSelectedIds.includes(c.id)),
     [clips, activeSelectedIds]
   );
+
+  const selectedTotalBytes = useMemo(
+    () => selectedClips.reduce((sum, c) => sum + c.fileSizeBytes, 0),
+    [selectedClips]
+  );
+
+  const allSelectedAreFavorites =
+    selectedClips.length > 0 && selectedClips.every((c) => c.isFavorite);
 
   const dateGroups = useMemo(() => {
     const groups: { key: string; label: string; clips: ClipRecord[]; wins: number; losses: number; totalBytes: number }[] = [];
@@ -390,7 +403,14 @@ export function LibraryPage({
       const key = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
       let g = groups.find((x) => x.key === key);
       if (!g) {
-        g = { key, label: formatDateHeading(clip.createdAtUtc), clips: [], wins: 0, losses: 0, totalBytes: 0 };
+        g = {
+          key,
+          label: formatDateHeading(clip.createdAtUtc, t('library.today'), t('library.yesterday')),
+          clips: [],
+          wins: 0,
+          losses: 0,
+          totalBytes: 0,
+        };
         groups.push(g);
       }
       g.clips.push(clip);
@@ -399,7 +419,7 @@ export function LibraryPage({
       if (clip.metadata?.result === 'Lose') g.losses++;
     }
     return groups;
-  }, [clips]);
+  }, [clips, t]);
 
   const toggleSelect = (clipId: string) => {
     setSelectedIds((prev) => {
@@ -411,10 +431,10 @@ export function LibraryPage({
   };
 
   const toggleSelectAll = () => {
-    if (activeSelectedIds.length === clips.length) {
+    if (isAllCandidatesSelected) {
       setSelectedIds(new Set());
     } else {
-      setSelectedIds(new Set(clips.map((c) => c.id)));
+      setSelectedIds(new Set(selectAllCandidates.map((c) => c.id)));
     }
   };
 
@@ -424,19 +444,30 @@ export function LibraryPage({
   };
 
   const handleBatchDelete = async () => {
-    if (activeSelectedIds.length === 0 || batchDeleting) return;
-    setBatchDeleting(true);
+    if (activeSelectedIds.length === 0 || batchBusy) return;
+    setBatchBusy(true);
     try {
       await onDeleteClipsBatch(activeSelectedIds);
       exitSelectionMode();
     } finally {
-      setBatchDeleting(false);
+      setBatchBusy(false);
+    }
+  };
+
+  const handleBatchFavorite = async (makeFavorite: boolean) => {
+    if (activeSelectedIds.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      await onSetFavoriteBatch(activeSelectedIds, makeFavorite);
+      exitSelectionMode();
+    } finally {
+      setBatchBusy(false);
     }
   };
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
-      {/* DPM + Outplayed Compact Game Selector Bar */}
+      {/* Top Game Filter & Controls Bar */}
       <div className="shrink-0 px-6 pt-4 pb-3 border-b border-white/[0.09] space-y-3 bg-[#0B0E17]/52 backdrop-blur-xl">
         {!status.ffmpegReady && (
           <div className="dpm-glass rounded-md p-3 flex items-center justify-between gap-4 border-l-2 border-l-[#FFD47D]">
@@ -464,7 +495,7 @@ export function LibraryPage({
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Outplayed-style: ONLY "全部遊戲" + Single Game Dropdown */}
+          {/* Outplayed-style: "All Games" + Single Game Dropdown */}
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => {
@@ -478,63 +509,65 @@ export function LibraryPage({
               }`}
             >
               <GameIcon gameId="all" size={14} className={selectedGame === 'all' ? '!text-[#060708]' : ''} />
-              全部遊戲
+              {t('library.allGames')}
             </button>
 
-            <div ref={dropdownRef} className="relative">
-              <button
-                onClick={() => setDropdownOpen((o) => !o)}
-                className={`btn-press flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-semibold border cursor-pointer ${
-                  selectedGame !== 'all'
-                    ? 'bg-[#A6B0F2]/18 border-[#A6B0F2]/60 text-white'
-                    : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-[#CDCECF]'
-                }`}
-              >
-                <GameIcon gameId={activeDropdownGame.id} size={15} />
-                <span>{activeDropdownGame.label}</span>
-                {activeDropdownGame.count > 0 && (
-                  <span className="font-mono-stats text-[10px] px-1.5 py-px rounded bg-black/40 text-[#82DBF7]">
-                    {activeDropdownGame.count}
-                  </span>
-                )}
-                <ChevronDown className={`w-3.5 h-3.5 text-[#9B9C9E] transition-transform duration-150 ${dropdownOpen ? 'rotate-180' : ''}`} />
-              </button>
-
-              {dropdownOpen && (
-                <div
-                  style={{ transformOrigin: 'top left' }}
-                  className="modal-enter absolute left-0 mt-1.5 w-60 rounded-md bg-[#101420]/90 backdrop-blur-xl border border-white/[0.15] shadow-2xl py-1 z-40"
+            {availableGames.length > 0 && (
+              <div ref={dropdownRef} className="relative">
+                <button
+                  onClick={() => setDropdownOpen((o) => !o)}
+                  className={`btn-press flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-semibold border cursor-pointer ${
+                    selectedGame !== 'all'
+                      ? 'bg-[#A6B0F2]/18 border-[#A6B0F2]/60 text-white'
+                      : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-[#CDCECF]'
+                  }`}
                 >
-                  {availableGames.map((game) => {
-                    const isCurrent = selectedGame === game.id;
-                    return (
-                      <button
-                        key={game.id}
-                        onClick={() => {
-                          setLastPickedGameId(game.id);
-                          onSelectGame(game.id);
-                          setDropdownOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs text-left transition-colors cursor-pointer ${
-                          isCurrent
-                            ? 'bg-[#A6B0F2]/15 text-white font-semibold'
-                            : 'text-[#CDCECF] hover:bg-white/[0.06] hover:text-white'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <GameIcon gameId={game.id} size={16} />
-                          <span className="truncate">{game.label}</span>
-                        </span>
-                        <span className="font-mono-stats text-[11px] text-[#82DBF7] shrink-0">{game.count}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                  <GameIcon gameId={activeDropdownGame.id} size={15} />
+                  <span>{activeDropdownGame.label}</span>
+                  {activeDropdownGame.count > 0 && (
+                    <span className="font-mono-stats text-[10px] px-1.5 py-px rounded bg-black/40 text-[#82DBF7]">
+                      {activeDropdownGame.count}
+                    </span>
+                  )}
+                  <ChevronDown className={`w-3.5 h-3.5 text-[#9B9C9E] transition-transform duration-150 ${dropdownOpen ? 'rotate-180' : ''}`} />
+                </button>
+
+                {dropdownOpen && (
+                  <div
+                    style={{ transformOrigin: 'top left' }}
+                    className="modal-enter absolute left-0 mt-1.5 w-60 max-h-72 overflow-y-auto rounded-md bg-[#0F1320]/96 backdrop-blur-2xl border border-white/[0.16] shadow-[0_14px_36px_rgba(0,0,0,0.65)] py-1 z-40"
+                  >
+                    {availableGames.map((game) => {
+                      const isCurrent = selectedGame === game.id;
+                      return (
+                        <button
+                          key={game.id}
+                          onClick={() => {
+                            setLastPickedGameId(game.id);
+                            onSelectGame(game.id);
+                            setDropdownOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs text-left transition-colors cursor-pointer ${
+                            isCurrent
+                              ? 'bg-[#A6B0F2]/18 text-white font-semibold'
+                              : 'text-[#CDCECF] hover:bg-white/[0.07] hover:text-white'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <GameIcon gameId={game.id} size={16} />
+                            <span className="truncate">{game.label}</span>
+                          </span>
+                          <span className="font-mono-stats text-[11px] text-[#82DBF7] shrink-0">{game.count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Right Controls: View Switch + Multi-Select Bulk Delete */}
+          {/* Right Controls: View Switch + Selection Mode */}
           <div className="flex items-center gap-2">
             <div className="flex items-center bg-white/[0.03] p-0.5 rounded-md border border-white/[0.08]">
               <button
@@ -542,7 +575,6 @@ export function LibraryPage({
                 className={`btn-press p-1.5 rounded cursor-pointer ${
                   viewMode === 'rows' ? 'bg-white/[0.1] text-white' : 'text-[#686B6E] hover:text-white'
                 }`}
-                title="對局時間軸列表 (DPM 風格)"
               >
                 <List className="w-3.5 h-3.5" />
               </button>
@@ -551,7 +583,6 @@ export function LibraryPage({
                 className={`btn-press p-1.5 rounded cursor-pointer ${
                   viewMode === 'grid' ? 'bg-white/[0.1] text-white' : 'text-[#686B6E] hover:text-white'
                 }`}
-                title="縮圖格狀檢視"
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
               </button>
@@ -567,7 +598,7 @@ export function LibraryPage({
                 }`}
               >
                 <CheckSquare className="w-3.5 h-3.5" />
-                {selectionMode ? '退出勾選' : '勾選刪除'}
+                {selectionMode ? t('library.exitSelect') : t('library.selectMode')}
               </button>
             )}
           </div>
@@ -576,37 +607,44 @@ export function LibraryPage({
         {/* Type Tabs + Count */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1">
-            {TYPE_TABS.map((t) => (
+            {typeTabs.map((tab) => (
               <button
-                key={t.id}
-                onClick={() => onSelectType(t.id)}
+                key={tab.id}
+                onClick={() => onSelectType(tab.id)}
                 className={`btn-press flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
-                  selectedType === t.id
+                  selectedType === tab.id
                     ? 'bg-white/[0.09] text-white font-semibold border border-white/[0.1]'
                     : 'text-[#9B9C9E] hover:text-white hover:bg-white/[0.04] border border-transparent'
                 }`}
               >
-                {t.id === 'FAVORITES' && <Star className="w-3 h-3 text-[#FFD47D]" />}
-                {t.label}
+                {tab.id === 'FAVORITES' && <Star className="w-3 h-3 text-[#FFD47D]" />}
+                {tab.label}
               </button>
             ))}
           </div>
 
-          <span className="text-[11px] font-mono-stats text-[#9B9C9E]">共 {clips.length} 筆紀錄</span>
+          <span className="text-[11px] font-mono-stats text-[#9B9C9E]">
+            {t('library.totalRecords', { n: clips.length })}
+          </span>
         </div>
 
-        {/* Multi-Select Batch Action Bar */}
+        {/* Selection Mode Batch Action Bar (Favorite + Delete + Smart Select All) */}
         {selectionMode && (
           <div className="modal-enter dpm-glass rounded-md px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 border-[#A6B0F2]/35 bg-[#A6B0F2]/[0.07]">
             <div className="flex items-center gap-3 text-xs">
               <button
                 onClick={toggleSelectAll}
-                className="btn-press px-2.5 py-1 rounded bg-white/[0.07] hover:bg-white/[0.12] border border-white/[0.1] text-white font-semibold cursor-pointer"
+                disabled={selectAllCandidates.length === 0}
+                className="btn-press px-2.5 py-1 rounded bg-white/[0.07] hover:bg-white/[0.12] border border-white/[0.1] text-white font-semibold disabled:opacity-40 cursor-pointer"
               >
-                {activeSelectedIds.length === clips.length ? '取消全選' : `全選 (${clips.length})`}
+                {isAllCandidatesSelected
+                  ? t('library.unselectAll')
+                  : `${t('library.selectAll')} (${selectAllCandidates.length})`}
               </button>
               <span className="text-[#E8E8E8] font-medium">
-                已選取 <span className="font-mono-stats text-[#A6B0F2] font-bold">{activeSelectedIds.length}</span> 項
+                {t('library.selectedCount')}{' '}
+                <span className="font-mono-stats text-[#A6B0F2] font-bold">{activeSelectedIds.length}</span>{' '}
+                {t('library.selectedItemsUnit')}
                 {activeSelectedIds.length > 0 && (
                   <span className="text-[#82DBF7] font-mono-stats ml-2">· {formatBytes(selectedTotalBytes)}</span>
                 )}
@@ -619,15 +657,25 @@ export function LibraryPage({
                 className="btn-press flex items-center gap-1 px-2.5 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] text-[#CDCECF] text-xs font-medium cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
-                取消
+                {t('library.cancel')}
               </button>
+
+              <button
+                onClick={() => void handleBatchFavorite(!allSelectedAreFavorites)}
+                disabled={activeSelectedIds.length === 0 || batchBusy}
+                className="btn-press flex items-center gap-1.5 px-3 py-1 rounded bg-[#FFD47D]/18 hover:bg-[#FFD47D]/28 border border-[#FFD47D]/45 disabled:opacity-35 text-[#FFD47D] text-xs font-bold cursor-pointer"
+              >
+                <Star className={`w-3.5 h-3.5 ${!allSelectedAreFavorites ? 'fill-current' : ''}`} />
+                {allSelectedAreFavorites ? t('library.unfavSelected') : t('library.favSelected')} ({activeSelectedIds.length})
+              </button>
+
               <button
                 onClick={handleBatchDelete}
-                disabled={activeSelectedIds.length === 0 || batchDeleting}
+                disabled={activeSelectedIds.length === 0 || batchBusy}
                 className="btn-press flex items-center gap-1.5 px-3 py-1 rounded bg-[#F03A38] hover:bg-[#DC2626] disabled:opacity-35 text-white text-xs font-bold cursor-pointer"
               >
-                {batchDeleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                刪除已選 ({activeSelectedIds.length})
+                {batchBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                {t('library.deleteSelected')} ({activeSelectedIds.length})
               </button>
             </div>
           </div>
@@ -641,10 +689,8 @@ export function LibraryPage({
             <div className="w-12 h-12 rounded-lg dpm-glass flex items-center justify-center text-[#686B6E]">
               <Film className="w-5 h-5" />
             </div>
-            <h2 className="text-sm font-semibold text-white">尚無錄影片段</h2>
-            <p className="text-xs text-[#9B9C9E]">
-              進入英雄聯盟、戰鎚 40K：黑潮或開啟緩衝後，精彩時刻與對局將在此依日期呈現。
-            </p>
+            <h2 className="text-sm font-semibold text-white">{t('library.emptyTitle')}</h2>
+            <p className="text-xs text-[#9B9C9E]">{t('library.emptyDesc')}</p>
           </div>
         ) : viewMode === 'grid' ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -671,16 +717,16 @@ export function LibraryPage({
                   <h2 className="text-sm font-bold text-white tracking-tight">{group.label}</h2>
                   <div className="flex items-center gap-1.5 text-[11px] font-mono-stats">
                     <span className="px-2 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[#CDCECF]">
-                      {group.clips.length} 筆
+                      {group.clips.length}
                     </span>
                     {group.wins > 0 && (
                       <span className="px-2 py-0.5 rounded bg-[#4AC97E]/15 text-[#4AC97E] font-semibold">
-                        {group.wins} 勝
+                        {group.wins}W
                       </span>
                     )}
                     {group.losses > 0 && (
                       <span className="px-2 py-0.5 rounded bg-[#F03A38]/15 text-[#F03A38] font-semibold">
-                        {group.losses} 敗
+                        {group.losses}L
                       </span>
                     )}
                     <span className="px-2 py-0.5 rounded bg-[#82DBF7]/10 text-[#82DBF7]">
