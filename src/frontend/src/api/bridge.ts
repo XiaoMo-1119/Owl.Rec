@@ -1,0 +1,305 @@
+import type {
+  AppSettings,
+  BootstrapPayload,
+  ClipQueryFilter,
+  ClipRecord,
+  DarktideDiagnosticEntry,
+  RecorderStatusSnapshot,
+  UpdateCheckResult,
+} from '../types/models';
+
+interface PendingCall {
+  resolve: (value: unknown) => void;
+  reject: (err: Error) => void;
+}
+
+type EventListener = (payload: unknown) => void;
+
+declare global {
+  interface Window {
+    chrome?: {
+      webview?: {
+        postMessage: (message: unknown) => void;
+        addEventListener: (type: 'message', listener: (ev: { data: unknown }) => void) => void;
+      };
+    };
+  }
+}
+
+class OwlRecBridge {
+  private pending = new Map<string, PendingCall>();
+  private listeners = new Map<string, Set<EventListener>>();
+  private initialized = false;
+
+  private ensureInit() {
+    if (this.initialized) return;
+    this.initialized = true;
+
+    window.chrome?.webview?.addEventListener('message', (ev) => {
+      let msg: { id?: string; result?: unknown; error?: string; event?: string; payload?: unknown };
+      if (typeof ev.data === 'string') {
+        msg = JSON.parse(ev.data);
+      } else {
+        msg = ev.data as typeof msg;
+      }
+
+      if (msg.id && this.pending.has(msg.id)) {
+        const call = this.pending.get(msg.id)!;
+        this.pending.delete(msg.id);
+        if (msg.error) {
+          call.reject(new Error(msg.error));
+        } else {
+          call.resolve(msg.result);
+        }
+        return;
+      }
+
+      if (msg.event) {
+        const set = this.listeners.get(msg.event);
+        if (set) {
+          for (const fn of set) {
+            fn(msg.payload);
+          }
+        }
+      }
+    });
+  }
+
+  public get isHostAvailable(): boolean {
+    return Boolean(window.chrome?.webview);
+  }
+
+  public on<T = unknown>(eventName: string, handler: (payload: T) => void): () => void {
+    this.ensureInit();
+    let set = this.listeners.get(eventName);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(eventName, set);
+    }
+    const wrapped = handler as EventListener;
+    set.add(wrapped);
+    return () => {
+      set?.delete(wrapped);
+    };
+  }
+
+  public invoke<T = unknown>(method: string, params?: unknown): Promise<T> {
+    this.ensureInit();
+    if (!window.chrome?.webview) {
+      return this.handleMock<T>(method, params);
+    }
+
+    const id = crypto.randomUUID();
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, {
+        resolve: resolve as (v: unknown) => void,
+        reject,
+      });
+      window.chrome!.webview!.postMessage({ id, method, params });
+    });
+  }
+
+  private async handleMock<T>(method: string, _params?: unknown): Promise<T> {
+    if (method === 'app:getBootstrap') {
+      const mock: BootstrapPayload = {
+        appVersion: '1.0.0',
+        mediaServerBaseUrl: 'http://127.0.0.1:0',
+        usedStorageBytes: 2.4 * 1024 * 1024 * 1024,
+        monitors: [{ index: 0, name: '\\\\.\\DISPLAY1 (1920x1080)', width: 1920, height: 1080, isPrimary: true }],
+        playbackDevices: [{ id: '', name: '預設播放裝置 (揚聲器)', isDefault: true }],
+        recordingDevices: [{ id: '', name: '預設麥克風', isDefault: true }],
+        darktideLogsDir: '%APPDATA%\\Fatshark\\Darktide\\console_logs',
+        darktideActiveLog: null,
+        darktideDiagnostics: [],
+        status: {
+          state: 'Idle',
+          activeGameId: '',
+          activeGameName: '',
+          recordingMode: 'ReplayBufferAndHighlights',
+          activeEncoder: 'h264_nvenc',
+          bufferDurationSeconds: 0,
+          matchElapsedSeconds: 0,
+          isManualRecording: false,
+          ffmpegReady: true,
+          ffmpegPath: 'tools/ffmpeg/ffmpeg.exe',
+          availableEncoders: ['h264_nvenc', 'libx264'],
+          webhookPort: 54321,
+        },
+        settings: {
+          captureSource: 'AutoGameMonitorDxgi',
+          monitorIndex: 0,
+          resolution: 'P1080',
+          fps: 60,
+          videoBitrateKbps: 12000,
+          replayBufferSeconds: 60,
+          encoderPreference: 'Auto',
+          audio: {
+            captureSystemAudio: true,
+            systemDeviceId: '',
+            systemVolume: 1,
+            captureMicrophone: true,
+            microphoneDeviceId: '',
+            microphoneVolume: 1,
+            trackMode: 'SingleMixed',
+          },
+          hotkeys: {
+            saveReplay: 'Alt+F10',
+            toggleRecording: 'Alt+F9',
+            addBookmark: 'Alt+B',
+          },
+          outputDirectory: 'C:\\Users\\Player\\Videos\\OWLREC',
+          maxStorageGb: 30,
+          autoCleanStorage: true,
+          startWithWindows: false,
+          startMinimizedToTray: true,
+          enableSoundFeedback: true,
+          enableToastOverlay: true,
+          autoDetectFullscreenGames: true,
+          customFfmpegPath: '',
+          gitHubRepo: 'Kaice1119/OWLREC',
+          autoCheckUpdates: true,
+          gameProfiles: [
+            {
+              gameId: 'lol',
+              displayName: '英雄聯盟',
+              processNames: ['League of Legends'],
+              recordingMode: 'ReplayBufferAndHighlights',
+              isBuiltIn: true,
+              eventFilter: {
+                recordKills: true,
+                recordDeaths: true,
+                recordAssists: false,
+                recordMultikills: true,
+                recordObjectives: true,
+              },
+              preRollSeconds: 15,
+              postRollSeconds: 8,
+            },
+            {
+              gameId: 'darktide',
+              displayName: '戰鎚 40K：黑潮',
+              processNames: ['Darktide'],
+              recordingMode: 'FullMatch',
+              isBuiltIn: true,
+              eventFilter: {
+                recordKills: true,
+                recordDeaths: true,
+                recordAssists: true,
+                recordMultikills: true,
+                recordObjectives: true,
+              },
+              preRollSeconds: 20,
+              postRollSeconds: 10,
+            },
+            {
+              gameId: 'generic',
+              displayName: '通用遊戲',
+              processNames: [],
+              recordingMode: 'ReplayBufferAndHighlights',
+              isBuiltIn: true,
+              eventFilter: {
+                recordKills: true,
+                recordDeaths: true,
+                recordAssists: false,
+                recordMultikills: true,
+                recordObjectives: true,
+              },
+              preRollSeconds: 15,
+              postRollSeconds: 5,
+            },
+          ],
+        },
+      };
+      return mock as T;
+    }
+
+    if (method === 'clips:list') {
+      return { clips: [], usedStorageBytes: 0 } as T;
+    }
+
+    if (method === 'update:check') {
+      return {
+        currentVersion: '1.0.0',
+        latestVersion: '1.0.0',
+        hasUpdate: false,
+        releaseName: 'v1.0.0',
+        releaseNotes: '',
+        releaseUrl: 'https://github.com/Kaice1119/OWLREC/releases',
+        assetSizeBytes: 0,
+        isInstallerAsset: false,
+        checkedAtUtc: new Date().toISOString(),
+      } as T;
+    }
+
+    return { ok: true } as T;
+  }
+}
+
+export const bridge = new OwlRecBridge();
+
+export const api = {
+  getBootstrap: () => bridge.invoke<BootstrapPayload>('app:getBootstrap'),
+  listClips: (filter?: ClipQueryFilter) =>
+    bridge.invoke<{ clips: ClipRecord[]; usedStorageBytes: number }>('clips:list', filter ?? {}),
+  getClip: (clipId: string) => bridge.invoke<ClipRecord | null>('clips:get', { clipId }),
+  renameClip: (clipId: string, title: string) => bridge.invoke<ClipRecord>('clips:rename', { clipId, title }),
+  toggleFavorite: (clipId: string, isFavorite: boolean) =>
+    bridge.invoke('clips:toggleFavorite', { clipId, isFavorite }),
+  deleteClip: (clipId: string) =>
+    bridge.invoke<{ ok: boolean; usedStorageBytes: number }>('clips:delete', { clipId }),
+  deleteClipsBatch: (clipIds: string[]) =>
+    bridge.invoke<{ deletedCount: number; usedStorageBytes: number }>('clips:deleteBatch', { clipIds }),
+  trimClip: (clipId: string, startSeconds: number, endSeconds: number, lossless: boolean) =>
+    bridge.invoke<ClipRecord>('clips:trim', { clipId, startSeconds, endSeconds, lossless }),
+  exportDiscord: (clipId: string, startSeconds: number, endSeconds: number, targetSizeMb: number) =>
+    bridge.invoke<ClipRecord>('clips:exportDiscord', { clipId, startSeconds, endSeconds, targetSizeMb }),
+  copyToClipboard: (clipId: string) => bridge.invoke('clips:copyToClipboard', { clipId }),
+  openInExplorer: (clipId: string) => bridge.invoke('clips:openInExplorer', { clipId }),
+
+  saveReplay: () => bridge.invoke<ClipRecord | null>('recorder:saveReplay'),
+  toggleRecording: () => bridge.invoke<RecorderStatusSnapshot>('recorder:toggleRecording'),
+  startBuffer: () => bridge.invoke<RecorderStatusSnapshot>('recorder:startBuffer'),
+  stopRecorder: () => bridge.invoke<RecorderStatusSnapshot>('recorder:stop'),
+  addBookmark: (label?: string) => bridge.invoke('recorder:addBookmark', { label }),
+
+  saveSettings: (settings: AppSettings) => bridge.invoke<AppSettings>('settings:save', settings),
+  reprobeEncoders: () => bridge.invoke<string[]>('settings:reprobeEncoders'),
+  downloadFfmpeg: () => bridge.invoke<{ isReady: boolean; ffmpegPath: string }>('settings:downloadFfmpeg'),
+  pickFolder: () => bridge.invoke<string | null>('settings:pickFolder'),
+  pickExe: (filter?: string) => bridge.invoke<string | null>('settings:pickExe', { filter }),
+
+  getDarktideDiagnostics: () =>
+    bridge.invoke<{ entries: DarktideDiagnosticEntry[]; logsDir: string; activeLog?: string | null }>(
+      'games:getDarktideDiagnostics'
+    ),
+  testDarktideLog: () =>
+    bridge.invoke<{ file: string; entries: DarktideDiagnosticEntry[] } | null>('games:testDarktideLog'),
+
+  checkForUpdates: () => bridge.invoke<UpdateCheckResult>('update:check'),
+  downloadAndInstallUpdate: (update: UpdateCheckResult) =>
+    bridge.invoke<{ ok: boolean }>('update:downloadAndInstall', update),
+  openReleasePage: (url: string) => bridge.invoke('update:openReleasePage', { url }),
+
+  startWindowDrag: () => bridge.invoke('window:startDrag'),
+  minimizeWindow: () => bridge.invoke('window:minimize'),
+  maximizeWindow: () => bridge.invoke('window:maximize'),
+  closeToTray: () => bridge.invoke('window:hideToTray'),
+};
+
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes <= 0) return '0 MB';
+  const mb = bytes / (1024 * 1024);
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}

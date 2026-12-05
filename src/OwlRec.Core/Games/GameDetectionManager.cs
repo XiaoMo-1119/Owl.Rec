@@ -1,0 +1,272 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using OwlRec.Core.Capture;
+using OwlRec.Core.Models;
+
+namespace OwlRec.Core.Games;
+
+public sealed record ActiveGameProcess(
+    GameProfile Profile,
+    int ProcessId,
+    string ProcessName,
+    IntPtr MainWindowHandle,
+    string? ExecutablePath = null
+);
+
+public sealed class GameDetectionManager : IAsyncDisposable
+{
+    private static readonly HashSet<string> ExcludedFullscreenProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer", "chrome", "msedge", "firefox", "brave", "opera",
+        "code", "devenv", "rider64", "discord", "slack", "teams",
+        "spotify", "vlc", "mpv", "obs64", "owlrec", "dwm",
+        "applicationframehost", "shellexperiencehost", "searchhost", "taskmgr",
+        "powershell", "pwsh", "cmd", "windowsterminal"
+    };
+
+    private readonly MonitorLocator _monitorLocator;
+    private readonly Func<AppSettings> _getSettings;
+    private readonly object _gate = new();
+
+    private CancellationTokenSource? _cts;
+    private Task? _scanTask;
+    private ActiveGameProcess? _current;
+
+    public ActiveGameProcess? CurrentGame
+    {
+        get { lock (_gate) return _current; }
+    }
+
+    public event Action<ActiveGameProcess>? GameStarted;
+    public event Action<ActiveGameProcess>? GameExited;
+
+    public GameDetectionManager(MonitorLocator monitorLocator, Func<AppSettings> getSettings)
+    {
+        _monitorLocator = monitorLocator;
+        _getSettings = getSettings;
+    }
+
+    public void Start()
+    {
+        if (_cts is not null) return;
+        _cts = new CancellationTokenSource();
+        _scanTask = Task.Run(() => ScanLoopAsync(_cts.Token), CancellationToken.None);
+    }
+
+    private async Task ScanLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                var settings = _getSettings();
+                var detected = DetectRunningGame(settings);
+
+                ActiveGameProcess? previous;
+                bool changed = false;
+
+                lock (_gate)
+                {
+                    previous = _current;
+                    if (previous?.ProcessId != detected?.ProcessId ||
+                        previous?.Profile.GameId != detected?.Profile.GameId)
+                    {
+                        _current = detected;
+                        changed = true;
+                    }
+                    else if (detected is not null && previous is not null && detected.MainWindowHandle != previous.MainWindowHandle)
+                    {
+                        _current = detected;
+                    }
+                }
+
+                if (changed)
+                {
+                    if (previous is not null)
+                    {
+                        GameExited?.Invoke(previous);
+                    }
+                    if (detected is not null)
+                    {
+                        GameStarted?.Invoke(detected);
+                    }
+                }
+            }
+            catch
+            {
+                // Keep scanner resilient against protected process access exceptions.
+            }
+
+            try
+            {
+                await Task.Delay(2000, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    private ActiveGameProcess? DetectRunningGame(AppSettings settings)
+    {
+        var processes = Process.GetProcesses();
+        try
+        {
+            // Keep sticky if current process is still alive.
+            ActiveGameProcess? sticky;
+            lock (_gate) { sticky = _current; }
+            if (sticky is not null)
+            {
+                var stillAlive = processes.FirstOrDefault(p => p.Id == sticky.ProcessId);
+                if (stillAlive is not null)
+                {
+                    var latestProfile = settings.GameProfiles.FirstOrDefault(g =>
+                        g.GameId.Equals(sticky.Profile.GameId, StringComparison.OrdinalIgnoreCase)) ?? sticky.Profile;
+                    if (latestProfile.RecordingMode != RecordingMode.Disabled)
+                    {
+                        var hwnd = SafeGetWindowHandle(stillAlive);
+                        return sticky with { Profile = latestProfile, MainWindowHandle = hwnd != IntPtr.Zero ? hwnd : sticky.MainWindowHandle };
+                    }
+                }
+            }
+
+            // 1. Check built-in and custom profiles in priority order (LoL -> Darktide -> custom).
+            var orderedProfiles = settings.GameProfiles
+                .Where(g => g.RecordingMode != RecordingMode.Disabled && g.ProcessNames.Count > 0)
+                .OrderBy(g => g.GameId switch
+                {
+                    "lol" => 0,
+                    "darktide" => 1,
+                    _ => 2
+                });
+
+            foreach (var profile in orderedProfiles)
+            {
+                foreach (var procName in profile.ProcessNames)
+                {
+                    var cleanName = Path.GetFileNameWithoutExtension(procName);
+                    var match = processes.FirstOrDefault(p =>
+                        string.Equals(p.ProcessName, cleanName, StringComparison.OrdinalIgnoreCase));
+
+                    if (match is not null)
+                    {
+                        return new ActiveGameProcess(
+                            profile,
+                            match.Id,
+                            match.ProcessName,
+                            SafeGetWindowHandle(match),
+                            TryGetProcessExecutablePath(match.Id));
+                    }
+                }
+            }
+
+            // 2. Fallback: fullscreen foreground game detection under generic profile.
+            var generic = settings.GameProfiles.FirstOrDefault(g => g.GameId == "generic");
+            if (settings.AutoDetectFullscreenGames && generic is { RecordingMode: not RecordingMode.Disabled })
+            {
+                var fgHwnd = GetForegroundWindow();
+                if (fgHwnd != IntPtr.Zero && _monitorLocator.IsWindowFullscreen(fgHwnd))
+                {
+                    GetWindowThreadProcessId(fgHwnd, out var pid);
+                    if (pid > 0)
+                    {
+                        var fgProc = processes.FirstOrDefault(p => p.Id == (int)pid);
+                        if (fgProc is not null && !ExcludedFullscreenProcesses.Contains(fgProc.ProcessName))
+                        {
+                            var customProfile = new GameProfile
+                            {
+                                GameId = "generic",
+                                DisplayName = fgProc.ProcessName,
+                                ProcessNames = [fgProc.ProcessName],
+                                RecordingMode = generic.RecordingMode,
+                                IsBuiltIn = false,
+                                EventFilter = generic.EventFilter,
+                                PreRollSeconds = generic.PreRollSeconds,
+                                PostRollSeconds = generic.PostRollSeconds
+                            };
+                            return new ActiveGameProcess(
+                                customProfile,
+                                fgProc.Id,
+                                fgProc.ProcessName,
+                                fgHwnd,
+                                TryGetProcessExecutablePath(fgProc.Id));
+                        }
+                    }
+                }
+            }
+
+            return null;
+        }
+        finally
+        {
+            foreach (var p in processes)
+            {
+                p.Dispose();
+            }
+        }
+    }
+
+    private static IntPtr SafeGetWindowHandle(Process proc)
+    {
+        try
+        {
+            return proc.MainWindowHandle;
+        }
+        catch
+        {
+            return IntPtr.Zero;
+        }
+    }
+
+    public static string? TryGetProcessExecutablePath(int processId)
+    {
+        var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)processId);
+        if (handle == IntPtr.Zero) return null;
+        try
+        {
+            var sb = new System.Text.StringBuilder(1024);
+            var size = (uint)sb.Capacity;
+            return QueryFullProcessImageNameW(handle, 0, sb, ref size) ? sb.ToString() : null;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
+    }
+
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool QueryFullProcessImageNameW(IntPtr hProcess, uint dwFlags, System.Text.StringBuilder lpExeName, ref uint lpdwSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_cts is not null)
+        {
+            _cts.Cancel();
+            if (_scanTask is not null)
+            {
+                try { await _scanTask.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+            }
+            _cts.Dispose();
+            _cts = null;
+        }
+    }
+}

@@ -1,0 +1,211 @@
+export type RecordingMode = 'Disabled' | 'ReplayBufferAndHighlights' | 'FullMatch';
+export type CaptureSourceMode = 'AutoGameMonitorDxgi' | 'SpecificMonitorDxgi' | 'GameWindowWgc';
+export type AudioTrackMode = 'SingleMixed' | 'DualTrack';
+export type VideoResolutionPreset = 'P720' | 'P1080' | 'P1440' | 'Native';
+export type EncoderPreference = 'Auto' | 'Nvenc' | 'Amf' | 'Qsv' | 'X264';
+export type ClipType = 'ManualReplay' | 'AutoHighlight' | 'FullMatch' | 'TrimmedExport';
+export type TimelineEventType =
+  | 'Kill'
+  | 'Death'
+  | 'Assist'
+  | 'Multikill'
+  | 'Objective'
+  | 'Bookmark'
+  | 'MissionStart'
+  | 'MissionEnd'
+  | 'Custom';
+export type RecorderState = 'Idle' | 'Buffering' | 'RecordingMatch' | 'Error';
+
+export interface TimelineEvent {
+  id: string;
+  clipId: string;
+  eventType: TimelineEventType;
+  label: string;
+  offsetSeconds: number;
+  timestampUtc: string;
+  gameTimeSeconds?: number | null;
+}
+
+export interface HighlightChapter {
+  id: string;
+  label: string;
+  startSeconds: number;
+  endSeconds: number;
+  gameStartSeconds?: number | null;
+  gameEndSeconds?: number | null;
+}
+
+export interface ClipMetadata {
+  championName?: string | null;
+  championId?: string | null;
+  kills?: number | null;
+  deaths?: number | null;
+  assists?: number | null;
+  result?: string | null;
+  gameMode?: string | null;
+  missionName?: string | null;
+  outcome?: string | null;
+  audioTrackCount: number;
+  encoderUsed?: string | null;
+  resolution?: string | null;
+  fps: number;
+  sessionId?: string | null;
+  matchDurationSeconds?: number | null;
+  chapters?: HighlightChapter[];
+}
+
+export interface ClipRecord {
+  id: string;
+  gameId: string;
+  gameName: string;
+  title: string;
+  filePath: string;
+  thumbnailPath: string;
+  createdAtUtc: string;
+  durationSeconds: number;
+  fileSizeBytes: number;
+  clipType: ClipType;
+  isFavorite: boolean;
+  metadata?: ClipMetadata | null;
+  events: TimelineEvent[];
+}
+
+export interface GameEventFilter {
+  recordKills: boolean;
+  recordDeaths: boolean;
+  recordAssists: boolean;
+  recordMultikills: boolean;
+  recordObjectives: boolean;
+}
+
+export interface GameProfile {
+  gameId: string;
+  displayName: string;
+  processNames: string[];
+  recordingMode: RecordingMode;
+  isBuiltIn: boolean;
+  eventFilter: GameEventFilter;
+  preRollSeconds: number;
+  postRollSeconds: number;
+  executablePath?: string | null;
+}
+
+export interface HotkeySettings {
+  saveReplay: string;
+  toggleRecording: string;
+  addBookmark: string;
+}
+
+export interface AudioSettings {
+  captureSystemAudio: boolean;
+  systemDeviceId: string;
+  systemVolume: number;
+  captureMicrophone: boolean;
+  microphoneDeviceId: string;
+  microphoneVolume: number;
+  trackMode: AudioTrackMode;
+}
+
+export interface AppSettings {
+  captureSource: CaptureSourceMode;
+  monitorIndex: number;
+  resolution: VideoResolutionPreset;
+  fps: number;
+  videoBitrateKbps: number;
+  replayBufferSeconds: number;
+  encoderPreference: EncoderPreference;
+  audio: AudioSettings;
+  hotkeys: HotkeySettings;
+  outputDirectory: string;
+  maxStorageGb: number;
+  autoCleanStorage: boolean;
+  startWithWindows: boolean;
+  startMinimizedToTray: boolean;
+  enableSoundFeedback: boolean;
+  enableToastOverlay: boolean;
+  autoDetectFullscreenGames: boolean;
+  customFfmpegPath: string;
+  gitHubRepo: string;
+  autoCheckUpdates: boolean;
+  gameProfiles: GameProfile[];
+}
+
+export interface RecorderStatusSnapshot {
+  state: RecorderState;
+  activeGameId: string;
+  activeGameName: string;
+  recordingMode: RecordingMode;
+  activeEncoder: string;
+  bufferDurationSeconds: number;
+  matchElapsedSeconds: number;
+  isManualRecording: boolean;
+  lastError?: string | null;
+  ffmpegReady: boolean;
+  ffmpegPath: string;
+  availableEncoders: string[];
+  webhookPort: number;
+}
+
+export interface AudioDeviceInfo {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
+export interface MonitorInfo {
+  index: number;
+  name: string;
+  width: number;
+  height: number;
+  isPrimary: boolean;
+}
+
+export interface DownloadProgress {
+  percent: number;
+  bytesReceived: number;
+  totalBytes?: number | null;
+  statusText: string;
+}
+
+export interface DarktideDiagnosticEntry {
+  timestampUtc: string;
+  line: string;
+  matchedRule: string;
+  action: string;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseName: string;
+  releaseNotes: string;
+  releaseUrl: string;
+  downloadUrl?: string | null;
+  assetName?: string | null;
+  assetSizeBytes: number;
+  isInstallerAsset: boolean;
+  checkedAtUtc: string;
+  error?: string | null;
+}
+
+export interface BootstrapPayload {
+  appVersion: string;
+  settings: AppSettings;
+  status: RecorderStatusSnapshot;
+  mediaServerBaseUrl: string;
+  monitors: MonitorInfo[];
+  playbackDevices: AudioDeviceInfo[];
+  recordingDevices: AudioDeviceInfo[];
+  usedStorageBytes: number;
+  darktideDiagnostics: DarktideDiagnosticEntry[];
+  darktideLogsDir: string;
+  darktideActiveLog?: string | null;
+}
+
+export interface ClipQueryFilter {
+  gameId?: string;
+  clipType?: ClipType | null;
+  favoritesOnly?: boolean;
+  search?: string;
+}

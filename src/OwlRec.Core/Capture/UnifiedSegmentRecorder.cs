@@ -1,0 +1,790 @@
+using System.Diagnostics;
+using System.Globalization;
+using OwlRec.Core.Models;
+using OwlRec.Core.Storage;
+
+namespace OwlRec.Core.Capture;
+
+public sealed class UnifiedSegmentRecorder : IAsyncDisposable
+{
+    private readonly AppPaths _paths;
+    private readonly MonitorLocator _monitorLocator;
+    private readonly RingBufferManager _ringBuffer = new();
+    private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
+
+    private string _ffmpegPath = string.Empty;
+    private string _ffprobePath = string.Empty;
+    private AppSettings? _settings;
+    private string _activeEncoder = "libx264";
+    private string _sessionBufferDir = string.Empty;
+
+    private Process? _ffmpegProcess;
+    private WasapiAudioPipeMixer? _audioMixer;
+    private WgcWindowCapture? _wgcCapture;
+    private CancellationTokenSource? _monitorCts;
+    private Task? _monitorTask;
+
+    private readonly List<TimelineEvent> _sessionEvents = [];
+    private readonly object _eventsGate = new();
+    private RingBufferManager.PinHandle? _fullMatchPin;
+    private DateTimeOffset? _fullMatchStartUtc;
+    private string _currentGameId = "generic";
+    private string _currentGameName = "通用遊戲";
+    private RecordingMode _currentMode = RecordingMode.ReplayBufferAndHighlights;
+    private bool _disposed;
+
+    public bool IsRunning => _ffmpegProcess is { HasExited: false };
+    public string ActiveEncoder => _activeEncoder;
+    public DateTimeOffset? MatchStartUtc => _fullMatchStartUtc;
+    public double CurrentBufferedSeconds => IsRunning ? _ringBuffer.GetCurrentBufferedSeconds(DateTimeOffset.UtcNow) : 0;
+
+    public event Action<string>? RecorderError;
+
+    public UnifiedSegmentRecorder(AppPaths paths, MonitorLocator monitorLocator)
+    {
+        _paths = paths;
+        _monitorLocator = monitorLocator;
+    }
+
+    public async Task StartAsync(
+        string ffmpegPath,
+        string ffprobePath,
+        AppSettings settings,
+        IReadOnlyList<string> availableEncoders,
+        string gameId,
+        string gameName,
+        RecordingMode mode,
+        IntPtr targetWindowHandle,
+        CancellationToken ct = default)
+    {
+        await _lifecycleGate.WaitAsync(ct);
+        try
+        {
+            await StopInternalAsync();
+
+            _ffmpegPath = ffmpegPath;
+            _ffprobePath = ffprobePath;
+            _settings = settings;
+            _currentGameId = gameId;
+            _currentGameName = gameName;
+            _currentMode = mode;
+            _activeEncoder = EncoderProber.ResolveEncoder(settings.EncoderPreference, availableEncoders);
+
+            _sessionBufferDir = Path.Combine(_paths.BufferRootDir, $"{DateTimeOffset.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}"[..24]);
+            Directory.CreateDirectory(_sessionBufferDir);
+
+            lock (_eventsGate)
+            {
+                _sessionEvents.Clear();
+            }
+
+            if (mode == RecordingMode.FullMatch)
+            {
+                _fullMatchStartUtc = DateTimeOffset.UtcNow;
+                _fullMatchPin = _ringBuffer.PinFrom(_fullMatchStartUtc.Value);
+            }
+            else
+            {
+                _fullMatchStartUtc = null;
+                _fullMatchPin = null;
+            }
+
+            var canTryZeroCopy = settings.CaptureSource != CaptureSourceMode.GameWindowWgc &&
+                                 settings.Resolution != VideoResolutionPreset.P720 &&
+                                 (_activeEncoder == "h264_nvenc" || _activeEncoder == "h264_amf");
+
+            var started = false;
+            if (canTryZeroCopy)
+            {
+                started = await TryLaunchPipelineAsync(settings, targetWindowHandle, useZeroCopyGpu: true, useGdigrabFallback: false, ct);
+            }
+            if (!started)
+            {
+                started = await TryLaunchPipelineAsync(settings, targetWindowHandle, useZeroCopyGpu: false, useGdigrabFallback: false, ct);
+            }
+            if (!started)
+            {
+                // Fallback automatically to gdigrab if ddagrab fails in the current environment.
+                started = await TryLaunchPipelineAsync(settings, targetWindowHandle, useZeroCopyGpu: false, useGdigrabFallback: true, ct);
+            }
+
+            if (!started)
+            {
+                throw new InvalidOperationException("無法啟動錄影管線（DXGI 與 GDI 皆啟動失敗）。");
+            }
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    private async Task<bool> TryLaunchPipelineAsync(
+        AppSettings settings,
+        IntPtr targetWindowHandle,
+        bool useZeroCopyGpu,
+        bool useGdigrabFallback,
+        CancellationToken ct)
+    {
+        _audioMixer = new WasapiAudioPipeMixer();
+        _audioMixer.Start(settings.Audio);
+
+        var useWgc = !useGdigrabFallback &&
+                     settings.CaptureSource == CaptureSourceMode.GameWindowWgc &&
+                     targetWindowHandle != IntPtr.Zero;
+
+        if (useWgc)
+        {
+            _wgcCapture = WgcWindowCapture.TryStart(targetWindowHandle, settings.Fps);
+            if (_wgcCapture is null)
+            {
+                useWgc = false;
+            }
+            else
+            {
+                _wgcCapture.CaptureStopped += msg => RecorderError?.Invoke(msg);
+            }
+        }
+
+        var monitorIndex = settings.CaptureSource == CaptureSourceMode.SpecificMonitorDxgi
+            ? settings.MonitorIndex
+            : _monitorLocator.ResolveMonitorIndexForWindow(targetWindowHandle, settings.MonitorIndex);
+
+        var monitors = _monitorLocator.EnumerateMonitors();
+        if (monitorIndex < 0 || monitorIndex >= monitors.Count)
+        {
+            monitorIndex = 0;
+        }
+
+        var (targetW, targetH) = ResolveTargetDimensions(
+            settings.Resolution,
+            monitors.Count > monitorIndex ? monitors[monitorIndex] : new MonitorInfo(0, "Default", 1920, 1080, true));
+
+        var args = BuildFfmpegArguments(
+            settings,
+            _activeEncoder,
+            monitorIndex,
+            targetW,
+            targetH,
+            useWgc ? _wgcCapture : null,
+            useZeroCopyGpu,
+            useGdigrabFallback,
+            _audioMixer.SystemPipePath,
+            _audioMixer.MicPipePath,
+            _sessionBufferDir);
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = _ffmpegPath,
+            Arguments = args,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        _ffmpegProcess = Process.Start(psi);
+        if (_ffmpegProcess is null)
+        {
+            await CleanupPartialPipelineAsync();
+            return false;
+        }
+
+        var stderrLines = new List<string>();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (_ffmpegProcess is { HasExited: false } &&
+                       await _ffmpegProcess.StandardError.ReadLineAsync() is { } line)
+                {
+                    lock (stderrLines)
+                    {
+                        if (stderrLines.Count > 40) stderrLines.RemoveAt(0);
+                        stderrLines.Add(line);
+                    }
+                }
+            }
+            catch { }
+        }, CancellationToken.None);
+
+        // Give FFmpeg up to 1.2s to verify it didn't exit immediately due to driver/filter error.
+        await Task.WhenAny(_ffmpegProcess.WaitForExitAsync(ct), Task.Delay(1200, ct));
+        if (_ffmpegProcess.HasExited)
+        {
+            string reason;
+            lock (stderrLines) { reason = string.Join(" | ", stderrLines.TakeLast(6)); }
+            WriteDiagnosticLog($"Pipeline failed (zeroCopy={useZeroCopyGpu}, gdi={useGdigrabFallback}, exit={_ffmpegProcess.ExitCode}): {args}\n{reason}");
+
+            if (!useGdigrabFallback)
+            {
+                await CleanupPartialPipelineAsync();
+                return false;
+            }
+
+            RecorderError?.Invoke(string.IsNullOrWhiteSpace(reason) ? "FFmpeg 錄影進程啟動失敗" : $"錄影進程異常結束：{reason}");
+            await CleanupPartialPipelineAsync();
+            return false;
+        }
+
+        _monitorCts = new CancellationTokenSource();
+        _monitorTask = Task.Run(() => MonitorSegmentsLoopAsync(_monitorCts.Token, stderrLines), CancellationToken.None);
+        return true;
+    }
+
+    public void RecordTimelineEvent(
+        TimelineEventType eventType,
+        string label,
+        DateTimeOffset timestampUtc,
+        double? gameTimeSeconds = null)
+    {
+        lock (_eventsGate)
+        {
+            _sessionEvents.Add(new TimelineEvent(
+                Guid.NewGuid().ToString("N"),
+                string.Empty,
+                eventType,
+                label,
+                0,
+                timestampUtc,
+                gameTimeSeconds));
+        }
+    }
+
+    public async Task<ClipRecord?> SaveRangeAsync(
+        DateTimeOffset startUtc,
+        DateTimeOffset endUtc,
+        ClipType clipType,
+        string title,
+        string gameId,
+        string gameName,
+        ClipMetadata? metadata = null,
+        IReadOnlyList<TimelineEvent>? explicitEvents = null,
+        CancellationToken ct = default)
+    {
+        if (_settings is null || string.IsNullOrEmpty(_ffmpegPath))
+        {
+            return null;
+        }
+
+        using var pin = _ringBuffer.PinRange(startUtc, endUtc);
+
+        // Wait briefly for the segment covering endUtc to finish writing & close.
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(3.0);
+        while (DateTimeOffset.UtcNow < deadline && IsRunning)
+        {
+            if (_ringBuffer.IsEndCoveredByFinalizedSegment(endUtc))
+            {
+                break;
+            }
+            await Task.Delay(200, ct);
+        }
+
+        var (files, firstSegStart) = _ringBuffer.GetSegmentsForRange(startUtc, endUtc, includeNonFinalized: !IsRunning);
+        if (files.Count == 0 || firstSegStart is null)
+        {
+            return null;
+        }
+
+        Directory.CreateDirectory(_settings.OutputDirectory);
+        var gameSubDir = Path.Combine(_settings.OutputDirectory, SanitizeFileName(gameName));
+        Directory.CreateDirectory(gameSubDir);
+
+        var clipId = Guid.NewGuid().ToString("N");
+        var fileStamp = DateTimeOffset.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
+        var mp4Path = Path.Combine(gameSubDir, $"{SanitizeFileName(gameId)}_{fileStamp}_{clipId[..6]}.mp4");
+        var thumbPath = Path.Combine(_paths.ThumbnailsDir, $"{clipId}.jpg");
+
+        var exporter = new ClipExporter(_ffmpegPath, _ffprobePath);
+        await exporter.ConcatSegmentsToMp4Async(files, mp4Path, ct);
+
+        var probedDuration = await exporter.ProbeDurationSecondsAsync(mp4Path, ct);
+        var actualStart = firstSegStart.Value;
+
+        List<TimelineEvent> eventsToAttach;
+        if (explicitEvents is not null)
+        {
+            eventsToAttach = explicitEvents
+                .Select(e => e with
+                {
+                    ClipId = clipId,
+                    OffsetSeconds = Math.Max(0, (e.TimestampUtc - actualStart).TotalSeconds)
+                })
+                .OrderBy(e => e.OffsetSeconds)
+                .ToList();
+        }
+        else
+        {
+            lock (_eventsGate)
+            {
+                eventsToAttach = _sessionEvents
+                    .Where(e => e.TimestampUtc >= actualStart && e.TimestampUtc <= endUtc.AddSeconds(2))
+                    .Select(e => e with
+                    {
+                        ClipId = clipId,
+                        OffsetSeconds = Math.Max(0, (e.TimestampUtc - actualStart).TotalSeconds)
+                    })
+                    .OrderBy(e => e.OffsetSeconds)
+                    .ToList();
+            }
+        }
+
+        var thumbSeek = eventsToAttach.Count > 0
+            ? Math.Max(0.5, eventsToAttach[0].OffsetSeconds)
+            : Math.Max(0.5, probedDuration * 0.25);
+
+        await exporter.GenerateThumbnailAsync(mp4Path, thumbPath, thumbSeek, ct);
+
+        var fileInfo = new FileInfo(mp4Path);
+        var audioTrackCount = _settings.Audio.CaptureSystemAudio && _settings.Audio.CaptureMicrophone &&
+                              _settings.Audio.TrackMode == AudioTrackMode.DualTrack
+            ? 2
+            : (_settings.Audio.CaptureSystemAudio || _settings.Audio.CaptureMicrophone ? 1 : 0);
+
+        metadata ??= new ClipMetadata();
+        metadata.AudioTrackCount = audioTrackCount;
+        metadata.EncoderUsed = _activeEncoder;
+        metadata.Resolution = _settings.Resolution.ToString();
+        metadata.Fps = _settings.Fps;
+
+        return new ClipRecord
+        {
+            Id = clipId,
+            GameId = gameId,
+            GameName = gameName,
+            Title = title,
+            FilePath = mp4Path,
+            ThumbnailPath = File.Exists(thumbPath) ? thumbPath : string.Empty,
+            CreatedAtUtc = DateTimeOffset.UtcNow,
+            DurationSeconds = probedDuration > 0 ? probedDuration : Math.Max(1, (endUtc - actualStart).TotalSeconds),
+            FileSizeBytes = fileInfo.Exists ? fileInfo.Length : 0,
+            ClipType = clipType,
+            IsFavorite = false,
+            Metadata = metadata,
+            Events = eventsToAttach
+        };
+    }
+
+    public async Task<(string PartPath, double DurationSeconds, List<TimelineEvent> Events)?> ExportRangePartAsync(
+        DateTimeOffset startUtc,
+        DateTimeOffset endUtc,
+        string partOutputPath,
+        IReadOnlyList<TimelineEvent>? explicitEvents = null,
+        CancellationToken ct = default)
+    {
+        if (_settings is null || string.IsNullOrEmpty(_ffmpegPath))
+        {
+            return null;
+        }
+
+        using var pin = _ringBuffer.PinRange(startUtc, endUtc);
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(3.0);
+        while (DateTimeOffset.UtcNow < deadline && IsRunning)
+        {
+            if (_ringBuffer.IsEndCoveredByFinalizedSegment(endUtc))
+            {
+                break;
+            }
+            await Task.Delay(200, ct);
+        }
+
+        var (files, firstSegStart) = _ringBuffer.GetSegmentsForRange(startUtc, endUtc, includeNonFinalized: !IsRunning);
+        if (files.Count == 0 || firstSegStart is null)
+        {
+            return null;
+        }
+
+        var exporter = new ClipExporter(_ffmpegPath, _ffprobePath);
+        await exporter.ConcatSegmentsToMp4Async(files, partOutputPath, ct);
+
+        var probedDuration = await exporter.ProbeDurationSecondsAsync(partOutputPath, ct);
+        var actualStart = firstSegStart.Value;
+        var duration = probedDuration > 0 ? probedDuration : Math.Max(1, (endUtc - actualStart).TotalSeconds);
+
+        List<TimelineEvent> events;
+        if (explicitEvents is not null)
+        {
+            events = explicitEvents
+                .Select(e => e with { OffsetSeconds = Math.Clamp((e.TimestampUtc - actualStart).TotalSeconds, 0, duration) })
+                .OrderBy(e => e.OffsetSeconds)
+                .ToList();
+        }
+        else
+        {
+            lock (_eventsGate)
+            {
+                events = _sessionEvents
+                    .Where(e => e.TimestampUtc >= actualStart && e.TimestampUtc <= endUtc.AddSeconds(2))
+                    .Select(e => e with { OffsetSeconds = Math.Clamp((e.TimestampUtc - actualStart).TotalSeconds, 0, duration) })
+                    .OrderBy(e => e.OffsetSeconds)
+                    .ToList();
+            }
+        }
+
+        return (partOutputPath, duration, events);
+    }
+
+    public async Task<ClipRecord?> StopAndFinalizeMatchAsync(
+        string? overrideTitle = null,
+        ClipMetadata? matchMetadata = null,
+        CancellationToken ct = default)
+    {
+        await _lifecycleGate.WaitAsync(ct);
+        try
+        {
+            var wasFullMatch = _currentMode == RecordingMode.FullMatch && _fullMatchStartUtc.HasValue;
+            var matchStart = _fullMatchStartUtc ?? DateTimeOffset.UtcNow;
+            var gameId = _currentGameId;
+            var gameName = _currentGameName;
+
+            await StopFfmpegGracefullyAsync();
+
+            ClipRecord? savedMatch = null;
+            if (wasFullMatch && _settings is not null)
+            {
+                var endUtc = DateTimeOffset.UtcNow;
+                var title = string.IsNullOrWhiteSpace(overrideTitle)
+                    ? $"{gameName} 完整對局 {DateTimeOffset.Now:MM/dd HH:mm}"
+                    : overrideTitle;
+
+                savedMatch = await SaveRangeAsync(
+                    matchStart,
+                    endUtc,
+                    ClipType.FullMatch,
+                    title,
+                    gameId,
+                    gameName,
+                    matchMetadata,
+                    explicitEvents: null,
+                    ct);
+            }
+
+            _fullMatchPin?.Dispose();
+            _fullMatchPin = null;
+            _fullMatchStartUtc = null;
+
+            await CleanupBufferFilesAsync();
+            return savedMatch;
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    private async Task StopInternalAsync()
+    {
+        await StopFfmpegGracefullyAsync();
+        _fullMatchPin?.Dispose();
+        _fullMatchPin = null;
+        _fullMatchStartUtc = null;
+        await CleanupBufferFilesAsync();
+    }
+
+    private async Task StopFfmpegGracefullyAsync()
+    {
+        if (_monitorCts is not null)
+        {
+            _monitorCts.Cancel();
+            if (_monitorTask is not null)
+            {
+                try { await _monitorTask.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+            }
+            _monitorCts.Dispose();
+            _monitorCts = null;
+            _monitorTask = null;
+        }
+
+        if (_ffmpegProcess is { HasExited: false })
+        {
+            try
+            {
+                await _ffmpegProcess.StandardInput.WriteAsync("q");
+                await _ffmpegProcess.StandardInput.FlushAsync();
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                await _ffmpegProcess.WaitForExitAsync(cts.Token);
+            }
+            catch
+            {
+                try { _ffmpegProcess.Kill(entireProcessTree: true); } catch { }
+            }
+        }
+
+        _ffmpegProcess?.Dispose();
+        _ffmpegProcess = null;
+
+        if (_wgcCapture is not null)
+        {
+            await _wgcCapture.DisposeAsync();
+            _wgcCapture = null;
+        }
+
+        if (_audioMixer is not null)
+        {
+            await _audioMixer.DisposeAsync();
+            _audioMixer = null;
+        }
+
+        _ringBuffer.FinalizeAll(DateTimeOffset.UtcNow);
+    }
+
+    private async Task CleanupPartialPipelineAsync()
+    {
+        try { _ffmpegProcess?.Kill(entireProcessTree: true); } catch { }
+        _ffmpegProcess?.Dispose();
+        _ffmpegProcess = null;
+
+        if (_wgcCapture is not null)
+        {
+            await _wgcCapture.DisposeAsync();
+            _wgcCapture = null;
+        }
+
+        if (_audioMixer is not null)
+        {
+            await _audioMixer.DisposeAsync();
+            _audioMixer = null;
+        }
+    }
+
+    private Task CleanupBufferFilesAsync()
+    {
+        _ringBuffer.ClearAll(deleteFiles: true);
+        if (!string.IsNullOrEmpty(_sessionBufferDir) && Directory.Exists(_sessionBufferDir))
+        {
+            try { Directory.Delete(_sessionBufferDir, recursive: true); } catch { }
+        }
+        return Task.CompletedTask;
+    }
+
+    private async Task MonitorSegmentsLoopAsync(CancellationToken ct, List<string> stderrLines)
+    {
+        var seenIndices = new HashSet<long>();
+        var retention = TimeSpan.FromSeconds((_settings?.ReplayBufferSeconds ?? 60) + 24);
+
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                if (_ffmpegProcess is { HasExited: true } && !ct.IsCancellationRequested)
+                {
+                    string reason;
+                    lock (stderrLines) { reason = string.Join(" | ", stderrLines.TakeLast(5)); }
+                    WriteDiagnosticLog($"FFmpeg exited unexpectedly (exit={_ffmpegProcess.ExitCode}): {reason}");
+                    RecorderError?.Invoke(string.IsNullOrWhiteSpace(reason) ? "FFmpeg 錄影進程意外中止" : $"錄影進程意外中止：{reason}");
+                    break;
+                }
+
+                if (Directory.Exists(_sessionBufferDir))
+                {
+                    var files = Directory.GetFiles(_sessionBufferDir, "seg_*.ts");
+                    Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var file in files)
+                    {
+                        var name = Path.GetFileNameWithoutExtension(file);
+                        if (name.Length > 4 && long.TryParse(name[4..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var idx))
+                        {
+                            if (seenIndices.Add(idx))
+                            {
+                                var created = File.GetCreationTimeUtc(file);
+                                var startUtc = created > DateTime.MinValue
+                                    ? new DateTimeOffset(created, TimeSpan.Zero)
+                                    : DateTimeOffset.UtcNow;
+                                _ringBuffer.RegisterActiveSegment(idx, file, startUtc);
+                            }
+                        }
+                    }
+                }
+
+                if (_currentMode != RecordingMode.FullMatch)
+                {
+                    _ringBuffer.PruneExpiredSegments(DateTimeOffset.UtcNow, retention);
+                }
+
+                await Task.Delay(250, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch
+            {
+                await Task.Delay(500, ct);
+            }
+        }
+    }
+
+    private static (int Width, int Height) ResolveTargetDimensions(VideoResolutionPreset preset, MonitorInfo mon)
+    {
+        var srcW = Math.Max(640, mon.Width);
+        var srcH = Math.Max(360, mon.Height);
+
+        var targetH = preset switch
+        {
+            VideoResolutionPreset.P720 => 720,
+            VideoResolutionPreset.P1080 => 1080,
+            VideoResolutionPreset.P1440 => 1440,
+            _ => srcH
+        };
+
+        if (targetH >= srcH || preset == VideoResolutionPreset.Native)
+        {
+            return (srcW & ~1, srcH & ~1);
+        }
+
+        var scaledW = (int)Math.Round(srcW * (targetH / (double)srcH));
+        return (Math.Max(2, scaledW & ~1), Math.Max(2, targetH & ~1));
+    }
+
+    internal static string BuildFfmpegArguments(
+        AppSettings settings,
+        string encoder,
+        int monitorIndex,
+        int targetW,
+        int targetH,
+        WgcWindowCapture? wgc,
+        bool useZeroCopyGpu,
+        bool useGdigrabFallback,
+        string? sysPipe,
+        string? micPipe,
+        string bufferDir)
+    {
+        var fps = settings.Fps;
+        var gop = fps * 2;
+        var bitrate = settings.VideoBitrateKbps;
+
+        var args = new List<string> { "-y", "-hide_banner", "-loglevel warning" };
+
+        // Video input (FFmpeg 9.1 rejects -thread_queue_size on lavfi/non-demuxer inputs; do not pass it as an input option)
+        string? videoFilter;
+        if (wgc is not null)
+        {
+            args.Add($"-f rawvideo -pix_fmt bgra -s {wgc.Width}x{wgc.Height} -r {fps} -i \"{wgc.PipePath}\"");
+            videoFilter = wgc.Width != targetW || wgc.Height != targetH
+                ? $"scale={targetW}:{targetH}:flags=fast_bilinear,format=nv12"
+                : "format=nv12";
+        }
+        else if (useGdigrabFallback)
+        {
+            args.Add($"-f gdigrab -framerate {fps} -draw_mouse 1 -i desktop");
+            videoFilter = $"scale={targetW}:{targetH}:flags=fast_bilinear,format=nv12";
+        }
+        else
+        {
+            args.Add($"-f lavfi -i \"ddagrab=output_idx={monitorIndex}:framerate={fps}:draw_mouse=1:dup_frames=1\"");
+            // Zero-copy GPU path: feed ddagrab's D3D11 textures straight to h264_nvenc/h264_amf with NO video filter!
+            videoFilter = useZeroCopyGpu
+                ? null
+                : $"hwdownload,format=bgra,scale={targetW}:{targetH}:flags=fast_bilinear,format=nv12";
+        }
+
+        // Audio inputs
+        var audioInputs = new List<(int Index, string Title)>();
+        var nextInputIdx = 1;
+        if (!string.IsNullOrEmpty(sysPipe))
+        {
+            args.Add($"-f s16le -ar {WasapiAudioPipeMixer.SampleRate} -ac {WasapiAudioPipeMixer.Channels} -i \"{sysPipe}\"");
+            audioInputs.Add((nextInputIdx++, "遊戲音訊"));
+        }
+        if (!string.IsNullOrEmpty(micPipe))
+        {
+            args.Add($"-f s16le -ar {WasapiAudioPipeMixer.SampleRate} -ac {WasapiAudioPipeMixer.Channels} -i \"{micPipe}\"");
+            audioInputs.Add((nextInputIdx++, "麥克風"));
+        }
+
+        // Filter & stream mapping
+        if (videoFilter is null)
+        {
+            // Direct GPU zero-copy: zero video filters!
+            if (audioInputs.Count == 2 && settings.Audio.TrackMode == AudioTrackMode.SingleMixed)
+            {
+                args.Add("-filter_complex \"[1:a][2:a]amix=inputs=2:duration=longest:normalize=0[aout]\"");
+                args.Add("-map 0:v -map \"[aout]\"");
+            }
+            else if (audioInputs.Count == 2 && settings.Audio.TrackMode == AudioTrackMode.DualTrack)
+            {
+                args.Add("-map 0:v -map 1:a -map 2:a");
+                args.Add("-metadata:s:a:0 title=\"GameAudio\" -metadata:s:a:1 title=\"Microphone\"");
+            }
+            else if (audioInputs.Count == 1)
+            {
+                args.Add("-map 0:v -map 1:a");
+            }
+            else
+            {
+                args.Add("-map 0:v");
+            }
+        }
+        else if (audioInputs.Count == 2 && settings.Audio.TrackMode == AudioTrackMode.SingleMixed)
+        {
+            args.Add($"-filter_complex \"[0:v]{videoFilter}[vout];[1:a][2:a]amix=inputs=2:duration=longest:normalize=0[aout]\"");
+            args.Add("-map \"[vout]\" -map \"[aout]\"");
+        }
+        else if (audioInputs.Count == 2 && settings.Audio.TrackMode == AudioTrackMode.DualTrack)
+        {
+            args.Add($"-vf \"{videoFilter}\"");
+            args.Add("-map 0:v -map 1:a -map 2:a");
+            args.Add("-metadata:s:a:0 title=\"GameAudio\" -metadata:s:a:1 title=\"Microphone\"");
+        }
+        else if (audioInputs.Count == 1)
+        {
+            args.Add($"-vf \"{videoFilter}\"");
+            args.Add("-map 0:v -map 1:a");
+        }
+        else
+        {
+            args.Add($"-vf \"{videoFilter}\"");
+            args.Add("-map 0:v");
+        }
+
+        // Video encoder parameters tuned for real-time smooth 60fps CFR capture
+        var encoderExtra = encoder switch
+        {
+            "h264_nvenc" => "-preset p1 -tune ll -rc vbr -bf 0",
+            "h264_amf" => "-quality speed -rc vbr_latency -bf 0",
+            "h264_qsv" => "-preset veryfast -bf 0",
+            _ => "-preset veryfast -tune zerolatency -bf 0"
+        };
+
+        args.Add($"-c:v {encoder} {encoderExtra} -fps_mode cfr -r {fps} -b:v {bitrate}k -maxrate {(int)(bitrate * 1.2)}k -bufsize {bitrate * 2}k");
+        args.Add($"-g {gop} -keyint_min {gop} -force_key_frames \"expr:gte(t,n_forced*2)\"");
+
+        if (audioInputs.Count > 0)
+        {
+            args.Add("-c:a aac -b:a 192k");
+        }
+
+        // Keep continuous PTS/DTS across 2s segments (do NOT pass -reset_timestamps 1) so concat never stutters.
+        var segPattern = Path.Combine(bufferDir, "seg_%08d.ts");
+        args.Add($"-max_muxing_queue_size 1024 -f segment -segment_time 2 -segment_format mpegts \"{segPattern}\"");
+
+        return string.Join(' ', args);
+    }
+
+    private void WriteDiagnosticLog(string message)
+    {
+        try
+        {
+            var path = Path.Combine(_paths.DataRoot, "last_ffmpeg_error.log");
+            File.WriteAllText(path, $"[{DateTimeOffset.Now:O}]\n{message}\n");
+        }
+        catch { }
+    }
+
+    private static string SanitizeFileName(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
+        return string.IsNullOrWhiteSpace(cleaned) ? "Clip" : cleaned;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        await StopInternalAsync();
+        _lifecycleGate.Dispose();
+    }
+}

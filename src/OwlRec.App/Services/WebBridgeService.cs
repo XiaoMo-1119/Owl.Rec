@@ -1,0 +1,422 @@
+using System.Collections.Specialized;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Text.Json;
+using System.Windows;
+using Microsoft.Web.WebView2.Core;
+using OwlRec.Core.Capture;
+using OwlRec.Core.Models;
+using OwlRec.Core.Services;
+
+namespace OwlRec.App.Services;
+
+public sealed class WebBridgeService
+{
+    private readonly OwlRecOrchestrator _orchestrator;
+    private readonly LocalMediaServer _mediaServer;
+    private readonly GameIconExtractor _iconExtractor;
+    private readonly GitHubUpdateService _updateService;
+    private readonly Window _window;
+    private readonly Action _applySettingsSideEffects;
+    private readonly Action _requestAppExit;
+    private CoreWebView2? _webView;
+
+    public WebBridgeService(
+        OwlRecOrchestrator orchestrator,
+        LocalMediaServer mediaServer,
+        GameIconExtractor iconExtractor,
+        GitHubUpdateService updateService,
+        Window window,
+        Action applySettingsSideEffects,
+        Action requestAppExit)
+    {
+        _orchestrator = orchestrator;
+        _mediaServer = mediaServer;
+        _iconExtractor = iconExtractor;
+        _updateService = updateService;
+        _window = window;
+        _applySettingsSideEffects = applySettingsSideEffects;
+        _requestAppExit = requestAppExit;
+
+        _orchestrator.StatusChanged += status => PushEvent("status:updated", status);
+        _orchestrator.ClipCreated += clip => PushEvent("clip:created", clip);
+        _orchestrator.ClipUpdated += clip => PushEvent("clip:updated", clip);
+        _orchestrator.ClipDeleted += id => PushEvent("clip:deleted", new { clipId = id });
+        _orchestrator.ToastRequested += toast => PushEvent("toast:event", toast);
+    }
+
+    public static string GetAppVersion()
+    {
+        var asm = Assembly.GetEntryAssembly() ?? Assembly.GetExecutingAssembly();
+        var infoVer = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(infoVer))
+        {
+            var plusIdx = infoVer.IndexOf('+');
+            return plusIdx >= 0 ? infoVer[..plusIdx] : infoVer;
+        }
+
+        var v = asm.GetName().Version;
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.0.0";
+    }
+
+    public void Attach(CoreWebView2 webView)
+    {
+        _webView = webView;
+        _webView.WebMessageReceived += OnWebMessageReceived;
+    }
+
+    public void PushEvent(string eventName, object? payload)
+    {
+        if (_webView is null) return;
+        var json = JsonSerializer.Serialize(new { @event = eventName, payload }, OwlJsonOptions.Default);
+
+        _window.Dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                _webView?.PostWebMessageAsJson(json);
+            }
+            catch
+            {
+                // Ignore if webview is closing.
+            }
+        });
+    }
+
+    private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        string? requestId = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(e.WebMessageAsJson);
+            var root = doc.RootElement;
+            requestId = root.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
+            var method = root.TryGetProperty("method", out var mEl) ? mEl.GetString() : null;
+            var hasParams = root.TryGetProperty("params", out var paramsEl);
+
+            if (string.IsNullOrWhiteSpace(method) || string.IsNullOrWhiteSpace(requestId))
+            {
+                return;
+            }
+
+            var result = await DispatchAsync(method, hasParams ? paramsEl : default);
+            SendResponse(requestId, result, null);
+        }
+        catch (Exception ex)
+        {
+            if (requestId is not null)
+            {
+                SendResponse(requestId, null, ex.Message);
+            }
+        }
+    }
+
+    private void SendResponse(string id, object? result, string? error)
+    {
+        if (_webView is null) return;
+        var json = JsonSerializer.Serialize(new { id, result, error }, OwlJsonOptions.Default);
+        _window.Dispatcher.BeginInvoke(() =>
+        {
+            try { _webView?.PostWebMessageAsJson(json); } catch { }
+        });
+    }
+
+    private async Task<object?> DispatchAsync(string method, JsonElement p)
+    {
+        switch (method)
+        {
+            case "app:getBootstrap":
+            {
+                var (playback, recording) = WasapiAudioPipeMixer.EnumerateDevices();
+                var monitors = _orchestrator.MonitorLocator.EnumerateMonitors();
+                var totalBytes = await _orchestrator.Repository.GetTotalStorageBytesAsync();
+                return new
+                {
+                    appVersion = GetAppVersion(),
+                    settings = _orchestrator.CurrentSettings,
+                    status = _orchestrator.GetStatusSnapshot(),
+                    mediaServerBaseUrl = _mediaServer.BaseUrl,
+                    monitors,
+                    playbackDevices = playback,
+                    recordingDevices = recording,
+                    usedStorageBytes = totalBytes,
+                    darktideDiagnostics = _orchestrator.Darktide.GetRecentDiagnostics(),
+                    darktideLogsDir = OwlRec.Core.Games.DarktideIntegration.GetDefaultConsoleLogsDirectory(),
+                    darktideActiveLog = _orchestrator.Darktide.ActiveLogFile
+                };
+            }
+
+            case "clips:list":
+            {
+                var filter = p.ValueKind == JsonValueKind.Object
+                    ? JsonSerializer.Deserialize<ClipQueryFilter>(p.GetRawText(), OwlJsonOptions.Default)
+                    : null;
+                var clips = await _orchestrator.Repository.GetClipsAsync(filter);
+                var usedBytes = await _orchestrator.Repository.GetTotalStorageBytesAsync();
+                return new { clips, usedStorageBytes = usedBytes };
+            }
+
+            case "clips:get":
+            {
+                var clipId = GetString(p, "clipId");
+                return await _orchestrator.Repository.GetClipByIdAsync(clipId);
+            }
+
+            case "clips:rename":
+            {
+                var clipId = GetString(p, "clipId");
+                var title = GetString(p, "title");
+                await _orchestrator.Repository.UpdateClipTitleAsync(clipId, title);
+                return await _orchestrator.Repository.GetClipByIdAsync(clipId);
+            }
+
+            case "clips:toggleFavorite":
+            {
+                var clipId = GetString(p, "clipId");
+                var isFav = p.TryGetProperty("isFavorite", out var f) && f.GetBoolean();
+                await _orchestrator.Repository.SetFavoriteAsync(clipId, isFav);
+                return new { ok = true };
+            }
+
+            case "clips:delete":
+            {
+                var clipId = GetString(p, "clipId");
+                await _orchestrator.DeleteClipAsync(clipId);
+                var usedBytes = await _orchestrator.Repository.GetTotalStorageBytesAsync();
+                return new { ok = true, usedStorageBytes = usedBytes };
+            }
+
+            case "clips:deleteBatch":
+            {
+                var ids = p.TryGetProperty("clipIds", out var arr) && arr.ValueKind == JsonValueKind.Array
+                    ? arr.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList()
+                    : [];
+                var deletedCount = await _orchestrator.DeleteClipsBatchAsync(ids);
+                var usedBytes = await _orchestrator.Repository.GetTotalStorageBytesAsync();
+                return new { deletedCount, usedStorageBytes = usedBytes };
+            }
+
+            case "clips:trim":
+            {
+                var clipId = GetString(p, "clipId");
+                var startSec = p.GetProperty("startSeconds").GetDouble();
+                var endSec = p.GetProperty("endSeconds").GetDouble();
+                var lossless = p.TryGetProperty("lossless", out var l) && l.GetBoolean();
+                var progress = new Progress<double>(pct => PushEvent("export:progress", new { percent = pct, mode = "trim" }));
+                return await _orchestrator.TrimExistingClipAsync(clipId, startSec, endSec, lossless, progress);
+            }
+
+            case "clips:exportDiscord":
+            {
+                var clipId = GetString(p, "clipId");
+                var startSec = p.GetProperty("startSeconds").GetDouble();
+                var endSec = p.GetProperty("endSeconds").GetDouble();
+                var targetMb = p.GetProperty("targetSizeMb").GetDouble();
+                var progress = new Progress<double>(pct => PushEvent("export:progress", new { percent = pct, mode = "discord" }));
+                return await _orchestrator.ExportForDiscordAsync(clipId, startSec, endSec, targetMb, progress);
+            }
+
+            case "clips:copyToClipboard":
+            {
+                var clipId = GetString(p, "clipId");
+                var clip = await _orchestrator.Repository.GetClipByIdAsync(clipId);
+                if (clip is null || !File.Exists(clip.FilePath))
+                {
+                    throw new InvalidOperationException("找不到影片檔案。");
+                }
+
+                var filePath = clip.FilePath;
+                await _window.Dispatcher.InvokeAsync(() =>
+                {
+                    var files = new StringCollection { filePath };
+                    System.Windows.Clipboard.SetFileDropList(files);
+                });
+                return new { ok = true };
+            }
+
+            case "clips:openInExplorer":
+            {
+                var clipId = GetString(p, "clipId");
+                var clip = await _orchestrator.Repository.GetClipByIdAsync(clipId);
+                if (clip is not null && File.Exists(clip.FilePath))
+                {
+                    var filePath = clip.FilePath;
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "explorer.exe",
+                        Arguments = $"/select,\"{filePath}\"",
+                        UseShellExecute = true
+                    });
+                }
+                return new { ok = true };
+            }
+
+            case "recorder:saveReplay":
+                return await _orchestrator.SaveInstantReplayAsync();
+
+            case "recorder:toggleRecording":
+                await _orchestrator.ToggleManualRecordingAsync();
+                return _orchestrator.GetStatusSnapshot();
+
+            case "recorder:startBuffer":
+                await _orchestrator.StartManualBufferAsync();
+                return _orchestrator.GetStatusSnapshot();
+
+            case "recorder:stop":
+                await _orchestrator.StopRecorderAsync();
+                return _orchestrator.GetStatusSnapshot();
+
+            case "recorder:addBookmark":
+            {
+                var label = p.ValueKind == JsonValueKind.Object && p.TryGetProperty("label", out var lbl)
+                    ? lbl.GetString() ?? "精彩書籤"
+                    : "精彩書籤";
+                _orchestrator.AddManualBookmark(label);
+                return new { ok = true };
+            }
+
+            case "settings:get":
+                return _orchestrator.CurrentSettings;
+
+            case "settings:save":
+            {
+                var updated = JsonSerializer.Deserialize<AppSettings>(p.GetRawText(), OwlJsonOptions.Default)
+                    ?? throw new InvalidOperationException("設定格式無效");
+                var saved = await _orchestrator.SaveSettingsAsync(updated);
+                _window.Dispatcher.Invoke(_applySettingsSideEffects);
+                _ = Task.Run(() =>
+                {
+                    _iconExtractor.PrimeProfiles(saved.GameProfiles);
+                    PushEvent("game-icons:updated", new { all = true });
+                });
+                return saved;
+            }
+
+            case "settings:reprobeEncoders":
+                return await _orchestrator.ReprobeEncodersAsync();
+
+            case "settings:downloadFfmpeg":
+            {
+                var progress = new Progress<DownloadProgress>(dp => PushEvent("ffmpeg:downloadProgress", dp));
+                var loc = await _orchestrator.DownloadFfmpegAsync(progress);
+                return loc;
+            }
+
+            case "settings:pickFolder":
+            {
+                return await _window.Dispatcher.InvokeAsync(() =>
+                {
+                    using var dlg = new System.Windows.Forms.FolderBrowserDialog
+                    {
+                        Description = "選擇 OWLREC 錄影儲存資料夾",
+                        UseDescriptionForTitle = true
+                    };
+                    return dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK ? dlg.SelectedPath : null;
+                });
+            }
+
+            case "settings:pickExe":
+            {
+                var filter = p.ValueKind == JsonValueKind.Object && p.TryGetProperty("filter", out var flt)
+                    ? flt.GetString() ?? "執行檔 (*.exe)|*.exe|所有檔案 (*.*)|*.*"
+                    : "執行檔 (*.exe)|*.exe|所有檔案 (*.*)|*.*";
+                return await _window.Dispatcher.InvokeAsync(() =>
+                {
+                    var dlg = new Microsoft.Win32.OpenFileDialog { Filter = filter };
+                    return dlg.ShowDialog(_window) == true ? dlg.FileName : null;
+                });
+            }
+
+            case "games:getDarktideDiagnostics":
+                return new
+                {
+                    entries = _orchestrator.Darktide.GetRecentDiagnostics(),
+                    logsDir = OwlRec.Core.Games.DarktideIntegration.GetDefaultConsoleLogsDirectory(),
+                    activeLog = _orchestrator.Darktide.ActiveLogFile
+                };
+
+            case "games:testDarktideLog":
+            {
+                var picked = await _window.Dispatcher.InvokeAsync(() =>
+                {
+                    var dlg = new Microsoft.Win32.OpenFileDialog
+                    {
+                        Title = "選擇黑潮 console-*.log 測試解析",
+                        Filter = "Log files (*.log)|*.log|All files (*.*)|*.*"
+                    };
+                    var logsDir = OwlRec.Core.Games.DarktideIntegration.GetDefaultConsoleLogsDirectory();
+                    if (Directory.Exists(logsDir)) dlg.InitialDirectory = logsDir;
+                    return dlg.ShowDialog(_window) == true ? dlg.FileName : null;
+                });
+
+                if (string.IsNullOrEmpty(picked)) return null;
+                return new
+                {
+                    file = picked,
+                    entries = _orchestrator.Darktide.TestParseLogFile(picked)
+                };
+            }
+
+            case "update:check":
+                return await _updateService.CheckForUpdatesAsync(
+                    GetAppVersion(),
+                    _orchestrator.CurrentSettings.GitHubRepo);
+
+            case "update:downloadAndInstall":
+            {
+                var update = JsonSerializer.Deserialize<UpdateCheckResult>(p.GetRawText(), OwlJsonOptions.Default)
+                    ?? throw new InvalidOperationException("更新資訊無效");
+                var progress = new Progress<DownloadProgress>(dp => PushEvent("update:downloadProgress", dp));
+                var downloadedPath = await _updateService.DownloadUpdateAssetAsync(update, progress);
+                _updateService.LaunchUpdateAndPrepareExit(downloadedPath, update.IsInstallerAsset, Environment.ProcessId);
+                _ = _window.Dispatcher.BeginInvoke(_requestAppExit);
+                return new { ok = true };
+            }
+
+            case "update:openReleasePage":
+            {
+                var url = GetString(p, "url");
+                if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+                    uri.Scheme == Uri.UriSchemeHttps &&
+                    uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    Process.Start(new ProcessStartInfo { FileName = uri.ToString(), UseShellExecute = true });
+                }
+                return new { ok = true };
+            }
+
+            case "window:startDrag":
+                _window.Dispatcher.Invoke(() => (_window as MainWindow)?.BeginWindowDrag());
+                return new { ok = true };
+
+            case "window:minimize":
+                _window.Dispatcher.Invoke(() => _window.WindowState = WindowState.Minimized);
+                return new { ok = true };
+
+            case "window:maximize":
+                _window.Dispatcher.Invoke(() =>
+                {
+                    _window.WindowState = _window.WindowState == WindowState.Maximized
+                        ? WindowState.Normal
+                        : WindowState.Maximized;
+                });
+                return new { ok = true };
+
+            case "window:close":
+            case "window:hideToTray":
+                _window.Dispatcher.Invoke(() => _window.Hide());
+                return new { ok = true };
+
+            default:
+                throw new InvalidOperationException($"未知的橋接指令：{method}");
+        }
+    }
+
+    private static string GetString(JsonElement obj, string key)
+    {
+        return obj.TryGetProperty(key, out var val) && val.ValueKind == JsonValueKind.String
+            ? val.GetString() ?? string.Empty
+            : string.Empty;
+    }
+}

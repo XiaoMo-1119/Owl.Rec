@@ -1,0 +1,47 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using OwlRec.Core.Storage;
+
+namespace OwlRec.App;
+
+public partial class App : System.Windows.Application
+{
+    private static readonly IntPtr HWND_BROADCAST = new(0xffff);
+    private Mutex? _instanceMutex;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        _instanceMutex = new Mutex(true, "Global\\OwlRec_SingleInstance_Mutex", out var createdNew);
+        if (!createdNew)
+        {
+            if (OwlRec.App.MainWindow.WmShowOwlRec != 0)
+            {
+                PostMessage(HWND_BROADCAST, OwlRec.App.MainWindow.WmShowOwlRec, IntPtr.Zero, IntPtr.Zero);
+            }
+            Shutdown();
+            return;
+        }
+
+        var startMinimized = e.Args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
+        var paths = new AppPaths();
+        var mainWindow = new MainWindow(paths, startMinimized);
+        MainWindow = mainWindow;
+
+        if (!startMinimized)
+        {
+            mainWindow.Show();
+        }
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        try { _instanceMutex?.ReleaseMutex(); } catch { }
+        _instanceMutex?.Dispose();
+        base.OnExit(e);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+}

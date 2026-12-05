@@ -1,0 +1,273 @@
+import { Star, Trash2, Copy, Play, Film, Check } from 'lucide-react';
+import { formatBytes, formatDuration } from '../api/bridge';
+import type { ClipRecord, TimelineEvent } from '../types/models';
+import { useChampionIconUrl } from '../utils/championIcons';
+import { EventIcon, getEventVisual } from './EventIcon';
+import { GameIcon } from './GameIcon';
+
+interface ClipCardProps {
+  clip: ClipRecord;
+  mediaServerBaseUrl: string;
+  selectionMode: boolean;
+  isSelected: boolean;
+  onToggleSelect: (clipId: string) => void;
+  onOpen: (clip: ClipRecord) => void;
+  onToggleFavorite: (clip: ClipRecord) => void;
+  onCopyFile: (clip: ClipRecord) => void;
+  onDelete: (clip: ClipRecord) => void;
+}
+
+export function groupClipEvents(events: TimelineEvent[]) {
+  return events.reduce<{ sample: TimelineEvent; count: number }[]>((acc, ev) => {
+    const key = `${ev.eventType}:${ev.eventType === 'Objective' ? ev.label : ''}`;
+    const existing = acc.find(
+      (x) => `${x.sample.eventType}:${x.sample.eventType === 'Objective' ? x.sample.label : ''}` === key
+    );
+    if (existing) existing.count++;
+    else acc.push({ sample: ev, count: 1 });
+    return acc;
+  }, []);
+}
+
+export function ClipCard({
+  clip,
+  mediaServerBaseUrl,
+  selectionMode,
+  isSelected,
+  onToggleSelect,
+  onOpen,
+  onToggleFavorite,
+  onCopyFile,
+  onDelete,
+}: ClipCardProps) {
+  const result = clip.metadata?.result;
+  const isWin = result === 'Win';
+  const isLose = result === 'Lose';
+  const hasKda = clip.metadata?.kills !== undefined && clip.metadata?.kills !== null;
+  const chapterCount = clip.metadata?.chapters?.length ?? 0;
+
+  const champIconUrl = useChampionIconUrl(clip.metadata?.championId, clip.metadata?.championName);
+
+  const typeLabel =
+    clip.clipType === 'FullMatch'
+      ? '完整對局'
+      : clip.clipType === 'AutoHighlight'
+      ? chapterCount > 1
+        ? `對局精華 · ${chapterCount} 段`
+        : '自動精華'
+      : clip.clipType === 'TrimmedExport'
+      ? '剪輯匯出'
+      : '即時重播';
+
+  const thumbUrl = clip.thumbnailPath ? `${mediaServerBaseUrl}/thumb/${clip.id}` : '';
+  const dateStr = new Date(clip.createdAtUtc).toLocaleString('zh-TW', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+
+  const groupedEvents = groupClipEvents(clip.events);
+  const rowWash = isWin ? 'dpm-row-win' : isLose ? 'dpm-row-loss' : 'dpm-row-neutral';
+  const neonBottomClass = isWin
+    ? 'neon-edge-bottom--win'
+    : isLose
+    ? 'neon-edge-bottom--loss'
+    : clip.isFavorite || clip.clipType === 'ManualReplay'
+    ? 'neon-edge-bottom--gold'
+    : clip.clipType === 'AutoHighlight'
+    ? 'neon-edge-bottom--violet'
+    : 'neon-edge-bottom--cyan';
+
+  const handlePrimaryClick = () => {
+    if (selectionMode) {
+      onToggleSelect(clip.id);
+    } else {
+      onOpen(clip);
+    }
+  };
+
+  return (
+    <div
+      onClick={selectionMode ? () => onToggleSelect(clip.id) : undefined}
+      className={`clip-card neon-edge-bottom ${neonBottomClass} group relative rounded-md ${rowWash} flex flex-col ${
+        isSelected
+          ? 'ring-2 ring-[#A6B0F2] border-[#A6B0F2]/60'
+          : 'border border-white/[0.09]'
+      } ${selectionMode ? 'cursor-pointer' : ''}`}
+    >
+      {/* Thumbnail */}
+      <div
+        onClick={(e) => {
+          e.stopPropagation();
+          handlePrimaryClick();
+        }}
+        className="relative aspect-video bg-[#060708] overflow-hidden cursor-pointer"
+      >
+        {thumbUrl ? (
+          <img
+            src={thumbUrl}
+            alt={clip.title}
+            className="clip-thumb-img w-full h-full object-cover"
+            loading="lazy"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-[#363A3D]">
+            <Film className="w-9 h-9" />
+          </div>
+        )}
+
+        <div className="absolute inset-0 bg-gradient-to-t from-[#060708]/90 via-transparent to-[#060708]/25" />
+
+        {!selectionMode && (
+          <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+            <div className="w-10 h-10 rounded-full bg-[#FFD47D] text-[#060708] flex items-center justify-center shadow-lg">
+              <Play className="w-4 h-4 fill-current ml-0.5" />
+            </div>
+          </div>
+        )}
+
+        {/* Top badges & selection checkbox */}
+        <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            {selectionMode && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleSelect(clip.id);
+                }}
+                className={`w-5 h-5 rounded flex items-center justify-center border transition-colors ${
+                  isSelected
+                    ? 'bg-[#A6B0F2] border-[#A6B0F2] text-[#060708]'
+                    : 'bg-[#060708]/80 border-white/30 text-transparent hover:border-[#A6B0F2]'
+                }`}
+              >
+                <Check className="w-3.5 h-3.5 stroke-[3]" />
+              </button>
+            )}
+            <span className="px-1.5 py-0.5 rounded bg-[#060708]/85 border border-white/10 text-[10px] font-semibold text-[#E8E8E8]">
+              {typeLabel}
+            </span>
+          </div>
+
+          {!selectionMode && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleFavorite(clip);
+              }}
+              className={`btn-press p-1 rounded border cursor-pointer ${
+                clip.isFavorite
+                  ? 'bg-[#FFD47D]/20 border-[#FFD47D]/50 text-[#FFD47D]'
+                  : 'bg-[#060708]/75 border-white/10 text-[#9B9C9E] opacity-0 group-hover:opacity-100 hover:text-[#FFD47D]'
+              }`}
+              title={clip.isFavorite ? '取消收藏' : '加入收藏'}
+            >
+              <Star className={`w-3.5 h-3.5 ${clip.isFavorite ? 'fill-current' : ''}`} />
+            </button>
+          )}
+        </div>
+
+        {/* Bottom game + champion portrait + duration */}
+        <div className="absolute bottom-2 left-2 right-2 flex items-end justify-between text-[11px]">
+          <div className="flex items-center gap-2 min-w-0">
+            {clip.gameId === 'lol' && champIconUrl && (
+              <img
+                src={champIconUrl}
+                alt={clip.metadata?.championName ?? 'Champion'}
+                className="w-10 h-10 rounded border border-[#C89B3C]/80 object-cover shadow-md shrink-0 bg-[#0D0F10]"
+              />
+            )}
+            <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-[#060708]/85 text-[#E8E8E8] font-medium truncate max-w-[150px]">
+              <GameIcon gameId={clip.gameId} size={13} />
+              <span className="truncate">{clip.gameName}</span>
+            </span>
+          </div>
+
+          <span className="px-1.5 py-0.5 rounded bg-[#060708]/90 text-white font-mono-stats shrink-0">
+            {formatDuration(clip.durationSeconds)}
+          </span>
+        </div>
+      </div>
+
+      {/* Body */}
+      <div className="p-3 flex-1 flex flex-col justify-between gap-2.5">
+        <div className="space-y-1.5">
+          <h3
+            onClick={(e) => {
+              e.stopPropagation();
+              handlePrimaryClick();
+            }}
+            className="text-[13px] font-semibold text-white truncate cursor-pointer hover:text-[#A6B0F2]"
+            title={clip.title}
+          >
+            {clip.title}
+          </h3>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {clip.metadata?.championName && (
+              <span className="px-1.5 py-0.5 rounded bg-[#0D0F10] border border-white/[0.08] text-[11px] text-[#E8E8E8] font-medium">
+                {clip.metadata.championName}
+              </span>
+            )}
+            {hasKda && (
+              <span className="px-1.5 py-0.5 rounded bg-[#0D0F10] border border-white/[0.08] text-[11px] font-mono-stats text-[#CDCECF]">
+                {clip.metadata?.kills}/<span className="text-[#F03A38]">{clip.metadata?.deaths}</span>/{clip.metadata?.assists}
+              </span>
+            )}
+
+            {groupedEvents.slice(0, 4).map(({ sample, count }) => {
+              const visual = getEventVisual(sample.eventType, sample.label);
+              return (
+                <span
+                  key={`${sample.id}_${sample.eventType}`}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono-stats ${visual.bgClass} ${visual.textClass} ${visual.borderClass}`}
+                  title={sample.label}
+                >
+                  <EventIcon eventType={sample.eventType} label={sample.label} size={11} />
+                  {count > 1 ? `x${count}` : visual.badgeText ?? ''}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="pt-2 border-t border-white/[0.07] flex items-center justify-between text-[11px] text-[#9B9C9E]">
+          <div className="flex items-center gap-2 font-mono-stats">
+            <span>{dateStr}</span>
+            <span>·</span>
+            <span className="text-[#82DBF7]">{formatBytes(clip.fileSizeBytes)}</span>
+          </div>
+
+          {!selectionMode && (
+            <div className="flex items-center gap-0.5">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCopyFile(clip);
+                }}
+                className="btn-press p-1 rounded hover:bg-white/[0.08] text-[#9B9C9E] hover:text-white cursor-pointer"
+                title="複製影片檔案（直接貼上 Discord）"
+              >
+                <Copy className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete(clip);
+                }}
+                className="btn-press p-1 rounded hover:bg-[#F03A38]/15 text-[#9B9C9E] hover:text-[#F03A38] cursor-pointer"
+                title="刪除影片"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

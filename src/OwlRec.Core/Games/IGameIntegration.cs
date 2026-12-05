@@ -1,0 +1,41 @@
+using OwlRec.Core.Models;
+
+namespace OwlRec.Core.Games;
+
+public sealed record MatchInfo(
+    string GameId,
+    string GameName,
+    string? TitleHint,
+    ClipMetadata? Metadata,
+    DateTimeOffset TimestampUtc,
+    double? GameTimeSeconds = null
+);
+
+public sealed record MatchResultInfo(
+    string GameId,
+    string GameName,
+    string? TitleHint,
+    ClipMetadata? Metadata,
+    DateTimeOffset TimestampUtc,
+    double? GameTimeSeconds = null
+);
+
+public sealed record DetectedGameEvent(
+    string GameId,
+    TimelineEventType EventType,
+    string Label,
+    DateTimeOffset TimestampUtc,
+    ClipMetadata? MetadataSnapshot = null,
+    double? GameTimeSeconds = null
+);
+
+public interface IGameIntegration : IAsyncDisposable
+{
+    string GameId { get; }
+    event Action<MatchInfo>? MatchStarted;
+    event Action<MatchResultInfo>? MatchEnded;
+    event Action<DetectedGameEvent>? GameEventDetected;
+
+    Task StartMonitoringAsync(int processId, CancellationToken ct = default);
+    Task StopMonitoringAsync();
+}

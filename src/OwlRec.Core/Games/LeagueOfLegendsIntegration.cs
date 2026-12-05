@@ -1,0 +1,427 @@
+using System.Net.Http;
+using System.Text.Json;
+using OwlRec.Core.Models;
+
+namespace OwlRec.Core.Games;
+
+public sealed record LeagueParsedFrame(
+    bool MatchActive,
+    bool GameEnded,
+    string? GameEndResult,
+    ClipMetadata Metadata,
+    List<DetectedGameEvent> NewEvents
+);
+
+public sealed class LeagueEventParser
+{
+    private readonly HashSet<int> _seenEventIds = [];
+    private bool _matchStartedEmitted;
+    private bool _gameEndEmitted;
+
+    public void Reset()
+    {
+        _seenEventIds.Clear();
+        _matchStartedEmitted = false;
+        _gameEndEmitted = false;
+    }
+
+    public LeagueParsedFrame ParseAllGameData(string json, DateTimeOffset timestampUtc)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        var activeIdentifiers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (root.TryGetProperty("activePlayer", out var activePlayer))
+        {
+            TryAddName(activePlayer, "riotIdGameName", activeIdentifiers);
+            TryAddName(activePlayer, "riotId", activeIdentifiers);
+            TryAddName(activePlayer, "summonerName", activeIdentifiers);
+        }
+
+        string? championName = null;
+        string? championId = null;
+        int kills = 0, deaths = 0, assists = 0;
+
+        if (root.TryGetProperty("allPlayers", out var allPlayers) && allPlayers.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var p in allPlayers.EnumerateArray())
+            {
+                var matches = IsSelfPlayer(p, activeIdentifiers);
+                if (!matches) continue;
+
+                championName = p.TryGetProperty("championName", out var champEl) ? champEl.GetString() : null;
+                var rawChamp = p.TryGetProperty("rawChampionName", out var rawEl) ? rawEl.GetString() : null;
+                championId = ExtractChampionId(rawChamp, championName);
+
+                if (p.TryGetProperty("scores", out var scores))
+                {
+                    kills = scores.TryGetProperty("kills", out var k) ? k.GetInt32() : 0;
+                    deaths = scores.TryGetProperty("deaths", out var d) ? d.GetInt32() : 0;
+                    assists = scores.TryGetProperty("assists", out var a) ? a.GetInt32() : 0;
+                }
+                break;
+            }
+        }
+
+        string? gameMode = null;
+        double? currentGameTime = null;
+        if (root.TryGetProperty("gameData", out var gameData))
+        {
+            if (gameData.TryGetProperty("gameMode", out var modeEl))
+            {
+                gameMode = modeEl.GetString();
+            }
+            if (gameData.TryGetProperty("gameTime", out var gtEl) && gtEl.ValueKind == JsonValueKind.Number)
+            {
+                currentGameTime = gtEl.GetDouble();
+            }
+        }
+
+        var metadata = new ClipMetadata
+        {
+            ChampionName = championName,
+            ChampionId = championId,
+            Kills = kills,
+            Deaths = deaths,
+            Assists = assists,
+            GameMode = gameMode,
+            MatchDurationSeconds = currentGameTime
+        };
+
+        var newEvents = new List<DetectedGameEvent>();
+        var gameEnded = false;
+        string? gameEndResult = null;
+        var hasEvents = false;
+
+        if (root.TryGetProperty("events", out var eventsObj) &&
+            eventsObj.TryGetProperty("Events", out var eventsArr) &&
+            eventsArr.ValueKind == JsonValueKind.Array)
+        {
+            hasEvents = eventsArr.GetArrayLength() > 0;
+            foreach (var ev in eventsArr.EnumerateArray())
+            {
+                if (!ev.TryGetProperty("EventID", out var idEl) || !ev.TryGetProperty("EventName", out var nameEl))
+                {
+                    continue;
+                }
+
+                var eventId = idEl.GetInt32();
+                if (!_seenEventIds.Add(eventId))
+                {
+                    continue;
+                }
+
+                var eventName = nameEl.GetString() ?? string.Empty;
+                double? eventGameTime = ev.TryGetProperty("EventTime", out var etEl) && etEl.ValueKind == JsonValueKind.Number
+                    ? etEl.GetDouble()
+                    : currentGameTime;
+
+                switch (eventName)
+                {
+                    case "GameStart":
+                        _matchStartedEmitted = true;
+                        break;
+
+                    case "ChampionKill":
+                        var killer = GetStr(ev, "KillerName");
+                        var victim = GetStr(ev, "VictimName");
+                        var assisters = GetStrList(ev, "Assisters");
+
+                        if (MatchesSelf(killer, activeIdentifiers))
+                        {
+                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Kill, $"擊殺 {victim}", timestampUtc, metadata, eventGameTime));
+                        }
+                        else if (MatchesSelf(victim, activeIdentifiers))
+                        {
+                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Death, $"陣亡 ({killer})", timestampUtc, metadata, eventGameTime));
+                        }
+                        else if (assisters.Any(a => MatchesSelf(a, activeIdentifiers)))
+                        {
+                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Assist, $"助攻 ({victim})", timestampUtc, metadata, eventGameTime));
+                        }
+                        break;
+
+                    case "Multikill":
+                        var mkKiller = GetStr(ev, "KillerName");
+                        var streak = ev.TryGetProperty("KillStreak", out var ks) ? ks.GetInt32() : 2;
+                        if (MatchesSelf(mkKiller, activeIdentifiers))
+                        {
+                            var label = streak switch
+                            {
+                                2 => "雙殺",
+                                3 => "三殺",
+                                4 => "四殺",
+                                >= 5 => "五殺 PENTA",
+                                _ => $"{streak} 連殺"
+                            };
+                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Multikill, label, timestampUtc, metadata, eventGameTime));
+                        }
+                        break;
+
+                    case "DragonKill":
+                    case "BaronKill":
+                    case "HeraldKill":
+                    case "HordeKill":
+                        var objKiller = GetStr(ev, "KillerName");
+                        if (MatchesSelf(objKiller, activeIdentifiers))
+                        {
+                            var stolen = ev.TryGetProperty("Stolen", out var st) && st.GetString()?.Equals("True", StringComparison.OrdinalIgnoreCase) == true;
+                            var objName = eventName switch
+                            {
+                                "DragonKill" => "飛龍",
+                                "BaronKill" => "巴龍",
+                                "HeraldKill" => "預示者",
+                                _ => "虛空幼蟲"
+                            };
+                            var label = stolen ? $"搶下{objName}" : $"擊殺{objName}";
+                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Objective, label, timestampUtc, metadata, eventGameTime));
+                        }
+                        break;
+
+                    case "GameEnd":
+                        if (!_gameEndEmitted)
+                        {
+                            _gameEndEmitted = true;
+                            gameEnded = true;
+                            gameEndResult = GetStr(ev, "Result");
+                            metadata.Result = gameEndResult;
+                            if (eventGameTime.HasValue)
+                            {
+                                metadata.MatchDurationSeconds = Math.Max(metadata.MatchDurationSeconds ?? 0, eventGameTime.Value);
+                            }
+                        }
+                        break;
+                }
+            }
+        }
+
+        var matchActive = _matchStartedEmitted || hasEvents || !string.IsNullOrEmpty(championName);
+        return new LeagueParsedFrame(matchActive, gameEnded, gameEndResult, metadata, newEvents);
+    }
+
+    private static void TryAddName(JsonElement obj, string prop, HashSet<string> set)
+    {
+        if (obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String)
+        {
+            var val = el.GetString();
+            if (!string.IsNullOrWhiteSpace(val))
+            {
+                set.Add(val);
+                var hashIdx = val.IndexOf('#');
+                if (hashIdx > 0)
+                {
+                    set.Add(val[..hashIdx]);
+                }
+            }
+        }
+    }
+
+    private static bool IsSelfPlayer(JsonElement player, HashSet<string> selfIds)
+    {
+        return MatchesSelf(GetStr(player, "riotIdGameName"), selfIds) ||
+               MatchesSelf(GetStr(player, "riotId"), selfIds) ||
+               MatchesSelf(GetStr(player, "summonerName"), selfIds);
+    }
+
+    private static bool MatchesSelf(string? candidate, HashSet<string> selfIds)
+    {
+        if (string.IsNullOrWhiteSpace(candidate)) return false;
+        if (selfIds.Contains(candidate)) return true;
+        var hashIdx = candidate.IndexOf('#');
+        return hashIdx > 0 && selfIds.Contains(candidate[..hashIdx]);
+    }
+
+    private static string? ExtractChampionId(string? rawChampionName, string? championName)
+    {
+        if (!string.IsNullOrWhiteSpace(rawChampionName))
+        {
+            const string prefix = "game_character_displayname_";
+            var id = rawChampionName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                ? rawChampionName[prefix.Length..]
+                : rawChampionName;
+            if (!string.IsNullOrWhiteSpace(id))
+            {
+                return id.Trim();
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(championName) && championName.All(c => c < 128 && (char.IsLetterOrDigit(c) || c == ' ' || c == '\'')))
+        {
+            return new string(championName.Where(char.IsLetterOrDigit).ToArray());
+        }
+
+        return null;
+    }
+
+    private static string GetStr(JsonElement el, string prop)
+    {
+        return el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString() ?? string.Empty
+            : string.Empty;
+    }
+
+    private static List<string> GetStrList(JsonElement el, string prop)
+    {
+        var list = new List<string>();
+        if (el.TryGetProperty(prop, out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && item.GetString() is { } s)
+                {
+                    list.Add(s);
+                }
+            }
+        }
+        return list;
+    }
+}
+
+public sealed class LeagueOfLegendsIntegration : IGameIntegration
+{
+    private const string EndpointUrl = "https://127.0.0.1:2999/liveclientdata/allgamedata";
+    private readonly HttpClient _http;
+    private readonly LeagueEventParser _parser = new();
+    private CancellationTokenSource? _cts;
+    private Task? _pollTask;
+    private bool _inMatch;
+    private ClipMetadata? _latestMetadata;
+
+    public string GameId => "lol";
+    public event Action<MatchInfo>? MatchStarted;
+    public event Action<MatchResultInfo>? MatchEnded;
+    public event Action<DetectedGameEvent>? GameEventDetected;
+
+    public LeagueOfLegendsIntegration()
+    {
+        var handler = new HttpClientHandler
+        {
+            ServerCertificateCustomValidationCallback = (req, _, _, _) =>
+                req.RequestUri is not null &&
+                req.RequestUri.Host == "127.0.0.1" &&
+                req.RequestUri.Port == 2999
+        };
+        _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(2) };
+    }
+
+    public Task StartMonitoringAsync(int processId, CancellationToken ct = default)
+    {
+        _parser.Reset();
+        _inMatch = false;
+        _latestMetadata = null;
+        _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _pollTask = Task.Run(() => PollLoopAsync(_cts.Token), CancellationToken.None);
+        return Task.CompletedTask;
+    }
+
+    public async Task StopMonitoringAsync()
+    {
+        if (_cts is not null)
+        {
+            _cts.Cancel();
+            if (_pollTask is not null)
+            {
+                try { await _pollTask.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+            }
+            _cts.Dispose();
+            _cts = null;
+            _pollTask = null;
+        }
+
+        if (_inMatch)
+        {
+            _inMatch = false;
+            MatchEnded?.Invoke(new MatchResultInfo(
+                GameId,
+                "英雄聯盟",
+                BuildMatchTitle(_latestMetadata),
+                _latestMetadata,
+                DateTimeOffset.UtcNow));
+        }
+    }
+
+    private async Task PollLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                var json = await _http.GetStringAsync(EndpointUrl, ct);
+                var now = DateTimeOffset.UtcNow;
+                var frame = _parser.ParseAllGameData(json, now);
+                _latestMetadata = frame.Metadata;
+
+                if (frame.MatchActive && !_inMatch)
+                {
+                    _inMatch = true;
+                    MatchStarted?.Invoke(new MatchInfo(
+                        GameId,
+                        "英雄聯盟",
+                        BuildMatchTitle(frame.Metadata),
+                        frame.Metadata,
+                        now));
+                }
+
+                foreach (var ev in frame.NewEvents)
+                {
+                    GameEventDetected?.Invoke(ev);
+                }
+
+                if (frame.GameEnded && _inMatch)
+                {
+                    _inMatch = false;
+                    MatchEnded?.Invoke(new MatchResultInfo(
+                        GameId,
+                        "英雄聯盟",
+                        BuildMatchTitle(frame.Metadata),
+                        frame.Metadata,
+                        now));
+                    _parser.Reset();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch
+            {
+                // API unavailable between client lobby and loading screen.
+            }
+
+            try
+            {
+                await Task.Delay(1000, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    private static string BuildMatchTitle(ClipMetadata? meta)
+    {
+        if (meta is null || string.IsNullOrWhiteSpace(meta.ChampionName))
+        {
+            return $"英雄聯盟 對局 {DateTimeOffset.Now:MM/dd HH:mm}";
+        }
+
+        var resultTag = meta.Result switch
+        {
+            "Win" => "勝利",
+            "Lose" => "敗北",
+            _ => string.Empty
+        };
+
+        var kda = $"{meta.Kills ?? 0}/{meta.Deaths ?? 0}/{meta.Assists ?? 0}";
+        return string.IsNullOrEmpty(resultTag)
+            ? $"{meta.ChampionName} ({kda})"
+            : $"{meta.ChampionName} · {resultTag} ({kda})";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopMonitoringAsync();
+        _http.Dispose();
+    }
+}

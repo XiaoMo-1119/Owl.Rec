@@ -1,0 +1,105 @@
+using System.Diagnostics;
+using OwlRec.Core.Capture;
+using OwlRec.Core.Models;
+using OwlRec.Core.Storage;
+using Xunit;
+
+namespace OwlRec.Core.Tests;
+
+public sealed class FfmpegArgumentsTests : IDisposable
+{
+    private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "owlrec_args_" + Guid.NewGuid().ToString("N"));
+
+    public FfmpegArgumentsTests()
+    {
+        Directory.CreateDirectory(_tempDir);
+    }
+
+    [Fact]
+    public void BuildFfmpegArgumentsUsesDirectZeroCopyWithoutScaleD3d11OrHwdownload()
+    {
+        var settings = new AppSettings
+        {
+            Fps = 60,
+            Resolution = VideoResolutionPreset.P1080,
+            VideoBitrateKbps = 12000,
+            Audio = new AudioSettings { TrackMode = AudioTrackMode.SingleMixed }
+        };
+
+        var zeroCopyArgs = UnifiedSegmentRecorder.BuildFfmpegArguments(
+            settings, "h264_nvenc", 0, 1920, 1080, null,
+            useZeroCopyGpu: true, useGdigrabFallback: false,
+            @"\\.\pipe\mix", null, _tempDir);
+
+        Assert.DoesNotContain("-thread_queue_size", zeroCopyArgs);
+        Assert.DoesNotContain("-reset_timestamps", zeroCopyArgs);
+        Assert.DoesNotContain("scale_d3d11", zeroCopyArgs);
+        Assert.DoesNotContain("hwdownload", zeroCopyArgs);
+        Assert.DoesNotContain("-vf", zeroCopyArgs);
+        Assert.DoesNotContain("-filter_complex", zeroCopyArgs);
+        Assert.Contains("-map 0:v -map 1:a", zeroCopyArgs);
+        Assert.Contains("-max_muxing_queue_size 1024", zeroCopyArgs);
+        Assert.Contains("-bf 0", zeroCopyArgs);
+        Assert.Contains("-fps_mode cfr", zeroCopyArgs);
+
+        var gdiArgs = UnifiedSegmentRecorder.BuildFfmpegArguments(
+            settings, "libx264", 0, 1920, 1080, null,
+            useZeroCopyGpu: false, useGdigrabFallback: true,
+            @"\\.\pipe\sys", null, _tempDir);
+
+        Assert.DoesNotContain("-thread_queue_size", gdiArgs);
+        Assert.Contains("-f gdigrab", gdiArgs);
+    }
+
+    [Fact]
+    public async Task GeneratedOutputPipelineExecutesCleanlyWithRealFfmpeg()
+    {
+        var loc = new FfmpegProvisioner(new AppPaths(_tempDir)).Resolve();
+        Assert.True(loc.IsReady);
+
+        var settings = new AppSettings
+        {
+            Fps = 60,
+            Resolution = VideoResolutionPreset.P1080,
+            VideoBitrateKbps = 12000,
+            Audio = new AudioSettings { TrackMode = AudioTrackMode.SingleMixed }
+        };
+
+        // Test fallback video-filter + C#-mixed single audio pipe output flags against real FFmpeg 9.1
+        var generated = UnifiedSegmentRecorder.BuildFfmpegArguments(
+            settings, "h264_nvenc", 0, 1920, 1080, null,
+            useZeroCopyGpu: false, useGdigrabFallback: false,
+            "PIPE_MIX", null, _tempDir);
+
+        var outputStartIdx = generated.IndexOf("-vf", StringComparison.Ordinal);
+        Assert.True(outputStartIdx > 0);
+        var outputPart = generated[outputStartIdx..].Replace("hwdownload,format=bgra,", string.Empty);
+
+        var testArgs =
+            "-y -hide_banner -loglevel error " +
+            "-f lavfi -i \"testsrc=size=1920x1080:rate=60:duration=2\" " +
+            "-f lavfi -i \"anullsrc=r=48000:cl=stereo:d=2\" " +
+            outputPart;
+
+        using var proc = Process.Start(new ProcessStartInfo
+        {
+            FileName = loc.FfmpegPath,
+            Arguments = testArgs,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        })!;
+
+        var stderr = await proc.StandardError.ReadToEndAsync();
+        await proc.WaitForExitAsync();
+
+        Assert.True(proc.ExitCode == 0, $"FFmpeg exited with {proc.ExitCode}: {stderr}");
+        var segments = Directory.GetFiles(_tempDir, "seg_*.ts");
+        Assert.NotEmpty(segments);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_tempDir, recursive: true); } catch { }
+    }
+}

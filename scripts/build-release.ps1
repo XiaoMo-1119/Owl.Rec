@@ -1,0 +1,117 @@
+﻿param(
+    [switch]$SkipFfmpegDownload,
+    [switch]$SkipRestore,
+    [switch]$SkipInstaller,
+    [bool]$SelfContained = $true
+)
+
+$ErrorActionPreference = "Stop"
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$frontendDir = Join-Path $repoRoot "src\frontend"
+$appProj = Join-Path $repoRoot "src\OwlRec.App\OwlRec.App.csproj"
+$distDir = Join-Path $repoRoot "dist\OWLREC"
+$releasesDir = Join-Path $repoRoot "dist\releases"
+$toolsDir = Join-Path $repoRoot "tools\ffmpeg"
+$issPath = Join-Path $repoRoot "installer\OWLREC.iss"
+
+# Read <Version> from OwlRec.App.csproj
+[xml]$projXml = Get-Content $appProj
+$appVersion = ($projXml.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
+if ([string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = "1.0.0" }
+
+Write-Host "[OWLREC] 目標版本：v$appVersion" -ForegroundColor Cyan
+
+if ((-not $SkipFfmpegDownload) -and (-not (Test-Path (Join-Path $toolsDir "ffmpeg.exe")))) {
+    Write-Host "[OWLREC] 準備 FFmpeg..." -ForegroundColor Cyan
+    & (Join-Path $PSScriptRoot "setup-ffmpeg.ps1")
+}
+
+Write-Host "[OWLREC] 建置 React 前端..." -ForegroundColor Cyan
+Push-Location $frontendDir
+try {
+    if (-not (Test-Path "node_modules")) {
+        npm install
+    }
+    npx tsc --noEmit
+    if ($LASTEXITCODE -ne 0) { throw "TypeScript 檢查失敗" }
+    npm run build
+    if ($LASTEXITCODE -ne 0) { throw "前端建置失敗" }
+}
+finally {
+    Pop-Location
+}
+
+if (Test-Path $distDir) {
+    Remove-Item -Recurse -Force $distDir
+}
+New-Item -ItemType Directory -Force -Path $releasesDir | Out-Null
+
+if (-not $SkipRestore) {
+    Write-Host "[OWLREC] 還原 NuGet 套件 (win-x64)..." -ForegroundColor Cyan
+    dotnet restore $appProj -r win-x64
+    if ($LASTEXITCODE -ne 0) { throw "dotnet restore 失敗" }
+}
+
+$scFlag = if ($SelfContained) { "true" } else { "false" }
+Write-Host "[OWLREC] 發行 OWLREC (.NET 8 win-x64, SelfContained=$scFlag)..." -ForegroundColor Cyan
+$publishArgs = @(
+    "publish", $appProj,
+    "-c", "Release",
+    "-r", "win-x64",
+    "--self-contained", $scFlag,
+    "--no-restore",
+    "-m:1",
+    "-p:UseSharedCompilation=false",
+    "-o", $distDir
+)
+if ($SelfContained) {
+    $publishArgs += "-p:PublishSingleFile=false"
+}
+& dotnet @publishArgs
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失敗" }
+
+if (Test-Path $toolsDir) {
+    $distTools = Join-Path $distDir "tools\ffmpeg"
+    New-Item -ItemType Directory -Force -Path $distTools | Out-Null
+    Copy-Item -Path (Join-Path $toolsDir "*.exe") -Destination $distTools -Force -ErrorAction SilentlyContinue
+}
+
+# Create Portable ZIP
+$zipPath = Join-Path $releasesDir "OWLREC-v$appVersion-win-x64.zip"
+if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+Write-Host "[OWLREC] 封裝免安裝攜帶版 ZIP：$zipPath" -ForegroundColor Cyan
+Compress-Archive -Path (Join-Path $distDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
+
+# Compile Inno Setup Installer if ISCC.exe is installed
+$setupPath = $null
+if (-not $SkipInstaller) {
+    $isccCandidates = @(
+        (Get-Command "ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+        "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+        "C:\Program Files\Inno Setup 6\ISCC.exe",
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
+    ) | Where-Object { $_ -and (Test-Path $_) }
+
+    $iscc = $isccCandidates | Select-Object -First 1
+    if ($iscc -and (Test-Path $issPath)) {
+        Write-Host "[OWLREC] 使用 Inno Setup 封裝安裝檔 ($iscc)..." -ForegroundColor Cyan
+        & $iscc "/DMyAppVersion=$appVersion" $issPath
+        if ($LASTEXITCODE -ne 0) { throw "Inno Setup 編譯失敗" }
+        $candidateSetup = Join-Path $releasesDir "OWLREC-v$appVersion-Setup.exe"
+        if (Test-Path $candidateSetup) { $setupPath = $candidateSetup }
+    }
+    else {
+        Write-Host "[OWLREC] 未偵測到 ISCC.exe，略過產生 Setup.exe 安裝檔。" -ForegroundColor Yellow
+    }
+}
+
+Write-Host ""
+Write-Host "=========================================" -ForegroundColor Green
+Write-Host " OWLREC v$appVersion 封裝完成！" -ForegroundColor Green
+Write-Host " 執行檔目錄：$distDir\OwlRec.exe" -ForegroundColor Green
+Write-Host " 攜帶版 ZIP：$zipPath" -ForegroundColor Green
+if ($setupPath) {
+    Write-Host " 安裝檔 EXE：$setupPath" -ForegroundColor Green
+}
+Write-Host "=========================================" -ForegroundColor Green

@@ -1,0 +1,33 @@
+namespace OwlRec.Core.Storage;
+
+public sealed class AppPaths
+{
+    public string DataRoot { get; }
+    public string DatabasePath => Path.Combine(DataRoot, "owlrec.db");
+    public string SettingsPath => Path.Combine(DataRoot, "settings.json");
+    public string BufferRootDir => Path.Combine(DataRoot, "buffer");
+    public string ThumbnailsDir => Path.Combine(DataRoot, "thumbnails");
+    public string GameIconsDir => Path.Combine(DataRoot, "game_icons");
+    public string UpdatesDir => Path.Combine(DataRoot, "updates");
+    public string UserFfmpegDir => Path.Combine(DataRoot, "tools", "ffmpeg");
+    public string BundledFfmpegDir => Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg");
+    public string WebView2DataDir => Path.Combine(DataRoot, "WebView2");
+    public string DarktidePatternsPath => Path.Combine(AppContext.BaseDirectory, "Config", "darktide_patterns.json");
+
+    public AppPaths(string? dataRootOverride = null)
+    {
+        DataRoot = string.IsNullOrWhiteSpace(dataRootOverride)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OwlRec")
+            : dataRootOverride;
+    }
+
+    public void EnsureDirectories()
+    {
+        Directory.CreateDirectory(DataRoot);
+        Directory.CreateDirectory(BufferRootDir);
+        Directory.CreateDirectory(ThumbnailsDir);
+        Directory.CreateDirectory(GameIconsDir);
+        Directory.CreateDirectory(UpdatesDir);
+        Directory.CreateDirectory(UserFfmpegDir);
+    }
+}

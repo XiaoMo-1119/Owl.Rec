@@ -1,0 +1,365 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
+import { api, bridge } from './api/bridge';
+import { bumpGameIconVersion, configureGameIconServer } from './components/GameIcon';
+import { Sidebar, type NavTab } from './components/Sidebar';
+import { TitleBar } from './components/TitleBar';
+import { ClipDetailPage } from './pages/ClipDetailPage';
+import { GamesPage } from './pages/GamesPage';
+import { LibraryPage } from './pages/LibraryPage';
+import { SettingsPage } from './pages/SettingsPage';
+import type {
+  AppSettings,
+  AudioDeviceInfo,
+  ClipRecord,
+  ClipType,
+  DarktideDiagnosticEntry,
+  DownloadProgress,
+  MonitorInfo,
+  RecorderStatusSnapshot,
+  UpdateCheckResult,
+} from './types/models';
+
+export function App() {
+  const [tab, setTab] = useState<NavTab>('library');
+  const [appVersion, setAppVersion] = useState('1.0.0');
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [status, setStatus] = useState<RecorderStatusSnapshot | null>(null);
+  const [mediaBaseUrl, setMediaBaseUrl] = useState('');
+  const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
+  const [playbackDevices, setPlaybackDevices] = useState<AudioDeviceInfo[]>([]);
+  const [recordingDevices, setRecordingDevices] = useState<AudioDeviceInfo[]>([]);
+  const [usedStorageBytes, setUsedStorageBytes] = useState(0);
+
+  const [allKnownClips, setAllKnownClips] = useState<ClipRecord[]>([]);
+  const [selectedClip, setSelectedClip] = useState<ClipRecord | null>(null);
+  const [selectedGame, setSelectedGame] = useState('all');
+  const [selectedType, setSelectedType] = useState<ClipType | 'ALL' | 'FAVORITES'>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [darktideDiagnostics, setDarktideDiagnostics] = useState<DarktideDiagnosticEntry[]>([]);
+  const [darktideLogsDir, setDarktideLogsDir] = useState('');
+  const [darktideActiveLog, setDarktideActiveLog] = useState<string | null>(null);
+
+  const [ffmpegDownloading, setFfmpegDownloading] = useState<DownloadProgress | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateDownloading, setUpdateDownloading] = useState<DownloadProgress | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [bannerNotice, setBannerNotice] = useState<string | null>(null);
+
+  const notify = useCallback((msg: string) => {
+    setBannerNotice(msg);
+    window.setTimeout(() => setBannerNotice(null), 3000);
+  }, []);
+
+  const reloadAllClips = useCallback(async () => {
+    const allRes = await api.listClips({});
+    setAllKnownClips(allRes.clips);
+    setUsedStorageBytes(allRes.usedStorageBytes);
+  }, []);
+
+  // Bootstrap + event listeners run ONCE — never on search keystrokes!
+  useEffect(() => {
+    let active = true;
+
+    void (async () => {
+      const boot = await api.getBootstrap();
+      if (!active) return;
+      setAppVersion(boot.appVersion || '1.0.0');
+      setSettings(boot.settings);
+      setStatus(boot.status);
+      setMediaBaseUrl(boot.mediaServerBaseUrl);
+      configureGameIconServer(boot.mediaServerBaseUrl);
+      setMonitors(boot.monitors);
+      setPlaybackDevices(boot.playbackDevices);
+      setRecordingDevices(boot.recordingDevices);
+      setUsedStorageBytes(boot.usedStorageBytes);
+      setDarktideDiagnostics(boot.darktideDiagnostics);
+      setDarktideLogsDir(boot.darktideLogsDir);
+      setDarktideActiveLog(boot.darktideActiveLog ?? null);
+      await reloadAllClips();
+    })();
+
+    const offStatus = bridge.on<RecorderStatusSnapshot>('status:updated', (s) => setStatus(s));
+    const offCreated = bridge.on<ClipRecord>('clip:created', (created) => {
+      setAllKnownClips((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
+      void reloadAllClips();
+    });
+    const offUpdated = bridge.on<ClipRecord>('clip:updated', (updated) => {
+      setAllKnownClips((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      setSelectedClip((cur) => (cur && cur.id === updated.id ? updated : cur));
+    });
+    const offDeleted = bridge.on('clip:deleted', () => void reloadAllClips());
+    const offDl = bridge.on<DownloadProgress>('ffmpeg:downloadProgress', (dp) => {
+      setFfmpegDownloading(dp.percent >= 100 ? null : dp);
+    });
+    const offGameIcons = bridge.on('game-icons:updated', () => {
+      bumpGameIconVersion();
+    });
+    const offUpdateAvail = bridge.on<UpdateCheckResult>('update:available', (res) => {
+      setUpdateInfo(res);
+      if (res.hasUpdate) {
+        notify(`發現新版本 OWLREC v${res.latestVersion}，可至設定頁一鍵更新`);
+      }
+    });
+    const offUpdateDl = bridge.on<DownloadProgress>('update:downloadProgress', (dp) => {
+      setUpdateDownloading(dp);
+    });
+
+    return () => {
+      active = false;
+      offStatus();
+      offCreated();
+      offUpdated();
+      offDeleted();
+      offDl();
+      offGameIcons();
+      offUpdateAvail();
+      offUpdateDl();
+    };
+  }, [notify, reloadAllClips]);
+
+  // Synchronous zero-latency filtering for instant search & tab switching
+  const clips = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return allKnownClips.filter((clip) => {
+      if (selectedGame !== 'all') {
+        if (selectedGame === 'other') {
+          if (clip.gameId === 'lol' || clip.gameId === 'darktide') return false;
+        } else if (clip.gameId !== selectedGame) {
+          return false;
+        }
+      }
+
+      if (selectedType === 'FAVORITES') {
+        if (!clip.isFavorite) return false;
+      } else if (selectedType !== 'ALL') {
+        if (clip.clipType !== selectedType) return false;
+      }
+
+      if (q) {
+        const haystacks = [
+          clip.title,
+          clip.gameName,
+          clip.metadata?.championName ?? '',
+          clip.metadata?.missionName ?? '',
+          clip.metadata?.gameMode ?? '',
+          clip.metadata?.result ?? '',
+          ...clip.events.map((ev) => ev.label),
+        ];
+        if (!haystacks.some((h) => h.toLowerCase().includes(q))) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }, [allKnownClips, selectedGame, selectedType, searchQuery]);
+
+  const handleSaveSettings = async (next: AppSettings) => {
+    const saved = await api.saveSettings(next);
+    setSettings(saved);
+  };
+
+  const handleDownloadFfmpeg = async () => {
+    setFfmpegDownloading({ percent: 1, bytesReceived: 0, statusText: '準備下載 FFmpeg...' });
+    try {
+      await api.downloadFfmpeg();
+      const boot = await api.getBootstrap();
+      setStatus(boot.status);
+      notify('FFmpeg 安裝完成，已準備就緒！');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'FFmpeg 下載失敗');
+    } finally {
+      setFfmpegDownloading(null);
+    }
+  };
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdates(true);
+    try {
+      const res = await api.checkForUpdates();
+      setUpdateInfo(res);
+      if (res.error) {
+        notify(`檢查更新失敗：${res.error}`);
+      } else if (res.hasUpdate) {
+        notify(`發現新版本 v${res.latestVersion}！`);
+      } else {
+        notify(`OWLREC v${res.currentVersion} 已是最新版本`);
+      }
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
+  const handleInstallUpdate = async (res: UpdateCheckResult) => {
+    setUpdateDownloading({ percent: 1, bytesReceived: 0, statusText: '準備下載更新...' });
+    try {
+      await api.downloadAndInstallUpdate(res);
+    } catch (err) {
+      setUpdateDownloading(null);
+      notify(err instanceof Error ? err.message : '自動更新失敗');
+    }
+  };
+
+  const handleToggleFavorite = async (clip: ClipRecord) => {
+    const nextFav = !clip.isFavorite;
+    await api.toggleFavorite(clip.id, nextFav);
+    setAllKnownClips((prev) => prev.map((c) => (c.id === clip.id ? { ...c, isFavorite: nextFav } : c)));
+    setSelectedClip((cur) => (cur && cur.id === clip.id ? { ...cur, isFavorite: nextFav } : cur));
+  };
+
+  const handleCopyFile = async (clip: ClipRecord) => {
+    await api.copyToClipboard(clip.id);
+    notify('已複製影片檔案，可直接貼上 Discord');
+  };
+
+  const handleDeleteClip = async (clip: ClipRecord) => {
+    const res = await api.deleteClip(clip.id);
+    setAllKnownClips((prev) => prev.filter((c) => c.id !== clip.id));
+    setUsedStorageBytes(res.usedStorageBytes);
+    if (selectedClip?.id === clip.id) setSelectedClip(null);
+  };
+
+  const handleDeleteClipsBatch = async (clipIds: string[]) => {
+    const res = await api.deleteClipsBatch(clipIds);
+    const idSet = new Set(clipIds);
+    setAllKnownClips((prev) => prev.filter((c) => !idSet.has(c.id)));
+    setUsedStorageBytes(res.usedStorageBytes);
+    if (selectedClip && idSet.has(selectedClip.id)) setSelectedClip(null);
+    notify(`已刪除 ${res.deletedCount} 部影片`);
+  };
+
+  if (!settings || !status) {
+    return (
+      <div className="h-full dpm-ambient-bg flex items-center justify-center text-xs text-[#9B9C9E]">
+        正在載入 OWLREC...
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-full flex flex-col dpm-ambient-bg text-[#E8E8E8] overflow-hidden">
+      <TitleBar
+        status={status}
+        replayBufferSeconds={settings.replayBufferSeconds}
+        searchQuery={searchQuery}
+        onSearchChange={(q) => {
+          setSearchQuery(q);
+          if (tab !== 'library' || selectedClip) {
+            setTab('library');
+            setSelectedClip(null);
+          }
+        }}
+        onQuickSaveReplay={() => void api.saveReplay()}
+        onStartBuffer={() => void api.startBuffer()}
+        onAddBookmark={() => void api.addBookmark()}
+      />
+
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        <Sidebar
+          appVersion={appVersion}
+          updateInfo={updateInfo}
+          activeTab={tab}
+          onSelectTab={(t) => {
+            setTab(t);
+            setSelectedClip(null);
+          }}
+          status={status}
+          settings={settings}
+          usedStorageBytes={usedStorageBytes}
+          onStartBuffer={() => void api.startBuffer()}
+          onStopRecorder={() => void api.stopRecorder()}
+          onToggleManualRecording={() => void api.toggleRecording()}
+        />
+
+        <main className="flex-1 min-w-0 relative overflow-hidden flex flex-col">
+          {status.lastError && (
+            <div className="shrink-0 mx-6 mt-3 px-3.5 py-2 rounded-md dpm-glass neon-edge-left neon-edge-left--loss flex items-center gap-2 text-xs text-[#FCA5A5]">
+              <AlertTriangle className="w-4 h-4 text-[#F03A38] shrink-0" />
+              <span className="truncate">{status.lastError}</span>
+            </div>
+          )}
+
+          <div className="flex-1 min-h-0 overflow-hidden">
+            {tab === 'library' && selectedClip ? (
+              <ClipDetailPage
+                clip={selectedClip}
+                mediaServerBaseUrl={mediaBaseUrl}
+                onBack={() => setSelectedClip(null)}
+                onClipUpdated={(updated) => {
+                  setSelectedClip(updated);
+                  setAllKnownClips((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+                }}
+                onClipDeleted={(id) => {
+                  setSelectedClip(null);
+                  setAllKnownClips((prev) => prev.filter((c) => c.id !== id));
+                  void reloadAllClips();
+                }}
+                onNotify={notify}
+              />
+            ) : tab === 'library' ? (
+              <LibraryPage
+                clips={clips}
+                allKnownClips={allKnownClips}
+                gameProfiles={settings.gameProfiles}
+                status={status}
+                mediaServerBaseUrl={mediaBaseUrl}
+                selectedGame={selectedGame}
+                selectedType={selectedType}
+                ffmpegDownloading={ffmpegDownloading}
+                onSelectGame={setSelectedGame}
+                onSelectType={setSelectedType}
+                onOpenClip={setSelectedClip}
+                onToggleFavorite={handleToggleFavorite}
+                onCopyFile={handleCopyFile}
+                onDeleteClip={handleDeleteClip}
+                onDeleteClipsBatch={handleDeleteClipsBatch}
+                onDownloadFfmpeg={handleDownloadFfmpeg}
+              />
+            ) : tab === 'games' ? (
+              <GamesPage
+                settings={settings}
+                status={status}
+                darktideDiagnostics={darktideDiagnostics}
+                darktideLogsDir={darktideLogsDir}
+                darktideActiveLog={darktideActiveLog}
+                onSaveSettings={handleSaveSettings}
+              />
+            ) : (
+              <SettingsPage
+                appVersion={appVersion}
+                settings={settings}
+                status={status}
+                monitors={monitors}
+                playbackDevices={playbackDevices}
+                recordingDevices={recordingDevices}
+                ffmpegDownloading={ffmpegDownloading}
+                updateInfo={updateInfo}
+                checkingUpdates={checkingUpdates}
+                updateDownloading={updateDownloading}
+                onSaveSettings={handleSaveSettings}
+                onReprobeEncoders={async () => {
+                  await api.reprobeEncoders();
+                  const boot = await api.getBootstrap();
+                  setStatus(boot.status);
+                }}
+                onDownloadFfmpeg={handleDownloadFfmpeg}
+                onCheckUpdates={handleCheckUpdates}
+                onInstallUpdate={handleInstallUpdate}
+              />
+            )}
+          </div>
+
+          {bannerNotice && (
+            <div className="modal-enter fixed bottom-5 right-6 z-50 px-3.5 py-2 rounded-md dpm-glass neon-edge-left neon-edge-left--purple text-xs font-medium text-white shadow-xl">
+              {bannerNotice}
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default App;

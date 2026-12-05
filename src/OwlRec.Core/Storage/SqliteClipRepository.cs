@@ -1,0 +1,502 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using OwlRec.Core.Models;
+
+namespace OwlRec.Core.Storage;
+
+public sealed class SqliteClipRepository
+{
+    private readonly string _connectionString;
+
+    public SqliteClipRepository(string databasePath)
+    {
+        var dir = Path.GetDirectoryName(databasePath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        _connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = true
+        }.ToString();
+
+        InitializeSchema();
+    }
+
+    private SqliteConnection OpenConnection()
+    {
+        var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        using var pragma = conn.CreateCommand();
+        pragma.CommandText = "PRAGMA foreign_keys = ON;";
+        pragma.ExecuteNonQuery();
+        return conn;
+    }
+
+    private void InitializeSchema()
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            PRAGMA journal_mode = WAL;
+            PRAGMA foreign_keys = ON;
+
+            CREATE TABLE IF NOT EXISTS clips (
+                id TEXT PRIMARY KEY,
+                game_id TEXT NOT NULL,
+                game_name TEXT NOT NULL,
+                title TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                thumbnail_path TEXT NOT NULL,
+                created_at_utc TEXT NOT NULL,
+                duration_seconds REAL NOT NULL,
+                file_size_bytes INTEGER NOT NULL,
+                clip_type TEXT NOT NULL,
+                is_favorite INTEGER NOT NULL DEFAULT 0,
+                metadata_json TEXT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_clips_created ON clips(created_at_utc DESC);
+            CREATE INDEX IF NOT EXISTS idx_clips_game ON clips(game_id);
+
+            CREATE TABLE IF NOT EXISTS timeline_events (
+                id TEXT PRIMARY KEY,
+                clip_id TEXT NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
+                event_type TEXT NOT NULL,
+                label TEXT NOT NULL,
+                offset_seconds REAL NOT NULL,
+                timestamp_utc TEXT NOT NULL,
+                game_time_seconds REAL NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_events_clip ON timeline_events(clip_id, offset_seconds);
+            """;
+        cmd.ExecuteNonQuery();
+
+        EnsureColumnExists(conn, "timeline_events", "game_time_seconds", "REAL NULL");
+    }
+
+    private static void EnsureColumnExists(SqliteConnection conn, string table, string column, string definition)
+    {
+        using var checkCmd = conn.CreateCommand();
+        checkCmd.CommandText = $"PRAGMA table_info({table});";
+        using var reader = checkCmd.ExecuteReader();
+        while (reader.Read())
+        {
+            if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+
+        using var alterCmd = conn.CreateCommand();
+        alterCmd.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
+        alterCmd.ExecuteNonQuery();
+    }
+
+    public async Task InsertClipAsync(ClipRecord clip, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO clips (
+                    id, game_id, game_name, title, file_path, thumbnail_path,
+                    created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json
+                ) VALUES (
+                    $id, $gameId, $gameName, $title, $filePath, $thumbPath,
+                    $createdAt, $duration, $size, $clipType, $fav, $meta
+                );
+                """;
+            cmd.Parameters.AddWithValue("$id", clip.Id);
+            cmd.Parameters.AddWithValue("$gameId", clip.GameId);
+            cmd.Parameters.AddWithValue("$gameName", clip.GameName);
+            cmd.Parameters.AddWithValue("$title", clip.Title);
+            cmd.Parameters.AddWithValue("$filePath", clip.FilePath);
+            cmd.Parameters.AddWithValue("$thumbPath", clip.ThumbnailPath);
+            cmd.Parameters.AddWithValue("$createdAt", clip.CreatedAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            cmd.Parameters.AddWithValue("$duration", clip.DurationSeconds);
+            cmd.Parameters.AddWithValue("$size", clip.FileSizeBytes);
+            cmd.Parameters.AddWithValue("$clipType", clip.ClipType.ToString());
+            cmd.Parameters.AddWithValue("$fav", clip.IsFavorite ? 1 : 0);
+            cmd.Parameters.AddWithValue("$meta", clip.Metadata is null
+                ? DBNull.Value
+                : JsonSerializer.Serialize(clip.Metadata, OwlJsonOptions.Default));
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        foreach (var ev in clip.Events)
+        {
+            await InsertEventInternalAsync(conn, tx, clip.Id, ev, ct);
+        }
+
+        await tx.CommitAsync(ct);
+    }
+
+    public async Task<List<ClipRecord>> GetClipsAsync(ClipQueryFilter? filter = null, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        var conditions = new List<string>();
+        await using var cmd = conn.CreateCommand();
+
+        if (!string.IsNullOrWhiteSpace(filter?.GameId) && filter.GameId != "all")
+        {
+            if (filter.GameId == "other")
+            {
+                conditions.Add("game_id NOT IN ('lol', 'darktide')");
+            }
+            else
+            {
+                conditions.Add("game_id = $gameId");
+                cmd.Parameters.AddWithValue("$gameId", filter.GameId);
+            }
+        }
+
+        if (filter?.ClipType is not null)
+        {
+            conditions.Add("clip_type = $clipType");
+            cmd.Parameters.AddWithValue("$clipType", filter.ClipType.Value.ToString());
+        }
+
+        if (filter?.FavoritesOnly == true)
+        {
+            conditions.Add("is_favorite = 1");
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter?.Search))
+        {
+            conditions.Add("(title LIKE $search OR game_name LIKE $search OR IFNULL(metadata_json, '') LIKE $search)");
+            cmd.Parameters.AddWithValue("$search", $"%{filter.Search.Trim()}%");
+        }
+
+        var where = conditions.Count > 0 ? "WHERE " + string.Join(" AND ", conditions) : string.Empty;
+        cmd.CommandText = $"""
+            SELECT id, game_id, game_name, title, file_path, thumbnail_path,
+                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json
+            FROM clips
+            {where}
+            ORDER BY created_at_utc DESC;
+            """;
+
+        var clips = new List<ClipRecord>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            clips.Add(ReadClipRow(reader));
+        }
+
+        if (clips.Count > 0)
+        {
+            var eventsByClip = await LoadEventsForClipsAsync(conn, clips.Select(c => c.Id).ToList(), ct);
+            foreach (var clip in clips)
+            {
+                if (eventsByClip.TryGetValue(clip.Id, out var events))
+                {
+                    clip.Events = events;
+                }
+            }
+        }
+
+        return clips;
+    }
+
+    public async Task<ClipRecord?> GetClipByIdAsync(string clipId, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, game_id, game_name, title, file_path, thumbnail_path,
+                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json
+            FROM clips
+            WHERE id = $id;
+            """;
+        cmd.Parameters.AddWithValue("$id", clipId);
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+        {
+            return null;
+        }
+
+        var clip = ReadClipRow(reader);
+        var eventsByClip = await LoadEventsForClipsAsync(conn, [clip.Id], ct);
+        if (eventsByClip.TryGetValue(clip.Id, out var events))
+        {
+            clip.Events = events;
+        }
+
+        return clip;
+    }
+
+    public async Task UpdateClipTitleAsync(string clipId, string newTitle, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE clips SET title = $title WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$title", newTitle.Trim());
+        cmd.Parameters.AddWithValue("$id", clipId);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task SetFavoriteAsync(string clipId, bool isFavorite, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE clips SET is_favorite = $fav WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$fav", isFavorite ? 1 : 0);
+        cmd.Parameters.AddWithValue("$id", clipId);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task UpdateClipMetadataAsync(string clipId, ClipMetadata metadata, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE clips SET metadata_json = $meta WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$meta", JsonSerializer.Serialize(metadata, OwlJsonOptions.Default));
+        cmd.Parameters.AddWithValue("$id", clipId);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task UpdateClipTitleAndMetadataAsync(string clipId, string title, ClipMetadata metadata, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE clips SET title = $title, metadata_json = $meta WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$title", title.Trim());
+        cmd.Parameters.AddWithValue("$meta", JsonSerializer.Serialize(metadata, OwlJsonOptions.Default));
+        cmd.Parameters.AddWithValue("$id", clipId);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task UpdateClipAfterSessionAppendAsync(
+        string clipId,
+        string title,
+        string filePath,
+        string thumbnailPath,
+        double durationSeconds,
+        long fileSizeBytes,
+        ClipMetadata metadata,
+        IReadOnlyList<TimelineEvent> allEvents,
+        CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE clips
+                SET title = $title,
+                    file_path = $filePath,
+                    thumbnail_path = $thumbPath,
+                    duration_seconds = $duration,
+                    file_size_bytes = $size,
+                    metadata_json = $meta
+                WHERE id = $id;
+                """;
+            cmd.Parameters.AddWithValue("$id", clipId);
+            cmd.Parameters.AddWithValue("$title", title.Trim());
+            cmd.Parameters.AddWithValue("$filePath", filePath);
+            cmd.Parameters.AddWithValue("$thumbPath", thumbnailPath);
+            cmd.Parameters.AddWithValue("$duration", durationSeconds);
+            cmd.Parameters.AddWithValue("$size", fileSizeBytes);
+            cmd.Parameters.AddWithValue("$meta", JsonSerializer.Serialize(metadata, OwlJsonOptions.Default));
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await using (var delCmd = conn.CreateCommand())
+        {
+            delCmd.Transaction = tx;
+            delCmd.CommandText = "DELETE FROM timeline_events WHERE clip_id = $clipId;";
+            delCmd.Parameters.AddWithValue("$clipId", clipId);
+            await delCmd.ExecuteNonQueryAsync(ct);
+        }
+
+        foreach (var ev in allEvents)
+        {
+            await InsertEventInternalAsync(conn, tx, clipId, ev, ct);
+        }
+
+        await tx.CommitAsync(ct);
+    }
+
+    public async Task AddEventsAsync(string clipId, IEnumerable<TimelineEvent> events, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+        foreach (var ev in events)
+        {
+            await InsertEventInternalAsync(conn, tx, clipId, ev, ct);
+        }
+        await tx.CommitAsync(ct);
+    }
+
+    public async Task<bool> DeleteClipAsync(string clipId, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM clips WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", clipId);
+        var affected = await cmd.ExecuteNonQueryAsync(ct);
+        return affected > 0;
+    }
+
+    public async Task<long> GetTotalStorageBytesAsync(CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT IFNULL(SUM(file_size_bytes), 0) FROM clips;";
+        var result = await cmd.ExecuteScalarAsync(ct);
+        return result is long l ? l : Convert.ToInt64(result, CultureInfo.InvariantCulture);
+    }
+
+    public async Task<List<ClipRecord>> GetOldestUnfavoritedClipsAsync(int limit = 100, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, game_id, game_name, title, file_path, thumbnail_path,
+                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json
+            FROM clips
+            WHERE is_favorite = 0
+            ORDER BY created_at_utc ASC
+            LIMIT $limit;
+            """;
+        cmd.Parameters.AddWithValue("$limit", limit);
+
+        var result = new List<ClipRecord>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            result.Add(ReadClipRow(reader));
+        }
+
+        return result;
+    }
+
+    private static async Task InsertEventInternalAsync(
+        SqliteConnection conn,
+        SqliteTransaction tx,
+        string clipId,
+        TimelineEvent ev,
+        CancellationToken ct)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO timeline_events (id, clip_id, event_type, label, offset_seconds, timestamp_utc, game_time_seconds)
+            VALUES ($id, $clipId, $eventType, $label, $offset, $ts, $gameTime);
+            """;
+        cmd.Parameters.AddWithValue("$id", ev.Id);
+        cmd.Parameters.AddWithValue("$clipId", clipId);
+        cmd.Parameters.AddWithValue("$eventType", ev.EventType.ToString());
+        cmd.Parameters.AddWithValue("$label", ev.Label);
+        cmd.Parameters.AddWithValue("$offset", ev.OffsetSeconds);
+        cmd.Parameters.AddWithValue("$ts", ev.TimestampUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue("$gameTime", ev.GameTimeSeconds.HasValue ? ev.GameTimeSeconds.Value : DBNull.Value);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    private static async Task<Dictionary<string, List<TimelineEvent>>> LoadEventsForClipsAsync(
+        SqliteConnection conn,
+        List<string> clipIds,
+        CancellationToken ct)
+    {
+        var map = new Dictionary<string, List<TimelineEvent>>(StringComparer.Ordinal);
+        if (clipIds.Count == 0)
+        {
+            return map;
+        }
+
+        await using var cmd = conn.CreateCommand();
+        var paramNames = new List<string>(clipIds.Count);
+        for (var i = 0; i < clipIds.Count; i++)
+        {
+            var p = $"$c{i}";
+            paramNames.Add(p);
+            cmd.Parameters.AddWithValue(p, clipIds[i]);
+        }
+
+        cmd.CommandText = $"""
+            SELECT id, clip_id, event_type, label, offset_seconds, timestamp_utc, game_time_seconds
+            FROM timeline_events
+            WHERE clip_id IN ({string.Join(",", paramNames)})
+            ORDER BY offset_seconds ASC;
+            """;
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var clipId = reader.GetString(1);
+            if (!map.TryGetValue(clipId, out var list))
+            {
+                list = [];
+                map[clipId] = list;
+            }
+
+            Enum.TryParse<TimelineEventType>(reader.GetString(2), out var evType);
+            DateTimeOffset.TryParse(reader.GetString(5), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var ts);
+            double? gameTime = reader.IsDBNull(6) ? null : reader.GetDouble(6);
+
+            list.Add(new TimelineEvent(
+                reader.GetString(0),
+                clipId,
+                evType,
+                reader.GetString(3),
+                reader.GetDouble(4),
+                ts,
+                gameTime
+            ));
+        }
+
+        return map;
+    }
+
+    private static ClipRecord ReadClipRow(SqliteDataReader reader)
+    {
+        Enum.TryParse<ClipType>(reader.GetString(9), out var clipType);
+        DateTimeOffset.TryParse(reader.GetString(6), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var createdAt);
+
+        ClipMetadata? metadata = null;
+        if (!reader.IsDBNull(11))
+        {
+            var json = reader.GetString(11);
+            if (!string.IsNullOrWhiteSpace(json))
+            {
+                try
+                {
+                    metadata = JsonSerializer.Deserialize<ClipMetadata>(json, OwlJsonOptions.Default);
+                }
+                catch
+                {
+                    metadata = null;
+                }
+            }
+        }
+
+        return new ClipRecord
+        {
+            Id = reader.GetString(0),
+            GameId = reader.GetString(1),
+            GameName = reader.GetString(2),
+            Title = reader.GetString(3),
+            FilePath = reader.GetString(4),
+            ThumbnailPath = reader.GetString(5),
+            CreatedAtUtc = createdAt,
+            DurationSeconds = reader.GetDouble(7),
+            FileSizeBytes = reader.GetInt64(8),
+            ClipType = clipType,
+            IsFavorite = reader.GetInt32(10) != 0,
+            Metadata = metadata
+        };
+    }
+}
