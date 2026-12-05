@@ -535,7 +535,7 @@ export function LibraryPage({
                 {dropdownOpen && (
                   <div
                     style={{ transformOrigin: 'top left' }}
-                    className="modal-enter absolute left-0 mt-1.5 w-60 max-h-72 overflow-y-auto rounded-md bg-[#0F1320]/96 backdrop-blur-2xl border border-white/[0.16] shadow-[0_14px_36px_rgba(0,0,0,0.65)] py-1 z-40"
+                    className="modal-enter dpm-glass-popover absolute left-0 mt-1.5 w-60 max-h-72 overflow-y-auto rounded-md py-1 z-40"
                   >
                     {availableGames.map((game) => {
                       const isCurrent = selectedGame === game.id;

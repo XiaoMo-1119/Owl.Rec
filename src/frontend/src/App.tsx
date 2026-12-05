@@ -26,7 +26,7 @@ import type {
 
 export function App() {
   const [tab, setTab] = useState<NavTab>('library');
-  const [appVersion, setAppVersion] = useState('1.1.0');
+  const [appVersion, setAppVersion] = useState('1.2.0');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [status, setStatus] = useState<RecorderStatusSnapshot | null>(null);
   const [mediaBaseUrl, setMediaBaseUrl] = useState('');
@@ -129,7 +129,7 @@ export function App() {
     void (async () => {
       const boot = await api.getBootstrap();
       if (!active) return;
-      setAppVersion(boot.appVersion || '1.1.0');
+      setAppVersion(boot.appVersion || '1.2.0');
       setSettings(boot.settings);
       setStatus(boot.status);
       setMediaBaseUrl(boot.mediaServerBaseUrl);
@@ -164,7 +164,7 @@ export function App() {
     const offUpdateAvail = bridge.on<UpdateCheckResult>('update:available', (res) => {
       setUpdateInfo(res);
       if (res.hasUpdate) {
-        notify(`發現新版本 OWLREC v${res.latestVersion}`);
+        notify(`發現新版本 OWLREC beta ${res.latestVersion}`);
       }
     });
     const offUpdateDl = bridge.on<DownloadProgress>('update:downloadProgress', (dp) => {
@@ -173,6 +173,12 @@ export function App() {
     const offPendingReady = bridge.on<{ version: string }>('update:pendingReady', (p) => {
       setPendingUpdateVersion(p.version);
       setUpdateReadyModalOpen(true);
+    });
+    const offNavOpenTab = bridge.on<{ tab: NavTab }>('nav:openTab', (p) => {
+      if (p?.tab) {
+        setTab(p.tab);
+        setSelectedClip(null);
+      }
     });
     const offCloseReq = bridge.on('window:closeRequested', () => {
       setCloseModalOpen(true);
@@ -189,6 +195,7 @@ export function App() {
       offUpdateAvail();
       offUpdateDl();
       offPendingReady();
+      offNavOpenTab();
       offCloseReq();
     };
   }, [loadChangelog, notify, reloadAllClips]);
@@ -289,9 +296,9 @@ export function App() {
       if (res.error) {
         notify(`檢查更新失敗：${res.error}`);
       } else if (res.hasUpdate) {
-        notify(`發現新版本 v${res.latestVersion}`);
+        notify(`發現新版本 beta ${res.latestVersion}`);
       } else {
-        notify(`OWLREC v${res.currentVersion} 已是最新版本`);
+        notify(`OWLREC beta ${res.currentVersion} 已是最新版本`);
       }
     } finally {
       setCheckingUpdates(false);
@@ -382,6 +389,16 @@ export function App() {
   return (
     <I18nProvider language={settings.language}>
       <div className="h-full flex flex-col dpm-ambient-bg text-[#E8E8E8] overflow-hidden relative">
+        {/* Invisible 5px edge & corner resize zones (zero visible black border!) */}
+        <div onMouseDown={() => void api.startWindowResize(10)} className="fixed left-0 top-2 bottom-2 w-1 cursor-ew-resize z-50" />
+        <div onMouseDown={() => void api.startWindowResize(11)} className="fixed right-0 top-2 bottom-2 w-1 cursor-ew-resize z-50" />
+        <div onMouseDown={() => void api.startWindowResize(12)} className="fixed top-0 left-2 right-2 h-1 cursor-ns-resize z-50" />
+        <div onMouseDown={() => void api.startWindowResize(15)} className="fixed bottom-0 left-2 right-2 h-1 cursor-ns-resize z-50" />
+        <div onMouseDown={() => void api.startWindowResize(13)} className="fixed top-0 left-0 w-2.5 h-2.5 cursor-nwse-resize z-50" />
+        <div onMouseDown={() => void api.startWindowResize(14)} className="fixed top-0 right-0 w-2.5 h-2.5 cursor-nesw-resize z-50" />
+        <div onMouseDown={() => void api.startWindowResize(16)} className="fixed bottom-0 left-0 w-2.5 h-2.5 cursor-nesw-resize z-50" />
+        <div onMouseDown={() => void api.startWindowResize(17)} className="fixed bottom-0 right-0 w-2.5 h-2.5 cursor-nwse-resize z-50" />
+
         <TitleBar
           status={status}
           replayBufferSeconds={settings.replayBufferSeconds}
@@ -393,9 +410,6 @@ export function App() {
               setSelectedClip(null);
             }
           }}
-          onQuickSaveReplay={() => void api.saveReplay()}
-          onStartBuffer={() => void api.startBuffer()}
-          onAddBookmark={() => void api.addBookmark()}
           onRequestClose={handleRequestClose}
         />
 
@@ -412,6 +426,8 @@ export function App() {
             settings={settings}
             usedStorageBytes={usedStorageBytes}
             onStartBuffer={() => void api.startBuffer()}
+            onQuickSaveReplay={() => void api.saveReplay()}
+            onAddBookmark={() => void api.addBookmark()}
             onStopRecorder={() => void api.stopRecorder()}
             onToggleManualRecording={() => void api.toggleRecording()}
           />
@@ -517,7 +533,7 @@ export function App() {
         </div>
 
         {bannerNotice && (
-          <div className="modal-enter fixed bottom-5 right-6 z-50 max-w-sm pointer-events-none px-4 py-2.5 rounded-md bg-[#101420]/95 backdrop-blur-xl border border-white/[0.15] border-l-[3px] border-l-[#C084FC] text-xs font-semibold text-white shadow-2xl">
+          <div className="modal-enter dpm-glass-modal fixed bottom-5 right-6 z-50 max-w-sm pointer-events-none px-4 py-2.5 rounded-lg border-l-[3px] border-l-[#C084FC] text-xs font-semibold text-white">
             {bannerNotice}
           </div>
         )}

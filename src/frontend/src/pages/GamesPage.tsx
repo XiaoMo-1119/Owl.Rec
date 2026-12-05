@@ -379,8 +379,8 @@ export function GamesPage({
 
       {/* Steam Games Scanner Modal */}
       {steamModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="modal-enter dpm-glass neon-edge-bottom neon-edge-bottom--cyan w-full max-w-xl rounded-lg p-5 space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="modal-enter dpm-glass-modal neon-edge-bottom neon-edge-bottom--cyan w-full max-w-xl rounded-xl p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">

@@ -8,23 +8,22 @@
         Height="860"
         MinWidth="1040"
         MinHeight="680"
-        Background="#0D0F10"
+        Background="#080B13"
         WindowStyle="None"
         AllowsTransparency="False"
         ResizeMode="CanResize"
         WindowStartupLocation="CenterScreen">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0"
-                      ResizeBorderThickness="6"
+                      ResizeBorderThickness="0"
                       GlassFrameThickness="0"
                       CornerRadius="0" />
     </WindowChrome.WindowChrome>
     <Border x:Name="RootBorder"
-            Padding="5"
-            Background="#0D0F10"
-            BorderBrush="#252932"
-            BorderThickness="1">
+            Padding="0"
+            Background="#080B13"
+            BorderThickness="0">
         <wv2:WebView2 x:Name="WebView"
-                      DefaultBackgroundColor="#FF0D0F10" />
+                      DefaultBackgroundColor="#FF080B13" />
     </Border>
 </Window>

@@ -2,7 +2,9 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Windows;
 using System.Windows.Forms;
+using OwlRec.App.Overlay;
 using OwlRec.Core.Models;
 
 namespace OwlRec.App.Services;
@@ -12,13 +14,16 @@ public sealed class TrayIconService : IDisposable
     private readonly NotifyIcon _notifyIcon;
     private readonly Icon _idleIcon;
     private readonly Icon _recIcon;
-    private readonly ToolStripMenuItem _openItem;
-    private readonly ToolStripMenuItem _saveReplayItem;
-    private readonly ToolStripMenuItem _toggleRecItem;
-    private readonly ToolStripMenuItem _exitItem;
+    private readonly TrayMenuWindow _menuWindow;
+
     private string _language = "zh-TW";
+    private string _lastStatusLabel = "OWLREC — 待命中";
+    private bool _lastIsRecording;
+    private bool _lastIsManualRecording;
+    private int _lastReplaySeconds = 60;
 
     public event Action? OpenRequested;
+    public event Action? SettingsRequested;
     public event Action? SaveReplayRequested;
     public event Action? ToggleRecordingRequested;
     public event Action? ExitRequested;
@@ -28,31 +33,17 @@ public sealed class TrayIconService : IDisposable
         _idleIcon = CreateOwlRecIcon(recordingDot: false);
         _recIcon = CreateOwlRecIcon(recordingDot: true);
 
-        var menu = new ContextMenuStrip();
-        _openItem = new ToolStripMenuItem("開啟 OWLREC");
-        _openItem.Click += (_, _) => OpenRequested?.Invoke();
-
-        _saveReplayItem = new ToolStripMenuItem("儲存即時重播");
-        _saveReplayItem.Click += (_, _) => SaveReplayRequested?.Invoke();
-
-        _toggleRecItem = new ToolStripMenuItem("開始手動錄影");
-        _toggleRecItem.Click += (_, _) => ToggleRecordingRequested?.Invoke();
-
-        _exitItem = new ToolStripMenuItem("結束 OWLREC");
-        _exitItem.Click += (_, _) => ExitRequested?.Invoke();
-
-        menu.Items.Add(_openItem);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(_saveReplayItem);
-        menu.Items.Add(_toggleRecItem);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(_exitItem);
+        _menuWindow = new TrayMenuWindow();
+        _menuWindow.OpenRequested += () => OpenRequested?.Invoke();
+        _menuWindow.SettingsRequested += () => SettingsRequested?.Invoke();
+        _menuWindow.SaveReplayRequested += () => SaveReplayRequested?.Invoke();
+        _menuWindow.ToggleRecordingRequested += () => ToggleRecordingRequested?.Invoke();
+        _menuWindow.ExitRequested += () => ExitRequested?.Invoke();
 
         _notifyIcon = new NotifyIcon
         {
             Icon = _idleIcon,
-            Text = "OWLREC — 待命中",
-            ContextMenuStrip = menu,
+            Text = _lastStatusLabel,
             Visible = true
         };
 
@@ -61,6 +52,19 @@ public sealed class TrayIconService : IDisposable
             if (e.Button == MouseButtons.Left)
             {
                 OpenRequested?.Invoke();
+            }
+            else if (e.Button == MouseButtons.Right)
+            {
+                System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+                {
+                    _menuWindow.UpdateState(
+                        _language,
+                        _lastStatusLabel,
+                        _lastIsRecording,
+                        _lastIsManualRecording,
+                        _lastReplaySeconds);
+                    _menuWindow.ShowAtCursor();
+                });
             }
         };
     }
@@ -72,19 +76,6 @@ public sealed class TrayIconService : IDisposable
             "zh-CN" => "zh-CN",
             "en" => "en",
             _ => "zh-TW"
-        };
-
-        _openItem.Text = _language switch
-        {
-            "zh-CN" => "打开 OWLREC",
-            "en" => "Open OWLREC",
-            _ => "開啟 OWLREC"
-        };
-        _exitItem.Text = _language switch
-        {
-            "zh-CN" => "退出 OWLREC",
-            "en" => "Exit OWLREC",
-            _ => "結束 OWLREC"
         };
     }
 
@@ -117,19 +108,12 @@ public sealed class TrayIconService : IDisposable
                 _ => "OWLREC — 待命中"
             }
         };
+
+        _lastStatusLabel = label;
+        _lastIsRecording = isRec;
+        _lastIsManualRecording = status.IsManualRecording;
+        _lastReplaySeconds = replaySeconds;
         _notifyIcon.Text = label.Length > 63 ? label[..63] : label;
-        _saveReplayItem.Text = _language switch
-        {
-            "zh-CN" => $"保存前 {replaySeconds} 秒回放",
-            "en" => $"Save Last {replaySeconds}s Replay",
-            _ => $"儲存前 {replaySeconds} 秒重播"
-        };
-        _toggleRecItem.Text = _language switch
-        {
-            "zh-CN" => status.IsManualRecording ? "停止手动录制" : "开始手动录制",
-            "en" => status.IsManualRecording ? "Stop Recording" : "Start Recording",
-            _ => status.IsManualRecording ? "停止手動錄影" : "開始手動錄影"
-        };
     }
 
     private static Icon CreateOwlRecIcon(bool recordingDot)
@@ -153,7 +137,7 @@ public sealed class TrayIconService : IDisposable
 
                     if (recordingDot)
                     {
-                        using var ringBrush = new SolidBrush(Color.FromArgb(240, 9, 11, 18));
+                        using var ringBrush = new SolidBrush(Color.FromArgb(245, 9, 11, 18));
                         using var dotBrush = new SolidBrush(Color.FromArgb(240, 58, 56));
                         g.FillEllipse(ringBrush, 19, 19, 12, 12);
                         g.FillEllipse(dotBrush, 21, 21, 8, 8);
@@ -172,18 +156,12 @@ public sealed class TrayIconService : IDisposable
                 }
             }
         }
-        catch
-        {
-            // Fall through to executable icon or geometric fallback.
-        }
+        catch { }
 
         if (!string.IsNullOrEmpty(Environment.ProcessPath) && File.Exists(Environment.ProcessPath))
         {
             var assoc = Icon.ExtractAssociatedIcon(Environment.ProcessPath);
-            if (assoc is not null)
-            {
-                return assoc;
-            }
+            if (assoc is not null) return assoc;
         }
 
         return SystemIcons.Application;
@@ -194,6 +172,7 @@ public sealed class TrayIconService : IDisposable
 
     public void Dispose()
     {
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => _menuWindow.Close());
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         _idleIcon.Dispose();

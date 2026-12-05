@@ -17,11 +17,24 @@ public sealed class GameDetectionManager : IAsyncDisposable
 {
     private static readonly HashSet<string> ExcludedFullscreenProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
+        // Browsers & dev tools
         "explorer", "chrome", "msedge", "firefox", "brave", "opera",
         "code", "devenv", "rider64", "discord", "slack", "teams",
         "spotify", "vlc", "mpv", "obs64", "owlrec", "dwm",
         "applicationframehost", "shellexperiencehost", "searchhost", "taskmgr",
-        "powershell", "pwsh", "cmd", "windowsterminal"
+        "powershell", "pwsh", "cmd", "windowsterminal",
+        // Screenshot & snipping utilities (Win+Shift+S, etc.)
+        "screenclippinghost", "snippingtool", "screensketch", "snipaste",
+        "sharex", "greenshot", "lightshot", "pixpin", "flameshot",
+        // Windows shell overlays & system UI
+        "startmenuexperiencehost", "shellhost", "lockapp", "logonui",
+        "textinputhost", "searchapp", "searchui", "widgets", "systemsettings",
+        "pickerhost", "credentialuibroker", "cortana", "phoneexperiencehost", "crossdeviceresume",
+        // Overlays, remote desktop & players
+        "gamebar", "gamebarftserver", "xboxgamebar", "nvidia overlay",
+        "nvdisplay.container", "radeonsoftware", "overwolf", "rtss",
+        "mstsc", "msrdc", "anydesk", "teamviewer", "powerpnt",
+        "photos", "microsoft.photos", "video.ui", "potplayermini64", "potplayer", "mpc-hc64", "kodi"
     };
 
     private readonly MonitorLocator _monitorLocator;
@@ -31,6 +44,8 @@ public sealed class GameDetectionManager : IAsyncDisposable
     private CancellationTokenSource? _cts;
     private Task? _scanTask;
     private ActiveGameProcess? _current;
+    private int _pendingFullscreenPid;
+    private int _pendingFullscreenHits;
 
     public ActiveGameProcess? CurrentGame
     {
@@ -172,30 +187,49 @@ public sealed class GameDetectionManager : IAsyncDisposable
                     if (pid > 0)
                     {
                         var fgProc = processes.FirstOrDefault(p => p.Id == (int)pid);
-                        if (fgProc is not null && !ExcludedFullscreenProcesses.Contains(fgProc.ProcessName))
+                        var exePath = fgProc is not null ? TryGetProcessExecutablePath(fgProc.Id) : null;
+                        if (fgProc is not null && !IsExcludedGenericFullscreenProcess(fgProc.ProcessName, exePath))
                         {
-                            var customProfile = new GameProfile
+                            if (_pendingFullscreenPid == fgProc.Id)
                             {
-                                GameId = "generic",
-                                DisplayName = fgProc.ProcessName,
-                                ProcessNames = [fgProc.ProcessName],
-                                RecordingMode = generic.RecordingMode,
-                                IsBuiltIn = false,
-                                EventFilter = generic.EventFilter,
-                                PreRollSeconds = generic.PreRollSeconds,
-                                PostRollSeconds = generic.PostRollSeconds
-                            };
-                            return new ActiveGameProcess(
-                                customProfile,
-                                fgProc.Id,
-                                fgProc.ProcessName,
-                                fgHwnd,
-                                TryGetProcessExecutablePath(fgProc.Id));
+                                _pendingFullscreenHits++;
+                            }
+                            else
+                            {
+                                _pendingFullscreenPid = fgProc.Id;
+                                _pendingFullscreenHits = 1;
+                            }
+
+                            if (_pendingFullscreenHits >= 2)
+                            {
+                                var customProfile = new GameProfile
+                                {
+                                    GameId = "generic",
+                                    DisplayName = fgProc.ProcessName,
+                                    ProcessNames = [fgProc.ProcessName],
+                                    RecordingMode = generic.RecordingMode,
+                                    IsBuiltIn = false,
+                                    EventFilter = generic.EventFilter,
+                                    PreRollSeconds = generic.PreRollSeconds,
+                                    PostRollSeconds = generic.PostRollSeconds,
+                                    ExecutablePath = exePath
+                                };
+                                return new ActiveGameProcess(
+                                    customProfile,
+                                    fgProc.Id,
+                                    fgProc.ProcessName,
+                                    fgHwnd,
+                                    exePath);
+                            }
+
+                            return null;
                         }
                     }
                 }
             }
 
+            _pendingFullscreenPid = 0;
+            _pendingFullscreenHits = 0;
             return null;
         }
         finally
@@ -205,6 +239,25 @@ public sealed class GameDetectionManager : IAsyncDisposable
                 p.Dispose();
             }
         }
+    }
+
+    public static bool IsExcludedGenericFullscreenProcess(string? processName, string? executablePath)
+    {
+        if (string.IsNullOrWhiteSpace(processName)) return true;
+        var cleanName = Path.GetFileNameWithoutExtension(processName.Trim());
+        if (ExcludedFullscreenProcesses.Contains(cleanName)) return true;
+
+        if (!string.IsNullOrWhiteSpace(executablePath))
+        {
+            var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            if (!string.IsNullOrWhiteSpace(winDir) &&
+                executablePath.StartsWith(winDir, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static IntPtr SafeGetWindowHandle(Process proc)

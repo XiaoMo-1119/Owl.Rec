@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using OwlRec.Core.Capture;
+using OwlRec.Core.Games;
 using OwlRec.Core.Models;
 using OwlRec.Core.Storage;
 using Xunit;
@@ -113,5 +114,19 @@ public class SettingsAndAudioTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { if (File.Exists(tempDb)) File.Delete(tempDb); } catch { }
         }
+    }
+
+    [Theory]
+    [InlineData("ScreenClippingHost", @"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\ScreenClippingHost.exe", true)]
+    [InlineData("SnippingTool", @"C:\Program Files\WindowsApps\Microsoft.ScreenSketch\SnippingTool.exe", true)]
+    [InlineData("StartMenuExperienceHost", null, true)]
+    [InlineData("AnySystemApp", @"C:\Windows\System32\SomeOverlay.exe", true)]
+    [InlineData("EldenRing", @"D:\SteamLibrary\steamapps\common\ELDEN RING\Game\eldenring.exe", false)]
+    public void IsExcludedGenericFullscreenProcess_ExcludesScreenshotAndSystemOverlays(
+        string processName,
+        string? exePath,
+        bool expectedExcluded)
+    {
+        Assert.Equal(expectedExcluded, GameDetectionManager.IsExcludedGenericFullscreenProcess(processName, exePath));
     }
 }

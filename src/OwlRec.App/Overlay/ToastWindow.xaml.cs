@@ -32,6 +32,12 @@ public partial class ToastWindow : Window
         var hwnd = new WindowInteropHelper(this).Handle;
         var exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
         SetWindowLong(hwnd, GWL_EXSTYLE, exStyle | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+        try
+        {
+            var backdrop = 3; // DWMSBT_TRANSIENTWINDOW acrylic
+            DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int));
+        }
+        catch { }
     }
 
     public void ShowToast(string title, string subtitle, string accentKind)
@@ -64,4 +70,7 @@ public partial class ToastWindow : Window
 
     [DllImport("user32.dll")]
     private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 }

@@ -55,6 +55,10 @@ public sealed class GitHubUpdateService
     {
         if (string.IsNullOrWhiteSpace(raw)) return "0.0.0";
         var cleaned = raw.Trim();
+        if (cleaned.StartsWith("beta", StringComparison.OrdinalIgnoreCase))
+        {
+            cleaned = cleaned[4..].TrimStart(' ', '-', '_');
+        }
         if (cleaned.StartsWith('v') || cleaned.StartsWith('V'))
         {
             cleaned = cleaned[1..];

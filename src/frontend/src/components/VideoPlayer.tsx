@@ -1,0 +1,299 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  RotateCcw,
+  RotateCw,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { formatDuration } from '../api/bridge';
+import { useI18n } from '../i18n';
+
+interface VideoPlayerProps {
+  src: string;
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  duration: number;
+  currentTime: number;
+  onLoadedMetadata: (durationSec: number) => void;
+  onTimeUpdate: (timeSec: number) => void;
+}
+
+const SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+
+export function VideoPlayer({
+  src,
+  videoRef,
+  duration,
+  currentTime,
+  onLoadedMetadata,
+  onTimeUpdate,
+}: VideoPlayerProps) {
+  const { t } = useI18n();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const progressRef = useRef<HTMLDivElement>(null);
+  const hideTimerRef = useRef<number | null>(null);
+
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(1);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [speedOpen, setSpeedOpen] = useState(false);
+
+  const safeDuration = Math.max(0.1, duration);
+  const pct = Math.min(100, Math.max(0, (currentTime / safeDuration) * 100));
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+      setControlsVisible(true);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const bumpActivity = () => {
+    setControlsVisible(true);
+    if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+    if (playing) {
+      hideTimerRef.current = window.setTimeout(() => {
+        setControlsVisible(false);
+        setSpeedOpen(false);
+      }, 2400);
+    }
+  };
+
+  useEffect(() => {
+    bumpActivity();
+    return () => {
+      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing]);
+
+  const togglePlay = () => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    if (vid.paused) void vid.play();
+    else vid.pause();
+  };
+
+  const skip = (deltaSec: number) => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    vid.currentTime = Math.min(safeDuration, Math.max(0, vid.currentTime + deltaSec));
+  };
+
+  const toggleMute = () => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    const nextMuted = !vid.muted;
+    vid.muted = nextMuted;
+    setMuted(nextMuted);
+  };
+
+  const handleVolumeChange = (nextVol: number) => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    vid.volume = nextVol;
+    vid.muted = nextVol === 0;
+    setVolume(nextVol);
+    setMuted(nextVol === 0);
+  };
+
+  const handleRateChange = (rate: number) => {
+    const vid = videoRef.current;
+    if (vid) vid.playbackRate = rate;
+    setPlaybackRate(rate);
+    setSpeedOpen(false);
+  };
+
+  const toggleFullscreen = async () => {
+    const container = containerRef.current;
+    if (!container) return;
+    if (!document.fullscreenElement) {
+      await container.requestFullscreen();
+    } else {
+      await document.exitFullscreen();
+    }
+  };
+
+  const seekFromClientX = (clientX: number) => {
+    const bar = progressRef.current;
+    const vid = videoRef.current;
+    if (!bar || !vid) return;
+    const rect = bar.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    vid.currentTime = ratio * safeDuration;
+    onTimeUpdate(vid.currentTime);
+  };
+
+  const startScrub = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    seekFromClientX(e.clientX);
+    const onMove = (ev: MouseEvent) => seekFromClientX(ev.clientX);
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      onMouseMove={bumpActivity}
+      onMouseLeave={() => playing && setControlsVisible(false)}
+      className={`group/player relative flex-1 min-h-[280px] rounded-md bg-[#05070D] border border-white/[0.1] overflow-hidden flex items-center justify-center shadow-2xl select-none ${
+        isFullscreen ? 'rounded-none border-none' : ''
+      }`}
+    >
+      <video
+        ref={videoRef}
+        src={src}
+        onClick={togglePlay}
+        onDoubleClick={() => void toggleFullscreen()}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+        onLoadedMetadata={(e) => {
+          const d = e.currentTarget.duration;
+          if (Number.isFinite(d) && d > 0) onLoadedMetadata(d);
+        }}
+        onTimeUpdate={(e) => onTimeUpdate(e.currentTarget.currentTime)}
+        className={`w-full h-full object-contain cursor-pointer ${isFullscreen ? 'max-h-screen' : 'max-h-[560px]'}`}
+      />
+
+      {/* Center Play Overlay when Paused */}
+      {!playing && (
+        <button
+          onClick={togglePlay}
+          className="btn-press absolute w-14 h-14 rounded-full dpm-glass-popover border border-white/25 flex items-center justify-center text-[#FFD47D] shadow-2xl cursor-pointer hover:scale-105"
+          title={t('player.play')}
+        >
+          <Play className="w-6 h-6 fill-current ml-0.5" />
+        </button>
+      )}
+
+      {/* Custom Frosted Control Dock */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`absolute bottom-3 left-3 right-3 dpm-glass-popover rounded-lg px-3.5 py-2.5 space-y-2 transition-opacity duration-200 ${
+          controlsVisible || !playing ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        {/* Sleek Seek Bar */}
+        <div
+          ref={progressRef}
+          onMouseDown={startScrub}
+          className="relative h-2.5 flex items-center cursor-pointer group/seek"
+        >
+          <div className="w-full h-1 group-hover/seek:h-1.5 rounded-full bg-white/[0.15] overflow-hidden transition-[height] duration-150">
+            <div
+              style={{ width: `${pct}%` }}
+              className="h-full bg-gradient-to-r from-[#818CF8] via-[#A6B0F2] to-[#82DBF7] shadow-[0_0_10px_rgba(130,219,247,0.65)]"
+            />
+          </div>
+          <div
+            style={{ left: `${pct}%` }}
+            className="absolute -translate-x-1/2 w-3 h-3 rounded-full bg-white shadow-[0_0_10px_rgba(166,176,242,0.9)] opacity-0 group-hover/seek:opacity-100 transition-opacity"
+          />
+        </div>
+
+        {/* Bottom Buttons Row */}
+        <div className="flex items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={togglePlay}
+              className="btn-press w-7 h-7 rounded-md bg-white/[0.08] hover:bg-white/[0.15] text-white flex items-center justify-center cursor-pointer"
+              title={playing ? t('player.pause') : t('player.play')}
+            >
+              {playing ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current ml-0.5" />}
+            </button>
+
+            <button
+              onClick={() => skip(-5)}
+              className="btn-press w-7 h-7 rounded-md hover:bg-white/[0.1] text-[#CDCECF] hover:text-white flex items-center justify-center cursor-pointer"
+              title={t('player.back5s')}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => skip(5)}
+              className="btn-press w-7 h-7 rounded-md hover:bg-white/[0.1] text-[#CDCECF] hover:text-white flex items-center justify-center cursor-pointer"
+              title={t('player.fwd5s')}
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Volume */}
+            <div className="flex items-center gap-1.5 ml-1 group/vol">
+              <button
+                onClick={toggleMute}
+                className="btn-press w-7 h-7 rounded-md hover:bg-white/[0.1] text-[#CDCECF] hover:text-white flex items-center justify-center cursor-pointer"
+                title={muted ? t('player.unmute') : t('player.mute')}
+              >
+                {muted || volume === 0 ? <VolumeX className="w-3.5 h-3.5 text-[#F03A38]" /> : <Volume2 className="w-3.5 h-3.5 text-[#82DBF7]" />}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={muted ? 0 : volume}
+                onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                className="w-16 accent-[#A6B0F2] cursor-pointer"
+              />
+            </div>
+
+            <span className="ml-2 font-mono-stats text-[11px] text-[#E8E8E8]">
+              {formatDuration(currentTime)} <span className="text-[#686B6E]">/</span>{' '}
+              <span className="text-[#9B9C9E]">{formatDuration(safeDuration)}</span>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {/* Speed Dropdown */}
+            <div className="relative">
+              <button
+                onClick={() => setSpeedOpen((s) => !s)}
+                className="btn-press px-2 py-1 rounded-md bg-white/[0.07] hover:bg-white/[0.14] border border-white/[0.1] font-mono-stats text-[11px] font-semibold text-[#DECCFB] cursor-pointer"
+              >
+                {playbackRate}x
+              </button>
+              {speedOpen && (
+                <div className="modal-enter dpm-glass-popover absolute bottom-full right-0 mb-2 py-1 rounded-md min-w-[72px] z-30">
+                  {SPEED_PRESETS.map((r) => (
+                    <button
+                      key={r}
+                      onClick={() => handleRateChange(r)}
+                      className={`w-full px-3 py-1 text-left font-mono-stats text-[11px] cursor-pointer ${
+                        playbackRate === r ? 'bg-[#A6B0F2]/20 text-white font-bold' : 'text-[#CDCECF] hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      {r}x
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Real Fullscreen Toggle */}
+            <button
+              onClick={() => void toggleFullscreen()}
+              className="btn-press w-7 h-7 rounded-md bg-white/[0.08] hover:bg-white/[0.16] text-white flex items-center justify-center cursor-pointer"
+              title={isFullscreen ? t('player.exitFullscreen') : t('player.fullscreen')}
+            >
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-[#FFD47D]" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -16,7 +16,7 @@ export function CloseConfirmModal({ open, onCancel, onConfirm }: CloseConfirmMod
 
   return (
     <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="modal-enter dpm-glass neon-edge-bottom neon-edge-bottom--indigo w-full max-w-md rounded-lg p-5 space-y-4">
+      <div className="modal-enter dpm-glass-modal neon-edge-bottom neon-edge-bottom--indigo w-full max-w-md rounded-xl p-5 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-white">{t('close.title')}</h3>

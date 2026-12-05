@@ -297,7 +297,7 @@ export function EventTimeline({
               style={{
                 left: `${Math.min(90, Math.max(10, (getEventTimelineSec(hoveredEvent) / timelineTotal) * 100))}%`,
               }}
-              className={`absolute -top-9 -translate-x-1/2 px-2.5 py-1 rounded bg-[#1A1D21] border border-white/[0.18] text-[11px] font-semibold text-white whitespace-nowrap shadow-xl pointer-events-none z-30 flex items-center gap-1.5 ${
+              className={`dpm-glass-popover absolute -top-9 -translate-x-1/2 px-2.5 py-1 rounded text-[11px] font-semibold text-white whitespace-nowrap pointer-events-none z-30 flex items-center gap-1.5 ${
                 instantTooltip ? 'duration-0' : 'transition-opacity duration-100'
               }`}
             >

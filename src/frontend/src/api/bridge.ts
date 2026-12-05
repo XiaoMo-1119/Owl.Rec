@@ -104,7 +104,7 @@ class OwlRecBridge {
   private async handleMock<T>(method: string, _params?: unknown): Promise<T> {
     if (method === 'app:getBootstrap') {
       const mock: BootstrapPayload = {
-        appVersion: '1.1.0',
+        appVersion: '1.2.0',
         mediaServerBaseUrl: 'http://127.0.0.1:0',
         usedStorageBytes: 2.4 * 1024 * 1024 * 1024,
         monitors: [{ index: 0, name: '\\\\.\\DISPLAY1 (1920x1080)', width: 1920, height: 1080, isPrimary: true }],
@@ -293,6 +293,7 @@ export const api = {
   openReleasePage: (url: string) => bridge.invoke('update:openReleasePage', { url }),
 
   startWindowDrag: () => bridge.invoke('window:startDrag'),
+  startWindowResize: (hitTest: number) => bridge.invoke('window:startResize', { hitTest }),
   minimizeWindow: () => bridge.invoke('window:minimize'),
   maximizeWindow: () => bridge.invoke('window:maximize'),
   closeToTray: () => bridge.invoke('window:hideToTray'),

@@ -24,8 +24,8 @@ export function ExportModal({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#060708]/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="modal-enter w-full max-w-md rounded-lg bg-[#131619] border border-white/[0.12] p-5 space-y-4 shadow-2xl">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="modal-enter dpm-glass-modal neon-edge-bottom neon-edge-bottom--gold w-full max-w-md rounded-xl p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-bold text-white">{title}</h3>
           {(exportedClip || error) && (

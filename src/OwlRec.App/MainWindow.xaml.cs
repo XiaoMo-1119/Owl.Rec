@@ -19,6 +19,11 @@ public partial class MainWindow : Window
     private const int WM_GETMINMAXINFO = 0x0024;
     private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
 
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWA_BORDER_COLOR = 34;
+    private const int DWMWCP_DONOTROUND = 1;
+    private const int DWMWCP_ROUND = 2;
+
     internal static readonly uint WmShowOwlRec = RegisterWindowMessage("OWLREC_SHOW_WINDOW");
 
     private readonly AppPaths _paths;
@@ -33,6 +38,9 @@ public partial class MainWindow : Window
     private GlobalHotkeyService? _hotkeys;
     private HwndSource? _hwndSource;
     private bool _isExiting;
+    private bool _isWebFullscreen;
+    private WindowState _restoreStateBeforeFullscreen = WindowState.Normal;
+    private Rect _restoreBoundsBeforeFullscreen = Rect.Empty;
 
     public MainWindow(AppPaths paths, bool startMinimized)
     {
@@ -60,6 +68,11 @@ public partial class MainWindow : Window
         _orchestrator.GameExecutableSeen += OnGameExecutableSeen;
 
         _trayService.OpenRequested += () => Dispatcher.BeginInvoke(RestoreFromTray);
+        _trayService.SettingsRequested += () => Dispatcher.BeginInvoke(() =>
+        {
+            RestoreFromTray();
+            _bridge.PushEvent("nav:openTab", new { tab = "settings-general" });
+        });
         _trayService.SaveReplayRequested += () => _ = _orchestrator.SaveInstantReplayAsync();
         _trayService.ToggleRecordingRequested += () => _ = _orchestrator.ToggleManualRecordingAsync();
         _trayService.ExitRequested += () => Dispatcher.BeginInvoke(ExitApplication);
@@ -87,28 +100,52 @@ public partial class MainWindow : Window
         _hotkeys.ToggleRecordingPressed += () => _ = _orchestrator.ToggleManualRecordingAsync();
         _hotkeys.AddBookmarkPressed += () => _orchestrator.AddManualBookmark();
         _hotkeys.ApplySettings(_orchestrator.CurrentSettings.Hotkeys);
+        ApplyDwmWindowStyle();
+    }
+
+    private void ApplyDwmWindowStyle()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+
+        try
+        {
+            var corner = (WindowState == WindowState.Maximized || _isWebFullscreen)
+                ? DWMWCP_DONOTROUND
+                : DWMWCP_ROUND;
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+
+            // Subtle dark-indigo 1px border instead of thick black border (0x00BBGGRR)
+            var borderColor = 0x003A2C26;
+            DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
+        }
+        catch { }
     }
 
     private void OnWindowStateChanged(object? sender, EventArgs e)
     {
-        if (WindowState == WindowState.Maximized)
-        {
-            RootBorder.Padding = new Thickness(0);
-            RootBorder.BorderThickness = new Thickness(0);
-        }
-        else
-        {
-            RootBorder.Padding = new Thickness(5);
-            RootBorder.BorderThickness = new Thickness(1);
-        }
+        RootBorder.Padding = new Thickness(0);
+        RootBorder.BorderThickness = new Thickness(0);
+        ApplyDwmWindowStyle();
     }
 
     public void BeginWindowDrag()
     {
+        if (_isWebFullscreen) return;
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero) return;
         ReleaseCapture();
         SendMessage(hwnd, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+    }
+
+    public void BeginWindowResize(int hitTestEdge)
+    {
+        if (_isWebFullscreen || WindowState == WindowState.Maximized) return;
+        if (hitTestEdge < 10 || hitTestEdge > 17) return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        ReleaseCapture();
+        SendMessage(hwnd, WM_NCLBUTTONDOWN, (IntPtr)hitTestEdge, IntPtr.Zero);
     }
 
     private IntPtr WindowProcHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -172,6 +209,7 @@ public partial class MainWindow : Window
 #if !DEBUG
             WebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
 #endif
+            WebView.CoreWebView2.ContainsFullScreenElementChanged += OnWebViewFullScreenChanged;
             ApplyZoomFactor(_orchestrator.CurrentSettings.UiZoomPercent);
             _bridge.Attach(WebView.CoreWebView2);
 
@@ -206,6 +244,62 @@ public partial class MainWindow : Window
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
+    }
+
+    private void OnWebViewFullScreenChanged(object? sender, object e)
+    {
+        if (WebView.CoreWebView2 is null) return;
+        var enterFullscreen = WebView.CoreWebView2.ContainsFullScreenElement;
+        if (enterFullscreen == _isWebFullscreen) return;
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (enterFullscreen)
+            {
+                _restoreStateBeforeFullscreen = WindowState;
+                _restoreBoundsBeforeFullscreen = new Rect(Left, Top, Width, Height);
+                _isWebFullscreen = true;
+
+                if (WindowState == WindowState.Maximized)
+                {
+                    WindowState = WindowState.Normal;
+                }
+
+                var hwnd = new WindowInteropHelper(this).Handle;
+                var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref mi))
+                {
+                    var m = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice
+                            ?? System.Windows.Media.Matrix.Identity;
+                    var tl = m.Transform(new System.Windows.Point(mi.rcMonitor.Left, mi.rcMonitor.Top));
+                    var br = m.Transform(new System.Windows.Point(mi.rcMonitor.Right, mi.rcMonitor.Bottom));
+                    Left = tl.X;
+                    Top = tl.Y;
+                    Width = br.X - tl.X;
+                    Height = br.Y - tl.Y;
+                }
+
+                Topmost = true;
+                ApplyDwmWindowStyle();
+            }
+            else
+            {
+                _isWebFullscreen = false;
+                Topmost = false;
+
+                if (!_restoreBoundsBeforeFullscreen.IsEmpty)
+                {
+                    Left = _restoreBoundsBeforeFullscreen.Left;
+                    Top = _restoreBoundsBeforeFullscreen.Top;
+                    Width = _restoreBoundsBeforeFullscreen.Width;
+                    Height = _restoreBoundsBeforeFullscreen.Height;
+                }
+
+                WindowState = _restoreStateBeforeFullscreen;
+                ApplyDwmWindowStyle();
+            }
+        });
     }
 
     private void OnGameExecutableSeen(string gameId, string? exePath)
@@ -357,6 +451,9 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterWindowMessage(string lpString);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT

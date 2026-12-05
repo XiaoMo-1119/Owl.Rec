@@ -78,7 +78,7 @@ export function SelectDropdown<T extends string | number>({
       {open && (
         <div
           style={{ transformOrigin: openUpward ? 'bottom center' : 'top center' }}
-          className={`modal-enter absolute left-0 right-0 z-50 max-h-60 overflow-y-auto rounded-md bg-[#0F1320]/96 backdrop-blur-2xl border border-white/[0.16] shadow-[0_14px_36px_rgba(0,0,0,0.65)] py-1 ${
+          className={`modal-enter dpm-glass-popover absolute left-0 right-0 z-50 max-h-60 overflow-y-auto rounded-md py-1 ${
             openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
           }`}
         >

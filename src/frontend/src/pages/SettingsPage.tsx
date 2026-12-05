@@ -14,8 +14,10 @@ import {
   Cpu,
   Database,
   History,
+  ChevronDown,
 } from 'lucide-react';
 import { api, formatBytes } from '../api/bridge';
+import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import { SelectDropdown } from '../components/SelectDropdown';
 import { useI18n } from '../i18n';
 import type {
@@ -105,6 +107,7 @@ export function SettingsPage({
   const [probing, setProbing] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [changelogExpanded, setChangelogExpanded] = useState(false);
 
   const sectionTabs: { id: SettingsSection; label: string; icon: typeof SlidersHorizontal }[] = [
     { id: 'general', label: t('nav.general'), icon: SlidersHorizontal },
@@ -728,7 +731,7 @@ export function SettingsPage({
                 <h2 className="text-[11px] font-bold text-[#4AC97E] uppercase tracking-[0.08em]">{t('settings.updateTitle')}</h2>
                 <p className="text-[#9B9C9E] mt-1">
                   {t('settings.currentVer')}
-                  <span className="font-mono-stats text-white font-bold">v{appVersion}</span>
+                  <span className="font-mono-stats text-white font-bold">beta {appVersion}</span>
                   <span className="ml-2 px-1.5 py-0.5 rounded bg-[#4AC97E]/12 border border-[#4AC97E]/30 text-[#4AC97E] text-[10px]">
                     {t('settings.deltaBadge')}
                   </span>
@@ -842,13 +845,31 @@ export function SettingsPage({
             )}
           </section>
 
-          {/* Release Changelog Card (synced with GitHub Releases) */}
+          {/* Collapsible Release Changelog Card (Clean formatted Markdown, compact by default) */}
           <section className="dpm-glass neon-edge-bottom neon-edge-bottom--violet rounded-md p-5 space-y-3 text-xs">
-            <div className="flex items-center justify-between">
-              <h2 className="text-[11px] font-bold text-[#DECCFB] uppercase tracking-[0.08em] flex items-center gap-1.5">
-                <History className="w-3.5 h-3.5" />
-                {t('settings.changelogTitle')}
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setChangelogExpanded((e) => !e)}
+                className="flex items-center gap-2 text-left cursor-pointer group"
+              >
+                <History className="w-3.5 h-3.5 text-[#DECCFB]" />
+                <span className="text-[11px] font-bold text-[#DECCFB] uppercase tracking-[0.08em] group-hover:text-white transition-colors">
+                  {t('settings.changelogTitle')}
+                </span>
+                {changelog.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#A6B0F2]/16 border border-[#A6B0F2]/35 font-mono-stats text-[10px] text-[#A6B0F2]">
+                    beta {changelog[0].version}
+                  </span>
+                )}
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/[0.06] text-[11px] text-[#CDCECF] group-hover:text-white">
+                  {changelogExpanded ? t('settings.changelogCollapse') : t('settings.changelogExpand')}
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-150 ${changelogExpanded ? 'rotate-180' : ''}`}
+                  />
+                </span>
+              </button>
+
               <button
                 onClick={() => void onRefreshChangelog()}
                 disabled={loadingChangelog}
@@ -859,42 +880,42 @@ export function SettingsPage({
               </button>
             </div>
 
-            {loadingChangelog && changelog.length === 0 ? (
-              <div className="py-6 flex items-center justify-center gap-2 text-[#9B9C9E]">
-                <Loader2 className="w-4 h-4 animate-spin" />
-              </div>
-            ) : changelog.length === 0 ? (
-              <p className="text-[#686B6E] py-3">{t('settings.changelogEmpty')}</p>
-            ) : (
-              <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
-                {changelog.map((rel) => (
-                  <div
-                    key={rel.tagName}
-                    className="p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded bg-[#A6B0F2]/18 border border-[#A6B0F2]/40 text-[#A6B0F2] font-mono-stats font-bold text-[11px]">
-                          {rel.tagName}
-                        </span>
-                        <span className="font-semibold text-white">{rel.name}</span>
-                      </div>
-                      <button
-                        onClick={() => void api.openReleasePage(rel.htmlUrl)}
-                        className="btn-press inline-flex items-center gap-1 text-[11px] text-[#82DBF7] hover:underline font-mono-stats cursor-pointer"
-                      >
-                        {new Date(rel.publishedAtUtc).toLocaleDateString()}
-                        <ExternalLink className="w-3 h-3" />
-                      </button>
-                    </div>
-                    {rel.body && (
-                      <pre className="text-[11px] text-[#CDCECF] whitespace-pre-wrap font-sans leading-relaxed">
-                        {rel.body}
-                      </pre>
-                    )}
+            {changelogExpanded && (
+              <>
+                {loadingChangelog && changelog.length === 0 ? (
+                  <div className="py-6 flex items-center justify-center gap-2 text-[#9B9C9E]">
+                    <Loader2 className="w-4 h-4 animate-spin" />
                   </div>
-                ))}
-              </div>
+                ) : changelog.length === 0 ? (
+                  <p className="text-[#686B6E] py-3">{t('settings.changelogEmpty')}</p>
+                ) : (
+                  <div className="space-y-3 max-h-96 overflow-y-auto pr-1 pt-1">
+                    {changelog.map((rel) => (
+                      <div
+                        key={rel.tagName}
+                        className="p-4 rounded-md dpm-glass space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded bg-[#A6B0F2]/18 border border-[#A6B0F2]/40 text-[#A6B0F2] font-mono-stats font-bold text-[11px]">
+                              beta {rel.version}
+                            </span>
+                            <span className="font-bold text-white">{rel.name}</span>
+                          </div>
+                          <button
+                            onClick={() => void api.openReleasePage(rel.htmlUrl)}
+                            className="btn-press inline-flex items-center gap-1 text-[11px] text-[#82DBF7] hover:underline font-mono-stats cursor-pointer"
+                          >
+                            {new Date(rel.publishedAtUtc).toLocaleDateString()}
+                            <ExternalLink className="w-3 h-3" />
+                          </button>
+                        </div>
+                        {rel.body && <MarkdownRenderer content={rel.body} />}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </section>
         </div>

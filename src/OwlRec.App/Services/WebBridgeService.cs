@@ -66,7 +66,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.1.0";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.2.0";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -460,6 +460,15 @@ public sealed class WebBridgeService
             case "window:startDrag":
                 _window.Dispatcher.Invoke(() => (_window as MainWindow)?.BeginWindowDrag());
                 return new { ok = true };
+
+            case "window:startResize":
+            {
+                var hitTest = p.ValueKind == JsonValueKind.Object && p.TryGetProperty("hitTest", out var h)
+                    ? h.GetInt32()
+                    : 0;
+                _window.Dispatcher.Invoke(() => (_window as MainWindow)?.BeginWindowResize(hitTest));
+                return new { ok = true };
+            }
 
             case "window:minimize":
                 _window.Dispatcher.Invoke(() => _window.WindowState = WindowState.Minimized);

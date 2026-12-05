@@ -1,12 +1,12 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.0"
+  #define MyAppVersion "1.2.0"
 #endif
 
 [Setup]
 AppId={{7E8E1E6B-8C43-4D6B-9E88-7F2B41C5A901}
 AppName=OWLREC
 AppVersion={#MyAppVersion}
-AppVerName=OWLREC {#MyAppVersion}
+AppVerName=OWLREC beta {#MyAppVersion}
 AppPublisher=Kaice_TW
 AppPublisherURL=https://github.com/Kaice1119/OWLREC
 AppSupportURL=https://github.com/Kaice1119/OWLREC/issues

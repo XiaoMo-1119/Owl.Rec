@@ -15,6 +15,7 @@ import { EventIcon, getEventVisual } from '../components/EventIcon';
 import { EventTimeline } from '../components/EventTimeline';
 import { ExportModal } from '../components/ExportModal';
 import { GameIcon } from '../components/GameIcon';
+import { VideoPlayer } from '../components/VideoPlayer';
 import type { ClipRecord } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
 
@@ -241,22 +242,17 @@ export function ClipDetailPage({
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left Player + Timeline */}
         <div className="flex-1 min-w-0 p-5 flex flex-col gap-3.5 overflow-y-auto">
-          <div className="flex-1 min-h-[280px] rounded-md bg-[#060708] border border-white/[0.08] overflow-hidden flex items-center justify-center shadow-lg">
-            <video
-              ref={videoRef}
-              src={videoSrc}
-              controls
-              className="w-full h-full max-h-[560px] object-contain"
-              onLoadedMetadata={(e) => {
-                const d = e.currentTarget.duration;
-                if (Number.isFinite(d) && d > 0) {
-                  setDuration(d);
-                  setTrimEnd(d);
-                }
-              }}
-              onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-            />
-          </div>
+          <VideoPlayer
+            src={videoSrc}
+            videoRef={videoRef}
+            duration={duration}
+            currentTime={currentTime}
+            onLoadedMetadata={(d) => {
+              setDuration(d);
+              setTrimEnd(d);
+            }}
+            onTimeUpdate={setCurrentTime}
+          />
 
           <EventTimeline
             duration={duration}
