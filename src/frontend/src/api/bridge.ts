@@ -4,7 +4,8 @@ import type {
   ClipQueryFilter,
   ClipRecord,
   DarktideDiagnosticEntry,
-  DiscoveredSteamGame,
+  DiscoveredGame,
+  DriveOption,
   RecorderStatusSnapshot,
   ReleaseChangelogEntry,
   UpdateCheckResult,
@@ -104,10 +105,10 @@ class OwlRecBridge {
   private async handleMock<T>(method: string, _params?: unknown): Promise<T> {
     if (method === 'app:getBootstrap') {
       const mock: BootstrapPayload = {
-        appVersion: '1.2.0',
+        appVersion: '1.3.0',
         mediaServerBaseUrl: 'http://127.0.0.1:0',
         usedStorageBytes: 2.4 * 1024 * 1024 * 1024,
-        monitors: [{ index: 0, name: '\\\\.\\DISPLAY1 (1920x1080)', width: 1920, height: 1080, isPrimary: true }],
+        monitors: [{ index: 0, name: 'ROG PG279Q (2560x1440)', width: 2560, height: 1440, isPrimary: true, deviceName: '\\\\.\\DISPLAY1', modelName: 'ROG PG279Q' }],
         playbackDevices: [{ id: '', name: '預設播放裝置 (揚聲器)', isDefault: true }],
         recordingDevices: [{ id: '', name: '預設麥克風', isDefault: true }],
         darktideLogsDir: '%APPDATA%\\Fatshark\\Darktide\\console_logs',
@@ -165,38 +166,6 @@ class OwlRecBridge {
           uiZoomPercent: 100,
           closeBehavior: 'Ask',
           gameProfiles: [
-            {
-              gameId: 'lol',
-              displayName: '英雄聯盟',
-              processNames: ['League of Legends'],
-              recordingMode: 'ReplayBufferAndHighlights',
-              isBuiltIn: true,
-              eventFilter: {
-                recordKills: true,
-                recordDeaths: true,
-                recordAssists: false,
-                recordMultikills: true,
-                recordObjectives: true,
-              },
-              preRollSeconds: 15,
-              postRollSeconds: 8,
-            },
-            {
-              gameId: 'darktide',
-              displayName: '戰鎚 40K：黑潮',
-              processNames: ['Darktide'],
-              recordingMode: 'FullMatch',
-              isBuiltIn: true,
-              eventFilter: {
-                recordKills: true,
-                recordDeaths: true,
-                recordAssists: true,
-                recordMultikills: true,
-                recordObjectives: true,
-              },
-              preRollSeconds: 20,
-              postRollSeconds: 10,
-            },
             {
               gameId: 'generic',
               displayName: '通用遊戲',
@@ -277,7 +246,10 @@ export const api = {
   pickFolder: () => bridge.invoke<string | null>('settings:pickFolder'),
   pickExe: (filter?: string) => bridge.invoke<string | null>('settings:pickExe', { filter }),
 
-  scanSteamGames: () => bridge.invoke<DiscoveredSteamGame[]>('games:scanSteam'),
+  getDrives: () => bridge.invoke<DriveOption[]>('games:getDrives'),
+  scanGameLibrary: (platform: 'Steam' | 'Riot' | 'All', drives?: string[]) =>
+    bridge.invoke<DiscoveredGame[]>('games:scanLibrary', { platform, drives }),
+  scanSteamGames: () => bridge.invoke<DiscoveredGame[]>('games:scanSteam'),
   getDarktideDiagnostics: () =>
     bridge.invoke<{ entries: DarktideDiagnosticEntry[]; logsDir: string; activeLog?: string | null }>(
       'games:getDarktideDiagnostics'

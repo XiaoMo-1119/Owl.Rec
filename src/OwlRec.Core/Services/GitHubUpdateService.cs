@@ -246,7 +246,7 @@ public sealed class GitHubUpdateService
 
     public async Task<List<ReleaseChangelogEntry>> GetReleaseChangelogAsync(
         string repo,
-        int limit = 10,
+        int limit = 1,
         CancellationToken ct = default)
     {
         var safeRepo = string.IsNullOrWhiteSpace(repo) ? "Kaice1119/OWLREC" : repo.Trim().Trim('/');
@@ -427,6 +427,11 @@ public sealed class GitHubUpdateService
         script.AppendLine("    }");
         script.AppendLine("    if ($needCopy) { Copy-Item -Path $f.FullName -Destination $dstFile -Force }");
         script.AppendLine("}");
+        // Flush Windows Explorer icon cache so updated taskbar/desktop/shortcut icons appear immediately
+        script.AppendLine("try {");
+        script.AppendLine("    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ShellIconRefresh { [DllImport(\"shell32.dll\")] public static extern void SHChangeNotify(int eventId, int flags, IntPtr item1, IntPtr item2); }' -ErrorAction SilentlyContinue");
+        script.AppendLine("    [ShellIconRefresh]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)");
+        script.AppendLine("} catch {}");
         script.AppendLine($"Start-Process -FilePath \"{exeToRestart}\"");
         File.WriteAllText(psScriptPath, script.ToString(), new UTF8Encoding(false));
 

@@ -66,7 +66,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.2.0";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.3.0";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -359,8 +359,22 @@ public sealed class WebBridgeService
                 });
             }
 
+            case "games:getDrives":
+                return GameLibraryScanner.GetAvailableDrives();
+
+            case "games:scanLibrary":
+            {
+                var platform = p.ValueKind == JsonValueKind.Object ? GetString(p, "platform") : "All";
+                var drives = p.ValueKind == JsonValueKind.Object &&
+                             p.TryGetProperty("drives", out var dArr) &&
+                             dArr.ValueKind == JsonValueKind.Array
+                    ? dArr.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList()
+                    : null;
+                return GameLibraryScanner.ScanInstalledGames(platform, drives, _orchestrator.CurrentSettings.GameProfiles);
+            }
+
             case "games:scanSteam":
-                return SteamGameScanner.ScanInstalledGames(_orchestrator.CurrentSettings.GameProfiles);
+                return GameLibraryScanner.ScanInstalledGames("Steam", null, _orchestrator.CurrentSettings.GameProfiles);
 
             case "games:getDarktideDiagnostics":
                 return new
@@ -443,7 +457,7 @@ public sealed class WebBridgeService
             }
 
             case "update:getChangelog":
-                return await _updateService.GetReleaseChangelogAsync(_orchestrator.CurrentSettings.GitHubRepo);
+                return await _updateService.GetReleaseChangelogAsync(_orchestrator.CurrentSettings.GitHubRepo, limit: 1);
 
             case "update:openReleasePage":
             {

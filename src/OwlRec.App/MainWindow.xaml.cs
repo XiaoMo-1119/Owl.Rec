@@ -41,6 +41,7 @@ public partial class MainWindow : Window
     private bool _isWebFullscreen;
     private WindowState _restoreStateBeforeFullscreen = WindowState.Normal;
     private Rect _restoreBoundsBeforeFullscreen = Rect.Empty;
+    private int _lastAppliedZoomPercent = 100;
 
     public MainWindow(AppPaths paths, bool startMinimized)
     {
@@ -191,11 +192,7 @@ public partial class MainWindow : Window
             _mediaServer.Start();
             await _orchestrator.InitializeAsync();
             ApplySettingsSideEffects();
-            _ = Task.Run(() =>
-            {
-                _iconExtractor.PrimeProfiles(_orchestrator.CurrentSettings.GameProfiles);
-                _bridge.PushEvent("game-icons:updated", new { all = true });
-            });
+            _ = AutoScanGameLibrariesIfNeededAsync();
             _ = AutoCheckForUpdatesAsync();
 
             var env = await CoreWebView2Environment.CreateAsync(null, _paths.WebView2DataDir);
@@ -210,7 +207,7 @@ public partial class MainWindow : Window
             WebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
 #endif
             WebView.CoreWebView2.ContainsFullScreenElementChanged += OnWebViewFullScreenChanged;
-            ApplyZoomFactor(_orchestrator.CurrentSettings.UiZoomPercent);
+            ApplyZoomFactor(_orchestrator.CurrentSettings.UiZoomPercent, resizeWindow: _orchestrator.CurrentSettings.UiZoomPercent != 100);
             _bridge.Attach(WebView.CoreWebView2);
 
             var devUrl = Environment.GetEnvironmentVariable("OWLREC_DEV_URL");
@@ -334,11 +331,95 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ApplyZoomFactor(int zoomPercent)
+    private void ApplyZoomFactor(int zoomPercent, bool resizeWindow = false)
     {
         if (WebView.CoreWebView2 is null) return;
-        var clamped = Math.Clamp(zoomPercent, 100, 300);
-        WebView.ZoomFactor = clamped / 100.0;
+        var clamped = Math.Clamp((int)(Math.Round(zoomPercent / 25.0) * 25), 50, 300);
+        var scale = clamped / 100.0;
+        WebView.ZoomFactor = scale;
+
+        var work = GetCurrentMonitorWorkAreaDip();
+        MinWidth = Math.Min(work.Width - 16, Math.Max(520, Math.Round(960 * scale)));
+        MinHeight = Math.Min(work.Height - 16, Math.Max(360, Math.Round(600 * scale)));
+
+        if (resizeWindow &&
+            clamped != _lastAppliedZoomPercent &&
+            WindowState == WindowState.Normal &&
+            !_isWebFullscreen)
+        {
+            var targetW = Math.Clamp(Math.Round(1360 * scale), MinWidth, Math.Max(MinWidth, work.Width - 24));
+            var targetH = Math.Clamp(Math.Round(860 * scale), MinHeight, Math.Max(MinHeight, work.Height - 24));
+
+            var centerX = Left + (ActualWidth > 0 ? ActualWidth : Width) / 2.0;
+            var centerY = Top + (ActualHeight > 0 ? ActualHeight : Height) / 2.0;
+
+            Left = Math.Clamp(centerX - targetW / 2.0, work.Left + 8, Math.Max(work.Left + 8, work.Right - targetW - 8));
+            Top = Math.Clamp(centerY - targetH / 2.0, work.Top + 8, Math.Max(work.Top + 8, work.Bottom - targetH - 8));
+            Width = targetW;
+            Height = targetH;
+        }
+
+        _lastAppliedZoomPercent = clamped;
+    }
+
+    private Rect GetCurrentMonitorWorkAreaDip()
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref mi))
+            {
+                var m = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice
+                        ?? System.Windows.Media.Matrix.Identity;
+                var tl = m.Transform(new System.Windows.Point(mi.rcWork.Left, mi.rcWork.Top));
+                var br = m.Transform(new System.Windows.Point(mi.rcWork.Right, mi.rcWork.Bottom));
+                return new Rect(tl, br);
+            }
+        }
+        catch { }
+
+        return SystemParameters.WorkArea;
+    }
+
+    private async Task AutoScanGameLibrariesIfNeededAsync()
+    {
+        try
+        {
+            var currentVer = WebBridgeService.GetAppVersion();
+            var curSettings = _orchestrator.CurrentSettings;
+
+            if (!string.Equals(curSettings.LastAutoScannedVersion, currentVer, StringComparison.OrdinalIgnoreCase))
+            {
+                var discovered = await Task.Run(() =>
+                    GameLibraryScanner.ScanInstalledGames("All", null, curSettings.GameProfiles));
+
+                var toAdd = discovered
+                    .Where(g => !g.AlreadyAdded)
+                    .Select(GameLibraryScanner.CreateProfileFromDiscovery)
+                    .ToList();
+
+                curSettings.LastAutoScannedVersion = currentVer;
+                if (toAdd.Count > 0)
+                {
+                    curSettings.GameProfiles.AddRange(toAdd);
+                }
+
+                var saved = await _orchestrator.SaveSettingsAsync(curSettings);
+                _bridge.PushEvent("settings:updated", saved);
+            }
+
+            await Task.Run(() =>
+            {
+                _iconExtractor.PrimeProfiles(_orchestrator.CurrentSettings.GameProfiles);
+                _bridge.PushEvent("game-icons:updated", new { all = true });
+            });
+        }
+        catch
+        {
+            // Keep startup resilient if drive/registry probing encounters restricted folders.
+        }
     }
 
     private void ApplySettingsSideEffects()
@@ -347,7 +428,7 @@ public partial class MainWindow : Window
         _hotkeys?.ApplySettings(settings.Hotkeys);
         StartupManager.SetStartWithWindows(settings.StartWithWindows, settings.StartMinimizedToTray);
         _trayService.SetLanguage(settings.Language);
-        ApplyZoomFactor(settings.UiZoomPercent);
+        ApplyZoomFactor(settings.UiZoomPercent, resizeWindow: true);
     }
 
     private void OnStatusChanged(RecorderStatusSnapshot status)

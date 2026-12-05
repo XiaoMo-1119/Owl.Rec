@@ -21,7 +21,7 @@ interface VideoPlayerProps {
   onTimeUpdate: (timeSec: number) => void;
 }
 
-const SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4];
 
 export function VideoPlayer({
   src,
@@ -267,7 +267,7 @@ export function VideoPlayer({
                 {playbackRate}x
               </button>
               {speedOpen && (
-                <div className="modal-enter dpm-glass-popover absolute bottom-full right-0 mb-2 py-1 rounded-md min-w-[72px] z-30">
+                <div className="modal-enter dpm-glass-popover absolute bottom-full right-0 mb-2 py-1 rounded-md min-w-[76px] max-h-56 overflow-y-auto z-30">
                   {SPEED_PRESETS.map((r) => (
                     <button
                       key={r}

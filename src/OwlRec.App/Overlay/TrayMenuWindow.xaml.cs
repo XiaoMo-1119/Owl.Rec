@@ -24,21 +24,6 @@ public partial class TrayMenuWindow : Window
         };
     }
 
-    protected override void OnSourceInitialized(EventArgs e)
-    {
-        base.OnSourceInitialized(e);
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd == IntPtr.Zero) return;
-
-        try
-        {
-            // Enable Win11 Acrylic blurred backdrop where available
-            var backdrop = 3; // DWMSBT_TRANSIENTWINDOW
-            DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int));
-        }
-        catch { }
-    }
-
     public void UpdateState(
         string language,
         string statusLabel,
@@ -158,7 +143,4 @@ public partial class TrayMenuWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool GetCursorPos(out POINT lpPoint);
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 }

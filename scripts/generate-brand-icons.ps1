@@ -23,80 +23,54 @@ function New-MinimalistOwlBitmap([int]$size) {
         return [System.Drawing.PointF]::new([float]($x * $s), [float]($y * $s))
     }
 
-    $strokeBoost = if ($size -le 24) { 1.28 } elseif ($size -le 48) { 1.12 } else { 1.0 }
+    $strokeBoost = if ($size -le 24) { 1.24 } elseif ($size -le 48) { 1.1 } else { 1.0 }
     $whiteBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::White)
     $clearBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::Transparent)
 
-    # 1. Outer sleek owl head/crest + shield body silhouette
-    $body = [System.Drawing.Drawing2D.GraphicsPath]::new()
-    $body.AddPolygon([System.Drawing.PointF[]]@(
-        (Pt 14 14),   # Left sharp ear horn
-        (Pt 38 25),   # Left inner brow root
-        (Pt 50 18),   # Center crown crest
-        (Pt 62 25),   # Right inner brow root
-        (Pt 86 14),   # Right sharp ear horn
-        (Pt 88 46),   # Right temple / shoulder
-        (Pt 74 78),   # Right lower wing
-        (Pt 50 93),   # Tail tip
-        (Pt 26 78),   # Left lower wing
-        (Pt 12 46)    # Left temple / shoulder
-    ))
-    $g.FillPath($whiteBrush, $body)
-    $body.Dispose()
+    # 1. Circular minimalist owl head silhouette + subtle symmetrical ear tufts
+    $headRect = [System.Drawing.RectangleF]::new([float](10 * $s), [float](14 * $s), [float](80 * $s), [float](80 * $s))
+    $g.FillEllipse($whiteBrush, $headRect)
 
-    # 2. Carve angular fierce owl facial mask & eyes (pure negative space so it looks razor-sharp at 16px)
+    # Compact rounded-edge owl ear tufts seamlessly anchored into upper-left / upper-right of the circle
+    $leftEar = [System.Drawing.Drawing2D.GraphicsPath]::new()
+    $leftEar.AddPolygon([System.Drawing.PointF[]]@(
+        (Pt 16 14),
+        (Pt 36 20),
+        (Pt 15 36)
+    ))
+    $g.FillPath($whiteBrush, $leftEar)
+    $leftEar.Dispose()
+
+    $rightEar = [System.Drawing.Drawing2D.GraphicsPath]::new()
+    $rightEar.AddPolygon([System.Drawing.PointF[]]@(
+        (Pt 84 14),
+        (Pt 64 20),
+        (Pt 85 36)
+    ))
+    $g.FillPath($whiteBrush, $rightEar)
+    $rightEar.Dispose()
+
+    # 2. Carve two large circular owl eye discs (clean negative space for maximum legibility at 16px-256px)
     $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
+    $eyeR = 13.4
+    $g.FillEllipse($clearBrush, [float]((33.5 - $eyeR) * $s), [float]((50.5 - $eyeR) * $s), [float](2 * $eyeR * $s), [float](2 * $eyeR * $s))
+    $g.FillEllipse($clearBrush, [float]((66.5 - $eyeR) * $s), [float]((50.5 - $eyeR) * $s), [float](2 * $eyeR * $s), [float](2 * $eyeR * $s))
 
-    # Left eye socket (sleek tilted owl eye cavity)
-    $lSocket = [System.Drawing.Drawing2D.GraphicsPath]::new()
-    $lSocket.AddPolygon([System.Drawing.PointF[]]@(
-        (Pt 22 33),
-        (Pt 45 41),
-        (Pt 43 56),
-        (Pt 24 54)
+    # Minimalist inverted-triangle owl beak cutout centered cleanly below the brow bridge
+    $beak = [System.Drawing.Drawing2D.GraphicsPath]::new()
+    $beak.AddPolygon([System.Drawing.PointF[]]@(
+        (Pt 43.5 63),
+        (Pt 56.5 63),
+        (Pt 50 76.5)
     ))
-    $g.FillPath($clearBrush, $lSocket)
-    $lSocket.Dispose()
+    $g.FillPath($clearBrush, $beak)
+    $beak.Dispose()
 
-    # Right eye socket
-    $rSocket = [System.Drawing.Drawing2D.GraphicsPath]::new()
-    $rSocket.AddPolygon([System.Drawing.PointF[]]@(
-        (Pt 78 33),
-        (Pt 55 41),
-        (Pt 57 56),
-        (Pt 76 54)
-    ))
-    $g.FillPath($clearBrush, $rSocket)
-    $rSocket.Dispose()
-
-    # 3. Restore SourceOver for glowing circular owl pupils & sharp diamond beak
+    # 3. Restore SourceOver for crisp circular white pupils centered inside each eye cavity
     $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceOver
-    $pupilR = 5.2 * $strokeBoost
-    $g.FillEllipse($whiteBrush, [float]((34.5 - $pupilR) * $s), [float]((45.5 - $pupilR) * $s), [float](2 * $pupilR * $s), [float](2 * $pupilR * $s))
-    $g.FillEllipse($whiteBrush, [float]((65.5 - $pupilR) * $s), [float]((45.5 - $pupilR) * $s), [float](2 * $pupilR * $s), [float](2 * $pupilR * $s))
-
-    # Carve beak outline & draw crisp white beak
-    $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
-    $beakHole = [System.Drawing.Drawing2D.GraphicsPath]::new()
-    $beakHole.AddPolygon([System.Drawing.PointF[]]@(
-        (Pt 50 47),
-        (Pt 57.5 55),
-        (Pt 50 68),
-        (Pt 42.5 55)
-    ))
-    $g.FillPath($clearBrush, $beakHole)
-    $beakHole.Dispose()
-
-    $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceOver
-    $beakCore = [System.Drawing.Drawing2D.GraphicsPath]::new()
-    $beakCore.AddPolygon([System.Drawing.PointF[]]@(
-        (Pt 50 50.5),
-        (Pt 54 55.5),
-        (Pt 50 64.5),
-        (Pt 46 55.5)
-    ))
-    $g.FillPath($whiteBrush, $beakCore)
-    $beakCore.Dispose()
+    $pupilR = 5.4 * $strokeBoost
+    $g.FillEllipse($whiteBrush, [float]((34.5 - $pupilR) * $s), [float]((50.5 - $pupilR) * $s), [float](2 * $pupilR * $s), [float](2 * $pupilR * $s))
+    $g.FillEllipse($whiteBrush, [float]((65.5 - $pupilR) * $s), [float]((50.5 - $pupilR) * $s), [float](2 * $pupilR * $s), [float](2 * $pupilR * $s))
 
     $clearBrush.Dispose()
     $whiteBrush.Dispose()

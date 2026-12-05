@@ -1,7 +1,7 @@
 <Window x:Class="OwlRec.App.Overlay.TrayMenuWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="236"
+        Width="240"
         SizeToContent="Height"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -64,10 +64,10 @@
         </Style>
     </Window.Resources>
 
-    <Border Margin="8"
+    <Border Margin="10"
             CornerRadius="12"
-            Background="#DD0D111D"
-            BorderBrush="#2CFFFFFF"
+            Background="#F20B0F1A"
+            BorderBrush="#33FFFFFF"
             BorderThickness="1">
         <Border.Effect>
             <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.7" Color="#000000" />

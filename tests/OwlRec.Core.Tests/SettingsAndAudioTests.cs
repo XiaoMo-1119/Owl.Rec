@@ -23,8 +23,9 @@ public class SettingsAndAudioTests
         Assert.Equal(CloseWindowBehavior.Ask, s.CloseBehavior);
         Assert.False(s.Audio.CaptureGameAudioOnly);
         Assert.Equal("Kaice1119/OWLREC", s.GitHubRepo);
-        Assert.Equal(3, s.SettingsSchemaVersion);
+        Assert.Equal(4, s.SettingsSchemaVersion);
         Assert.EndsWith("Videos", s.OutputDirectory);
+        Assert.DoesNotContain(s.GameProfiles, g => g.GameId == "lol");
         Assert.DoesNotContain(s.GameProfiles, g => g.GameId == "darktide");
     }
 
@@ -35,6 +36,8 @@ public class SettingsAndAudioTests
         {
             SettingsSchemaVersion = 0,
             UiZoomPercent = 138,
+            Fps = 144,
+            VideoBitrateKbps = 80000,
             GitHubRepo = "other/repo",
             OutputDirectory = "",
             Hotkeys = new HotkeySettings
@@ -48,12 +51,14 @@ public class SettingsAndAudioTests
         s.Normalize();
 
         Assert.Equal(150, s.UiZoomPercent);
+        Assert.Equal(144, s.Fps);
+        Assert.Equal(80000, s.VideoBitrateKbps);
         Assert.Equal("Kaice1119/OWLREC", s.GitHubRepo);
         Assert.Equal("F8", s.Hotkeys.SaveReplay);
         Assert.Equal("Ctrl+F4", s.Hotkeys.ToggleRecording);
         Assert.Equal("F9", s.Hotkeys.AddBookmark);
         Assert.Equal(AppSettings.GetDefaultOutputDirectory(), s.OutputDirectory);
-        Assert.Equal(3, s.SettingsSchemaVersion);
+        Assert.Equal(4, s.SettingsSchemaVersion);
     }
 
     [Fact]
@@ -64,6 +69,7 @@ public class SettingsAndAudioTests
             SettingsSchemaVersion = 1,
             Language = "en",
             UiZoomPercent = 450,
+            Fps = 120,
             Hotkeys = new HotkeySettings
             {
                 SaveReplay = "F10",
@@ -76,10 +82,42 @@ public class SettingsAndAudioTests
 
         Assert.Equal("en", s.Language);
         Assert.Equal(300, s.UiZoomPercent);
+        Assert.Equal(120, s.Fps);
         Assert.Equal("F10", s.Hotkeys.SaveReplay);
         Assert.Equal("F11", s.Hotkeys.ToggleRecording);
         Assert.Equal("F12", s.Hotkeys.AddBookmark);
-        Assert.Equal(3, s.SettingsSchemaVersion);
+        Assert.Equal(4, s.SettingsSchemaVersion);
+
+        var lowZoom = new AppSettings { UiZoomPercent = 20 };
+        lowZoom.Normalize();
+        Assert.Equal(50, lowZoom.UiZoomPercent);
+    }
+
+    [Fact]
+    public void Normalize_RemovesUnscannedLegacyLolButPreservesScannedLolWithExePath()
+    {
+        var legacyUnscanned = new AppSettings
+        {
+            SettingsSchemaVersion = 3,
+            GameProfiles =
+            [
+                new GameProfile { GameId = "lol", DisplayName = "英雄聯盟", ExecutablePath = null },
+                new GameProfile { GameId = "generic", DisplayName = "通用遊戲", IsBuiltIn = true }
+            ]
+        };
+        legacyUnscanned.Normalize();
+        Assert.DoesNotContain(legacyUnscanned.GameProfiles, g => g.GameId == "lol");
+
+        var scannedLol = new AppSettings
+        {
+            SettingsSchemaVersion = 3,
+            GameProfiles =
+            [
+                new GameProfile { GameId = "lol", DisplayName = "英雄聯盟", ExecutablePath = @"D:\Riot Games\League of Legends\Game\League of Legends.exe" }
+            ]
+        };
+        scannedLol.Normalize();
+        Assert.Contains(scannedLol.GameProfiles, g => g.GameId == "lol");
     }
 
     [Fact]

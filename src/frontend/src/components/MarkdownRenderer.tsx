@@ -53,27 +53,26 @@ export function MarkdownRenderer({ content }: { content: string }) {
           return <hr key={idx} className="border-white/[0.1] my-2" />;
         }
 
-        if (line.startsWith('### ')) {
+        const headingMatch = line.match(/^(#{1,6})\s*(.+)$/);
+        if (headingMatch) {
+          const level = headingMatch[1].length;
+          const headingText = headingMatch[2];
+          if (level <= 2) {
+            return (
+              <h3 key={idx} className="text-[13px] font-extrabold text-white pt-1.5 pb-0.5">
+                {renderInline(headingText)}
+              </h3>
+            );
+          }
           return (
-            <h4 key={idx} className="text-xs font-bold text-[#A6B0F2] pt-1.5 pb-0.5 tracking-wide">
-              {renderInline(line.slice(4))}
+            <h4
+              key={idx}
+              className={`font-bold pt-1.5 pb-0.5 tracking-wide ${
+                level === 3 ? 'text-xs text-[#A6B0F2]' : 'text-[11.5px] text-white'
+              }`}
+            >
+              {renderInline(headingText)}
             </h4>
-          );
-        }
-
-        if (line.startsWith('## ')) {
-          return (
-            <h3 key={idx} className="text-[13px] font-extrabold text-white pt-1 pb-0.5">
-              {renderInline(line.slice(3))}
-            </h3>
-          );
-        }
-
-        if (line.startsWith('# ')) {
-          return (
-            <h3 key={idx} className="text-[13px] font-extrabold text-white pt-1 pb-0.5">
-              {renderInline(line.slice(2))}
-            </h3>
           );
         }
 

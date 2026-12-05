@@ -12,8 +12,8 @@
         Focusable="False"
         IsHitTestVisible="False">
     <Border Margin="8"
-            Background="#CC0E1322"
-            BorderBrush="#2CFFFFFF"
+            Background="#F20B0F1A"
+            BorderBrush="#33FFFFFF"
             BorderThickness="1"
             CornerRadius="12">
         <Border.Effect>

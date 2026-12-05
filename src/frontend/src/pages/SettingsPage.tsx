@@ -65,10 +65,38 @@ interface SettingsPageProps {
   onRefreshChangelog: () => Promise<void>;
 }
 
-const ZOOM_OPTIONS = [100, 125, 150, 175, 200, 225, 250, 275, 300].map((v) => ({
+const ZOOM_OPTIONS = [50, 75, 100, 125, 150, 175, 200, 225, 250, 275, 300].map((v) => ({
   value: v,
   label: `${v}%`,
 }));
+
+function getRecommendedBitrateKbps(
+  resolution: VideoResolutionPreset,
+  fps: number,
+  monitor?: MonitorInfo
+): number {
+  const effectiveHeight =
+    resolution === 'P720'
+      ? 720
+      : resolution === 'P1080'
+      ? 1080
+      : resolution === 'P1440'
+      ? 1440
+      : monitor?.height ?? 1080;
+
+  const base60 =
+    effectiveHeight <= 720
+      ? 6000
+      : effectiveHeight <= 1080
+      ? 12000
+      : effectiveHeight <= 1440
+      ? 22000
+      : 38000;
+
+  const fpsMult = fps <= 30 ? 0.65 : fps <= 60 ? 1.0 : fps <= 120 ? 1.55 : 1.75;
+  const rounded = Math.round((base60 * fpsMult) / 1000) * 1000;
+  return Math.min(80000, Math.max(4000, rounded));
+}
 
 const LANGUAGE_OPTIONS: { value: AppLanguage; label: string }[] = [
   { value: 'zh-TW', label: '繁體中文' },
@@ -189,6 +217,10 @@ export function SettingsPage({
 
   const maxBytes = settings.maxStorageGb * 1024 * 1024 * 1024;
   const usedPct = maxBytes > 0 ? Math.min(100, (usedStorageBytes / maxBytes) * 100) : 0;
+  const activeMonitor = monitors.find((m) => m.index === settings.monitorIndex) ?? monitors[0];
+  const recommendedBitrateKbps = getRecommendedBitrateKbps(settings.resolution, settings.fps, activeMonitor);
+  const latestChangelog = changelog.length > 0 ? changelog[0] : null;
+  const fullReleasesUrl = `https://github.com/${settings.gitHubRepo || 'Kaice1119/OWLREC'}/releases`;
 
   return (
     <div className="h-full overflow-y-auto p-6 pb-14 space-y-6 max-w-4xl mx-auto">
@@ -381,6 +413,8 @@ export function SettingsPage({
                   value={settings.fps}
                   mono
                   options={[
+                    { value: 144, label: '144 FPS' },
+                    { value: 120, label: '120 FPS' },
                     { value: 60, label: '60 FPS' },
                     { value: 30, label: '30 FPS' },
                   ]}
@@ -415,7 +449,7 @@ export function SettingsPage({
                 </p>
               </div>
 
-              <label className="space-y-1.5">
+              <div className="space-y-1.5">
                 <div className="flex justify-between">
                   <span className="text-[#9B9C9E]">{t('settings.bitrate')}</span>
                   <span className="font-mono-stats text-[#FFD47D]">{(settings.videoBitrateKbps / 1000).toFixed(1)} Mbps</span>
@@ -423,13 +457,27 @@ export function SettingsPage({
                 <input
                   type="range"
                   min={4000}
-                  max={35000}
+                  max={80000}
                   step={1000}
                   value={settings.videoBitrateKbps}
                   onChange={(e) => patch({ videoBitrateKbps: Number(e.target.value) })}
                   className="w-full accent-[#A6B0F2]"
                 />
-              </label>
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-[#9B9C9E]">
+                    {t('settings.bitrateRec', { mbps: (recommendedBitrateKbps / 1000).toFixed(0), fps: settings.fps })}
+                  </span>
+                  {Math.abs(settings.videoBitrateKbps - recommendedBitrateKbps) >= 1000 && (
+                    <button
+                      type="button"
+                      onClick={() => patch({ videoBitrateKbps: recommendedBitrateKbps })}
+                      className="btn-press px-2 py-0.5 rounded bg-[#A6B0F2]/16 hover:bg-[#A6B0F2]/26 border border-[#A6B0F2]/40 text-[#A6B0F2] font-semibold shrink-0 cursor-pointer"
+                    >
+                      {t('settings.applyRec')}
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="pt-2 border-t border-white/[0.07]">
@@ -857,9 +905,9 @@ export function SettingsPage({
                 <span className="text-[11px] font-bold text-[#DECCFB] uppercase tracking-[0.08em] group-hover:text-white transition-colors">
                   {t('settings.changelogTitle')}
                 </span>
-                {changelog.length > 0 && (
+                {latestChangelog && (
                   <span className="px-1.5 py-0.5 rounded bg-[#A6B0F2]/16 border border-[#A6B0F2]/35 font-mono-stats text-[10px] text-[#A6B0F2]">
-                    beta {changelog[0].version}
+                    beta {latestChangelog.version}
                   </span>
                 )}
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/[0.06] text-[11px] text-[#CDCECF] group-hover:text-white">
@@ -870,49 +918,53 @@ export function SettingsPage({
                 </span>
               </button>
 
-              <button
-                onClick={() => void onRefreshChangelog()}
-                disabled={loadingChangelog}
-                className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-[#CDCECF] text-[11px] cursor-pointer"
-              >
-                <RefreshCw className={`w-3 h-3 ${loadingChangelog ? 'animate-spin' : ''}`} />
-                {t('settings.changelogRefresh')}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => void api.openReleasePage(fullReleasesUrl)}
+                  className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#A6B0F2]/14 hover:bg-[#A6B0F2]/24 border border-[#A6B0F2]/35 text-[#A6B0F2] text-[11px] font-semibold cursor-pointer"
+                >
+                  {t('settings.changelogViewFull')}
+                  <ExternalLink className="w-3 h-3" />
+                </button>
+                <button
+                  onClick={() => void onRefreshChangelog()}
+                  disabled={loadingChangelog}
+                  className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-[#CDCECF] text-[11px] cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${loadingChangelog ? 'animate-spin' : ''}`} />
+                  {t('settings.changelogRefresh')}
+                </button>
+              </div>
             </div>
 
             {changelogExpanded && (
               <>
-                {loadingChangelog && changelog.length === 0 ? (
+                {loadingChangelog && !latestChangelog ? (
                   <div className="py-6 flex items-center justify-center gap-2 text-[#9B9C9E]">
                     <Loader2 className="w-4 h-4 animate-spin" />
                   </div>
-                ) : changelog.length === 0 ? (
+                ) : !latestChangelog ? (
                   <p className="text-[#686B6E] py-3">{t('settings.changelogEmpty')}</p>
                 ) : (
-                  <div className="space-y-3 max-h-96 overflow-y-auto pr-1 pt-1">
-                    {changelog.map((rel) => (
-                      <div
-                        key={rel.tagName}
-                        className="p-4 rounded-md dpm-glass space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
-                          <div className="flex items-center gap-2">
-                            <span className="px-2 py-0.5 rounded bg-[#A6B0F2]/18 border border-[#A6B0F2]/40 text-[#A6B0F2] font-mono-stats font-bold text-[11px]">
-                              beta {rel.version}
-                            </span>
-                            <span className="font-bold text-white">{rel.name}</span>
-                          </div>
-                          <button
-                            onClick={() => void api.openReleasePage(rel.htmlUrl)}
-                            className="btn-press inline-flex items-center gap-1 text-[11px] text-[#82DBF7] hover:underline font-mono-stats cursor-pointer"
-                          >
-                            {new Date(rel.publishedAtUtc).toLocaleDateString()}
-                            <ExternalLink className="w-3 h-3" />
-                          </button>
+                  <div className="space-y-3 pt-1">
+                    <div className="p-4 rounded-md dpm-glass space-y-2 max-h-96 overflow-y-auto pr-2">
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-0.5 rounded bg-[#A6B0F2]/18 border border-[#A6B0F2]/40 text-[#A6B0F2] font-mono-stats font-bold text-[11px]">
+                            beta {latestChangelog.version}
+                          </span>
+                          <span className="font-bold text-white">{latestChangelog.name}</span>
                         </div>
-                        {rel.body && <MarkdownRenderer content={rel.body} />}
+                        <button
+                          onClick={() => void api.openReleasePage(latestChangelog.htmlUrl)}
+                          className="btn-press inline-flex items-center gap-1 text-[11px] text-[#82DBF7] hover:underline font-mono-stats cursor-pointer"
+                        >
+                          {new Date(latestChangelog.publishedAtUtc).toLocaleDateString()}
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
                       </div>
-                    ))}
+                      {latestChangelog.body && <MarkdownRenderer content={latestChangelog.body} />}
+                    </div>
                   </div>
                 )}
               </>

@@ -43,7 +43,12 @@ interface LibraryPageProps {
   onDownloadFfmpeg: () => void;
 }
 
-function formatDateHeading(iso: string, todayLabel: string, yesterdayLabel: string): string {
+function formatDateHeading(
+  iso: string,
+  todayLabel: string,
+  yesterdayLabel: string,
+  language: string
+): string {
   const d = new Date(iso);
   const now = new Date();
   const sameDay = (a: Date, b: Date) =>
@@ -54,7 +59,8 @@ function formatDateHeading(iso: string, todayLabel: string, yesterdayLabel: stri
   yesterday.setDate(now.getDate() - 1);
   if (sameDay(d, yesterday)) return yesterdayLabel;
 
-  return d.toLocaleDateString('zh-TW', { month: 'short', day: 'numeric' });
+  const locale = language === 'en' ? 'en-US' : language === 'zh-CN' ? 'zh-CN' : 'zh-TW';
+  return d.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
 }
 
 function MatchRow({
@@ -312,13 +318,13 @@ export function LibraryPage({
   onDeleteClipsBatch,
   onDownloadFfmpeg,
 }: LibraryPageProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [viewMode, setViewMode] = useState<'rows' | 'grid'>('rows');
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [batchBusy, setBatchBusy] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [lastPickedGameId, setLastPickedGameId] = useState<string>('lol');
+  const [lastPickedGameId, setLastPickedGameId] = useState<string>('');
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const typeTabs: { id: ClipType | 'ALL' | 'FAVORITES'; label: string }[] = [
@@ -363,9 +369,9 @@ export function LibraryPage({
 
   const activeDropdownGame = useMemo(() => {
     if (selectedGame !== 'all') {
-      return availableGames.find((g) => g.id === selectedGame) ?? availableGames[0] ?? { id: 'lol', label: '英雄聯盟', count: 0 };
+      return availableGames.find((g) => g.id === selectedGame) ?? availableGames[0] ?? null;
     }
-    return availableGames.find((g) => g.id === lastPickedGameId) ?? availableGames[0] ?? { id: 'lol', label: '英雄聯盟', count: 0 };
+    return availableGames.find((g) => g.id === lastPickedGameId) ?? availableGames[0] ?? null;
   }, [selectedGame, lastPickedGameId, availableGames]);
 
   const visibleIdSet = useMemo(() => new Set(clips.map((c) => c.id)), [clips]);
@@ -396,16 +402,29 @@ export function LibraryPage({
   const allSelectedAreFavorites =
     selectedClips.length > 0 && selectedClips.every((c) => c.isFavorite);
 
-  const dateGroups = useMemo(() => {
-    const groups: { key: string; label: string; clips: ClipRecord[]; wins: number; losses: number; totalBytes: number }[] = [];
+  const sessionGroups = useMemo(() => {
+    const groups: {
+      key: string;
+      gameId: string;
+      gameName: string;
+      dateLabel: string;
+      clips: ClipRecord[];
+      wins: number;
+      losses: number;
+      totalBytes: number;
+    }[] = [];
+
     for (const clip of clips) {
       const d = new Date(clip.createdAtUtc);
-      const key = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+      const dayKey = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+      const key = `${dayKey}::${clip.gameId}`;
       let g = groups.find((x) => x.key === key);
       if (!g) {
         g = {
           key,
-          label: formatDateHeading(clip.createdAtUtc, t('library.today'), t('library.yesterday')),
+          gameId: clip.gameId,
+          gameName: clip.gameName,
+          dateLabel: formatDateHeading(clip.createdAtUtc, t('library.today'), t('library.yesterday'), language),
           clips: [],
           wins: 0,
           losses: 0,
@@ -419,7 +438,7 @@ export function LibraryPage({
       if (clip.metadata?.result === 'Lose') g.losses++;
     }
     return groups;
-  }, [clips, t]);
+  }, [clips, language, t]);
 
   const toggleSelect = (clipId: string) => {
     setSelectedIds((prev) => {
@@ -512,7 +531,7 @@ export function LibraryPage({
               {t('library.allGames')}
             </button>
 
-            {availableGames.length > 0 && (
+            {availableGames.length > 0 && activeDropdownGame && (
               <div ref={dropdownRef} className="relative">
                 <button
                   onClick={() => setDropdownOpen((o) => !o)}
@@ -692,30 +711,18 @@ export function LibraryPage({
             <h2 className="text-sm font-semibold text-white">{t('library.emptyTitle')}</h2>
             <p className="text-xs text-[#9B9C9E]">{t('library.emptyDesc')}</p>
           </div>
-        ) : viewMode === 'grid' ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {clips.map((clip) => (
-              <ClipCard
-                key={clip.id}
-                clip={clip}
-                mediaServerBaseUrl={mediaServerBaseUrl}
-                selectionMode={selectionMode}
-                isSelected={selectedIds.has(clip.id)}
-                onToggleSelect={toggleSelect}
-                onOpen={onOpenClip}
-                onToggleFavorite={onToggleFavorite}
-                onCopyFile={onCopyFile}
-                onDelete={onDeleteClip}
-              />
-            ))}
-          </div>
         ) : (
           <div className="space-y-6 max-w-6xl mx-auto">
-            {dateGroups.map((group) => (
-              <section key={group.key} className="space-y-2">
-                <div className="flex items-center justify-between px-1">
-                  <h2 className="text-sm font-bold text-white tracking-tight">{group.label}</h2>
-                  <div className="flex items-center gap-1.5 text-[11px] font-mono-stats">
+            {sessionGroups.map((group) => (
+              <section key={group.key} className="space-y-2.5">
+                <div className="flex items-center justify-between gap-3 px-0.5 pb-1.5 border-b border-white/[0.07]">
+                  <div className="flex items-center gap-2 text-sm min-w-0">
+                    <GameIcon gameId={group.gameId} size={16} />
+                    <span className="font-bold text-white truncate">{group.gameName}</span>
+                    <span className="text-[#686B6E]">|</span>
+                    <span className="text-xs font-semibold text-[#9B9C9E]">{group.dateLabel}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[11px] font-mono-stats shrink-0">
                     <span className="px-2 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[#CDCECF]">
                       {group.clips.length}
                     </span>
@@ -735,22 +742,41 @@ export function LibraryPage({
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  {group.clips.map((clip) => (
-                    <MatchRow
-                      key={clip.id}
-                      clip={clip}
-                      mediaServerBaseUrl={mediaServerBaseUrl}
-                      selectionMode={selectionMode}
-                      isSelected={selectedIds.has(clip.id)}
-                      onToggleSelect={toggleSelect}
-                      onOpenClip={onOpenClip}
-                      onToggleFavorite={onToggleFavorite}
-                      onCopyFile={onCopyFile}
-                      onDeleteClip={onDeleteClip}
-                    />
-                  ))}
-                </div>
+                {viewMode === 'grid' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    {group.clips.map((clip) => (
+                      <ClipCard
+                        key={clip.id}
+                        clip={clip}
+                        mediaServerBaseUrl={mediaServerBaseUrl}
+                        selectionMode={selectionMode}
+                        isSelected={selectedIds.has(clip.id)}
+                        onToggleSelect={toggleSelect}
+                        onOpen={onOpenClip}
+                        onToggleFavorite={onToggleFavorite}
+                        onCopyFile={onCopyFile}
+                        onDelete={onDeleteClip}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {group.clips.map((clip) => (
+                      <MatchRow
+                        key={clip.id}
+                        clip={clip}
+                        mediaServerBaseUrl={mediaServerBaseUrl}
+                        selectionMode={selectionMode}
+                        isSelected={selectedIds.has(clip.id)}
+                        onToggleSelect={toggleSelect}
+                        onOpenClip={onOpenClip}
+                        onToggleFavorite={onToggleFavorite}
+                        onCopyFile={onCopyFile}
+                        onDeleteClip={onDeleteClip}
+                      />
+                    ))}
+                  </div>
+                )}
               </section>
             ))}
           </div>

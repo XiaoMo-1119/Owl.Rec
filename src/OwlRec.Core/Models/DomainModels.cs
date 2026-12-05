@@ -176,24 +176,6 @@ public sealed class GameProfile
     [
         new GameProfile
         {
-            GameId = "lol",
-            DisplayName = "英雄聯盟",
-            ProcessNames = ["League of Legends"],
-            RecordingMode = RecordingMode.ReplayBufferAndHighlights,
-            IsBuiltIn = true,
-            EventFilter = new GameEventFilter
-            {
-                RecordKills = true,
-                RecordDeaths = true,
-                RecordAssists = false,
-                RecordMultikills = true,
-                RecordObjectives = true
-            },
-            PreRollSeconds = 15,
-            PostRollSeconds = 8
-        },
-        new GameProfile
-        {
             GameId = "generic",
             DisplayName = "通用遊戲",
             ProcessNames = [],
@@ -230,7 +212,7 @@ public sealed class AppSettings
     public static string GetDefaultOutputDirectory() =>
         Path.Combine(AppContext.BaseDirectory, "Videos");
 
-    public int SettingsSchemaVersion { get; set; } = 3;
+    public int SettingsSchemaVersion { get; set; } = 4;
     public string Language { get; set; } = "zh-TW";
     public CaptureSourceMode CaptureSource { get; set; } = CaptureSourceMode.AutoGameMonitorDxgi;
     public int MonitorIndex { get; set; } = 0;
@@ -254,15 +236,22 @@ public sealed class AppSettings
     public bool AutoCheckUpdates { get; set; } = true;
     public int UiZoomPercent { get; set; } = 100;
     public CloseWindowBehavior CloseBehavior { get; set; } = CloseWindowBehavior.Ask;
+    public string LastAutoScannedVersion { get; set; } = string.Empty;
     public List<GameProfile> GameProfiles { get; set; } = GameProfile.CreateDefaultProfiles();
 
     public void Normalize()
     {
         ReplayBufferSeconds = Math.Clamp(ReplayBufferSeconds, 15, 300);
-        Fps = Fps <= 30 ? 30 : 60;
-        VideoBitrateKbps = Math.Clamp(VideoBitrateKbps, 2000, 60000);
+        Fps = Fps switch
+        {
+            <= 30 => 30,
+            <= 60 => 60,
+            <= 120 => 120,
+            _ => 144
+        };
+        VideoBitrateKbps = Math.Clamp(VideoBitrateKbps, 2000, 80000);
         MaxStorageGb = Math.Clamp(MaxStorageGb, 2.0, 2000.0);
-        UiZoomPercent = Math.Clamp((int)(Math.Round(UiZoomPercent / 25.0) * 25), 100, 300);
+        UiZoomPercent = Math.Clamp((int)(Math.Round(UiZoomPercent / 25.0) * 25), 50, 300);
         Language = Language switch
         {
             "zh-CN" => "zh-CN",
@@ -305,6 +294,15 @@ public sealed class AppSettings
             SettingsSchemaVersion = 3;
         }
 
+        if (SettingsSchemaVersion < 4)
+        {
+            GameProfiles.RemoveAll(g =>
+                string.Equals(g.GameId, "lol", StringComparison.OrdinalIgnoreCase) &&
+                string.IsNullOrWhiteSpace(g.ExecutablePath));
+
+            SettingsSchemaVersion = 4;
+        }
+
         if (string.IsNullOrWhiteSpace(OutputDirectory))
         {
             OutputDirectory = GetDefaultOutputDirectory();
@@ -343,7 +341,14 @@ public sealed class RecorderStatusSnapshot
 
 public sealed record AudioDeviceInfo(string Id, string Name, bool IsDefault);
 
-public sealed record MonitorInfo(int Index, string Name, int Width, int Height, bool IsPrimary);
+public sealed record MonitorInfo(
+    int Index,
+    string Name,
+    int Width,
+    int Height,
+    bool IsPrimary,
+    string DeviceName = "",
+    string ModelName = "");
 
 public sealed record DownloadProgress(double Percent, long BytesReceived, long? TotalBytes, string StatusText);
 

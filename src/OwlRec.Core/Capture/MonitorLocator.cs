@@ -8,6 +8,9 @@ public sealed class MonitorLocator
 {
     private const uint MONITORINFOF_PRIMARY = 1;
     private const uint MONITOR_DEFAULTTONEAREST = 2;
+    private const uint QDC_ONLY_ACTIVE_PATHS = 0x00000002;
+    private const uint DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME = 1;
+    private const uint DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME = 2;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT
@@ -46,8 +49,222 @@ public sealed class MonitorLocator
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hwnd, out RECT lpRect);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool EnumDisplayDevices(string? lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern int GetDisplayConfigBufferSizes(uint flags, out uint numPathArrayElements, out uint numModeInfoArrayElements);
+
+    [DllImport("user32.dll")]
+    private static extern int QueryDisplayConfig(
+        uint flags,
+        ref uint numPathArrayElements,
+        [Out] DISPLAYCONFIG_PATH_INFO[] pathArray,
+        ref uint numModeInfoArrayElements,
+        [Out] DISPLAYCONFIG_MODE_INFO[] modeInfoArray,
+        IntPtr currentTopologyId);
+
+    [DllImport("user32.dll")]
+    private static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_SOURCE_DEVICE_NAME requestPacket);
+
+    [DllImport("user32.dll")]
+    private static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_TARGET_DEVICE_NAME requestPacket);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DISPLAY_DEVICE
+    {
+        public int cb;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string DeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string DeviceString;
+        public uint StateFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string DeviceID;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string DeviceKey;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LUID
+    {
+        public uint LowPart;
+        public int HighPart;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DISPLAYCONFIG_RATIONAL
+    {
+        public uint Numerator;
+        public uint Denominator;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DISPLAYCONFIG_PATH_SOURCE_INFO
+    {
+        public LUID adapterId;
+        public uint id;
+        public uint modeInfoIdx;
+        public uint statusFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DISPLAYCONFIG_PATH_TARGET_INFO
+    {
+        public LUID adapterId;
+        public uint id;
+        public uint modeInfoIdx;
+        public uint outputTechnology;
+        public uint rotation;
+        public uint scaling;
+        public DISPLAYCONFIG_RATIONAL refreshRate;
+        public uint scanLineOrdering;
+        public int targetAvailable;
+        public uint statusFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DISPLAYCONFIG_PATH_INFO
+    {
+        public DISPLAYCONFIG_PATH_SOURCE_INFO sourceInfo;
+        public DISPLAYCONFIG_PATH_TARGET_INFO targetInfo;
+        public uint flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DISPLAYCONFIG_MODE_INFO
+    {
+        public uint infoType;
+        public uint id;
+        public LUID adapterId;
+        public long reserved0;
+        public long reserved1;
+        public long reserved2;
+        public long reserved3;
+        public long reserved4;
+        public long reserved5;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DISPLAYCONFIG_DEVICE_INFO_HEADER
+    {
+        public uint type;
+        public uint size;
+        public LUID adapterId;
+        public uint id;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DISPLAYCONFIG_SOURCE_DEVICE_NAME
+    {
+        public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string viewGdiDeviceName;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DISPLAYCONFIG_TARGET_DEVICE_NAME
+    {
+        public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+        public uint flags;
+        public uint outputTechnology;
+        public ushort edidManufactureId;
+        public ushort edidProductCodeId;
+        public uint connectorInstance;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
+        public string monitorFriendlyDeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string monitorDevicePath;
+    }
+
+    private static Dictionary<string, string> GetMonitorFriendlyNamesByGdiDevice()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out var pathCount, out var modeCount) == 0 &&
+                pathCount > 0 &&
+                modeCount > 0)
+            {
+                var paths = new DISPLAYCONFIG_PATH_INFO[pathCount];
+                var modes = new DISPLAYCONFIG_MODE_INFO[modeCount];
+                if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref pathCount, paths, ref modeCount, modes, IntPtr.Zero) == 0)
+                {
+                    for (var i = 0; i < pathCount; i++)
+                    {
+                        var srcName = new DISPLAYCONFIG_SOURCE_DEVICE_NAME
+                        {
+                            header = new DISPLAYCONFIG_DEVICE_INFO_HEADER
+                            {
+                                type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                                size = (uint)Marshal.SizeOf<DISPLAYCONFIG_SOURCE_DEVICE_NAME>(),
+                                adapterId = paths[i].sourceInfo.adapterId,
+                                id = paths[i].sourceInfo.id
+                            }
+                        };
+                        if (DisplayConfigGetDeviceInfo(ref srcName) != 0 || string.IsNullOrWhiteSpace(srcName.viewGdiDeviceName))
+                        {
+                            continue;
+                        }
+
+                        var tgtName = new DISPLAYCONFIG_TARGET_DEVICE_NAME
+                        {
+                            header = new DISPLAYCONFIG_DEVICE_INFO_HEADER
+                            {
+                                type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+                                size = (uint)Marshal.SizeOf<DISPLAYCONFIG_TARGET_DEVICE_NAME>(),
+                                adapterId = paths[i].targetInfo.adapterId,
+                                id = paths[i].targetInfo.id
+                            }
+                        };
+
+                        var gdi = srcName.viewGdiDeviceName.TrimEnd('\0');
+                        if (DisplayConfigGetDeviceInfo(ref tgtName) == 0)
+                        {
+                            var friendly = tgtName.monitorFriendlyDeviceName?.TrimEnd('\0').Trim();
+                            if (!string.IsNullOrWhiteSpace(friendly) && !map.ContainsKey(gdi))
+                            {
+                                map[gdi] = friendly;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        catch { }
+
+        return map;
+    }
+
+    private static string ResolveFriendlyModel(string gdiDevice, IReadOnlyDictionary<string, string> ccdNames)
+    {
+        if (ccdNames.TryGetValue(gdiDevice, out var ccdModel) && !string.IsNullOrWhiteSpace(ccdModel))
+        {
+            return ccdModel;
+        }
+
+        try
+        {
+            var monDev = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+            if (EnumDisplayDevices(gdiDevice, 0, ref monDev, 0) && !string.IsNullOrWhiteSpace(monDev.DeviceString))
+            {
+                var devStr = monDev.DeviceString.Trim();
+                if (!devStr.Equals("Generic PnP Monitor", StringComparison.OrdinalIgnoreCase))
+                {
+                    return devStr;
+                }
+            }
+        }
+        catch { }
+
+        return gdiDevice;
+    }
+
     public IReadOnlyList<MonitorInfo> EnumerateMonitors()
     {
+        var ccdNames = GetMonitorFriendlyNamesByGdiDevice();
+
         // Prefer DXGI output order so indices match FFmpeg's ddagrab=output_idx={idx}.
         try
         {
@@ -68,12 +285,20 @@ public sealed class MonitorLocator
                             var width = bounds.Right - bounds.Left;
                             var height = bounds.Bottom - bounds.Top;
                             var isPrimary = bounds.Left == 0 && bounds.Top == 0;
+                            var gdiDevice = desc.DeviceName.TrimEnd('\0');
+                            var modelName = ResolveFriendlyModel(gdiDevice, ccdNames);
+                            var displayName = !string.IsNullOrWhiteSpace(modelName)
+                                ? $"{modelName} ({width}x{height})"
+                                : $"{gdiDevice} ({width}x{height})";
+
                             dxgiList.Add(new MonitorInfo(
                                 globalIdx,
-                                $"{desc.DeviceName.TrimEnd('\0')} ({width}x{height})",
+                                displayName,
                                 width,
                                 height,
-                                isPrimary));
+                                isPrimary,
+                                gdiDevice,
+                                modelName));
                             globalIdx++;
                         }
                     }
@@ -100,7 +325,12 @@ public sealed class MonitorLocator
                 var w = mi.rcMonitor.Right - mi.rcMonitor.Left;
                 var h = mi.rcMonitor.Bottom - mi.rcMonitor.Top;
                 var primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
-                win32List.Add(new MonitorInfo(idx++, $"{mi.szDevice.TrimEnd('\0')} ({w}x{h})", w, h, primary));
+                var gdiDevice = mi.szDevice.TrimEnd('\0');
+                var modelName = ResolveFriendlyModel(gdiDevice, ccdNames);
+                var displayName = !string.IsNullOrWhiteSpace(modelName)
+                    ? $"{modelName} ({w}x{h})"
+                    : $"{gdiDevice} ({w}x{h})";
+                win32List.Add(new MonitorInfo(idx++, displayName, w, h, primary, gdiDevice, modelName));
             }
             return true;
         }, IntPtr.Zero);
@@ -131,7 +361,8 @@ public sealed class MonitorLocator
         var monitors = EnumerateMonitors();
         foreach (var mon in monitors)
         {
-            if (mon.Name.StartsWith(targetDevice, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(mon.DeviceName, targetDevice, StringComparison.OrdinalIgnoreCase) ||
+                mon.Name.StartsWith(targetDevice, StringComparison.OrdinalIgnoreCase))
             {
                 return mon.Index;
             }

@@ -108,7 +108,7 @@ foreach ($f in $patchRootFiles) {
     $src = Join-Path $distDir $f
     if (Test-Path $src) { Copy-Item -Path $src -Destination $patchStage -Force }
 }
-foreach ($sub in @("Config", "wwwroot")) {
+foreach ($sub in @("Assets", "Config", "wwwroot")) {
     $srcSub = Join-Path $distDir $sub
     if (Test-Path $srcSub) {
         Copy-Item -Path $srcSub -Destination (Join-Path $patchStage $sub) -Recurse -Force

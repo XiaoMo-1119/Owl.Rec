@@ -134,6 +134,7 @@ export interface AppSettings {
   autoCheckUpdates: boolean;
   uiZoomPercent: number;
   closeBehavior: CloseWindowBehavior;
+  lastAutoScannedVersion?: string;
   gameProfiles: GameProfile[];
 }
 
@@ -165,6 +166,8 @@ export interface MonitorInfo {
   width: number;
   height: number;
   isPrimary: boolean;
+  deviceName?: string;
+  modelName?: string;
 }
 
 export interface DownloadProgress {
@@ -190,15 +193,24 @@ export interface ReleaseChangelogEntry {
   publishedAtUtc: string;
 }
 
-export interface DiscoveredSteamGame {
+export interface DriveOption {
+  root: string;
+  label: string;
+}
+
+export interface DiscoveredGame {
   appId: string;
   name: string;
   gameId: string;
+  platform: 'Steam' | 'Riot' | string;
+  driveRoot: string;
   installDir: string;
   executablePath: string;
   processName: string;
   alreadyAdded: boolean;
 }
+
+export type DiscoveredSteamGame = DiscoveredGame;
 
 export interface UpdateCheckResult {
   currentVersion: string;
