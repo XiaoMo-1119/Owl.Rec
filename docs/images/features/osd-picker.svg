@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="260" viewBox="0 0 440 260" role="img" aria-label="Owl.Rec · 遊戲內零干擾 OSD 與模式選擇器">
+  <title>Owl.Rec · 遊戲內零干擾 OSD 與模式選擇器</title>
+  <style>
+    text {
+      font-family: 'Segoe UI', 'Microsoft JhengHei UI', 'PingFang TC', 'Noto Sans TC', system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    @keyframes pickMove {
+      0%, 22% { transform: translateY(0px); }
+      28%, 50% { transform: translateY(23px); }
+      56%, 78% { transform: translateY(46px); }
+      84%, 100% { transform: translateY(0px); }
+    }
+    @keyframes toastSlide {
+      0%, 10% { opacity: 0; transform: translateX(18px); }
+      18%, 82% { opacity: 1; transform: translateX(0px); }
+      90%, 100% { opacity: 0; transform: translateX(18px); }
+    }
+    .pick-hl { animation: pickMove 8s ease-in-out infinite; }
+    .toast-in { animation: toastSlide 8s ease-in-out infinite; }
+  </style>
+  <defs>
+    <linearGradient id="bgOSD" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141E33"/>
+      <stop offset="50%" stop-color="#0D1322"/>
+      <stop offset="100%" stop-color="#080B14"/>
+    </linearGradient>
+    <linearGradient id="glassCard" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#131A2E"/>
+      <stop offset="100%" stop-color="#090D18"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Simulated Fullscreen Game Viewport Backdrop -->
+  <rect x="1" y="1" width="438" height="258" rx="14" fill="url(#bgOSD)" stroke="#24304C" stroke-width="1.2"/>
+  <circle cx="110" cy="140" r="80" fill="#82DBF7" fill-opacity="0.06"/>
+  <circle cx="135" cy="160" r="48" fill="#F59E0B" fill-opacity="0.06"/>
+  <!-- Crosshair + Non-focus-stealing Badge on left -->
+  <circle cx="96" cy="126" r="14" fill="none" stroke="#82DBF7" stroke-opacity="0.22" stroke-dasharray="4 4"/>
+  <circle cx="96" cy="126" r="2.5" fill="#82DBF7" fill-opacity="0.5"/>
+  <rect x="16" y="16" width="144" height="24" rx="6" fill="#090D18" fill-opacity="0.82" stroke="#82DBF7" stroke-opacity="0.35"/>
+  <text x="88" y="32" text-anchor="middle" font-size="9.5" font-weight="600" fill="#BAE6FD">✦ 全螢幕遊戲中 · 不搶焦點</text>
+
+  <!-- ModePickerWindow (Top-Right WPF Recreation) -->
+  <g transform="translate(178 14)">
+    <rect width="246" height="172" rx="11" fill="url(#glassCard)" stroke="#4D6094" stroke-width="1.1"/>
+    <rect x="0" y="10" width="3.5" height="152" rx="1.8" fill="#82DBF7"/>
+    <!-- Header -->
+    <rect x="14" y="12" width="42" height="15" rx="4" fill="#82DBF7" fill-opacity="0.18" stroke="#82DBF7" stroke-opacity="0.5"/>
+    <text x="35" y="22.5" text-anchor="middle" font-size="8.5" font-weight="700" fill="#82DBF7">Owl.Rec</text>
+    <text x="63" y="23" font-size="11" font-weight="700" fill="#F8FAFC">Counter-Strike 2</text>
+    <text x="14" y="38" font-size="8.5" fill="#94A3B8">按 Ctrl+1~5 選擇模式，Ctrl+Enter 確認</text>
+
+    <!-- Option Rows (Ctrl+1 ~ Ctrl+5) -->
+    <g transform="translate(12 46)">
+      <!-- Animated active selector box -->
+      <rect class="pick-hl" width="222" height="20" rx="5" fill="#A6B0F2" fill-opacity="0.22" stroke="#82DBF7" stroke-width="1"/>
+
+      <!-- Row 1 -->
+      <rect x="4" y="3" width="34" height="14" rx="3" fill="#A6B0F2" fill-opacity="0.24"/>
+      <text x="21" y="13" text-anchor="middle" font-size="8" font-weight="700" fill="#E0E7FF">Ctrl+1</text>
+      <text x="46" y="13.5" font-size="9.5" font-weight="600" fill="#F8FAFC">重播 + 事件精華</text>
+
+      <!-- Row 2 -->
+      <rect x="4" y="26" width="34" height="14" rx="3" fill="#FFFFFF" fill-opacity="0.08"/>
+      <text x="21" y="36" text-anchor="middle" font-size="8" font-weight="700" fill="#CBD5E1">Ctrl+2</text>
+      <text x="46" y="36.5" font-size="9.5" font-weight="600" fill="#E2E8F0">完整對局錄影</text>
+
+      <!-- Row 3 -->
+      <rect x="4" y="49" width="34" height="14" rx="3" fill="#FFFFFF" fill-opacity="0.08"/>
+      <text x="21" y="59" text-anchor="middle" font-size="8" font-weight="700" fill="#CBD5E1">Ctrl+3</text>
+      <text x="46" y="59.5" font-size="9.5" font-weight="600" fill="#E2E8F0">完整遊戲（開啟錄到關閉）</text>
+
+      <!-- Row 4 -->
+      <rect x="4" y="72" width="34" height="14" rx="3" fill="#FFFFFF" fill-opacity="0.08"/>
+      <text x="21" y="82" text-anchor="middle" font-size="8" font-weight="700" fill="#94A3B8">Ctrl+4</text>
+      <text x="46" y="82.5" font-size="9.5" fill="#CBD5E1">僅手動錄影 (F8 / Ctrl+F4)</text>
+
+      <!-- Row 5 -->
+      <rect x="4" y="95" width="34" height="14" rx="3" fill="#FFFFFF" fill-opacity="0.06"/>
+      <text x="21" y="105" text-anchor="middle" font-size="8" font-weight="700" fill="#64748B">Ctrl+5</text>
+      <text x="46" y="105.5" font-size="9.5" fill="#94A3B8">停用自動錄影</text>
+    </g>
+
+    <!-- Bottom Confirm pill -->
+    <rect x="130" y="159" width="104" height="9" rx="3" fill="#82DBF7" fill-opacity="0.24"/>
+  </g>
+
+  <!-- ToastWindow (Bottom-Right Real-Time Event OSD) -->
+  <g transform="translate(154 196)">
+    <g class="toast-in">
+      <rect width="270" height="50" rx="10" fill="url(#glassCard)" stroke="#A6B0F2" stroke-opacity="0.55" stroke-width="1.1"/>
+      <rect x="0" y="7" width="3.5" height="36" rx="1.8" fill="#A6B0F2"/>
+      <rect x="13" y="10" width="42" height="14" rx="4" fill="#A6B0F2" fill-opacity="0.22" stroke="#A6B0F2" stroke-opacity="0.5"/>
+      <text x="34" y="20" text-anchor="middle" font-size="8" font-weight="700" fill="#DECCFB">Owl.Rec</text>
+      <text x="61" y="21" font-size="10.5" font-weight="700" fill="#F8FAFC">偵測到 4x 連續擊殺事件</text>
+      <text x="13" y="38" font-size="9" fill="#AEB8CE">已即時寫入時間軸 · OSD 縮放比例 50%–300% 可預覽</text>
+    </g>
+  </g>
+</svg>

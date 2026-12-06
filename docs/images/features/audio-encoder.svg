@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="260" viewBox="0 0 440 260" role="img" aria-label="Owl.Rec · GPU 硬體編碼與遊戲 + Discord 音訊隔離">
+  <title>Owl.Rec · GPU 硬體編碼與音訊隔離</title>
+  <style>
+    text {
+      font-family: 'Segoe UI', 'Microsoft JhengHei UI', 'PingFang TC', 'Noto Sans TC', system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    @keyframes barA { 0%, 100% { height: 8px; y: 18px; } 50% { height: 22px; y: 4px; } }
+    @keyframes barB { 0%, 100% { height: 20px; y: 6px; } 50% { height: 9px; y: 17px; } }
+    @keyframes barC { 0%, 100% { height: 12px; y: 14px; } 50% { height: 24px; y: 2px; } }
+    @keyframes pulseDot { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+    .eq1 { animation: barA 1.1s ease-in-out infinite; }
+    .eq2 { animation: barB 1.3s ease-in-out infinite; }
+    .eq3 { animation: barC 0.95s ease-in-out infinite; }
+    .flow-dot { animation: pulseDot 1.6s ease-in-out infinite; }
+  </style>
+  <defs>
+    <linearGradient id="bgAE" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#111729"/>
+      <stop offset="100%" stop-color="#080C16"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="1" y="1" width="438" height="258" rx="14" fill="url(#bgAE)" stroke="#24304C" stroke-width="1.2"/>
+
+  <!-- Top Section: GPU Hardware Encoding -->
+  <rect x="14" y="12" width="412" height="86" rx="10" fill="#0B1120" stroke="#82DBF7" stroke-opacity="0.28"/>
+  <text x="26" y="32" font-size="11.5" font-weight="700" fill="#F8FAFC">零拷貝硬體加速擷取 · 4K 144FPS / H.264 &amp; H.265</text>
+
+  <g transform="translate(26 42)">
+    <rect width="118" height="44" rx="7" fill="#132638" stroke="#34D399" stroke-opacity="0.5"/>
+    <text x="59" y="19" text-anchor="middle" font-size="10.5" font-weight="700" fill="#6EE7B7">NVIDIA NVENC</text>
+    <text x="59" y="34" text-anchor="middle" font-size="8.5" fill="#A7F3D0">H.264 / HEVC GPU</text>
+
+    <rect x="128" width="118" height="44" rx="7" fill="#281A22" stroke="#FB7185" stroke-opacity="0.45"/>
+    <text x="187" y="19" text-anchor="middle" font-size="10.5" font-weight="700" fill="#FDA4AF">AMD AMF</text>
+    <text x="187" y="34" text-anchor="middle" font-size="8.5" fill="#FECDD3">DXGI ddagrab 零拷貝</text>
+
+    <rect x="256" width="132" height="44" rx="7" fill="#16223B" stroke="#82DBF7" stroke-opacity="0.45"/>
+    <text x="322" y="19" text-anchor="middle" font-size="10.5" font-weight="700" fill="#82DBF7">Intel QSV / x264</text>
+    <text x="322" y="34" text-anchor="middle" font-size="8.5" fill="#BAE6FD">雙軌 / 混合音訊輸出</text>
+  </g>
+
+  <!-- Bottom Section: WASAPI Audio Isolation Mixer -->
+  <rect x="14" y="108" width="412" height="138" rx="10" fill="#0B101D" stroke="#A6B0F2" stroke-opacity="0.28"/>
+  <text x="26" y="128" font-size="11.5" font-weight="700" fill="#F8FAFC">WASAPI 音訊隔離 · 只錄遊戲 + Discord</text>
+  <rect x="296" y="115" width="118" height="18" rx="5" fill="#34D399" fill-opacity="0.16" stroke="#34D399" stroke-opacity="0.45"/>
+  <text x="355" y="127.5" text-anchor="middle" font-size="8.5" font-weight="700" fill="#6EE7B7">✓ 自動排除網頁與通知</text>
+
+  <!-- Channel 1: Game Audio (Included) -->
+  <g transform="translate(26 140)">
+    <rect width="236" height="30" rx="7" fill="#132238" stroke="#82DBF7" stroke-opacity="0.4"/>
+    <text x="12" y="19" font-size="10" font-weight="600" fill="#E0F2FE">🎮 遊戲本體音效</text>
+    <g transform="translate(172 2)">
+      <rect class="eq1" x="0" width="4" rx="2" fill="#82DBF7"/>
+      <rect class="eq2" x="7" width="4" rx="2" fill="#82DBF7"/>
+      <rect class="eq3" x="14" width="4" rx="2" fill="#34D399"/>
+      <rect class="eq1" x="21" width="4" rx="2" fill="#82DBF7"/>
+      <rect class="eq2" x="28" width="4" rx="2" fill="#34D399"/>
+    </g>
+    <text x="226" y="19" text-anchor="end" font-size="9" font-weight="700" fill="#6EE7B7">收錄</text>
+  </g>
+
+  <!-- Channel 2: Discord Voice + Mic (Included) -->
+  <g transform="translate(26 175)">
+    <rect width="236" height="30" rx="7" fill="#1A1E38" stroke="#A6B0F2" stroke-opacity="0.45"/>
+    <text x="12" y="19" font-size="10" font-weight="600" fill="#E0E7FF">🎙 Discord 語音 + 麥克風</text>
+    <g transform="translate(172 2)">
+      <rect class="eq2" x="0" width="4" rx="2" fill="#A6B0F2"/>
+      <rect class="eq3" x="7" width="4" rx="2" fill="#A6B0F2"/>
+      <rect class="eq1" x="14" width="4" rx="2" fill="#82DBF7"/>
+      <rect class="eq3" x="21" width="4" rx="2" fill="#A6B0F2"/>
+      <rect class="eq1" x="28" width="4" rx="2" fill="#34D399"/>
+    </g>
+    <text x="226" y="19" text-anchor="end" font-size="9" font-weight="700" fill="#6EE7B7">收錄</text>
+  </g>
+
+  <!-- Channel 3: Browser / Music / Windows Alerts (Excluded) -->
+  <g transform="translate(26 210)">
+    <rect width="236" height="26" rx="7" fill="#171420" stroke="#FB7185" stroke-opacity="0.32" stroke-dasharray="4 3"/>
+    <text x="12" y="17" font-size="9.5" fill="#94A3B8">🌐 瀏覽器 / 音樂 / 系統通知</text>
+    <text x="226" y="17" text-anchor="end" font-size="9" font-weight="700" fill="#FB7185">✕ 已隔離</text>
+  </g>
+
+  <!-- Output MP4 Track Summary on Right -->
+  <line class="flow-dot" x1="268" y1="155" x2="296" y2="178" stroke="#82DBF7" stroke-width="1.8"/>
+  <line class="flow-dot" x1="268" y1="190" x2="296" y2="184" stroke="#A6B0F2" stroke-width="1.8"/>
+  <rect x="298" y="142" width="116" height="92" rx="9" fill="#111A2E" stroke="#82DBF7" stroke-opacity="0.35"/>
+  <text x="356" y="164" text-anchor="middle" font-size="10.5" font-weight="700" fill="#F8FAFC">乾淨 MP4 音軌</text>
+  <text x="356" y="182" text-anchor="middle" font-size="9" fill="#82DBF7">獨立系統 / 麥克風增益</text>
+  <rect x="312" y="194" width="88" height="15" rx="4" fill="#A6B0F2" fill-opacity="0.18"/>
+  <text x="356" y="205" text-anchor="middle" font-size="8.5" font-weight="600" fill="#E0E7FF">音軌 1：遊戲與語音</text>
+  <rect x="312" y="213" width="88" height="15" rx="4" fill="#34D399" fill-opacity="0.16"/>
+  <text x="356" y="224" text-anchor="middle" font-size="8.5" font-weight="600" fill="#6EE7B7">音軌 2：麥克風獨立軌</text>
+</svg>

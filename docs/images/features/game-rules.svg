@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="260" viewBox="0 0 440 260" role="img" aria-label="Owl.Rec · 10 款遊戲偵測與 5 種錄影模式">
+  <title>Owl.Rec · 10 款遊戲偵測與 5 種錄影模式</title>
+  <style>
+    text {
+      font-family: 'Segoe UI', 'Microsoft JhengHei UI', 'PingFang TC', 'Noto Sans TC', system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    @keyframes modeBox {
+      0%, 28% { transform: translateX(0px); }
+      33%, 62% { transform: translateX(79px); }
+      67%, 94% { transform: translateX(158px); }
+      100% { transform: translateX(0px); }
+    }
+    @keyframes sliderKnob {
+      0%, 30% { transform: translateX(0px); }
+      45%, 80% { transform: translateX(36px); }
+      95%, 100% { transform: translateX(0px); }
+    }
+    @keyframes typePulse {
+      0%, 35% { opacity: 0.7; }
+      50%, 80% { opacity: 1; }
+      95%, 100% { opacity: 0.7; }
+    }
+    .mode-active { animation: modeBox 8s ease-in-out infinite; }
+    .knob-move { animation: sliderKnob 8s ease-in-out infinite; }
+    .num-pill { animation: typePulse 8s ease-in-out infinite; }
+  </style>
+  <defs>
+    <linearGradient id="bgGR" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#111729"/>
+      <stop offset="100%" stop-color="#080C16"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="1" y="1" width="438" height="258" rx="14" fill="url(#bgGR)" stroke="#24304C" stroke-width="1.2"/>
+
+  <!-- Game Card 1 Header -->
+  <rect x="14" y="12" width="412" height="148" rx="11" fill="#0C1220" stroke="#82DBF7" stroke-opacity="0.3"/>
+  <rect x="26" y="23" width="26" height="26" rx="7" fill="#0F2942" stroke="#82DBF7" stroke-opacity="0.55"/>
+  <text x="39" y="40" text-anchor="middle" font-size="11" font-weight="700" fill="#82DBF7">L</text>
+  <text x="60" y="34" font-size="12.5" font-weight="700" fill="#F8FAFC">英雄聯盟 · 聯盟戰棋自動分流</text>
+  <rect x="242" y="22" width="96" height="18" rx="4" fill="#34D399" fill-opacity="0.16" stroke="#34D399" stroke-opacity="0.4"/>
+  <text x="290" y="34" text-anchor="middle" font-size="9" font-weight="700" fill="#6EE7B7">Live Client :2999</text>
+  <text x="346" y="34" font-size="9" fill="#94A3B8">排除大廳程序</text>
+
+  <!-- 5 Recording Modes Row -->
+  <g transform="translate(24 54)">
+    <rect width="73" height="38" rx="7" fill="#151D31" stroke="#FFFFFF" stroke-opacity="0.08"/>
+    <rect x="79" width="73" height="38" rx="7" fill="#151D31" stroke="#FFFFFF" stroke-opacity="0.08"/>
+    <rect x="158" width="73" height="38" rx="7" fill="#151D31" stroke="#FFFFFF" stroke-opacity="0.08"/>
+    <rect x="237" width="73" height="38" rx="7" fill="#151D31" stroke="#FFFFFF" stroke-opacity="0.08"/>
+    <rect x="316" width="73" height="38" rx="7" fill="#151D31" stroke="#FFFFFF" stroke-opacity="0.08"/>
+
+    <!-- Animated Active Frame -->
+    <rect class="mode-active" width="73" height="38" rx="7" fill="#A6B0F2" fill-opacity="0.2" stroke="#82DBF7" stroke-width="1.4"/>
+
+    <text x="36.5" y="17" text-anchor="middle" font-size="9.5" font-weight="700" fill="#F8FAFC">重播+精華</text>
+    <text x="36.5" y="30" text-anchor="middle" font-size="8" fill="#82DBF7">Ctrl+1</text>
+
+    <text x="115.5" y="17" text-anchor="middle" font-size="9.5" font-weight="700" fill="#F8FAFC">完整對局</text>
+    <text x="115.5" y="30" text-anchor="middle" font-size="8" fill="#94A3B8">Ctrl+2</text>
+
+    <text x="194.5" y="17" text-anchor="middle" font-size="9.5" font-weight="700" fill="#F8FAFC">完整遊戲</text>
+    <text x="194.5" y="30" text-anchor="middle" font-size="8" fill="#94A3B8">Ctrl+3</text>
+
+    <text x="273.5" y="17" text-anchor="middle" font-size="9.5" font-weight="700" fill="#CBD5E1">僅手動</text>
+    <text x="273.5" y="30" text-anchor="middle" font-size="8" fill="#64748B">Ctrl+4</text>
+
+    <text x="352.5" y="17" text-anchor="middle" font-size="9.5" font-weight="700" fill="#94A3B8">停用</text>
+    <text x="352.5" y="30" text-anchor="middle" font-size="8" fill="#64748B">Ctrl+5</text>
+  </g>
+
+  <!-- Event Filter Checkboxes + Click-to-Type Sliders -->
+  <g transform="translate(24 102)">
+    <rect x="0" y="0" width="13" height="13" rx="3" fill="#A6B0F2"/>
+    <path d="M3 6.5 L5.5 9 L10 4" stroke="#090D18" stroke-width="1.8" fill="none"/>
+    <text x="18" y="10" font-size="10" font-weight="600" fill="#E2E8F0">擊殺</text>
+
+    <rect x="54" y="0" width="13" height="13" rx="3" fill="#A6B0F2"/>
+    <path d="M57 6.5 L59.5 9 L64 4" stroke="#090D18" stroke-width="1.8" fill="none"/>
+    <text x="72" y="10" font-size="10" font-weight="600" fill="#E2E8F0">多殺</text>
+
+    <rect x="108" y="0" width="13" height="13" rx="3" fill="#A6B0F2"/>
+    <path d="M111 6.5 L113.5 9 L118 4" stroke="#090D18" stroke-width="1.8" fill="none"/>
+    <text x="126" y="10" font-size="10" font-weight="600" fill="#E2E8F0">飛龍 / 巴龍 / 拆塔</text>
+
+    <rect x="234" y="0" width="13" height="13" rx="3" fill="#A6B0F2"/>
+    <path d="M237 6.5 L239.5 9 L244 4" stroke="#090D18" stroke-width="1.8" fill="none"/>
+    <text x="252" y="10" font-size="10" font-weight="600" fill="#E2E8F0">助攻 / 陣亡</text>
+  </g>
+
+  <!-- Click-to-Type Sliders -->
+  <g transform="translate(24 128)">
+    <text x="0" y="12" font-size="10" fill="#AEB8CE">前導秒數</text>
+    <rect class="num-pill" x="48" y="0" width="44" height="18" rx="4" fill="#172036" stroke="#82DBF7" stroke-opacity="0.7"/>
+    <text x="70" y="12.5" text-anchor="middle" font-size="10" font-weight="700" fill="#82DBF7">60s ✎</text>
+    <rect x="100" y="7" width="84" height="5" rx="2.5" fill="#1E2942"/>
+    <rect x="100" y="7" width="52" height="5" rx="2.5" fill="#A6B0F2"/>
+    <circle class="knob-move" cx="128" cy="9.5" r="6" fill="#C7D2FE" stroke="#090D18" stroke-width="1.5"/>
+
+    <text x="202" y="12" font-size="10" fill="#AEB8CE">延伸秒數</text>
+    <rect x="250" y="0" width="38" height="18" rx="4" fill="#172036" stroke="#A6B0F2" stroke-opacity="0.5"/>
+    <text x="269" y="12.5" text-anchor="middle" font-size="10" font-weight="700" fill="#E0E7FF">15s</text>
+    <rect x="296" y="7" width="90" height="5" rx="2.5" fill="#1E2942"/>
+    <rect x="296" y="7" width="32" height="5" rx="2.5" fill="#82DBF7"/>
+    <circle cx="328" cy="9.5" r="6" fill="#82DBF7" stroke="#090D18" stroke-width="1.5"/>
+  </g>
+
+  <!-- Supported Games Matrix Strip -->
+  <rect x="14" y="168" width="412" height="80" rx="10" fill="#0B101D" stroke="#FFFFFF" stroke-opacity="0.08"/>
+  <text x="24" y="185" font-size="10" font-weight="700" fill="#AEB8CE">10 款內建自動偵測遊戲 + 自動全螢幕前景偵測</text>
+  <g transform="translate(24 194)">
+    <rect width="62" height="20" rx="5" fill="#15223B" stroke="#82DBF7" stroke-opacity="0.35"/>
+    <text x="31" y="13.5" text-anchor="middle" font-size="9" font-weight="600" fill="#E0F2FE">英雄聯盟</text>
+
+    <rect x="68" width="62" height="20" rx="5" fill="#15223B" stroke="#82DBF7" stroke-opacity="0.35"/>
+    <text x="99" y="13.5" text-anchor="middle" font-size="9" font-weight="600" fill="#E0F2FE">聯盟戰棋</text>
+
+    <rect x="136" width="62" height="20" rx="5" fill="#2A1C24" stroke="#FB7185" stroke-opacity="0.35"/>
+    <text x="167" y="13.5" text-anchor="middle" font-size="9" font-weight="600" fill="#FFE4E6">VALORANT</text>
+
+    <rect x="204" width="62" height="20" rx="5" fill="#2B2114" stroke="#F59E0B" stroke-opacity="0.4"/>
+    <text x="235" y="13.5" text-anchor="middle" font-size="9" font-weight="600" fill="#FEF3C7">CS2 (GSI)</text>
+
+    <rect x="272" width="56" height="20" rx="5" fill="#272017" stroke="#F59E0B" stroke-opacity="0.35"/>
+    <text x="300" y="13.5" text-anchor="middle" font-size="9" font-weight="600" fill="#FDE68A">PUBG</text>
+
+    <rect x="334" width="58" height="20" rx="5" fill="#192338" stroke="#A6B0F2" stroke-opacity="0.35"/>
+    <text x="363" y="13.5" text-anchor="middle" font-size="9" font-weight="600" fill="#E0E7FF">R6 圍攻</text>
+  </g>
+  <g transform="translate(24 220)">
+    <rect width="74" height="20" rx="5" fill="#291A22" stroke="#FB7185" stroke-opacity="0.3"/>
+    <text x="37" y="13.5" text-anchor="middle" font-size="9" font-weight="600" fill="#FECDD3">Apex 英雄</text>
+
+    <rect x="80" width="74" height="20" rx="5" fill="#272016" stroke="#F59E0B" stroke-opacity="0.3"/>
+    <text x="117" y="13.5" text-anchor="middle" font-size="9" font-weight="600" fill="#FDE68A">鬥陣特攻 2</text>
+
+    <rect x="160" width="84" height="20" rx="5" fill="#1B2138" stroke="#A6B0F2" stroke-opacity="0.3"/>
+    <text x="202" y="13.5" text-anchor="middle" font-size="9" font-weight="600" fill="#E0E7FF">符文大地傳說</text>
+
+    <rect x="250" width="66" height="20" rx="5" fill="#142824" stroke="#34D399" stroke-opacity="0.3"/>
+    <text x="283" y="13.5" text-anchor="middle" font-size="9" font-weight="600" fill="#A7F3D0">黑潮 (Darktide)</text>
+
+    <rect x="322" width="70" height="20" rx="5" fill="#151D30" stroke="#FFFFFF" stroke-opacity="0.16"/>
+    <text x="357" y="13.5" text-anchor="middle" font-size="9" font-weight="600" fill="#CBD5E1">+ Steam / .exe</text>
+  </g>
+</svg>

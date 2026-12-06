@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="Owl.Rec Logo">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#131B2E"/>
+      <stop offset="55%" stop-color="#0B0F1A"/>
+      <stop offset="100%" stop-color="#070A12"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#82DBF7"/>
+      <stop offset="55%" stop-color="#A6B0F2"/>
+      <stop offset="100%" stop-color="#82DBF7" stop-opacity="0.7"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="55%">
+      <stop offset="0%" stop-color="#82DBF7" stop-opacity="0.28"/>
+      <stop offset="65%" stop-color="#A6B0F2" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#090D18" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="owlMask">
+      <rect x="0" y="0" width="128" height="128" fill="#000"/>
+      <!-- White Owl body silhouette scaled into 24..104 box -->
+      <path d="M 32 32 Q 48 39 64 43 Q 80 39 96 32 Q 92 44 97 64 Q 94 86 78 96 Q 64 103 50 96 Q 34 86 31 64 Q 36 44 32 32 Z" fill="#FFF"/>
+      <!-- Cutout eye spectacles -->
+      <circle cx="50" cy="56" r="12.5" fill="#000"/>
+      <circle cx="78" cy="56" r="12.5" fill="#000"/>
+      <!-- Cutout diamond beak -->
+      <polygon points="64,60 69.5,67 64,78 58.5,67" fill="#000"/>
+      <!-- Cutout folded wing separation arcs -->
+      <path d="M 31 60 Q 43 71 50 92" fill="none" stroke="#000" stroke-width="3.6" stroke-linecap="round"/>
+      <path d="M 97 60 Q 85 71 78 92" fill="none" stroke="#000" stroke-width="3.6" stroke-linecap="round"/>
+      <!-- White pupils restored -->
+      <circle cx="50.5" cy="56.2" r="5" fill="#FFF"/>
+      <circle cx="77.5" cy="56.2" r="5" fill="#FFF"/>
+    </mask>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)" stroke="url(#ring)" stroke-width="2.4"/>
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="url(#glow)"/>
+  <line x1="24" y1="7" x2="104" y2="7" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.2" stroke-linecap="round"/>
+  <rect x="0" y="0" width="128" height="128" fill="#F8FAFC" mask="url(#owlMask)"/>
+  <!-- Subtle cyan specular glint inside eyes -->
+  <circle cx="48.5" cy="54.2" r="1.5" fill="#82DBF7"/>
+  <circle cx="75.5" cy="54.2" r="1.5" fill="#82DBF7"/>
+  <!-- Small REC indicator dot at top-right -->
+  <circle cx="101" cy="27" r="4.5" fill="#FB7185"/>
+  <circle cx="101" cy="27" r="8" fill="#FB7185" fill-opacity="0.22"/>
+</svg>
