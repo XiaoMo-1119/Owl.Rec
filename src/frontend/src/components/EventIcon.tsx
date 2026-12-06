@@ -1,4 +1,4 @@
-import { Bookmark, Flag, Flame, Handshake, ShieldCheck, Skull, Swords, Trophy, Zap } from 'lucide-react';
+import { ArrowUpCircle, Bookmark, Flag, Flame, Handshake, ShieldCheck, Skull, Swords, Trophy, Zap } from 'lucide-react';
 import type { TimelineEventType } from '../types/models';
 
 export interface EventVisual {
@@ -201,6 +201,9 @@ export function EventIcon({ eventType, label = '', size = 13, className = '' }: 
     case 'death':
       return <Skull size={size} className={className} />;
     case 'assist':
+      if (label.includes('升級') || label.includes('升级') || label.toLowerCase().includes('level')) {
+        return <ArrowUpCircle size={size} className={className} />;
+      }
       return <Handshake size={size} className={className} />;
     case 'objective':
       return <Trophy size={size} className={className} />;

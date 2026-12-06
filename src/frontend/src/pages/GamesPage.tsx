@@ -562,6 +562,7 @@ export function GamesPage({
                   ['recordKills', t('games.tft.kills')],
                   ['recordMultikills', t('games.tft.multikills')],
                   ['recordObjectives', t('games.tft.objectives')],
+                  ['recordAssists', t('games.tft.assists')],
                   ['recordDeaths', t('games.tft.deaths')],
                 ]
               : gid === 'riot_valorant'

@@ -58,27 +58,24 @@ export function TitleBar({
       <div data-no-drag className="flex items-center gap-2 min-w-0 shrink-0">
         <div className="flex items-center gap-2 px-2.5 py-1 rounded-md bg-white/[0.04] border border-white/[0.08] text-[12px]">
           <span
-            className={`w-2 h-2 rounded-full ${
+            className={`w-2 h-2 rounded-full transition-shadow duration-300 ${
               isRecording
-                ? 'bg-[#F03A38] animate-pulse'
+                ? 'bg-[#F03A38] shadow-[0_0_8px_2px_rgba(240,58,56,0.85),0_0_16px_rgba(240,58,56,0.45)] animate-pulse'
                 : isBuffering
-                ? 'bg-[#4AC97E] animate-pulse'
+                ? 'bg-[#4AC97E] shadow-[0_0_8px_2px_rgba(74,201,126,0.85),0_0_16px_rgba(74,201,126,0.45)] animate-pulse'
                 : 'bg-[#686B6E]'
             }`}
           />
           {isRecording ? (
             <span className="text-white font-semibold flex items-center gap-1.5">
               <Disc className="w-3.5 h-3.5 text-[#F03A38]" />
-              <span className="truncate max-w-[140px]">{status.activeGameName || t('title.manualRec')}</span>
+              <span className="truncate max-w-[160px]">{status.activeGameName || t('title.manualRec')}</span>
               <span className="font-mono-stats text-[#F03A38]">{formatDuration(status.matchElapsedSeconds)}</span>
             </span>
           ) : isBuffering ? (
             <span className="text-[#E8E8E8] font-medium flex items-center gap-1.5">
-              <span className="truncate max-w-[140px]">
+              <span className="truncate max-w-[200px]">
                 {t('title.buffering')} · {status.activeGameName || t('title.desktop')}
-              </span>
-              <span className="font-mono-stats text-[#4AC97E]">
-                {Math.min(replayPre, Math.floor(status.bufferDurationSeconds))}s/{replayPre}s
               </span>
             </span>
           ) : (

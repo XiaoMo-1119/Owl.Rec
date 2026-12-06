@@ -5,9 +5,11 @@ $frontendLogo = Join-Path $repoRoot "src\frontend\public\owlrec-logo.png"
 $appAssetsDir = Join-Path $repoRoot "src\OwlRec.App\Assets"
 $appLogo = Join-Path $appAssetsDir "owlrec-logo.png"
 $appIco = Join-Path $appAssetsDir "owlrec.ico"
+$docsLogo = Join-Path $repoRoot "docs\images\logo.png"
 
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $frontendLogo) | Out-Null
 New-Item -ItemType Directory -Force -Path $appAssetsDir | Out-Null
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $docsLogo) | Out-Null
 
 Add-Type -AssemblyName System.Drawing
 
@@ -132,7 +134,7 @@ function New-RoundedRectPath([float]$x, [float]$y, [float]$w, [float]$h, [float]
     return $path
 }
 
-function New-AppTileIconBitmap([int]$size) {
+function New-AppTileIconBitmap([int]$size, [System.Drawing.Bitmap]$owlSource) {
     $bmp = [System.Drawing.Bitmap]::new($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.Clear([System.Drawing.Color]::Transparent)
@@ -147,7 +149,7 @@ function New-AppTileIconBitmap([int]$size) {
 
     $tilePath = New-RoundedRectPath $inset $inset $rectSize $rectSize $radius
     try {
-        # Diagonal obsidian gradient matching docs/images/logo.svg
+        # Diagonal obsidian gradient matching Owl.Rec dark-neon palette
         $bgBrush = [System.Drawing.Drawing2D.LinearGradientBrush]::new(
             [System.Drawing.PointF]::new($inset, $inset),
             [System.Drawing.PointF]::new($inset + $rectSize, $inset + $rectSize),
@@ -202,18 +204,12 @@ function New-AppTileIconBitmap([int]$size) {
         $tilePath.Dispose()
     }
 
-    # Centered pure-white minimalist owl (rendered from high-res source scaled cleanly inside tile)
-    $owlSource = New-MinimalistOwlBitmap ([Math]::Max(128, $size))
-    try {
-        $owlBox = 86.0 * $u
-        $owlMargin = ($size - $owlBox) / 2.0
-        $g.DrawImage($owlSource, [float]$owlMargin, [float]($owlMargin + 1.0 * $u), [float]$owlBox, [float]$owlBox)
-    }
-    finally {
-        $owlSource.Dispose()
-    }
+    # Composite the exact in-app pure-white owl PNG centered cleanly inside the dark-neon tile
+    $owlBox = 86.0 * $u
+    $owlMargin = ($size - $owlBox) / 2.0
+    $g.DrawImage($owlSource, [float]$owlMargin, [float]($owlMargin + 1.0 * $u), [float]$owlBox, [float]$owlBox)
 
-    # Subtle REC coral dot & soft glow at top-right (matches logo.svg)
+    # Subtle REC coral dot & soft glow at top-right
     $dotCx = 101.0 * $u
     $dotCy = 27.0 * $u
     $haloR = [Math]::Max(2.2, 8.0 * $u)
@@ -230,8 +226,8 @@ function New-AppTileIconBitmap([int]$size) {
     return $bmp
 }
 
-function Get-AppTilePngBytes([int]$sz) {
-    $bmp = New-AppTileIconBitmap $sz
+function Get-AppTilePngBytes([int]$sz, [System.Drawing.Bitmap]$owlSource) {
+    $bmp = New-AppTileIconBitmap $sz $owlSource
     $ms = [System.IO.MemoryStream]::new()
     try {
         $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
@@ -243,16 +239,34 @@ function Get-AppTilePngBytes([int]$sz) {
     }
 }
 
-Save-OwlPng 256 $frontendLogo
-Save-OwlPng 256 $appLogo
+if (-not (Test-Path $appLogo)) {
+    Save-OwlPng 256 $appLogo
+}
+if (-not (Test-Path $frontendLogo)) {
+    Save-OwlPng 256 $frontendLogo
+}
 
-$icoSizes = @(256, 128, 64, 48, 32, 24, 16)
-$frames = @()
-foreach ($sz in $icoSizes) {
-    $frames += [pscustomobject]@{
-        Size = $sz
-        Data = (Get-AppTilePngBytes $sz)
+$owlSource = [System.Drawing.Bitmap]::FromFile($appLogo)
+try {
+    $docsBmp = New-AppTileIconBitmap 256 $owlSource
+    try {
+        $docsBmp.Save($docsLogo, [System.Drawing.Imaging.ImageFormat]::Png)
     }
+    finally {
+        $docsBmp.Dispose()
+    }
+
+    $icoSizes = @(256, 128, 64, 48, 32, 24, 16)
+    $frames = @()
+    foreach ($sz in $icoSizes) {
+        $frames += [pscustomobject]@{
+            Size = $sz
+            Data = (Get-AppTilePngBytes $sz $owlSource)
+        }
+    }
+}
+finally {
+    $owlSource.Dispose()
 }
 
 $fs = [System.IO.File]::Create($appIco)
@@ -284,5 +298,5 @@ finally {
     $fs.Dispose()
 }
 
-Write-Host "Generated esports minimalist white owl icons:"
-Get-Item $frontendLogo, $appLogo, $appIco | Select-Object FullName, Length
+Write-Host "Generated exact-owl tile icons (without altering in-app/tray owlrec-logo.png):"
+Get-Item $frontendLogo, $appLogo, $appIco, $docsLogo | Select-Object FullName, Length

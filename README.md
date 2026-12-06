@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/logo.svg" width="112" height="112" alt="Owl.Rec 標誌">
+<img src="docs/images/logo.png" width="112" height="112" alt="Owl.Rec 標誌">
 
 # Owl.Rec
 

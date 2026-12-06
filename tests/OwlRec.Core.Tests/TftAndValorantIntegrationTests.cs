@@ -72,6 +72,93 @@ public class TftAndValorantIntegrationTests
     }
 
     [Fact]
+    public void TftEventParser_ValidatesMonotonicStagesEmitsCarouselLevelUpAndRoundOutcome()
+    {
+        var parser = new TftEventParser();
+        var t0 = DateTimeOffset.Parse("2026-12-06T00:00:00Z");
+
+        // False Stage 4-6 at match start (00:00) must be rejected even if repeated twice
+        Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionStage, "4-6", t0, elapsedSeconds: 0));
+        Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionStage, "4-6", t0.AddSeconds(1), elapsedSeconds: 1));
+
+        // Legitimate Stage 1-1 -> 2-frame confirmation emits Stage 1-1 + Carousel
+        Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionStage, "1-1", t0.AddSeconds(2), elapsedSeconds: 2));
+        var s11 = parser.ParseHudRegion(TftEventParser.RegionStage, "1-1", t0.AddSeconds(3), elapsedSeconds: 3);
+        Assert.Contains(s11, e => e.EventType == TimelineEventType.Objective && e.Label == "Stage 1-1");
+        Assert.Contains(s11, e => e.EventType == TimelineEventType.Objective && e.Label == "選秀 (Stage 1-1)");
+
+        // Live Client API: initial Lv.3 + 100 HP baseline, then Level Up to Lv.4
+        var lv3Json = """
+            {
+              "activePlayer": { "riotId": "Kaice#TW1", "level": 3, "championStats": { "currentHealth": 100.0 } },
+              "gameData": { "gameMode": "TFT", "gameTime": 25.0 },
+              "events": { "Events": [ { "EventID": 1, "EventName": "GameStart", "EventTime": 0.0 } ] }
+            }
+            """;
+        var frameLv3 = parser.ParseLiveClientJson(lv3Json, t0.AddSeconds(25));
+        Assert.NotNull(frameLv3);
+        Assert.Empty(frameLv3!.Events ?? []);
+
+        var lv4Json = """
+            {
+              "activePlayer": { "riotId": "Kaice#TW1", "level": 4, "championStats": { "currentHealth": 100.0 } },
+              "gameData": { "gameMode": "TFT", "gameTime": 115.0 }
+            }
+            """;
+        var frameLv4 = parser.ParseLiveClientJson(lv4Json, t0.AddSeconds(115));
+        Assert.Contains(frameLv4!.Events!, e => e.EventType == TimelineEventType.Assist && e.Label == "升級 (Lv.4)");
+
+        // Advance Stage 1-1 -> 1-3 -> 2-1 -> 2-2 -> 2-3 -> 2-4 cleanly with 2-frame confirmation
+        parser.ParseHudRegion(TftEventParser.RegionStage, "1-3", t0.AddSeconds(65), elapsedSeconds: 65);
+        Assert.Contains(parser.ParseHudRegion(TftEventParser.RegionStage, "1-3", t0.AddSeconds(66), elapsedSeconds: 66),
+            e => e.Label == "Stage 1-3");
+
+        parser.ParseHudRegion(TftEventParser.RegionStage, "2-1", t0.AddSeconds(130), elapsedSeconds: 130);
+        Assert.Contains(parser.ParseHudRegion(TftEventParser.RegionStage, "2-1", t0.AddSeconds(131), elapsedSeconds: 131),
+            e => e.Label == "Stage 2-1");
+
+        // Survive Stage 2-1 with 100 HP -> transitioning to 2-2 emits Round Win!
+        parser.ParseHudRegion(TftEventParser.RegionStage, "2-2", t0.AddSeconds(185), elapsedSeconds: 185);
+        var s22 = parser.ParseHudRegion(TftEventParser.RegionStage, "2-2", t0.AddSeconds(186), elapsedSeconds: 186);
+        Assert.Contains(s22, e => e.EventType == TimelineEventType.Kill && e.Label == "回合勝利");
+        Assert.Contains(s22, e => e.EventType == TimelineEventType.Objective && e.Label == "Stage 2-2");
+
+        // HP drops in Stage 2-2 -> Round Loss!
+        var hpDropJson = """
+            {
+              "activePlayer": { "riotId": "Kaice#TW1", "level": 4, "championStats": { "currentHealth": 92.0 } },
+              "gameData": { "gameMode": "TFT", "gameTime": 225.0 }
+            }
+            """;
+        var frameLoss = parser.ParseLiveClientJson(hpDropJson, t0.AddSeconds(225));
+        Assert.Contains(frameLoss!.Events!, e => e.EventType == TimelineEventType.Death && e.Label == "回合失利 (-8 HP)");
+
+        // Advance 2-2 -> 2-3 -> 2-4 (Stage 2-4 emits Carousel)
+        parser.ParseHudRegion(TftEventParser.RegionStage, "2-3", t0.AddSeconds(240), elapsedSeconds: 240);
+        var s23 = parser.ParseHudRegion(TftEventParser.RegionStage, "2-3", t0.AddSeconds(241), elapsedSeconds: 241);
+        Assert.DoesNotContain(s23, e => e.Label == "回合勝利");
+
+        parser.ParseHudRegion(TftEventParser.RegionStage, "2-4", t0.AddSeconds(300), elapsedSeconds: 300);
+        var s24 = parser.ParseHudRegion(TftEventParser.RegionStage, "2-4", t0.AddSeconds(301), elapsedSeconds: 301);
+        Assert.Contains(s24, e => e.EventType == TimelineEventType.Objective && e.Label == "選秀 (Stage 2-4)");
+
+        // Backwards stage jump 2-4 -> 2-1 must be rejected!
+        Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionStage, "2-1", t0.AddSeconds(310), elapsedSeconds: 310));
+        Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionStage, "2-1", t0.AddSeconds(311), elapsedSeconds: 311));
+
+        // Bottom-left HUD Level Up (Lv. 5) with 2-frame confirmation + feed 2★/3★ detection
+        Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionLevelHud, "Lv. 5", t0.AddSeconds(320)));
+        var hudLv5 = parser.ParseHudRegion(TftEventParser.RegionLevelHud, "Lv. 5", t0.AddSeconds(321));
+        Assert.Contains(hudLv5, e => e.EventType == TimelineEventType.Assist && e.Label == "升級 (Lv.5)");
+
+        var star2 = parser.ParseHudRegion(TftEventParser.RegionRightFeed, "玩家 已將 吉茵珂絲 升至 2星", t0.AddSeconds(330));
+        Assert.Contains(star2, e => e.EventType == TimelineEventType.Multikill && e.Label == "二星升級");
+
+        var star3 = parser.ParseHudRegion(TftEventParser.RegionChatFeed, "合成 3★ 英雄！", t0.AddSeconds(345));
+        Assert.Contains(star3, e => e.EventType == TimelineEventType.Multikill && e.Label == "三星升級");
+    }
+
+    [Fact]
     public void ValorantEventParser_ParsesLockfilePresenceRoundsOvertimeAndMatchEnd()
     {
         Assert.True(ValorantEventParser.TryParseLockfileContent("Riot Client:1234:54321:secretpass:https", out var port, out var pass, out var proto));

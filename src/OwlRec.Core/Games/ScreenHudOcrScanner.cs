@@ -24,6 +24,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
     private const uint DIB_RGB_COLORS = 0;
 
     private readonly ulong[] _lastRegionHashes;
+    private readonly string[] _lastRegionTexts;
     private readonly DxgiMonitorGrabber _dxgi = new();
     private bool _enginesInitialized;
     private OcrEngine? _primaryEngine;
@@ -31,18 +32,43 @@ internal sealed class ScreenHudOcrScanner : IDisposable
 
     public ScreenHudOcrScanner(int regionCount = 4)
     {
-        _lastRegionHashes = new ulong[Math.Max(1, regionCount)];
+        var count = Math.Max(1, regionCount);
+        _lastRegionHashes = new ulong[count];
+        _lastRegionTexts = new string[count];
     }
 
-    public void Reset() => Array.Clear(_lastRegionHashes);
+    public void Reset()
+    {
+        Array.Clear(_lastRegionHashes);
+        Array.Clear(_lastRegionTexts);
+    }
 
     public void ReleaseCaptureResources()
     {
         Array.Clear(_lastRegionHashes);
+        Array.Clear(_lastRegionTexts);
         _dxgi.Dispose();
     }
 
     public async Task<IReadOnlyList<string>> ScanProcessRegionsAsync(
+        int processId,
+        IReadOnlyList<NormalizedRect> regions,
+        CancellationToken ct)
+    {
+        var indexed = await ScanProcessRegionsIndexedAsync(processId, regions, ct);
+        if (indexed.Count == 0) return [];
+        var texts = new List<string>(indexed.Count);
+        foreach (var item in indexed)
+        {
+            if (!item.Unchanged && !string.IsNullOrWhiteSpace(item.Text))
+            {
+                texts.Add(item.Text);
+            }
+        }
+        return texts;
+    }
+
+    public async Task<IReadOnlyList<(int RegionIndex, string Text, bool Unchanged)>> ScanProcessRegionsIndexedAsync(
         int processId,
         IReadOnlyList<NormalizedRect> regions,
         CancellationToken ct)
@@ -64,7 +90,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
             return [];
         }
 
-        var texts = new List<string>(regions.Count);
+        var results = new List<(int RegionIndex, string Text, bool Unchanged)>(regions.Count);
         var count = Math.Min(regions.Count, _lastRegionHashes.Length);
         var acquiredDxgiForFrame = false;
 
@@ -118,20 +144,30 @@ internal sealed class ScreenHudOcrScanner : IDisposable
                 return [];
             }
 
-            if (!nonUniform || _lastRegionHashes[i] == activeHash)
+            if (!nonUniform)
             {
+                continue;
+            }
+
+            if (_lastRegionHashes[i] == activeHash)
+            {
+                if (!string.IsNullOrWhiteSpace(_lastRegionTexts[i]))
+                {
+                    results.Add((i, _lastRegionTexts[i], true));
+                }
                 continue;
             }
 
             _lastRegionHashes[i] = activeHash;
             var recognized = await RecognizeWithEnhancementAsync(bgra, w, h, ct);
+            _lastRegionTexts[i] = recognized;
             if (!string.IsNullOrWhiteSpace(recognized))
             {
-                texts.Add(recognized);
+                results.Add((i, recognized, false));
             }
         }
 
-        return texts;
+        return results;
     }
 
     private static ulong TryGetLastHashSafe(byte[] bgra, int w, int h) =>

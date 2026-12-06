@@ -10,38 +10,77 @@ public sealed record TftLiveClientFrame(
     string? PlayerName,
     ClipMetadata Metadata,
     MatchInfo? MatchStarted,
-    MatchResultInfo? MatchEnded);
+    MatchResultInfo? MatchEnded,
+    IReadOnlyList<DetectedGameEvent>? Events = null);
 
 public sealed class TftEventParser
 {
     internal const string Id = "tft";
     internal const string Name = "聯盟戰棋";
+    internal const int RegionStage = 0;
+    internal const int RegionCenterBanner = 1;
+    internal const int RegionLevelHud = 2;
+    internal const int RegionRightFeed = 3;
+    internal const int RegionChatFeed = 4;
+
     private const RegexOptions LogOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private static readonly Regex Placement = new(@"\b(?:final\s*)?(?:rank|placement)\s*[:=#]?\s*([1-8])\b", LogOptions);
     private static readonly Regex WinStreak = new(@"\bwin[\s_-]*streak\s*[:=]?\s*(\d+)\b", LogOptions);
-    private static readonly Regex Stage = new(@"\b(?:stage|round)\s*[:=]?\s*(\d+\s*-\s*\d+)\b", LogOptions);
-    private static readonly Regex ThreeStar = new(@"\b3[\s_-]*star\b|三星", LogOptions);
-    private static readonly Regex TwoStar = new(@"\b2[\s_-]*star\b|二星|兩星|两星", LogOptions);
+    private static readonly Regex Stage = new(@"\b(?:stage|round)\s*[:=]?\s*(\d+\s*[-–—]\s*\d+)\b", LogOptions);
+    private static readonly Regex LevelUpLog = new(@"\b(?:level(?:ed)?[\s_-]*up|player[\s_-]*level)\s*[:=]?\s*([1-9]|10)\b", LogOptions);
+    private static readonly Regex ThreeStar = new(@"\b3[\s_-]*star\b|三星|3\s*[星★]", LogOptions);
+    private static readonly Regex TwoStar = new(@"\b2[\s_-]*star\b|二星|兩星|两星|2\s*[星★]", LogOptions);
     private static readonly Regex Objective = new(@"\b(carousel|augment)\b", LogOptions);
     private static readonly Regex RoundLoss = new(@"\bround[\s:_-]*(?:loss|lost|defeat)\b|\b(?:lost|lose)\s+(?:the\s+)?round\b", LogOptions);
     private static readonly Regex RoundWin = new(@"\bround[\s:_-]*(?:win|won|victory)\b|\bwon\s+(?:the\s+)?round\b|\bplayer[\s:_-]*eliminat(?:ed|ion)\b", LogOptions);
     private static readonly Regex GameStart = new(@"\b(?:game|match)[\s:_-]*start(?:ed)?\b", LogOptions);
 
-    private static readonly Regex HudStage = new(@"\b([1-8]-[1-7])\b", LogOptions);
+    private static readonly Regex HudStage = new(@"(?<!\d)([1-8])\s*[-–—]\s*([1-7])(?!\d)", LogOptions);
+    private static readonly Regex HudLevel = new(@"(?:Lv\.?|Lvl\.?|等級|等级)\s*([1-9]|10)\b", LogOptions);
     private static readonly Regex HudCarousel = new(@"\bCAROUSEL\b|共同[選选]秀|[選选]秀", LogOptions);
     private static readonly Regex HudAugment = new(@"\bAUGMENT\b|增幅[裝装]置|海克斯[強强]化|[強强]化符文|[選选][擇择](?:海克斯|增幅|符文)", LogOptions);
-    private static readonly Regex HudThreeStar = new(@"\b3[\s_-]*STAR\b|三星|★★★", LogOptions);
-    private static readonly Regex HudTwoStar = new(@"\b2[\s_-]*STAR\b|二星|兩星|两星", LogOptions);
+    private static readonly Regex HudThreeStar = new(@"\b3[\s_-]*STAR\b|三星|3\s*[星★]|★★★|升[至為为]\s*3\s*星", LogOptions);
+    private static readonly Regex HudTwoStar = new(@"\b2[\s_-]*STAR\b|二星|兩星|两星|2\s*[星★]|★★|升[至為为]\s*2\s*星", LogOptions);
     private static readonly Regex HudWinStreak = new(@"(\d+)\s*(?:WIN[\s_-]*STREAK|[連连][勝胜])|(?:[連连][勝胜]|WIN[\s_-]*STREAK)\s*[:：]?\s*(\d+)", LogOptions);
     private static readonly Regex HudPlacementRank = new(@"\b([1-8])(?:ST|ND|RD|TH)\b(?:\s*PLACE)?|第\s*([1-8一二三四五六七八])\s*名", LogOptions);
     private static readonly Regex HudRoundLoss = new(@"\b(?:ROUND[\s_-]*LOSS|DEFEAT|YOU\s+WERE\s+ELIMINATED|ELIMINATED)\b|回合失利|[敗败]北|失[敗败]|已被淘汰", LogOptions);
     private static readonly Regex HudRoundWin = new(@"\b(?:ROUND[\s_-]*WIN|VICTORY)\b|回合[勝胜]利|[勝胜]利", LogOptions);
 
     private readonly Dictionary<string, DateTimeOffset> _hudCooldowns = new(StringComparer.OrdinalIgnoreCase);
+    private (int Stage, int Round)? _lastConfirmedStage;
+    private (int Stage, int Round)? _pendingStage;
+    private int _pendingStageConfirmations;
+    private DateTimeOffset? _lastStageConfirmedUtc;
     private string? _lastStageSeen;
+    private int? _lastPlayerLevel;
+    private int? _pendingHudLevel;
+    private int _pendingLevelConfirmations;
+    private bool _hasObservedHealth;
+    private double _lastPlayerHealth;
+    private bool _lostCurrentRound;
+    private int _consecutivePvpWins;
     private double? _lastGameTime;
     private bool _started;
     private bool _ended;
+
+    private void ResetMatchState()
+    {
+        _hudCooldowns.Clear();
+        _lastConfirmedStage = null;
+        _pendingStage = null;
+        _pendingStageConfirmations = 0;
+        _lastStageConfirmedUtc = null;
+        _lastStageSeen = null;
+        _lastPlayerLevel = null;
+        _pendingHudLevel = null;
+        _pendingLevelConfirmations = 0;
+        _hasObservedHealth = false;
+        _lastPlayerHealth = 0;
+        _lostCurrentRound = false;
+        _consecutivePvpWins = 0;
+        _started = false;
+        _ended = false;
+    }
 
     public TftLiveClientFrame? ParseLiveClientJson(string json, DateTimeOffset timestampUtc)
     {
@@ -60,8 +99,7 @@ public sealed class TftEventParser
             if (gameTime < 0 || gameTime > TimeSpan.FromDays(1).TotalSeconds) gameTime = null;
             if (gameTime.HasValue && _lastGameTime.HasValue && gameTime.Value < _lastGameTime.Value - 5)
             {
-                _started = false;
-                _ended = false;
+                ResetMatchState();
             }
             _lastGameTime = gameTime ?? _lastGameTime;
 
@@ -69,6 +107,65 @@ public sealed class TftEventParser
             var playerName = RiotLocalClient.Text(activePlayer, "riotId") ??
                              RiotLocalClient.Text(activePlayer, "summonerName") ??
                              RiotLocalClient.Text(activePlayer, "riotIdGameName");
+            var liveEvents = new List<DetectedGameEvent>();
+
+            var level = RiotLocalClient.Integer(activePlayer, "level");
+            if (level is >= 1 and <= 10)
+            {
+                if (_lastPlayerLevel is null)
+                {
+                    _lastPlayerLevel = level.Value;
+                }
+                else if (level.Value > _lastPlayerLevel.Value)
+                {
+                    _lastPlayerLevel = level.Value;
+                    _pendingHudLevel = null;
+                    _pendingLevelConfirmations = 0;
+                    liveEvents.Add(new DetectedGameEvent(
+                        Id,
+                        TimelineEventType.Assist,
+                        $"升級 (Lv.{level.Value})",
+                        timestampUtc,
+                        GameTimeSeconds: gameTime));
+                }
+            }
+
+            var champStats = RiotLocalClient.Property(activePlayer, "championStats");
+            var hp = RiotLocalClient.Number(champStats, "currentHealth") ??
+                     RiotLocalClient.Number(activePlayer, "currentHealth");
+            if (hp is >= 0 and <= 125)
+            {
+                if (!_hasObservedHealth && hp.Value >= 1)
+                {
+                    _hasObservedHealth = true;
+                    _lastPlayerHealth = hp.Value;
+                }
+                else if (_hasObservedHealth)
+                {
+                    var drop = _lastPlayerHealth - hp.Value;
+                    if (drop >= 1.0)
+                    {
+                        _lastPlayerHealth = hp.Value;
+                        _lostCurrentRound = true;
+                        _consecutivePvpWins = 0;
+                        if (AllowHudEvent("round", timestampUtc, 12))
+                        {
+                            var dmg = (int)Math.Round(drop);
+                            liveEvents.Add(new DetectedGameEvent(
+                                Id,
+                                TimelineEventType.Death,
+                                $"回合失利 (-{dmg} HP)",
+                                timestampUtc,
+                                GameTimeSeconds: gameTime));
+                        }
+                    }
+                    else if (hp.Value > _lastPlayerHealth)
+                    {
+                        _lastPlayerHealth = hp.Value;
+                    }
+                }
+            }
+
             var metadata = new ClipMetadata { GameMode = mode, MatchDurationSeconds = gameTime };
             var events = RiotLocalClient.Property(RiotLocalClient.Property(root, "events"), "Events");
             var hasStart = false;
@@ -106,7 +203,7 @@ public sealed class TftEventParser
                 end = new MatchResultInfo(Id, Name, $"{Name} 對局", endMetadata, timestampUtc, gameEndTime);
             }
 
-            return new TftLiveClientFrame(playerName, metadata, start, end);
+            return new TftLiveClientFrame(playerName, metadata, start, end, liveEvents);
         }
         catch (JsonException)
         {
@@ -128,6 +225,9 @@ public sealed class TftEventParser
         var streak = WinStreak.Match(line);
         if (streak.Success && int.TryParse(streak.Groups[1].Value, out var wins) && wins >= 5)
             return new DetectedGameEvent(Id, TimelineEventType.Multikill, $"{wins} 連勝", timestampUtc);
+        var lvl = LevelUpLog.Match(line);
+        if (lvl.Success)
+            return new DetectedGameEvent(Id, TimelineEventType.Assist, $"升級 (Lv.{lvl.Groups[1].Value})", timestampUtc);
         if (ThreeStar.IsMatch(line))
             return new DetectedGameEvent(Id, TimelineEventType.Multikill, "三星升級", timestampUtc);
         if (TwoStar.IsMatch(line))
@@ -139,7 +239,10 @@ public sealed class TftEventParser
 
         var stage = Stage.Match(line);
         if (stage.Success)
-            return new DetectedGameEvent(Id, TimelineEventType.Objective, $"Stage {stage.Groups[1].Value.Replace(" ", "")}", timestampUtc);
+        {
+            var normalized = stage.Groups[1].Value.Replace(" ", "").Replace('–', '-').Replace('—', '-');
+            return new DetectedGameEvent(Id, TimelineEventType.Objective, $"Stage {normalized}", timestampUtc);
+        }
         var objective = Objective.Match(line);
         if (objective.Success)
         {
@@ -152,9 +255,173 @@ public sealed class TftEventParser
             : null;
     }
 
+    public IReadOnlyList<DetectedGameEvent> ParseHudRegion(
+        int regionIndex,
+        string text,
+        DateTimeOffset timestampUtc,
+        double? elapsedSeconds = null,
+        bool isUnchanged = false)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return [];
+
+        return regionIndex switch
+        {
+            RegionStage => ParseStageRegion(text, timestampUtc, elapsedSeconds),
+            RegionLevelHud => ParseLevelRegion(text, timestampUtc),
+            RegionCenterBanner => isUnchanged ? [] : ParseBannerRegion(text, timestampUtc),
+            RegionRightFeed or RegionChatFeed => isUnchanged ? [] : ParseFeedRegion(text, timestampUtc),
+            _ => isUnchanged ? [] : ParseHudText(text, timestampUtc)
+        };
+    }
+
     public IReadOnlyList<DetectedGameEvent> ParseHudText(string text, DateTimeOffset timestampUtc)
     {
         if (string.IsNullOrWhiteSpace(text)) return [];
+        var events = new List<DetectedGameEvent>();
+
+        var bannerEvents = ParseBannerRegion(text, timestampUtc);
+        events.AddRange(bannerEvents);
+        if (events.Any(e => e.EventType == TimelineEventType.MissionEnd))
+        {
+            return events;
+        }
+
+        events.AddRange(ParseFeedRegion(text, timestampUtc));
+        events.AddRange(ParseStageRegion(text, timestampUtc, elapsedSeconds: null, requireTwoFrameConfirmation: false));
+        return events;
+    }
+
+    private IReadOnlyList<DetectedGameEvent> ParseStageRegion(
+        string text,
+        DateTimeOffset timestampUtc,
+        double? elapsedSeconds,
+        bool requireTwoFrameConfirmation = true)
+    {
+        var events = new List<DetectedGameEvent>();
+        var stageMatch = HudStage.Match(text);
+        if (!stageMatch.Success) return events;
+
+        var stage = stageMatch.Groups[1].Value[0] - '0';
+        var round = stageMatch.Groups[2].Value[0] - '0';
+        if (stage == 1 && round > 4) return events;
+
+        // Reject OCR misreads jumping straight to Stage 2+ within the first 90 seconds before Stage 1 completes.
+        if (_lastConfirmedStage is null && elapsedSeconds is >= 0 and < 90 && stage >= 2)
+        {
+            return events;
+        }
+
+        if (_lastConfirmedStage is { } prev)
+        {
+            var sameStageForward = stage == prev.Stage && round > prev.Round && round <= prev.Round + 2;
+            var sinceLast = _lastStageConfirmedUtc.HasValue
+                ? (timestampUtc - _lastStageConfirmedUtc.Value).TotalSeconds
+                : double.MaxValue;
+            var nextStageForward = stage == prev.Stage + 1 && round <= 2 &&
+                ((prev.Stage == 1 && (prev.Round >= 3 || (elapsedSeconds ?? 0) >= 60 || sinceLast >= 20)) ||
+                 (prev.Stage >= 2 && (prev.Round >= 5 || sinceLast >= 20)));
+            if (!sameStageForward && !nextStageForward)
+            {
+                return events;
+            }
+        }
+
+        var candidate = (Stage: stage, Round: round);
+        if (requireTwoFrameConfirmation)
+        {
+            if (_pendingStage != candidate)
+            {
+                _pendingStage = candidate;
+                _pendingStageConfirmations = 1;
+                return events;
+            }
+
+            _pendingStageConfirmations++;
+            if (_pendingStageConfirmations < 2)
+            {
+                return events;
+            }
+        }
+
+        var stageKey = $"{stage}-{round}";
+        if (string.Equals(stageKey, _lastStageSeen, StringComparison.OrdinalIgnoreCase))
+        {
+            return events;
+        }
+
+        // Entering the next round after a PvP round without HP drop indicates a round victory.
+        if (_lastConfirmedStage is { } completed &&
+            completed.Stage >= 2 &&
+            completed.Round is 1 or 2 or 3 or 5 or 6 &&
+            _hasObservedHealth &&
+            !_lostCurrentRound &&
+            AllowHudEvent("round", timestampUtc, 12))
+        {
+            events.Add(new DetectedGameEvent(Id, TimelineEventType.Kill, "回合勝利", timestampUtc));
+            _consecutivePvpWins++;
+            if (_consecutivePvpWins >= 5 && AllowHudEvent($"streak:{_consecutivePvpWins}", timestampUtc, 25))
+            {
+                events.Add(new DetectedGameEvent(Id, TimelineEventType.Multikill, $"{_consecutivePvpWins} 連勝", timestampUtc));
+            }
+        }
+
+        _lostCurrentRound = false;
+        _lastConfirmedStage = candidate;
+        _lastStageConfirmedUtc = timestampUtc;
+        _lastStageSeen = stageKey;
+        _pendingStage = null;
+        _pendingStageConfirmations = 0;
+
+        events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, $"Stage {stageKey}", timestampUtc));
+        if (((stage == 1 && round == 1) || (stage >= 2 && round == 4)) &&
+            AllowHudEvent("carousel", timestampUtc, 35))
+        {
+            events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, $"選秀 (Stage {stageKey})", timestampUtc));
+        }
+
+        return events;
+    }
+
+    private IReadOnlyList<DetectedGameEvent> ParseLevelRegion(string text, DateTimeOffset timestampUtc)
+    {
+        var match = HudLevel.Match(text);
+        if (!match.Success || !int.TryParse(match.Groups[1].Value, out var lvl) || lvl is < 1 or > 10)
+        {
+            return [];
+        }
+
+        if (_pendingHudLevel != lvl)
+        {
+            _pendingHudLevel = lvl;
+            _pendingLevelConfirmations = 1;
+            return [];
+        }
+
+        _pendingLevelConfirmations++;
+        if (_pendingLevelConfirmations < 2)
+        {
+            return [];
+        }
+
+        if (_lastPlayerLevel is null)
+        {
+            _lastPlayerLevel = lvl;
+            return [];
+        }
+
+        if (lvl > _lastPlayerLevel.Value && lvl <= _lastPlayerLevel.Value + 2)
+        {
+            _lastPlayerLevel = lvl;
+            _pendingHudLevel = null;
+            _pendingLevelConfirmations = 0;
+            return [new DetectedGameEvent(Id, TimelineEventType.Assist, $"升級 (Lv.{lvl})", timestampUtc)];
+        }
+
+        return [];
+    }
+
+    private IReadOnlyList<DetectedGameEvent> ParseBannerRegion(string text, DateTimeOffset timestampUtc)
+    {
         var events = new List<DetectedGameEvent>();
 
         var rankMatch = HudPlacementRank.Match(text);
@@ -182,25 +449,6 @@ public sealed class TftEventParser
             }
         }
 
-        var streakMatch = HudWinStreak.Match(text);
-        if (streakMatch.Success)
-        {
-            var digits = streakMatch.Groups[1].Success ? streakMatch.Groups[1].Value : streakMatch.Groups[2].Value;
-            if (int.TryParse(digits, out var streak) && streak >= 5 && AllowHudEvent("streak", timestampUtc, 25))
-            {
-                events.Add(new DetectedGameEvent(Id, TimelineEventType.Multikill, $"{streak} 連勝", timestampUtc));
-            }
-        }
-
-        if (HudThreeStar.IsMatch(text) && AllowHudEvent("3star", timestampUtc, 12))
-        {
-            events.Add(new DetectedGameEvent(Id, TimelineEventType.Multikill, "三星升級", timestampUtc));
-        }
-        else if (HudTwoStar.IsMatch(text) && AllowHudEvent("2star", timestampUtc, 10))
-        {
-            events.Add(new DetectedGameEvent(Id, TimelineEventType.Multikill, "二星升級", timestampUtc));
-        }
-
         if (HudCarousel.IsMatch(text) && AllowHudEvent("carousel", timestampUtc, 35))
         {
             events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, "選秀", timestampUtc));
@@ -211,28 +459,44 @@ public sealed class TftEventParser
             events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, "增幅裝置", timestampUtc));
         }
 
-        var stageMatch = HudStage.Match(text);
-        if (stageMatch.Success)
-        {
-            var stage = stageMatch.Groups[1].Value;
-            if (!string.Equals(stage, _lastStageSeen, StringComparison.OrdinalIgnoreCase) &&
-                AllowHudEvent($"stage:{stage}", timestampUtc, 25))
-            {
-                _lastStageSeen = stage;
-                events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, $"Stage {stage}", timestampUtc));
-            }
-        }
-
         if (HudRoundLoss.IsMatch(text))
         {
-            if (AllowHudEvent("round", timestampUtc, 15))
+            if (AllowHudEvent("round", timestampUtc, 12))
             {
+                _lostCurrentRound = true;
+                _consecutivePvpWins = 0;
                 events.Add(new DetectedGameEvent(Id, TimelineEventType.Death, "回合失利", timestampUtc));
             }
         }
-        else if (HudRoundWin.IsMatch(text) && AllowHudEvent("round", timestampUtc, 15))
+        else if (HudRoundWin.IsMatch(text) && AllowHudEvent("round", timestampUtc, 12))
         {
             events.Add(new DetectedGameEvent(Id, TimelineEventType.Kill, "回合勝利", timestampUtc));
+        }
+
+        return events;
+    }
+
+    private IReadOnlyList<DetectedGameEvent> ParseFeedRegion(string text, DateTimeOffset timestampUtc)
+    {
+        var events = new List<DetectedGameEvent>();
+
+        var streakMatch = HudWinStreak.Match(text);
+        if (streakMatch.Success)
+        {
+            var digits = streakMatch.Groups[1].Success ? streakMatch.Groups[1].Value : streakMatch.Groups[2].Value;
+            if (int.TryParse(digits, out var streak) && streak >= 5 && AllowHudEvent("streak", timestampUtc, 25))
+            {
+                events.Add(new DetectedGameEvent(Id, TimelineEventType.Multikill, $"{streak} 連勝", timestampUtc));
+            }
+        }
+
+        if (HudThreeStar.IsMatch(text) && AllowHudEvent("3star", timestampUtc, 10))
+        {
+            events.Add(new DetectedGameEvent(Id, TimelineEventType.Multikill, "三星升級", timestampUtc));
+        }
+        else if (HudTwoStar.IsMatch(text) && AllowHudEvent("2star", timestampUtc, 8))
+        {
+            events.Add(new DetectedGameEvent(Id, TimelineEventType.Multikill, "二星升級", timestampUtc));
         }
 
         return events;
@@ -254,15 +518,17 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
     private const string Endpoint = "https://127.0.0.1:2999/liveclientdata/allgamedata";
     private static readonly IReadOnlyList<NormalizedRect> HudRegions =
     [
-        new NormalizedRect(0.30, 0.01, 0.40, 0.14), // Top-center Stage / Carousel / Augment header
-        new NormalizedRect(0.24, 0.16, 0.52, 0.34), // Center-upper Victory / Defeat / Elimination / Placement banners
-        new NormalizedRect(0.68, 0.20, 0.30, 0.36)  // Mid-right star-up & streak feed
+        new NormalizedRect(0.38, 0.00, 0.11, 0.05), // 0: Top-center Stage badge ONLY (1-1, 2-1, etc.)
+        new NormalizedRect(0.24, 0.14, 0.52, 0.28), // 1: Center-upper Placement / Victory / Defeat / Carousel / Augment banners
+        new NormalizedRect(0.13, 0.77, 0.15, 0.08), // 2: Bottom-left Tactician Level HUD (Lv. 4, 等級 5)
+        new NormalizedRect(0.68, 0.12, 0.31, 0.48), // 3: Mid-right star-up & streak feed
+        new NormalizedRect(0.01, 0.50, 0.32, 0.26)  // 4: Bottom-left chat/system notices (star-up, streaks)
     ];
 
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly HttpClient _http = RiotLocalClient.CreateHttpClient();
     private readonly RiotMonitoringTask _monitor = new();
-    private readonly ScreenHudOcrScanner _ocr = new(regionCount: 3);
+    private readonly ScreenHudOcrScanner _ocr = new(regionCount: 5);
     private TftEventParser _parser = new();
     private DateTimeOffset? _matchStartUtc;
     private ClipMetadata? _metadata;
@@ -349,6 +615,13 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
                     {
                         _metadata = frame.Metadata;
                         _pendingEnd ??= frame.MatchEnded;
+                        if (frame.Events is { Count: > 0 })
+                        {
+                            foreach (var ev in frame.Events)
+                            {
+                                EmitDetectedEvent(ev);
+                            }
+                        }
                     }
                 }
             }
@@ -359,10 +632,12 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
 
             try
             {
-                var hudTexts = await _ocr.ScanProcessRegionsAsync(processId, HudRegions, ct);
-                foreach (var hudText in hudTexts)
+                var now = DateTimeOffset.UtcNow;
+                var hudRegions = await _ocr.ScanProcessRegionsIndexedAsync(processId, HudRegions, ct);
+                foreach (var (regionIndex, hudText, unchanged) in hudRegions)
                 {
-                    foreach (var hudEv in _parser.ParseHudText(hudText, DateTimeOffset.UtcNow))
+                    var elapsed = _matchStartUtc.HasValue ? Elapsed(now) : _metadata?.MatchDurationSeconds;
+                    foreach (var hudEv in _parser.ParseHudRegion(regionIndex, hudText, now, elapsed, isUnchanged: unchanged))
                     {
                         EmitDetectedEvent(hudEv);
                     }
@@ -380,7 +655,7 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
 
             try
             {
-                await Task.Delay(650, ct);
+                await Task.Delay(450, ct);
             }
             catch (OperationCanceledException)
             {
@@ -444,6 +719,8 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
         _pendingEnd = null;
         _metadata = null;
         _matchEnded = true;
+        _parser = new TftEventParser();
+        _ocr.Reset();
         MatchEnded?.Invoke(end);
     }
 
