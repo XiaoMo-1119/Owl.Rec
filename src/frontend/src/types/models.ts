@@ -104,6 +104,7 @@ export interface HotkeySettings {
 export interface AudioSettings {
   captureSystemAudio: boolean;
   captureGameAudioOnly: boolean;
+  captureGameAndDiscordAudio: boolean;
   systemDeviceId: string;
   systemVolume: number;
   captureMicrophone: boolean;
@@ -137,6 +138,9 @@ export interface AppSettings {
   enableToastOverlay: boolean;
   enableManualToastOverlay: boolean;
   enableAutoToastOverlay: boolean;
+  enableDetectionToast: boolean;
+  enableAutoEventToast: boolean;
+  notificationScalePercent: number;
   autoDetectFullscreenGames: boolean;
   customFfmpegPath: string;
   gitHubRepo: string;

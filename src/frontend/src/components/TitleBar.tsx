@@ -11,6 +11,7 @@ interface TitleBarProps {
   onTriggerReplayOrBookmark: () => void;
   onStopRecorder: () => void;
   onRequestClose: () => void;
+  onOpenRecordingSettings?: () => void;
 }
 
 export function TitleBar({
@@ -21,6 +22,7 @@ export function TitleBar({
   onTriggerReplayOrBookmark,
   onStopRecorder,
   onRequestClose,
+  onOpenRecordingSettings,
 }: TitleBarProps) {
   const { t } = useI18n();
   const isBuffering = status.state === 'Buffering';
@@ -90,12 +92,14 @@ export function TitleBar({
 
       {/* Right: Glowing Cyan Resolution & FPS + Compact Quick Actions + Window Controls */}
       <div data-no-drag className="flex items-center gap-2 shrink-0">
-        <span
-          title={qualityTooltip}
-          className="px-2.5 py-1 rounded-md bg-[#82DBF7]/[0.08] border border-[#82DBF7]/35 shadow-[0_0_12px_rgba(130,219,247,0.22)] font-mono-stats text-[11.5px] font-bold text-[#82DBF7] [text-shadow:0_0_10px_rgba(130,219,247,0.85)] whitespace-nowrap pointer-events-none"
+        <button
+          type="button"
+          onClick={onOpenRecordingSettings}
+          title={`${qualityTooltip} · ${t('title.clickToRecordingSettings')}`}
+          className="btn-press px-2.5 py-1 rounded-md bg-[#82DBF7]/[0.08] hover:bg-[#82DBF7]/[0.16] border border-[#82DBF7]/35 hover:border-[#82DBF7]/70 shadow-[0_0_12px_rgba(130,219,247,0.22)] hover:shadow-[0_0_18px_rgba(130,219,247,0.42)] font-mono-stats text-[11.5px] font-bold text-[#82DBF7] [text-shadow:0_0_10px_rgba(130,219,247,0.85)] whitespace-nowrap cursor-pointer"
         >
           {qualityBadge}
-        </span>
+        </button>
 
         {!isRunning ? (
           <div className="flex items-center gap-1.5">

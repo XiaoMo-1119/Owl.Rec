@@ -6,7 +6,19 @@ using OwlRec.Core.Storage;
 
 namespace OwlRec.Core.Services;
 
-public sealed record ToastNotificationEvent(string Title, string Subtitle, string AccentKind, bool IsAutoEvent = false);
+public enum ToastCategory
+{
+    Manual,
+    Detection,
+    AutoEvent
+}
+
+public sealed record ToastNotificationEvent(
+    string Title,
+    string Subtitle,
+    string AccentKind,
+    bool IsAutoEvent = false,
+    ToastCategory Category = ToastCategory.Manual);
 
 public sealed class OwlRecOrchestrator : IAsyncDisposable
 {
@@ -198,6 +210,22 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public async Task<AppSettings> SaveSettingsAsync(AppSettings updated, CancellationToken ct = default)
     {
+        await _opGate.WaitAsync(ct);
+        try
+        {
+            return await SaveSettingsInternalAsync(updated, ct: ct);
+        }
+        finally
+        {
+            _opGate.Release();
+        }
+    }
+
+    private async Task<AppSettings> SaveSettingsInternalAsync(
+        AppSettings updated,
+        bool runStorageMaintenance = true,
+        CancellationToken ct = default)
+    {
         _settings = _settingsStore.Save(updated);
         _recorder.UpdateLiveSettings(_settings);
         _ffmpegLocation = _ffmpegProvisioner.Resolve(_settings.CustomFfmpegPath);
@@ -206,26 +234,127 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             _availableEncoders = await _encoderProber.ProbeAvailableEncodersAsync(_ffmpegLocation.FfmpegPath, ct);
         }
 
-        if (_settings.AutoCleanStorage)
+        if (runStorageMaintenance)
         {
-            var deleted = await _quotaCleaner.EnforceQuotaAsync(_settings.MaxStorageGb, ct);
-            foreach (var id in deleted) ClipDeleted?.Invoke(id);
+            if (_settings.AutoCleanStorage)
+            {
+                var deleted = await _quotaCleaner.EnforceQuotaAsync(_settings.MaxStorageGb, ct);
+                foreach (var id in deleted) ClipDeleted?.Invoke(id);
+            }
+
+            await PurgeExpiredTrashedClipsInternalAsync(ct);
         }
 
-        await PurgeExpiredTrashedClipsAsync(ct);
         SettingsUpdated?.Invoke(_settings);
         PublishStatus();
         return _settings;
     }
 
-    public async Task<AppSettings> ResetSettingsToDefaultsAsync(CancellationToken ct = default)
+    public Task<AppSettings> ResetSettingsToDefaultsAsync(CancellationToken ct = default) =>
+        ResetSettingsSectionAsync("system", ct);
+
+    public async Task<AppSettings> ResetSettingsSectionAsync(string section, CancellationToken ct = default)
     {
-        var defaults = new AppSettings
+        var key = section?.Trim().ToLowerInvariant() ?? string.Empty;
+        await _opGate.WaitAsync(ct);
+        try
         {
-            DisclaimerAccepted = _settings.DisclaimerAccepted
-        };
-        defaults.Normalize();
-        return await SaveSettingsAsync(defaults, ct);
+            var defaults = new AppSettings
+            {
+                DisclaimerAccepted = _settings.DisclaimerAccepted
+            };
+            defaults.Normalize();
+
+            if (key is "system" or "all")
+            {
+                return await SaveSettingsInternalAsync(defaults, runStorageMaintenance: false, ct);
+            }
+
+            var current = _settingsStore.Load();
+            switch (key)
+            {
+                case "general":
+                    current.Language = defaults.Language;
+                    current.UiZoomPercent = defaults.UiZoomPercent;
+                    current.NotificationScalePercent = defaults.NotificationScalePercent;
+                    current.CloseBehavior = defaults.CloseBehavior;
+                    current.StartWithWindows = defaults.StartWithWindows;
+                    current.StartMinimizedToTray = defaults.StartMinimizedToTray;
+                    current.EnableSoundFeedback = defaults.EnableSoundFeedback;
+                    current.SoundFeedbackVolume = defaults.SoundFeedbackVolume;
+                    current.EnableManualToastOverlay = defaults.EnableManualToastOverlay;
+                    current.EnableDetectionToast = defaults.EnableDetectionToast;
+                    current.EnableAutoEventToast = defaults.EnableAutoEventToast;
+                    current.EnableAutoToastOverlay = defaults.EnableAutoToastOverlay;
+                    current.EnableToastOverlay = defaults.EnableToastOverlay;
+                    break;
+
+                case "recording":
+                    current.CaptureSource = defaults.CaptureSource;
+                    current.MonitorIndex = defaults.MonitorIndex;
+                    current.Resolution = defaults.Resolution;
+                    current.Fps = defaults.Fps;
+                    current.VideoBitrateKbps = defaults.VideoBitrateKbps;
+                    current.ReplayBufferSeconds = defaults.ReplayBufferSeconds;
+                    current.ReplayPostSeconds = defaults.ReplayPostSeconds;
+                    current.VideoCodec = defaults.VideoCodec;
+                    current.EncoderPreference = defaults.EncoderPreference;
+                    current.Audio = new AudioSettings();
+                    current.Hotkeys = new HotkeySettings();
+                    break;
+
+                case "storage":
+                    current.OutputDirectory = defaults.OutputDirectory;
+                    current.MaxStorageGb = defaults.MaxStorageGb;
+                    current.TrashRetentionDays = defaults.TrashRetentionDays;
+                    current.AutoCleanStorage = defaults.AutoCleanStorage;
+                    break;
+
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(section), section, "未知的設定分頁");
+            }
+
+            return await SaveSettingsInternalAsync(current, runStorageMaintenance: false, ct);
+        }
+        finally
+        {
+            _opGate.Release();
+        }
+    }
+
+    public async Task<AppSettings> MergeAutoScannedProfilesAsync(
+        string scannedVersion,
+        IReadOnlyList<GameProfile> discoveredProfiles,
+        CancellationToken ct = default)
+    {
+        await _opGate.WaitAsync(ct);
+        try
+        {
+            var next = _settingsStore.Load();
+            next.LastAutoScannedVersion = scannedVersion;
+            var comparer = StringComparer.OrdinalIgnoreCase;
+
+            foreach (var candidate in discoveredProfiles)
+            {
+                var exists = next.GameProfiles.Any(g =>
+                    comparer.Equals(g.GameId, candidate.GameId) ||
+                    (!string.IsNullOrWhiteSpace(candidate.ExecutablePath) &&
+                     !string.IsNullOrWhiteSpace(g.ExecutablePath) &&
+                     comparer.Equals(g.ExecutablePath, candidate.ExecutablePath)) ||
+                    candidate.ProcessNames.Any(pn => g.ProcessNames.Any(ep =>
+                        comparer.Equals(Path.GetFileNameWithoutExtension(ep), Path.GetFileNameWithoutExtension(pn)))));
+                if (!exists)
+                {
+                    next.GameProfiles.Add(candidate);
+                }
+            }
+
+            return await SaveSettingsInternalAsync(next, ct: ct);
+        }
+        finally
+        {
+            _opGate.Release();
+        }
     }
 
     public async Task StartManualBufferAsync(CancellationToken ct = default)
@@ -504,7 +633,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         var eventHint = _recorder.IsRunning
             ? $"已標記於時間軸 · 來源：{gameId}"
             : $"目前未在錄影中，未寫入時間軸 · 來源：{gameId}";
-        ToastRequested?.Invoke(new ToastNotificationEvent($"偵測到事件：{label}", eventHint, "bookmark", IsAutoEvent: true));
+        ToastRequested?.Invoke(new ToastNotificationEvent(
+            $"偵測到事件：{label}",
+            eventHint,
+            "bookmark",
+            IsAutoEvent: true,
+            Category: ToastCategory.AutoEvent));
     }
 
     public async Task<ClipRecord> TrimExistingClipAsync(
@@ -917,11 +1051,52 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public Task<int> SetFavoriteBatchAsync(IEnumerable<string> clipIds, bool isFavorite, CancellationToken ct = default)
         => _clipRepo.SetFavoriteBatchAsync(clipIds, isFavorite, ct);
 
-    private GameProfile ResolveOrRegisterProfile(ActiveGameProcess game, out bool addedNewProfile)
+    internal GameProfile ResolveOrRegisterProfile(ActiveGameProcess game, out bool addedNewProfile)
     {
         addedNewProfile = false;
         var incoming = game.Profile;
         var comparer = StringComparer.OrdinalIgnoreCase;
+
+        var canonicalRiot = GameProfile.TryResolveCanonicalRiotGame(game.ProcessName, game.ExecutablePath)
+            ?? incoming.ProcessNames.Select(pn => GameProfile.TryResolveCanonicalRiotGame(pn, null)).FirstOrDefault(r => r is not null);
+        if (canonicalRiot is { } canon)
+        {
+            var existingRiot = _settings.GameProfiles.FirstOrDefault(p => comparer.Equals(p.GameId, canon.GameId))
+                ?? _settings.GameProfiles.FirstOrDefault(p =>
+                    !comparer.Equals(p.GameId, "generic") &&
+                    (p.ProcessNames.Any(pn => comparer.Equals(Path.GetFileNameWithoutExtension(pn), canon.CanonicalProcess)) ||
+                     (!string.IsNullOrWhiteSpace(game.ExecutablePath) &&
+                      !string.IsNullOrWhiteSpace(p.ExecutablePath) &&
+                      comparer.Equals(p.ExecutablePath, game.ExecutablePath))));
+            if (existingRiot is not null)
+            {
+                if (!comparer.Equals(existingRiot.GameId, canon.GameId) ||
+                    !existingRiot.ProcessNames.Any(pn => comparer.Equals(Path.GetFileNameWithoutExtension(pn), canon.CanonicalProcess)))
+                {
+                    existingRiot.GameId = canon.GameId;
+                    existingRiot.ProcessNames = [canon.CanonicalProcess];
+                    addedNewProfile = true;
+                }
+                return existingRiot;
+            }
+
+            var createdRiot = new GameProfile
+            {
+                GameId = canon.GameId,
+                DisplayName = canon.DisplayName,
+                ProcessNames = [canon.CanonicalProcess],
+                RecordingMode = RecordingMode.ReplayBufferAndHighlights,
+                IsBuiltIn = false,
+                ModeConfirmed = false,
+                EventFilter = new GameEventFilter(),
+                PreRollSeconds = 15,
+                PostRollSeconds = 8,
+                ExecutablePath = game.ExecutablePath
+            };
+            _settings.GameProfiles.Add(createdRiot);
+            addedNewProfile = true;
+            return createdRiot;
+        }
 
         if (!comparer.Equals(incoming.GameId, "generic"))
         {
@@ -1024,7 +1199,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 ModePromptRequested?.Invoke(new GameModePromptEvent(
                     profile.GameId,
                     profile.DisplayName,
-                    GameProfile.SupportsAutoEvents(profile.GameId)));
+                    GameProfile.SupportsAutoEvents(profile)));
                 PublishStatus();
                 return;
             }
@@ -1051,7 +1226,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             var pending = _pendingModePromptGame;
             if (pending is null) return;
 
-            var supportsEvents = GameProfile.SupportsAutoEvents(pending.Profile.GameId);
+            var supportsEvents = GameProfile.SupportsAutoEvents(pending.Profile);
             if (choiceIndex == 1 && !supportsEvents)
             {
                 return;
@@ -1157,7 +1332,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 $"偵測到 {game.Profile.DisplayName}",
                 $"僅手動模式 · 按 {_settings.Hotkeys.SaveReplay} 存重播 · {_settings.Hotkeys.ToggleRecording} 螢幕錄影",
                 "info",
-                IsAutoEvent: true));
+                IsAutoEvent: true,
+                Category: ToastCategory.Detection));
             return;
         }
 
@@ -1202,7 +1378,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     ? $"整場自動錄影中 · 按 {_settings.Hotkeys.SaveReplay} 標記時間軸書籤"
                     : $"自動偵測事件 · 按 {_settings.Hotkeys.SaveReplay} 存重播（前 {_settings.ReplayBufferSeconds}s / 後 {_settings.ReplayPostSeconds}s）",
                 "info",
-                IsAutoEvent: true));
+                IsAutoEvent: true,
+                Category: ToastCategory.Detection));
         }
     }
 
@@ -1327,7 +1504,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 $"{info.GameName} 對局開始",
                 matchHint,
                 "record",
-                IsAutoEvent: true));
+                IsAutoEvent: true,
+                Category: ToastCategory.AutoEvent));
             PublishStatus();
         }
         catch (Exception ex)
@@ -1701,7 +1879,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     $"已合併至同場時間軸 ({session.Chapters.Count})",
                     summaryLabel,
                     "success",
-                    IsAutoEvent: isAutoEvent));
+                    IsAutoEvent: isAutoEvent,
+                    Category: isAutoEvent ? ToastCategory.AutoEvent : ToastCategory.Manual));
                 PublishStatus();
             }
             return updated;
@@ -1729,7 +1908,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
 
         ClipCreated?.Invoke(clip);
-        ToastRequested?.Invoke(new ToastNotificationEvent(toastTitle, clip.Title, "success", IsAutoEvent: isAutoEvent));
+        var category = isAutoEvent ? ToastCategory.AutoEvent : ToastCategory.Manual;
+        ToastRequested?.Invoke(new ToastNotificationEvent(toastTitle, clip.Title, "success", IsAutoEvent: isAutoEvent, Category: category));
         PublishStatus();
     }
 

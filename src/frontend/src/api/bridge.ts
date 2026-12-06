@@ -107,7 +107,7 @@ class OwlRecBridge {
   private async handleMock<T>(method: string, _params?: unknown): Promise<T> {
     if (method === 'app:getBootstrap') {
       const mock: BootstrapPayload = {
-        appVersion: '2.1.2',
+        appVersion: '2.2.0',
         mediaServerBaseUrl: 'http://127.0.0.1:0',
         usedStorageBytes: 2.4 * 1024 * 1024 * 1024,
         monitors: [{ index: 0, name: 'ROG PG279Q (2560x1440)', width: 2560, height: 1440, isPrimary: true, deviceName: '\\\\.\\DISPLAY1', modelName: 'ROG PG279Q' }],
@@ -144,6 +144,7 @@ class OwlRecBridge {
           audio: {
             captureSystemAudio: true,
             captureGameAudioOnly: false,
+            captureGameAndDiscordAudio: false,
             systemDeviceId: '',
             systemVolume: 1,
             captureMicrophone: true,
@@ -167,6 +168,9 @@ class OwlRecBridge {
           enableToastOverlay: true,
           enableManualToastOverlay: true,
           enableAutoToastOverlay: true,
+          enableDetectionToast: true,
+          enableAutoEventToast: true,
+          notificationScalePercent: 100,
           autoDetectFullscreenGames: true,
           customFfmpegPath: '',
           gitHubRepo: 'XiaoMo-1119/Owl.Rec',
@@ -280,6 +284,8 @@ export const api = {
 
   saveSettings: (settings: AppSettings) => bridge.invoke<AppSettings>('settings:save', settings),
   resetSettings: () => bridge.invoke<AppSettings>('settings:resetDefaults'),
+  resetSettingsSection: (section: 'general' | 'recording' | 'storage' | 'system') =>
+    bridge.invoke<AppSettings>('settings:resetSection', { section }),
   reprobeEncoders: () => bridge.invoke<string[]>('settings:reprobeEncoders'),
   previewSound: (volume: number) => bridge.invoke('settings:previewSound', { volume }),
   downloadFfmpeg: () => bridge.invoke<{ isReady: boolean; ffmpegPath: string }>('settings:downloadFfmpeg'),

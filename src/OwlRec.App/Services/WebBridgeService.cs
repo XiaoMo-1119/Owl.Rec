@@ -70,7 +70,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.1.2";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.2.0";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -387,6 +387,19 @@ public sealed class WebBridgeService
             case "settings:resetDefaults":
             {
                 var saved = await _orchestrator.ResetSettingsToDefaultsAsync();
+                _window.Dispatcher.Invoke(_applySettingsSideEffects);
+                _ = Task.Run(() =>
+                {
+                    _iconExtractor.PrimeProfiles(saved.GameProfiles);
+                    PushEvent("game-icons:updated", new { all = true });
+                });
+                return saved;
+            }
+
+            case "settings:resetSection":
+            {
+                var section = GetString(p, "section");
+                var saved = await _orchestrator.ResetSettingsSectionAsync(section);
                 _window.Dispatcher.Invoke(_applySettingsSideEffects);
                 _ = Task.Run(() =>
                 {

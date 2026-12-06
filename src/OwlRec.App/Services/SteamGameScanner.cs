@@ -368,9 +368,14 @@ public static class GameLibraryScanner
             return ("riot_tft", "tft", "聯盟戰棋 (Teamfight Tactics)", tftExe, "TFTClient-Win64-Shipping");
         }
 
-        var lolGameExe = Path.Combine(dir, "Game", "League of Legends.exe");
+        const string lolBinary = "League of Legends.exe";
+        var lolGameExe = new[]
+        {
+            Path.Combine(dir, "Game", lolBinary),
+            Path.Combine(dir, "Live", "Game", lolBinary)
+        }.FirstOrDefault(File.Exists) ?? FindRiotBinary(dir, lolBinary);
         var lolClientExe = Path.Combine(dir, "LeagueClient.exe");
-        if (File.Exists(lolGameExe))
+        if (lolGameExe is not null)
         {
             return ("riot_lol", "lol", "英雄聯盟 (League of Legends)", lolGameExe, "League of Legends");
         }
@@ -408,6 +413,10 @@ public static class GameLibraryScanner
         var fallbackExe = FindBestGameExecutable(dir, folderName, folderName, maxDepth: 4, riot: true);
         if (!string.IsNullOrWhiteSpace(fallbackExe))
         {
+            if (GameProfile.TryResolveCanonicalRiotGame(null, fallbackExe) is { } canon)
+            {
+                return ($"riot_{canon.GameId}", canon.GameId, canon.DisplayName, fallbackExe, canon.CanonicalProcess);
+            }
             var proc = Path.GetFileNameWithoutExtension(fallbackExe);
             var cleanId = $"riot_{Regex.Replace(folderName.ToLowerInvariant(), @"[^a-z0-9]+", "_").Trim('_')}";
             return (cleanId, cleanId, folderName, fallbackExe, proc);

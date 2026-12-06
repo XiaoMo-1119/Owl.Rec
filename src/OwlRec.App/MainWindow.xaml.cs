@@ -59,6 +59,14 @@ public partial class MainWindow : Window
         _soundService = new SoundFeedbackService();
         _toastWindow = new ToastWindow();
         _modePickerWindow = new ModePickerWindow();
+        _modePickerWindow.OptionClicked += _ =>
+        {
+            if (_orchestrator.CurrentSettings.EnableSoundFeedback)
+            {
+                _soundService.PlayInfo(_orchestrator.CurrentSettings.SoundFeedbackVolume * 0.55);
+            }
+        };
+        _modePickerWindow.ConfirmClicked += ConfirmModePickerSelection;
         _bridge = new WebBridgeService(
             _orchestrator,
             _mediaServer,
@@ -149,27 +157,26 @@ public partial class MainWindow : Window
                 }
             });
         };
-        _hotkeys.ModePickerConfirmPressed += () =>
-        {
-            Dispatcher.BeginInvoke(() =>
-            {
-                if (!_modePickerWindow.IsVisible) return;
-                if (_modePickerWindow.SelectedChoice is int chosen)
-                {
-                    _ = _orchestrator.ApplyPendingGameModeChoiceAsync(chosen);
-                }
-                else
-                {
-                    if (_orchestrator.CurrentSettings.EnableSoundFeedback)
-                    {
-                        _soundService.PlayError(_orchestrator.CurrentSettings.SoundFeedbackVolume * 0.55);
-                    }
-                    _modePickerWindow.NudgeSelectionRequired();
-                }
-            });
-        };
+        _hotkeys.ModePickerConfirmPressed += () => Dispatcher.BeginInvoke(ConfirmModePickerSelection);
         _hotkeys.ApplySettings(_orchestrator.CurrentSettings.Hotkeys);
         ApplyDwmWindowStyle();
+    }
+
+    private void ConfirmModePickerSelection()
+    {
+        if (!_modePickerWindow.IsVisible) return;
+        if (_modePickerWindow.SelectedChoice is int chosen)
+        {
+            _ = _orchestrator.ApplyPendingGameModeChoiceAsync(chosen);
+        }
+        else
+        {
+            if (_orchestrator.CurrentSettings.EnableSoundFeedback)
+            {
+                _soundService.PlayError(_orchestrator.CurrentSettings.SoundFeedbackVolume * 0.55);
+            }
+            _modePickerWindow.NudgeSelectionRequired();
+        }
     }
 
     private async Task EnsureBackendInitializedAsync()
@@ -494,13 +501,7 @@ public partial class MainWindow : Window
                     .Select(GameLibraryScanner.CreateProfileFromDiscovery)
                     .ToList();
 
-                curSettings.LastAutoScannedVersion = currentVer;
-                if (toAdd.Count > 0)
-                {
-                    curSettings.GameProfiles.AddRange(toAdd);
-                }
-
-                var saved = await _orchestrator.SaveSettingsAsync(curSettings);
+                var saved = await _orchestrator.MergeAutoScannedProfilesAsync(currentVer, toAdd);
                 _bridge.PushEvent("settings:updated", saved);
             }
 
@@ -546,16 +547,24 @@ public partial class MainWindow : Window
             else if (toast.AccentKind is "record" or "info") _soundService.PlayInfo(vol);
         }
 
-        var showToast = toast.IsAutoEvent
-            ? settings.EnableAutoToastOverlay
-            : settings.EnableManualToastOverlay;
+        var category = toast.Category != ToastCategory.Manual
+            ? toast.Category
+            : (toast.IsAutoEvent ? ToastCategory.AutoEvent : ToastCategory.Manual);
+
+        var showToast = category switch
+        {
+            ToastCategory.Detection => settings.EnableDetectionToast,
+            ToastCategory.AutoEvent => settings.EnableAutoEventToast,
+            _ => settings.EnableManualToastOverlay
+        };
 
         if (showToast)
         {
+            var notifyScale = settings.NotificationScalePercent;
             Dispatcher.BeginInvoke(() =>
             {
                 var offset = _modePickerWindow.IsVisible ? _modePickerWindow.ActualHeight + 8 : 0;
-                _toastWindow.ShowToast(toast.Title, toast.Subtitle, toast.AccentKind, offset);
+                _toastWindow.ShowToast(toast.Title, toast.Subtitle, toast.AccentKind, offset, notifyScale);
             });
         }
     }

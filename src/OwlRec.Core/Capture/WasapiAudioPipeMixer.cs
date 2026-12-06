@@ -22,6 +22,8 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
     private const int SamplesPerFrame = SampleRate * Channels * TickMilliseconds / 1000; // 1920 floats
     private const int FrameBytes = SamplesPerFrame * BytesPerSample; // 3840 bytes
 
+    private static readonly string[] DiscordProcessNames = ["Discord", "DiscordPTB", "DiscordCanary"];
+
     private readonly List<IAsyncDisposable> _pipelines = [];
     private bool _timerPeriodAcquired;
     private bool _disposed;
@@ -34,6 +36,93 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
 
     [DllImport("winmm.dll")]
     private static extern uint timeEndPeriod(uint uPeriod);
+
+    private const uint TH32CS_SNAPPROCESS = 0x00000002;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct PROCESSENTRY32W
+    {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public IntPtr th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExeFile;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+    [DllImport("kernel32.dll", EntryPoint = "Process32FirstW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32FirstW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+
+    [DllImport("kernel32.dll", EntryPoint = "Process32NextW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32NextW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    internal static List<int> SelectTreeRootPids(
+        IEnumerable<(int Pid, int ParentPid, string Name)> processes,
+        IReadOnlySet<string> targetNames)
+    {
+        var matched = new Dictionary<int, int>();
+        foreach (var (pid, parentPid, name) in processes)
+        {
+            if (pid <= 0 || string.IsNullOrWhiteSpace(name)) continue;
+            var clean = Path.GetFileNameWithoutExtension(name.Trim());
+            if (targetNames.Contains(clean))
+            {
+                matched[pid] = parentPid;
+            }
+        }
+
+        if (matched.Count == 0) return [];
+
+        return matched
+            .Where(kv => !matched.ContainsKey(kv.Value))
+            .Select(kv => kv.Key)
+            .OrderBy(pid => pid)
+            .ToList();
+    }
+
+    internal static List<int> ResolveRootProcessIdsByNames(IReadOnlyCollection<string> targetNames)
+    {
+        var nameSet = new HashSet<string>(targetNames, StringComparer.OrdinalIgnoreCase);
+        var snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1))
+        {
+            return [];
+        }
+
+        try
+        {
+            var entries = new List<(int Pid, int ParentPid, string Name)>();
+            var entry = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>(), szExeFile = string.Empty };
+            if (Process32FirstW(snapshot, ref entry))
+            {
+                do
+                {
+                    entries.Add(((int)entry.th32ProcessID, (int)entry.th32ParentProcessID, entry.szExeFile ?? string.Empty));
+                } while (Process32NextW(snapshot, ref entry));
+            }
+
+            return SelectTreeRootPids(entries, nameSet);
+        }
+        catch
+        {
+            return [];
+        }
+        finally
+        {
+            CloseHandle(snapshot);
+        }
+    }
 
     public static (List<AudioDeviceInfo> Playback, List<AudioDeviceInfo> Recording) EnumerateDevices()
     {
@@ -79,28 +168,27 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
             settings.CaptureSystemAudio &&
             settings.CaptureMicrophone)
         {
-            var sysSrc = AudioSourceStream.TryCreateLoopback(
-                settings.SystemDeviceId,
-                (float)settings.SystemVolume,
-                settings.CaptureGameAudioOnly,
-                targetProcessId);
+            var sysSources = TryCreateSystemAudioSources(settings, targetProcessId);
             var micSrc = AudioSourceStream.TryCreateMicrophone(settings.MicrophoneDeviceId, (float)settings.MicrophoneVolume);
 
-            if (sysSrc is not null && micSrc is not null)
+            if (sysSources.Count > 0 && micSrc is not null)
             {
                 var pipeName = $"owlrec_mix_{Guid.NewGuid():N}";
-                var mixedPipe = new PacedPipeWriter(pipeName, [sysSrc, micSrc]);
+                var mixedSources = new List<AudioSourceStream>(sysSources.Count + 1);
+                mixedSources.AddRange(sysSources);
+                mixedSources.Add(micSrc);
+                var mixedPipe = new PacedPipeWriter(pipeName, mixedSources);
                 _pipelines.Add(mixedPipe);
                 SystemPipePath = $@"\\.\pipe\{pipeName}";
                 MicPipePath = null;
                 return;
             }
 
-            // Graceful fallback if only one of the two devices initialized cleanly
-            if (sysSrc is not null)
+            // Graceful fallback if only one side initialized cleanly
+            if (sysSources.Count > 0)
             {
                 var pipeName = $"owlrec_sys_{Guid.NewGuid():N}";
-                _pipelines.Add(new PacedPipeWriter(pipeName, [sysSrc]));
+                _pipelines.Add(new PacedPipeWriter(pipeName, sysSources));
                 SystemPipePath = $@"\\.\pipe\{pipeName}";
                 MicPipePath = null;
                 return;
@@ -120,15 +208,11 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
 
         if (settings.CaptureSystemAudio)
         {
-            var sysSrc = AudioSourceStream.TryCreateLoopback(
-                settings.SystemDeviceId,
-                (float)settings.SystemVolume,
-                settings.CaptureGameAudioOnly,
-                targetProcessId);
-            if (sysSrc is not null)
+            var sysSources = TryCreateSystemAudioSources(settings, targetProcessId);
+            if (sysSources.Count > 0)
             {
                 var pipeName = $"owlrec_sys_{Guid.NewGuid():N}";
-                _pipelines.Add(new PacedPipeWriter(pipeName, [sysSrc]));
+                _pipelines.Add(new PacedPipeWriter(pipeName, sysSources));
                 SystemPipePath = $@"\\.\pipe\{pipeName}";
             }
         }
@@ -143,6 +227,42 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
                 MicPipePath = $@"\\.\pipe\{pipeName}";
             }
         }
+    }
+
+    private static List<AudioSourceStream> TryCreateSystemAudioSources(AudioSettings settings, int? targetProcessId)
+    {
+        var volume = (float)settings.SystemVolume;
+        var isolateGame = settings.CaptureGameAudioOnly || settings.CaptureGameAndDiscordAudio;
+
+        if (isolateGame && targetProcessId is > 0)
+        {
+            var gameLoopback = ProcessLoopbackCapture.TryCreate(targetProcessId.Value);
+            if (gameLoopback is not null)
+            {
+                var sources = new List<AudioSourceStream>
+                {
+                    AudioSourceStream.FromCapture(gameLoopback, volume)
+                };
+
+                if (settings.CaptureGameAndDiscordAudio)
+                {
+                    foreach (var discordPid in ResolveRootProcessIdsByNames(DiscordProcessNames))
+                    {
+                        if (discordPid == targetProcessId.Value) continue;
+                        var discordLoopback = ProcessLoopbackCapture.TryCreate(discordPid);
+                        if (discordLoopback is not null)
+                        {
+                            sources.Add(AudioSourceStream.FromCapture(discordLoopback, volume));
+                        }
+                    }
+                }
+
+                return sources;
+            }
+        }
+
+        var fallback = AudioSourceStream.TryCreateDeviceLoopback(settings.SystemDeviceId, volume);
+        return fallback is not null ? [fallback] : [];
     }
 
     public async ValueTask DisposeAsync()
@@ -216,21 +336,13 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
             _capture.StartRecording();
         }
 
-        public static AudioSourceStream? TryCreateLoopback(
-            string deviceId,
-            float volume,
-            bool gameAudioOnly = false,
-            int? targetProcessId = null)
-        {
-            if (gameAudioOnly && targetProcessId is > 0)
-            {
-                var procLoopback = ProcessLoopbackCapture.TryCreate(targetProcessId.Value);
-                if (procLoopback is not null)
-                {
-                    return new AudioSourceStream(procLoopback, volume);
-                }
-            }
+        public static AudioSourceStream FromCapture(IWaveIn capture, float volume) =>
+            new(capture, volume);
 
+        public static AudioSourceStream? TryCreateDeviceLoopback(
+            string deviceId,
+            float volume)
+        {
             try
             {
                 using var enumerator = new MMDeviceEnumerator();

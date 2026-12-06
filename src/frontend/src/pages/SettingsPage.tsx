@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Download,
   FolderOpen,
@@ -15,6 +16,12 @@ import {
   Github,
   Coffee,
   Volume2,
+  Globe,
+  Video,
+  Headphones,
+  Keyboard,
+  AlertTriangle,
+  X,
 } from 'lucide-react';
 import { api, formatBytes } from '../api/bridge';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
@@ -38,9 +45,11 @@ import type {
 } from '../types/models';
 
 export type SettingsSection = 'general' | 'recording' | 'storage' | 'system' | 'about';
+type RecordingSubTab = 'video' | 'audio' | 'hotkeys';
 
 interface SettingsPageProps {
   section: SettingsSection;
+  recordingSubTabResetTick?: number;
   onOpenDisclaimer: () => void;
   appVersion: string;
   settings: AppSettings;
@@ -56,8 +65,9 @@ interface SettingsPageProps {
   pendingUpdateVersion: string | null;
   changelog: ReleaseChangelogEntry[];
   loadingChangelog: boolean;
-  onSaveSettings: (next: AppSettings) => Promise<void>;
-  onResetSettings: () => Promise<void>;
+  onSaveSettings: (next: AppSettings | ((prev: AppSettings) => AppSettings)) => Promise<void>;
+  onResetSettingsSection: (section: 'general' | 'recording' | 'storage' | 'system') => Promise<void>;
+  onNotify: (msg: string) => void;
   onReprobeEncoders: () => Promise<void>;
   onDownloadFfmpeg: () => Promise<void>;
   onCheckUpdates: () => Promise<void>;
@@ -67,6 +77,11 @@ interface SettingsPageProps {
 }
 
 const ZOOM_OPTIONS = [50, 75, 100, 125, 150, 175, 200, 225, 250, 275, 300].map((v) => ({
+  value: v,
+  label: `${v}%`,
+}));
+
+const NOTIFY_SCALE_OPTIONS = [75, 100, 125, 150, 175, 200].map((v) => ({
   value: v,
   label: `${v}%`,
 }));
@@ -109,6 +124,7 @@ const LANGUAGE_OPTIONS: { value: AppLanguage; label: string }[] = [
 
 export function SettingsPage({
   section,
+  recordingSubTabResetTick = 0,
   onOpenDisclaimer,
   appVersion,
   settings,
@@ -125,7 +141,8 @@ export function SettingsPage({
   changelog,
   loadingChangelog,
   onSaveSettings,
-  onResetSettings,
+  onResetSettingsSection,
+  onNotify,
   onReprobeEncoders,
   onDownloadFfmpeg,
   onCheckUpdates,
@@ -134,13 +151,26 @@ export function SettingsPage({
   onRefreshChangelog,
 }: SettingsPageProps) {
   const { t } = useI18n();
+  const [recordingSubTab, setRecordingSubTab] = useState<RecordingSubTab>('video');
   const [recordingHotkeyField, setRecordingHotkeyField] = useState<'saveReplay' | 'toggleRecording' | null>(null);
   const [probing, setProbing] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
+  const [fullResetWarningOpen, setFullResetWarningOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [changelogExpanded, setChangelogExpanded] = useState(false);
   const [trashDaysInput, setTrashDaysInput] = useState(() => String(settings.trashRetentionDays ?? 7));
   const [soundVolDraft, setSoundVolDraft] = useState(() => Math.round((settings.soundFeedbackVolume ?? 0.8) * 100));
+
+  useEffect(() => {
+    setConfirmingReset(false);
+    setFullResetWarningOpen(false);
+  }, [section]);
+
+  useEffect(() => {
+    if (recordingSubTabResetTick > 0) {
+      setRecordingSubTab('video');
+    }
+  }, [recordingSubTabResetTick]);
 
   useEffect(() => {
     setTrashDaysInput(String(settings.trashRetentionDays ?? 7));
@@ -151,7 +181,11 @@ export function SettingsPage({
   }, [settings.soundFeedbackVolume]);
 
   const patch = (partial: Partial<AppSettings>) => {
-    void onSaveSettings({ ...settings, ...partial });
+    void onSaveSettings((prev) => ({ ...prev, ...partial }));
+  };
+
+  const patchAudio = (updater: (prevAudio: AppSettings['audio']) => AppSettings['audio']) => {
+    void onSaveSettings((prev) => ({ ...prev, audio: updater(prev.audio) }));
   };
 
   const handleHotkeyKeyDown = (
@@ -171,12 +205,13 @@ export function SettingsPage({
     parts.push(keyName);
 
     setRecordingHotkeyField(null);
-    patch({
+    void onSaveSettings((prev) => ({
+      ...prev,
       hotkeys: {
-        ...settings.hotkeys,
+        ...prev.hotkeys,
         [field]: parts.join('+'),
       },
-    });
+    }));
   };
 
   const handlePickOutputFolder = async () => {
@@ -203,10 +238,13 @@ export function SettingsPage({
   };
 
   const handleConfirmReset = async () => {
+    if (section === 'about') return;
     setResetting(true);
     try {
-      await onResetSettings();
+      await onResetSettingsSection(section);
       setConfirmingReset(false);
+      setFullResetWarningOpen(false);
+      onNotify(section === 'system' ? t('settings.resetAllDone') : t('settings.resetSectionDone'));
     } finally {
       setResetting(false);
     }
@@ -230,12 +268,73 @@ export function SettingsPage({
   const latestChangelog = changelog.length > 0 ? changelog[0] : null;
   const fullReleasesUrl = `https://github.com/${settings.gitHubRepo || 'XiaoMo-1119/Owl.Rec'}/releases`;
 
+  const notifyManualOn = settings.enableManualToastOverlay ?? settings.enableToastOverlay ?? true;
+  const notifyDetectionOn = settings.enableDetectionToast ?? settings.enableAutoToastOverlay ?? true;
+  const notifyAutoEventOn = settings.enableAutoEventToast ?? settings.enableAutoToastOverlay ?? true;
+
+  const updateToastPrefs = (nextManual: boolean, nextDet: boolean, nextAutoEvt: boolean) => {
+    const anyAuto = nextDet || nextAutoEvt;
+    patch({
+      enableManualToastOverlay: nextManual,
+      enableDetectionToast: nextDet,
+      enableAutoEventToast: nextAutoEvt,
+      enableAutoToastOverlay: anyAuto,
+      enableToastOverlay: nextManual || anyAuto,
+    });
+  };
+
   return (
     <div className="h-full overflow-y-auto p-6 pb-14 space-y-6 max-w-4xl mx-auto">
-      {/* Header (navigation strictly handled by left sidebar SETTING list) */}
-      <div className="border-b border-white/[0.08] pb-4">
-        <h1 className="text-base font-bold text-white">{sectionHeader.title}</h1>
-        <p className="text-xs text-[#9B9C9E] mt-0.5">{sectionHeader.subtitle}</p>
+      {/* Header with section-specific right controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
+        <div className="min-w-0">
+          <h1 className="text-base font-bold text-white">{sectionHeader.title}</h1>
+          <p className="text-xs text-[#9B9C9E] mt-0.5">{sectionHeader.subtitle}</p>
+        </div>
+
+        {section === 'general' && (
+          <div className="lang-glow-frame shrink-0 flex items-center gap-1.5">
+            <span className="pl-2 pr-0.5 flex items-center gap-1 text-[11px] font-semibold text-[#DECCFB] whitespace-nowrap">
+              <Globe className="w-3.5 h-3.5 text-[#82DBF7]" />
+              {t('settings.language')}
+            </span>
+            <SelectDropdown
+              className="w-32 text-xs"
+              value={settings.language}
+              options={LANGUAGE_OPTIONS}
+              onChange={(lang) => patch({ language: lang })}
+            />
+          </div>
+        )}
+
+        {section === 'recording' && (
+          <div className="dpm-glass rounded-lg p-1 inline-flex items-center gap-1 shrink-0">
+            {(
+              [
+                ['video', Video, t('settings.subtab.video')],
+                ['audio', Headphones, t('settings.subtab.audio')],
+                ['hotkeys', Keyboard, t('settings.subtab.hotkeys')],
+              ] as const
+            ).map(([subKey, Icon, label]) => {
+              const active = recordingSubTab === subKey;
+              return (
+                <button
+                  key={subKey}
+                  type="button"
+                  onClick={() => setRecordingSubTab(subKey)}
+                  className={`btn-press flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold cursor-pointer ${
+                    active
+                      ? 'bg-[#A6B0F2]/22 text-white border border-[#A6B0F2]/50 shadow-[0_0_12px_rgba(166,176,242,0.22)]'
+                      : 'text-[#CDCECF] hover:text-white hover:bg-white/[0.06] border border-transparent'
+                  }`}
+                >
+                  <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#82DBF7]' : 'text-[#9B9C9E]'}`} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* SECTION 1: GENERAL */}
@@ -244,18 +343,20 @@ export function SettingsPage({
           <section className="dpm-glass neon-edge-bottom neon-edge-bottom--indigo rounded-md p-5 space-y-4 text-xs overflow-visible">
             <h2 className="text-[11px] font-bold text-[#A6B0F2] uppercase tracking-[0.08em]">{t('settings.uiWindow')}</h2>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="space-y-1.5">
-                <span className="text-[#9B9C9E] block">{t('settings.language')}</span>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
+                <span className="text-[#E8E8E8] font-semibold block">{t('settings.notifyScale')}</span>
                 <SelectDropdown
-                  value={settings.language}
-                  options={LANGUAGE_OPTIONS}
-                  onChange={(lang) => patch({ language: lang })}
+                  value={settings.notificationScalePercent ?? 100}
+                  options={NOTIFY_SCALE_OPTIONS}
+                  mono
+                  onChange={(val) => patch({ notificationScalePercent: val })}
                 />
+                <p className="text-[11px] text-[#686B6E]">{t('settings.notifyScaleHint')}</p>
               </div>
 
-              <div className="space-y-1.5">
-                <span className="text-[#9B9C9E] block">{t('settings.zoom')}</span>
+              <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
+                <span className="text-[#E8E8E8] font-semibold block">{t('settings.zoom')}</span>
                 <SelectDropdown
                   value={settings.uiZoomPercent}
                   options={ZOOM_OPTIONS}
@@ -265,8 +366,8 @@ export function SettingsPage({
                 <p className="text-[11px] text-[#686B6E]">{t('settings.zoomHint')}</p>
               </div>
 
-              <div className="space-y-1.5">
-                <span className="text-[#9B9C9E] block">{t('settings.closeBehavior')}</span>
+              <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
+                <span className="text-[#E8E8E8] font-semibold block">{t('settings.closeBehavior')}</span>
                 <SelectDropdown
                   value={settings.closeBehavior}
                   options={[
@@ -286,7 +387,7 @@ export function SettingsPage({
             <h2 className="text-[11px] font-bold text-[#82DBF7] uppercase tracking-[0.08em]">{t('settings.startupSection')}</h2>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <label className="flex items-center justify-between p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+              <label className="card-hover-lift flex items-center justify-between p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
                 <div>
                   <p className="font-semibold text-white">{t('settings.startWithWin')}</p>
                   <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.startWithWinDesc')}</p>
@@ -300,7 +401,7 @@ export function SettingsPage({
               </label>
 
               <label
-                className={`flex items-center justify-between p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] ${
+                className={`card-hover-lift flex items-center justify-between p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] ${
                   settings.startWithWindows ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'
                 }`}
               >
@@ -323,44 +424,47 @@ export function SettingsPage({
           <section className="dpm-glass neon-edge-bottom neon-edge-bottom--purple rounded-md p-5 space-y-4 text-xs">
             <h2 className="text-[11px] font-bold text-[#DECCFB] uppercase tracking-[0.08em]">{t('settings.notifySection')}</h2>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <label className="flex items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <label className="card-hover-lift flex items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
                 <div className="min-w-0">
                   <p className="font-semibold text-white">{t('settings.manualToast')}</p>
                   <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.manualToastDesc')}</p>
                 </div>
                 <input
                   type="checkbox"
-                  checked={settings.enableManualToastOverlay ?? settings.enableToastOverlay}
-                  onChange={(e) =>
-                    patch({
-                      enableManualToastOverlay: e.target.checked,
-                      enableToastOverlay: e.target.checked || (settings.enableAutoToastOverlay ?? true),
-                    })
-                  }
+                  checked={notifyManualOn}
+                  onChange={(e) => updateToastPrefs(e.target.checked, notifyDetectionOn, notifyAutoEventOn)}
                   className="w-4 h-4 accent-[#A6B0F2] shrink-0"
                 />
               </label>
 
-              <label className="flex items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+              <label className="card-hover-lift flex items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
                 <div className="min-w-0">
-                  <p className="font-semibold text-white">{t('settings.autoToast')}</p>
-                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.autoToastDesc')}</p>
+                  <p className="font-semibold text-white">{t('settings.detectionToast')}</p>
+                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.detectionToastDesc')}</p>
                 </div>
                 <input
                   type="checkbox"
-                  checked={settings.enableAutoToastOverlay ?? settings.enableToastOverlay}
-                  onChange={(e) =>
-                    patch({
-                      enableAutoToastOverlay: e.target.checked,
-                      enableToastOverlay: (settings.enableManualToastOverlay ?? true) || e.target.checked,
-                    })
-                  }
-                  className="w-4 h-4 accent-[#A6B0F2] shrink-0"
+                  checked={notifyDetectionOn}
+                  onChange={(e) => updateToastPrefs(notifyManualOn, e.target.checked, notifyAutoEventOn)}
+                  className="w-4 h-4 accent-[#82DBF7] shrink-0"
                 />
               </label>
 
-              <div className="p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-3">
+              <label className="card-hover-lift flex items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+                <div className="min-w-0">
+                  <p className="font-semibold text-white">{t('settings.autoEventToast')}</p>
+                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.autoEventToastDesc')}</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={notifyAutoEventOn}
+                  onChange={(e) => updateToastPrefs(notifyManualOn, notifyDetectionOn, e.target.checked)}
+                  className="w-4 h-4 accent-[#FFD47D] shrink-0"
+                />
+              </label>
+
+              <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-3">
                 <label className="flex items-center justify-between gap-3 cursor-pointer">
                   <div className="min-w-0">
                     <p className="font-semibold text-white">{t('settings.soundFeedback')}</p>
@@ -440,336 +544,374 @@ export function SettingsPage({
         </div>
       )}
 
-      {/* SECTION 2: RECORDING & AUDIO */}
+      {/* SECTION 2: RECORDING & AUDIO (Split into Video / Audio / Hotkeys sub-tabs) */}
       {section === 'recording' && (
-        <div className="space-y-5">
-          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--indigo rounded-md p-5 space-y-4 overflow-visible">
-            <h2 className="text-[11px] font-bold text-[#A6B0F2] uppercase tracking-[0.08em]">{t('settings.captureCodec')}</h2>
+        <div key={recordingSubTab} className="tab-fade space-y-5">
+          {recordingSubTab === 'video' && (
+            <section className="dpm-glass neon-edge-bottom neon-edge-bottom--indigo rounded-md p-5 space-y-4 overflow-visible">
+              <h2 className="text-[11px] font-bold text-[#A6B0F2] uppercase tracking-[0.08em]">{t('settings.captureCodec')}</h2>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <div className="space-y-1.5">
-                <span className="text-[#9B9C9E] block">{t('settings.captureSource')}</span>
-                <SelectDropdown
-                  value={settings.captureSource}
-                  options={[
-                    { value: 'AutoGameMonitorDxgi' as CaptureSourceMode, label: t('settings.source.autoDxgi') },
-                    { value: 'SpecificMonitorDxgi' as CaptureSourceMode, label: t('settings.source.specDxgi') },
-                    { value: 'GameWindowWgc' as CaptureSourceMode, label: t('settings.source.wgc') },
-                  ]}
-                  onChange={(val) => patch({ captureSource: val })}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-[#9B9C9E] block">{t('settings.monitor')}</span>
-                <SelectDropdown
-                  value={settings.monitorIndex}
-                  options={monitors.map((m) => ({
-                    value: m.index,
-                    label: `#${m.index + 1} ${m.name}${m.isPrimary ? ` ${t('settings.primaryMonitor')}` : ''}`,
-                  }))}
-                  onChange={(val) => patch({ monitorIndex: val })}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-[#9B9C9E] block">{t('settings.resolution')}</span>
-                <SelectDropdown
-                  value={settings.resolution}
-                  options={[
-                    { value: 'P720' as VideoResolutionPreset, label: '720p' },
-                    { value: 'P1080' as VideoResolutionPreset, label: '1080p' },
-                    { value: 'P1440' as VideoResolutionPreset, label: '1440p' },
-                    { value: 'P2160' as VideoResolutionPreset, label: '2160p (4K)' },
-                    { value: 'Native' as VideoResolutionPreset, label: t('sidebar.native') },
-                  ]}
-                  onChange={(val) => patch({ resolution: val })}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-[#9B9C9E] block">{t('settings.fps')}</span>
-                <SelectDropdown
-                  value={settings.fps}
-                  mono
-                  options={[
-                    { value: 30, label: '30 FPS' },
-                    { value: 60, label: '60 FPS' },
-                    { value: 120, label: '120 FPS' },
-                    { value: 144, label: '144 FPS' },
-                  ]}
-                  onChange={(val) => patch({ fps: val })}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-[#9B9C9E] block">{t('settings.videoCodec')}</span>
-                <SelectDropdown
-                  value={settings.videoCodec ?? 'H264'}
-                  options={[
-                    { value: 'H264' as VideoCodec, label: t('settings.codec.h264') },
-                    { value: 'H265' as VideoCodec, label: t('settings.codec.h265') },
-                  ]}
-                  onChange={(val) => patch({ videoCodec: val })}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-[#9B9C9E] block">{t('settings.encoder')}</span>
-                <div className="flex gap-2">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
+                <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
+                  <span className="text-[#9B9C9E] block">{t('settings.captureSource')}</span>
                   <SelectDropdown
-                    className="flex-1"
-                    value={settings.encoderPreference}
+                    value={settings.captureSource}
                     options={[
-                      { value: 'Auto' as EncoderPreference, label: t('settings.enc.auto') },
-                      { value: 'Nvenc' as EncoderPreference, label: t('settings.enc.nvenc') },
-                      { value: 'Amf' as EncoderPreference, label: t('settings.enc.amf') },
-                      { value: 'Qsv' as EncoderPreference, label: t('settings.enc.qsv') },
-                      { value: 'X264' as EncoderPreference, label: t('settings.enc.x264') },
+                      { value: 'AutoGameMonitorDxgi' as CaptureSourceMode, label: t('settings.source.autoDxgi') },
+                      { value: 'SpecificMonitorDxgi' as CaptureSourceMode, label: t('settings.source.specDxgi') },
+                      { value: 'GameWindowWgc' as CaptureSourceMode, label: t('settings.source.wgc') },
                     ]}
-                    onChange={(val) => patch({ encoderPreference: val })}
+                    onChange={(val) => patch({ captureSource: val })}
                   />
-                  <button
-                    onClick={handleReprobe}
-                    className="btn-press px-2.5 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] text-white cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${probing ? 'animate-spin' : ''}`} />
-                  </button>
                 </div>
-                <p className="text-[11px] font-mono-stats text-[#82DBF7]">
-                  {status.availableEncoders.length > 0 ? status.availableEncoders.join(', ') : '—'}
-                </p>
-              </div>
 
-              <div className="space-y-1.5 md:col-span-2">
-                <div className="flex justify-between">
-                  <span className="text-[#9B9C9E]">{t('settings.bitrate')}</span>
-                  <span className="font-mono-stats text-[#FFD47D]">{(settings.videoBitrateKbps / 1000).toFixed(1)} Mbps</span>
+                <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
+                  <span className="text-[#9B9C9E] block">{t('settings.monitor')}</span>
+                  <SelectDropdown
+                    value={settings.monitorIndex}
+                    options={monitors.map((m) => ({
+                      value: m.index,
+                      label: `#${m.index + 1} ${m.name}${m.isPrimary ? ` ${t('settings.primaryMonitor')}` : ''}`,
+                    }))}
+                    onChange={(val) => patch({ monitorIndex: val })}
+                  />
                 </div>
-                <input
-                  type="range"
-                  min={4000}
-                  max={80000}
-                  step={1000}
-                  value={settings.videoBitrateKbps}
-                  onChange={(e) => patch({ videoBitrateKbps: Number(e.target.value) })}
-                  className="w-full accent-[#A6B0F2]"
-                />
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="text-[#9B9C9E]">
-                    {t('settings.bitrateRec', { mbps: (recommendedBitrateKbps / 1000).toFixed(0), fps: settings.fps })}
-                  </span>
-                  {Math.abs(settings.videoBitrateKbps - recommendedBitrateKbps) >= 1000 && (
+
+                <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
+                  <span className="text-[#9B9C9E] block">{t('settings.resolution')}</span>
+                  <SelectDropdown
+                    value={settings.resolution}
+                    options={[
+                      { value: 'P720' as VideoResolutionPreset, label: '720p' },
+                      { value: 'P1080' as VideoResolutionPreset, label: '1080p' },
+                      { value: 'P1440' as VideoResolutionPreset, label: '1440p' },
+                      { value: 'P2160' as VideoResolutionPreset, label: '2160p (4K)' },
+                      { value: 'Native' as VideoResolutionPreset, label: t('sidebar.native') },
+                    ]}
+                    onChange={(val) => patch({ resolution: val })}
+                  />
+                </div>
+
+                <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
+                  <span className="text-[#9B9C9E] block">{t('settings.fps')}</span>
+                  <SelectDropdown
+                    value={settings.fps}
+                    mono
+                    options={[
+                      { value: 30, label: '30 FPS' },
+                      { value: 60, label: '60 FPS' },
+                      { value: 120, label: '120 FPS' },
+                      { value: 144, label: '144 FPS' },
+                    ]}
+                    onChange={(val) => patch({ fps: val })}
+                  />
+                </div>
+
+                <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
+                  <span className="text-[#9B9C9E] block">{t('settings.videoCodec')}</span>
+                  <SelectDropdown
+                    value={settings.videoCodec ?? 'H264'}
+                    options={[
+                      { value: 'H264' as VideoCodec, label: t('settings.codec.h264') },
+                      { value: 'H265' as VideoCodec, label: t('settings.codec.h265') },
+                    ]}
+                    onChange={(val) => patch({ videoCodec: val })}
+                  />
+                </div>
+
+                <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
+                  <span className="text-[#9B9C9E] block">{t('settings.encoder')}</span>
+                  <div className="flex gap-2">
+                    <SelectDropdown
+                      className="flex-1"
+                      value={settings.encoderPreference}
+                      options={[
+                        { value: 'Auto' as EncoderPreference, label: t('settings.enc.auto') },
+                        { value: 'Nvenc' as EncoderPreference, label: t('settings.enc.nvenc') },
+                        { value: 'Amf' as EncoderPreference, label: t('settings.enc.amf') },
+                        { value: 'Qsv' as EncoderPreference, label: t('settings.enc.qsv') },
+                        { value: 'X264' as EncoderPreference, label: t('settings.enc.x264') },
+                      ]}
+                      onChange={(val) => patch({ encoderPreference: val })}
+                    />
                     <button
-                      type="button"
-                      onClick={() => patch({ videoBitrateKbps: recommendedBitrateKbps })}
-                      className="btn-press px-2 py-0.5 rounded bg-[#A6B0F2]/16 hover:bg-[#A6B0F2]/26 border border-[#A6B0F2]/40 text-[#A6B0F2] font-semibold shrink-0 cursor-pointer"
+                      onClick={handleReprobe}
+                      className="btn-press px-2.5 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] text-white cursor-pointer"
                     >
-                      {t('settings.applyRec')}
+                      <RefreshCw className={`w-3.5 h-3.5 ${probing ? 'animate-spin' : ''}`} />
                     </button>
-                  )}
+                  </div>
+                  <p className="text-[11px] font-mono-stats text-[#82DBF7]">
+                    {status.availableEncoders.length > 0 ? status.availableEncoders.join(', ') : '—'}
+                  </p>
                 </div>
-              </div>
-            </div>
 
-            <div className="pt-3 border-t border-white/[0.07] space-y-3">
-              <p className="text-xs font-semibold text-white">{t('settings.replayLen')}</p>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-[#9B9C9E]">{t('settings.replayPre')}</span>
-                    <span className="font-mono-stats text-[#4AC97E] font-bold">
-                      {settings.replayBufferSeconds} {t('settings.seconds')}
+                <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5 md:col-span-2">
+                  <div className="flex justify-between">
+                    <span className="text-[#9B9C9E]">{t('settings.bitrate')}</span>
+                    <span className="font-mono-stats text-[#FFD47D]">{(settings.videoBitrateKbps / 1000).toFixed(1)} Mbps</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={4000}
+                    max={80000}
+                    step={1000}
+                    value={settings.videoBitrateKbps}
+                    onChange={(e) => patch({ videoBitrateKbps: Number(e.target.value) })}
+                    className="w-full accent-[#A6B0F2]"
+                  />
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-[#9B9C9E]">
+                      {t('settings.bitrateRec', { mbps: (recommendedBitrateKbps / 1000).toFixed(0), fps: settings.fps })}
                     </span>
+                    {Math.abs(settings.videoBitrateKbps - recommendedBitrateKbps) >= 1000 && (
+                      <button
+                        type="button"
+                        onClick={() => patch({ videoBitrateKbps: recommendedBitrateKbps })}
+                        className="btn-press px-2 py-0.5 rounded bg-[#A6B0F2]/16 hover:bg-[#A6B0F2]/26 border border-[#A6B0F2]/40 text-[#A6B0F2] font-semibold shrink-0 cursor-pointer"
+                      >
+                        {t('settings.applyRec')}
+                      </button>
+                    )}
                   </div>
-                  <input
-                    type="range"
-                    min={5}
-                    max={300}
-                    step={5}
-                    value={settings.replayBufferSeconds}
-                    onChange={(e) => patch({ replayBufferSeconds: Number(e.target.value) })}
-                    className="w-full accent-[#4AC97E]"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-[#9B9C9E]">{t('settings.replayPost')}</span>
-                    <span className="font-mono-stats text-[#82DBF7] font-bold">
-                      {settings.replayPostSeconds ?? 5} {t('settings.seconds')}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={300}
-                    step={5}
-                    value={settings.replayPostSeconds ?? 5}
-                    onChange={(e) => patch({ replayPostSeconds: Number(e.target.value) })}
-                    className="w-full accent-[#82DBF7]"
-                  />
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--violet rounded-md p-5 space-y-4 text-xs overflow-visible">
-            <h2 className="text-[11px] font-bold text-[#DECCFB] uppercase tracking-[0.08em]">{t('settings.audioTitle')}</h2>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-2.5">
-                <label className="flex items-center justify-between cursor-pointer">
-                  <span className="font-semibold text-white">{t('settings.sysAudio')}</span>
-                  <input
-                    type="checkbox"
-                    checked={settings.audio.captureSystemAudio}
-                    onChange={(e) =>
-                      patch({ audio: { ...settings.audio, captureSystemAudio: e.target.checked } })
-                    }
-                    className="accent-[#A6B0F2]"
-                  />
-                </label>
-
-                <label
-                  className={`flex items-center justify-between px-2.5 py-2 rounded bg-white/[0.03] border border-white/[0.08] ${
-                    settings.audio.captureSystemAudio ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'
-                  }`}
-                >
-                  <div>
-                    <span className="text-[#E8E8E8] font-medium">{t('settings.gameAudioOnly')}</span>
-                    <p className="text-[10px] text-[#686B6E]">{t('settings.gameAudioOnlyDesc')}</p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    disabled={!settings.audio.captureSystemAudio}
-                    checked={settings.audio.captureGameAudioOnly}
-                    onChange={(e) =>
-                      patch({ audio: { ...settings.audio, captureGameAudioOnly: e.target.checked } })
-                    }
-                    className="accent-[#82DBF7]"
-                  />
-                </label>
-
-                <SelectDropdown
-                  value={settings.audio.systemDeviceId}
-                  disabled={!settings.audio.captureSystemAudio || settings.audio.captureGameAudioOnly}
-                  options={[
-                    { value: '', label: t('settings.defaultPlayback') },
-                    ...playbackDevices.map((d) => ({ value: d.id, label: d.name })),
-                  ]}
-                  onChange={(val) => patch({ audio: { ...settings.audio, systemDeviceId: val } })}
-                />
-
-                <div className="flex items-center gap-2">
-                  <span className="text-[#9B9C9E]">{t('settings.gain')}</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1.5}
-                    step={0.05}
-                    value={settings.audio.systemVolume}
-                    onChange={(e) =>
-                      patch({ audio: { ...settings.audio, systemVolume: Number(e.target.value) } })
-                    }
-                    className="flex-1 accent-[#A6B0F2]"
-                  />
-                  <span className="font-mono-stats w-10 text-right text-[#82DBF7]">{Math.round(settings.audio.systemVolume * 100)}%</span>
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-2.5">
-                <label className="flex items-center justify-between cursor-pointer">
-                  <span className="font-semibold text-white">{t('settings.micInput')}</span>
-                  <input
-                    type="checkbox"
-                    checked={settings.audio.captureMicrophone}
-                    onChange={(e) =>
-                      patch({ audio: { ...settings.audio, captureMicrophone: e.target.checked } })
-                    }
-                    className="accent-[#A6B0F2]"
-                  />
-                </label>
-
-                <SelectDropdown
-                  value={settings.audio.microphoneDeviceId}
-                  disabled={!settings.audio.captureMicrophone}
-                  options={[
-                    { value: '', label: t('settings.defaultMic') },
-                    ...recordingDevices.map((d) => ({ value: d.id, label: d.name })),
-                  ]}
-                  onChange={(val) => patch({ audio: { ...settings.audio, microphoneDeviceId: val } })}
-                />
-
-                <div className="flex items-center gap-2">
-                  <span className="text-[#9B9C9E]">{t('settings.gain')}</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1.5}
-                    step={0.05}
-                    value={settings.audio.microphoneVolume}
-                    onChange={(e) =>
-                      patch({ audio: { ...settings.audio, microphoneVolume: Number(e.target.value) } })
-                    }
-                    className="flex-1 accent-[#A6B0F2]"
-                  />
-                  <span className="font-mono-stats w-10 text-right text-[#82DBF7]">{Math.round(settings.audio.microphoneVolume * 100)}%</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <span className="text-[#9B9C9E] shrink-0">{t('settings.trackMode')}</span>
-              <SelectDropdown
-                className="w-72"
-                value={settings.audio.trackMode}
-                options={[
-                  { value: 'SingleMixed' as AudioTrackMode, label: t('settings.track.single') },
-                  { value: 'DualTrack' as AudioTrackMode, label: t('settings.track.dual') },
-                ]}
-                onChange={(val) => patch({ audio: { ...settings.audio, trackMode: val } })}
-              />
-            </div>
-          </section>
-
-          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--gold rounded-md p-5 space-y-3 text-xs">
-            <h2 className="text-[11px] font-bold text-[#FFD47D] uppercase tracking-[0.08em]">{t('settings.hotkeys')}</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {(
-                [
-                  ['saveReplay', t('settings.hotkeySave'), t('settings.hotkeySaveHint')],
-                  ['toggleRecording', t('settings.hotkeyToggle'), t('settings.hotkeyToggleHint')],
-                ] as const
-              ).map(([field, label, hint]) => {
-                const listening = recordingHotkeyField === field;
-                return (
-                  <div
-                    key={field}
-                    className="p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] flex flex-col justify-between gap-2.5"
-                  >
-                    <div className="space-y-1">
-                      <p className="text-white font-semibold">{label}</p>
-                      <p className="text-[11px] text-[#686B6E] leading-relaxed">{hint}</p>
+              <div className="pt-3 border-t border-white/[0.07] space-y-3">
+                <p className="text-xs font-semibold text-white">{t('settings.replayLen')}</p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09]">
+                    <div className="flex justify-between text-xs mb-1.5">
+                      <span className="text-[#9B9C9E]">{t('settings.replayPre')}</span>
+                      <span className="font-mono-stats text-[#4AC97E] font-bold">
+                        {settings.replayBufferSeconds} {t('settings.seconds')}
+                      </span>
                     </div>
-                    <button
-                      data-hotkey-capture="true"
-                      onClick={() => setRecordingHotkeyField(field)}
-                      onKeyDown={(e) => listening && handleHotkeyKeyDown(field, e)}
-                      onBlur={() => setRecordingHotkeyField(null)}
-                      className={`btn-press w-full py-1.5 px-3 rounded font-mono-stats text-center border cursor-pointer ${
-                        listening
-                          ? 'bg-[#FFD47D] border-[#FFD47D] text-[#060708] font-bold'
-                          : 'bg-[#101420] border-white/[0.1] text-white hover:border-[#A6B0F2]/50'
-                      }`}
-                    >
-                      {listening ? t('settings.hotkeyPrompt') : settings.hotkeys[field]}
-                    </button>
+                    <input
+                      type="range"
+                      min={5}
+                      max={300}
+                      step={5}
+                      value={settings.replayBufferSeconds}
+                      onChange={(e) => patch({ replayBufferSeconds: Number(e.target.value) })}
+                      className="w-full accent-[#4AC97E]"
+                    />
                   </div>
-                );
-              })}
-            </div>
-          </section>
+
+                  <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09]">
+                    <div className="flex justify-between text-xs mb-1.5">
+                      <span className="text-[#9B9C9E]">{t('settings.replayPost')}</span>
+                      <span className="font-mono-stats text-[#82DBF7] font-bold">
+                        {settings.replayPostSeconds ?? 5} {t('settings.seconds')}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={300}
+                      step={5}
+                      value={settings.replayPostSeconds ?? 5}
+                      onChange={(e) => patch({ replayPostSeconds: Number(e.target.value) })}
+                      className="w-full accent-[#82DBF7]"
+                    />
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {recordingSubTab === 'audio' && (
+            <section className="dpm-glass neon-edge-bottom neon-edge-bottom--violet rounded-md p-5 space-y-4 text-xs overflow-visible">
+              <h2 className="text-[11px] font-bold text-[#DECCFB] uppercase tracking-[0.08em]">{t('settings.audioTitle')}</h2>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-2.5">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="font-semibold text-white">{t('settings.sysAudio')}</span>
+                    <input
+                      type="checkbox"
+                      checked={settings.audio.captureSystemAudio}
+                      onChange={(e) =>
+                        patchAudio((audio) => ({ ...audio, captureSystemAudio: e.target.checked }))
+                      }
+                      className="accent-[#A6B0F2]"
+                    />
+                  </label>
+
+                  <label
+                    className={`flex items-center justify-between px-2.5 py-2 rounded bg-white/[0.03] border border-white/[0.08] ${
+                      settings.audio.captureSystemAudio ? 'cursor-pointer hover:border-white/[0.16]' : 'opacity-50 cursor-not-allowed'
+                    }`}
+                  >
+                    <div className="pr-2">
+                      <span className="text-[#E8E8E8] font-medium">{t('settings.gameAudioOnly')}</span>
+                      <p className="text-[10px] text-[#686B6E]">{t('settings.gameAudioOnlyDesc')}</p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      disabled={!settings.audio.captureSystemAudio}
+                      checked={settings.audio.captureGameAudioOnly}
+                      onChange={(e) =>
+                        patchAudio((audio) => ({
+                          ...audio,
+                          captureGameAudioOnly: e.target.checked,
+                          captureGameAndDiscordAudio: e.target.checked ? false : audio.captureGameAndDiscordAudio,
+                        }))
+                      }
+                      className="accent-[#82DBF7] shrink-0"
+                    />
+                  </label>
+
+                  <label
+                    className={`flex items-center justify-between px-2.5 py-2 rounded bg-white/[0.03] border border-white/[0.08] ${
+                      settings.audio.captureSystemAudio ? 'cursor-pointer hover:border-white/[0.16]' : 'opacity-50 cursor-not-allowed'
+                    }`}
+                  >
+                    <div className="pr-2">
+                      <span className="text-[#E8E8E8] font-medium">{t('settings.gameDiscordAudio')}</span>
+                      <p className="text-[10px] text-[#686B6E]">{t('settings.gameDiscordAudioDesc')}</p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      disabled={!settings.audio.captureSystemAudio}
+                      checked={Boolean(settings.audio.captureGameAndDiscordAudio)}
+                      onChange={(e) =>
+                        patchAudio((audio) => ({
+                          ...audio,
+                          captureGameAndDiscordAudio: e.target.checked,
+                          captureGameAudioOnly: e.target.checked ? false : audio.captureGameAudioOnly,
+                        }))
+                      }
+                      className="accent-[#A6B0F2] shrink-0"
+                    />
+                  </label>
+
+                  <SelectDropdown
+                    value={settings.audio.systemDeviceId}
+                    disabled={
+                      !settings.audio.captureSystemAudio ||
+                      settings.audio.captureGameAudioOnly ||
+                      Boolean(settings.audio.captureGameAndDiscordAudio)
+                    }
+                    options={[
+                      { value: '', label: t('settings.defaultPlayback') },
+                      ...playbackDevices.map((d) => ({ value: d.id, label: d.name })),
+                    ]}
+                    onChange={(val) => patchAudio((audio) => ({ ...audio, systemDeviceId: val }))}
+                  />
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-[#9B9C9E]">{t('settings.gain')}</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1.5}
+                      step={0.05}
+                      value={settings.audio.systemVolume}
+                      onChange={(e) =>
+                        patchAudio((audio) => ({ ...audio, systemVolume: Number(e.target.value) }))
+                      }
+                      className="flex-1 accent-[#A6B0F2]"
+                    />
+                    <span className="font-mono-stats w-10 text-right text-[#82DBF7]">{Math.round(settings.audio.systemVolume * 100)}%</span>
+                  </div>
+                </div>
+
+                <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-2.5">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="font-semibold text-white">{t('settings.micInput')}</span>
+                    <input
+                      type="checkbox"
+                      checked={settings.audio.captureMicrophone}
+                      onChange={(e) =>
+                        patchAudio((audio) => ({ ...audio, captureMicrophone: e.target.checked }))
+                      }
+                      className="accent-[#A6B0F2]"
+                    />
+                  </label>
+
+                  <SelectDropdown
+                    value={settings.audio.microphoneDeviceId}
+                    disabled={!settings.audio.captureMicrophone}
+                    options={[
+                      { value: '', label: t('settings.defaultMic') },
+                      ...recordingDevices.map((d) => ({ value: d.id, label: d.name })),
+                    ]}
+                    onChange={(val) => patchAudio((audio) => ({ ...audio, microphoneDeviceId: val }))}
+                  />
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-[#9B9C9E]">{t('settings.gain')}</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1.5}
+                      step={0.05}
+                      value={settings.audio.microphoneVolume}
+                      onChange={(e) =>
+                        patchAudio((audio) => ({ ...audio, microphoneVolume: Number(e.target.value) }))
+                      }
+                      className="flex-1 accent-[#A6B0F2]"
+                    />
+                    <span className="font-mono-stats w-10 text-right text-[#82DBF7]">{Math.round(settings.audio.microphoneVolume * 100)}%</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] flex flex-wrap items-center gap-3">
+                <span className="text-[#9B9C9E] shrink-0">{t('settings.trackMode')}</span>
+                <SelectDropdown
+                  className="w-72"
+                  value={settings.audio.trackMode}
+                  options={[
+                    { value: 'SingleMixed' as AudioTrackMode, label: t('settings.track.single') },
+                    { value: 'DualTrack' as AudioTrackMode, label: t('settings.track.dual') },
+                  ]}
+                  onChange={(val) => patchAudio((audio) => ({ ...audio, trackMode: val }))}
+                />
+              </div>
+            </section>
+          )}
+
+          {recordingSubTab === 'hotkeys' && (
+            <section className="dpm-glass neon-edge-bottom neon-edge-bottom--gold rounded-md p-5 space-y-3 text-xs">
+              <h2 className="text-[11px] font-bold text-[#FFD47D] uppercase tracking-[0.08em]">{t('settings.hotkeys')}</h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {(
+                  [
+                    ['saveReplay', t('settings.hotkeySave'), t('settings.hotkeySaveHint')],
+                    ['toggleRecording', t('settings.hotkeyToggle'), t('settings.hotkeyToggleHint')],
+                  ] as const
+                ).map(([field, label, hint]) => {
+                  const listening = recordingHotkeyField === field;
+                  return (
+                    <div
+                      key={field}
+                      className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] flex flex-col justify-between gap-2.5"
+                    >
+                      <div className="space-y-1">
+                        <p className="text-white font-semibold">{label}</p>
+                        <p className="text-[11px] text-[#686B6E] leading-relaxed">{hint}</p>
+                      </div>
+                      <button
+                        data-hotkey-capture="true"
+                        onClick={() => setRecordingHotkeyField(field)}
+                        onKeyDown={(e) => listening && handleHotkeyKeyDown(field, e)}
+                        onBlur={() => setRecordingHotkeyField(null)}
+                        className={`btn-press w-full py-1.5 px-3 rounded font-mono-stats text-center border cursor-pointer ${
+                          listening
+                            ? 'bg-[#FFD47D] border-[#FFD47D] text-[#060708] font-bold'
+                            : 'bg-[#101420] border-white/[0.1] text-white hover:border-[#A6B0F2]/50'
+                        }`}
+                      >
+                        {listening ? t('settings.hotkeyPrompt') : settings.hotkeys[field]}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
         </div>
       )}
 
@@ -779,7 +921,7 @@ export function SettingsPage({
           <section className="dpm-glass neon-edge-bottom neon-edge-bottom--cyan rounded-md p-5 space-y-5 text-xs">
             <h2 className="text-[11px] font-bold text-[#82DBF7] uppercase tracking-[0.08em]">{t('settings.storageTitle')}</h2>
 
-            <div className="space-y-1.5">
+            <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
               <span className="text-[#9B9C9E]">{t('settings.outputFolder')}</span>
               <div className="flex gap-2">
                 <input
@@ -797,7 +939,7 @@ export function SettingsPage({
               </div>
             </div>
 
-            <div className="p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-2">
+            <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-2">
               <div className="flex justify-between items-center">
                 <span className="text-[#9B9C9E]">{t('settings.currentUsed')}</span>
                 <span className="font-mono-stats text-white font-semibold">
@@ -814,8 +956,8 @@ export function SettingsPage({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
-              <div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+              <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] flex flex-col justify-center">
                 <div className="flex justify-between mb-1">
                   <span className="text-[#9B9C9E]">{t('settings.maxStorage')}</span>
                   <span className="font-mono-stats text-[#82DBF7]">{settings.maxStorageGb} GB</span>
@@ -831,7 +973,7 @@ export function SettingsPage({
                 />
               </div>
 
-              <label className="flex items-center justify-between p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+              <label className="card-hover-lift flex items-center justify-between p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
                 <div>
                   <p className="font-semibold text-white">{t('settings.autoClean')}</p>
                   <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.autoCleanDesc')}</p>
@@ -845,7 +987,7 @@ export function SettingsPage({
               </label>
             </div>
 
-            <div className="p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] flex flex-wrap items-center justify-between gap-4">
+            <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] flex flex-wrap items-center justify-between gap-4">
               <div>
                 <p className="font-semibold text-white">{t('settings.trashRetention')}</p>
                 <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.trashRetentionDesc')}</p>
@@ -891,7 +1033,7 @@ export function SettingsPage({
       {section === 'system' && (
         <div className="space-y-5">
           {/* FFmpeg Card */}
-          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--indigo rounded-md p-5 space-y-3 text-xs">
+          <section className="dpm-glass card-hover-lift neon-edge-bottom neon-edge-bottom--indigo rounded-md p-5 space-y-3 text-xs">
             <h2 className="text-[11px] font-bold text-[#A6B0F2] uppercase tracking-[0.08em]">{t('settings.ffmpegCore')}</h2>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[#9B9C9E]">
@@ -993,7 +1135,7 @@ export function SettingsPage({
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
+              <div className="card-hover-lift p-3 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
                 <span className="text-[#9B9C9E]">{t('settings.updateSource')}</span>
                 <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-[#0A0D16]/60 border border-white/[0.08] font-mono-stats text-[#9B9C9E] select-none cursor-not-allowed">
                   <Lock className="w-3.5 h-3.5 text-[#686B6E] shrink-0" />
@@ -1001,7 +1143,7 @@ export function SettingsPage({
                 </div>
               </div>
 
-              <label className="flex items-center justify-between p-3 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer self-end">
+              <label className="card-hover-lift flex items-center justify-between p-3 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer self-end">
                 <span>{t('settings.autoCheck')}</span>
                 <input
                   type="checkbox"
@@ -1055,7 +1197,7 @@ export function SettingsPage({
           </section>
 
           {/* Collapsible Release Changelog Card (Clean formatted Markdown, compact by default) */}
-          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--violet rounded-md p-5 space-y-3 text-xs">
+          <section className="dpm-glass card-hover-lift neon-edge-bottom neon-edge-bottom--violet rounded-md p-5 space-y-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
@@ -1167,7 +1309,7 @@ export function SettingsPage({
               </div>
             </div>
 
-            <p className="text-xs text-[#CDCECF] leading-relaxed bg-[#0A0D16]/75 border border-white/[0.08] rounded-lg p-4">
+            <p className="card-hover-lift text-xs text-[#CDCECF] leading-relaxed bg-[#0A0D16]/75 border border-white/[0.08] rounded-lg p-4">
               {t('about.intro')}
             </p>
 
@@ -1214,39 +1356,102 @@ export function SettingsPage({
         </div>
       )}
 
-      {/* Footer: Restore Default Settings */}
+      {/* Footer: Restore Default Settings (Scoped per-tab, Full-reset Warning Modal on System) */}
       {section !== 'about' && (
-      <div className="dpm-glass rounded-md px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <span className="text-[#9B9C9E]">{t('settings.resetDesc')}</span>
+        <div className="dpm-glass card-hover-lift rounded-md px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="text-[#9B9C9E]">
+            {section === 'system'
+              ? t('settings.resetDesc')
+              : t('settings.resetSectionDesc', { name: sectionHeader.title })}
+          </span>
 
-        {!confirmingReset ? (
-          <button
-            onClick={() => setConfirmingReset(true)}
-            className="btn-press flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/[0.05] hover:bg-[#F03A38]/15 border border-white/[0.1] hover:border-[#F03A38]/40 text-[#E8E8E8] hover:text-[#FCA5A5] font-semibold cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            {t('settings.resetBtn')}
-          </button>
-        ) : (
-          <div className="flex items-center gap-2">
-            <span className="text-[#FFD47D] font-semibold">{t('settings.resetConfirmAsk')}</span>
+          {section === 'system' ? (
             <button
-              onClick={() => setConfirmingReset(false)}
-              className="btn-press px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.1] text-[#CDCECF] cursor-pointer"
+              type="button"
+              onClick={() => setFullResetWarningOpen(true)}
+              className="btn-press flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/[0.05] hover:bg-[#F03A38]/15 border border-white/[0.1] hover:border-[#F03A38]/40 text-[#E8E8E8] hover:text-[#FCA5A5] font-semibold cursor-pointer"
             >
-              {t('library.cancel')}
+              <RotateCcw className="w-3.5 h-3.5" />
+              {t('settings.resetBtn')}
             </button>
+          ) : !confirmingReset ? (
             <button
-              onClick={() => void handleConfirmReset()}
-              disabled={resetting}
-              className="btn-press px-3 py-1 rounded bg-[#F03A38] hover:bg-[#DC2626] text-white font-bold disabled:opacity-50 cursor-pointer"
+              type="button"
+              onClick={() => setConfirmingReset(true)}
+              className="btn-press flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/[0.05] hover:bg-[#F03A38]/15 border border-white/[0.1] hover:border-[#F03A38]/40 text-[#E8E8E8] hover:text-[#FCA5A5] font-semibold cursor-pointer"
             >
-              {resetting ? t('settings.resetting') : t('settings.resetConfirm')}
+              <RotateCcw className="w-3.5 h-3.5" />
+              {t('settings.resetBtn')}
             </button>
-          </div>
-        )}
-      </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <span className="text-[#FFD47D] font-semibold">{t('settings.resetSectionConfirmAsk')}</span>
+              <button
+                type="button"
+                onClick={() => setConfirmingReset(false)}
+                className="btn-press px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.1] text-[#CDCECF] cursor-pointer"
+              >
+                {t('library.cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmReset()}
+                disabled={resetting}
+                className="btn-press px-3 py-1 rounded bg-[#F03A38] hover:bg-[#DC2626] text-white font-bold disabled:opacity-50 cursor-pointer"
+              >
+                {resetting ? t('settings.resetting') : t('settings.resetConfirm')}
+              </button>
+            </div>
+          )}
+        </div>
       )}
+
+      {fullResetWarningOpen &&
+        createPortal(
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+            <div className="modal-enter dpm-glass-modal neon-edge-left neon-edge-left--loss rounded-xl w-full max-w-md p-5 space-y-4 text-xs">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-[#F03A38]/16 border border-[#F03A38]/40 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-4 h-4 text-[#FCA5A5]" />
+                  </div>
+                  <h3 className="text-sm font-bold text-white">{t('settings.resetAllTitle')}</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFullResetWarningOpen(false)}
+                  className="text-[#9B9C9E] hover:text-white p-1 rounded cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-[#CDCECF] leading-relaxed bg-[#0A0D16]/75 border border-white/[0.08] rounded-lg p-3.5">
+                {t('settings.resetAllWarning')}
+              </p>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setFullResetWarningOpen(false)}
+                  disabled={resetting}
+                  className="btn-press px-3.5 py-1.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-[#E8E8E8] font-semibold cursor-pointer"
+                >
+                  {t('library.cancel')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmReset()}
+                  disabled={resetting}
+                  className="btn-press px-4 py-1.5 rounded-md bg-[#F03A38] hover:bg-[#DC2626] text-white font-bold shadow-[0_0_16px_rgba(240,58,56,0.35)] disabled:opacity-50 cursor-pointer"
+                >
+                  {resetting ? t('settings.resetting') : t('settings.resetAllConfirm')}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

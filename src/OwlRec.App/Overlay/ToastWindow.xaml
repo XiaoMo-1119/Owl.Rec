@@ -15,11 +15,14 @@
         ShowActivated="False"
         Focusable="False"
         IsHitTestVisible="False">
-    <Grid Margin="14"
+    <Grid x:Name="RootScaleGrid"
+          Width="436"
+          Height="104"
           UseLayoutRounding="True"
           SnapsToDevicePixels="True"
           TextOptions.TextFormattingMode="Display"
           TextOptions.TextRenderingMode="ClearType">
+        <Grid Margin="14">
         <!-- Ambient shadow strictly on background sibling so text stays razor sharp -->
         <Border Background="#090D18" CornerRadius="14" IsHitTestVisible="False">
             <Border.Effect>
@@ -135,5 +138,6 @@
                 </Grid>
             </Grid>
         </Border>
+        </Grid>
     </Grid>
 </Window>

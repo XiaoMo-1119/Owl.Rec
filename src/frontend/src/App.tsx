@@ -43,7 +43,7 @@ function SidebarDivider({ collapsed, onToggle }: { collapsed: boolean; onToggle:
 
 export function App() {
   const [tab, setTab] = useState<NavTab>('library');
-  const [appVersion, setAppVersion] = useState('2.1.2');
+  const [appVersion, setAppVersion] = useState('2.2.0');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [status, setStatus] = useState<RecorderStatusSnapshot | null>(null);
   const [mediaBaseUrl, setMediaBaseUrl] = useState('');
@@ -77,6 +77,7 @@ export function App() {
   const [disclaimerViewOpen, setDisclaimerViewOpen] = useState(false);
   const [montageExportProgress, setMontageExportProgress] = useState<number | null>(null);
   const [focusSearchTick, setFocusSearchTick] = useState(0);
+  const [recordingSubTabResetTick, setRecordingSubTabResetTick] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('owlrec.sidebarCollapsed') === 'true';
@@ -85,6 +86,12 @@ export function App() {
     }
   });
   const noticeTimerRef = useRef<number | null>(null);
+  const settingsRef = useRef<AppSettings | null>(null);
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
 
   const toggleSidebar = useCallback(() => {
     setSidebarCollapsed((prev) => {
@@ -187,7 +194,7 @@ export function App() {
     void (async () => {
       const boot = await api.getBootstrap();
       if (!active) return;
-      setAppVersion(boot.appVersion || '2.1.2');
+      setAppVersion(boot.appVersion || '2.2.0');
       setSettings(boot.settings);
       setStatus(boot.status);
       setMediaBaseUrl(boot.mediaServerBaseUrl);
@@ -244,7 +251,10 @@ export function App() {
       }
     });
     const offSettingsUpdated = bridge.on<AppSettings>('settings:updated', (next) => {
-      if (next) setSettings(next);
+      if (next) {
+        settingsRef.current = next;
+        setSettings(next);
+      }
     });
     const offCloseReq = bridge.on('window:closeRequested', () => {
       setCloseModalOpen(true);
@@ -306,15 +316,32 @@ export function App() {
     });
   }, [allKnownClips, trashedClips, selectedGame, selectedType, searchQuery]);
 
-  const handleSaveSettings = async (next: AppSettings) => {
-    const saved = await api.saveSettings(next);
-    setSettings(saved);
-  };
+  const handleSaveSettings = useCallback(
+    async (nextOrUpdater: AppSettings | ((prev: AppSettings) => AppSettings)) => {
+      const run = saveChainRef.current.then(async () => {
+        const base = settingsRef.current;
+        const target =
+          typeof nextOrUpdater === 'function'
+            ? base
+              ? nextOrUpdater(base)
+              : null
+            : nextOrUpdater;
+        if (!target) return;
+        settingsRef.current = target;
+        setSettings(target);
+        const saved = await api.saveSettings(target);
+        settingsRef.current = saved;
+        setSettings(saved);
+      });
+      saveChainRef.current = run.catch(() => {});
+      await run;
+    },
+    []
+  );
 
-  const handleResetSettings = async () => {
-    const defaults = await api.resetSettings();
-    setSettings(defaults);
-    notify('已恢復所有預設設定');
+  const handleResetSettingsSection = async (section: 'general' | 'recording' | 'storage' | 'system') => {
+    const saved = await api.resetSettingsSection(section);
+    setSettings(saved);
   };
 
   const handleRequestClose = () => {
@@ -521,6 +548,11 @@ export function App() {
           onTriggerReplayOrBookmark={() => void api.triggerReplayOrBookmark()}
           onStopRecorder={() => void api.stopRecorder()}
           onRequestClose={handleRequestClose}
+          onOpenRecordingSettings={() => {
+            setTab('settings-recording');
+            setSelectedClip(null);
+            setRecordingSubTabResetTick((n) => n + 1);
+          }}
         />
 
         <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -627,6 +659,7 @@ export function App() {
               ) : isSettingsTab ? (
                 <SettingsPage
                   section={settingsSection}
+                  recordingSubTabResetTick={recordingSubTabResetTick}
                   onOpenDisclaimer={() => setDisclaimerViewOpen(true)}
                   appVersion={appVersion}
                   settings={settings}
@@ -643,7 +676,8 @@ export function App() {
                   changelog={changelog}
                   loadingChangelog={loadingChangelog}
                   onSaveSettings={handleSaveSettings}
-                  onResetSettings={handleResetSettings}
+                  onResetSettingsSection={handleResetSettingsSection}
+                  onNotify={notify}
                   onReprobeEncoders={async () => {
                     await api.reprobeEncoders();
                     const boot = await api.getBootstrap();

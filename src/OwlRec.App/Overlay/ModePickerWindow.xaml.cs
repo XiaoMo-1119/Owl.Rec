@@ -1,26 +1,35 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using Brush = System.Windows.Media.Brush;
 using Color = System.Windows.Media.Color;
+using Cursors = System.Windows.Input.Cursors;
 
 namespace OwlRec.App.Overlay;
 
 public partial class ModePickerWindow : Window
 {
     private const int GWL_EXSTYLE = -20;
-    private const int WS_EX_TRANSPARENT = 0x00000020;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_NOACTIVATE = 0x08000000;
+    private const int WM_MOUSEACTIVATE = 0x0021;
+    private const int MA_NOACTIVATE = 3;
 
     private bool _supportsAutoEvents;
     private string _language = "zh-TW";
     private int? _selectedChoice;
+    private int? _hoveredChoice;
+    private bool _hoverConfirm;
+    private HwndSource? _hwndSource;
 
     public int? SelectedChoice => _selectedChoice;
+
+    public event Action<int>? OptionClicked;
+    public event Action? ConfirmClicked;
 
     public ModePickerWindow()
     {
@@ -32,7 +41,26 @@ public partial class ModePickerWindow : Window
         base.OnSourceInitialized(e);
         var hwnd = new WindowInteropHelper(this).Handle;
         var exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
-        SetWindowLong(hwnd, GWL_EXSTYLE, exStyle | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+        SetWindowLong(hwnd, GWL_EXSTYLE, exStyle | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+        _hwndSource = HwndSource.FromHwnd(hwnd);
+        _hwndSource?.AddHook(WndProcHook);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _hwndSource?.RemoveHook(WndProcHook);
+        _hwndSource = null;
+        base.OnClosed(e);
+    }
+
+    private IntPtr WndProcHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WM_MOUSEACTIVATE)
+        {
+            handled = true;
+            return (IntPtr)MA_NOACTIVATE;
+        }
+        return IntPtr.Zero;
     }
 
     private void OnCardContentSizeChanged(object sender, SizeChangedEventArgs e)
@@ -53,9 +81,9 @@ public partial class ModePickerWindow : Window
         GameTitleText.Text = gameName;
         PromptHintText.Text = language switch
         {
-            "zh-CN" => "先按 Ctrl+1~4 选择模式，再按 Ctrl+Enter 确认（未确认前不会消失）",
-            "en" => "Press Ctrl+1~4 to highlight a mode, then press Ctrl+Enter to confirm",
-            _ => "先按 Ctrl+1~4 選擇模式，再按 Ctrl+Enter 確認（確認前不會自動消失）"
+            "zh-CN" => "按 Ctrl+1~4 或鼠标点击选择，再按 Ctrl+Enter 或点确认（未确认前不会消失）",
+            "en" => "Press Ctrl+1~4 or click a mode, then press Ctrl+Enter or click confirm",
+            _ => "按 Ctrl+1~4 或滑鼠點擊選擇，再按 Ctrl+Enter 或點確認（確認前不會自動消失）"
         };
 
         Opt1Text.Text = language switch
@@ -100,7 +128,10 @@ public partial class ModePickerWindow : Window
         Opt3SelectedText.Text = selectedLabel;
         Opt4SelectedText.Text = selectedLabel;
 
+        _hoveredChoice = null;
+        _hoverConfirm = false;
         Opt1Border.Opacity = supportsAutoEvents ? 1.0 : 0.42;
+        Opt1Border.Cursor = supportsAutoEvents ? Cursors.Hand : Cursors.Arrow;
         Opt1UnsupportedBadge.Visibility = supportsAutoEvents ? Visibility.Collapsed : Visibility.Visible;
 
         RefreshSelectionVisuals();
@@ -139,10 +170,69 @@ public partial class ModePickerWindow : Window
         ConfirmActionText.Foreground = CreateBrush(0xFF, 0xFE, 0xF3, 0xC7);
         ConfirmActionText.Text = _language switch
         {
-            "zh-CN" => "请先按 Ctrl+1~4 选择一个模式后再按 Ctrl+Enter！",
-            "en" => "Press Ctrl+1~4 to choose a mode before confirming!",
-            _ => "請先按 Ctrl+1~4 選擇錄影模式後再按 Ctrl+Enter！"
+            "zh-CN" => "请先按 Ctrl+1~4 或鼠标点击选择一个模式，再确认！",
+            "en" => "Press Ctrl+1~4 or click a mode first before confirming!",
+            _ => "請先按 Ctrl+1~4 或滑鼠點擊選擇模式後再確認！"
         };
+    }
+
+    private void OnOptionClick(object sender, MouseButtonEventArgs e)
+    {
+        if (!IsVisible) return;
+        if (sender is FrameworkElement fe && int.TryParse(fe.Tag?.ToString(), out var choice))
+        {
+            e.Handled = true;
+            if (SelectChoice(choice))
+            {
+                OptionClicked?.Invoke(choice);
+            }
+        }
+    }
+
+    private void OnOptionMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (!IsVisible) return;
+        if (sender is FrameworkElement fe && int.TryParse(fe.Tag?.ToString(), out var choice))
+        {
+            if (choice == 1 && !_supportsAutoEvents) return;
+            _hoveredChoice = choice;
+            RefreshSelectionVisuals();
+        }
+    }
+
+    private void OnOptionMouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (sender is FrameworkElement fe && int.TryParse(fe.Tag?.ToString(), out var choice))
+        {
+            if (_hoveredChoice == choice)
+            {
+                _hoveredChoice = null;
+                RefreshSelectionVisuals();
+            }
+        }
+    }
+
+    private void OnConfirmClick(object sender, MouseButtonEventArgs e)
+    {
+        if (!IsVisible) return;
+        e.Handled = true;
+        ConfirmClicked?.Invoke();
+    }
+
+    private void OnConfirmMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (!IsVisible) return;
+        _hoverConfirm = true;
+        RefreshSelectionVisuals();
+    }
+
+    private void OnConfirmMouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (_hoverConfirm)
+        {
+            _hoverConfirm = false;
+            RefreshSelectionVisuals();
+        }
     }
 
     public void HidePrompt()
@@ -163,8 +253,11 @@ public partial class ModePickerWindow : Window
             Opt1Border,
             Opt1SelectedBadge,
             _selectedChoice == 1,
+            _hoveredChoice == 1 && _supportsAutoEvents,
             activeBg: CreateBrush(0x36, 0xA6, 0xB0, 0xF2),
             activeBorder: CreateBrush(0xFF, 0xA6, 0xB0, 0xF2),
+            hoverBg: CreateBrush(0x20, 0xA6, 0xB0, 0xF2),
+            hoverBorder: CreateBrush(0x70, 0xA6, 0xB0, 0xF2),
             defaultBg: CreateBrush(0x14, 0xFF, 0xFF, 0xFF),
             defaultBorder: CreateBrush(0x24, 0xFF, 0xFF, 0xFF));
 
@@ -172,8 +265,11 @@ public partial class ModePickerWindow : Window
             Opt2Border,
             Opt2SelectedBadge,
             _selectedChoice == 2,
+            _hoveredChoice == 2,
             activeBg: CreateBrush(0x30, 0x82, 0xDB, 0xF7),
             activeBorder: CreateBrush(0xFF, 0x82, 0xDB, 0xF7),
+            hoverBg: CreateBrush(0x20, 0x82, 0xDB, 0xF7),
+            hoverBorder: CreateBrush(0x70, 0x82, 0xDB, 0xF7),
             defaultBg: CreateBrush(0x14, 0xFF, 0xFF, 0xFF),
             defaultBorder: CreateBrush(0x24, 0xFF, 0xFF, 0xFF));
 
@@ -181,8 +277,11 @@ public partial class ModePickerWindow : Window
             Opt3Border,
             Opt3SelectedBadge,
             _selectedChoice == 3,
+            _hoveredChoice == 3,
             activeBg: CreateBrush(0x2E, 0xFF, 0xD4, 0x7D),
             activeBorder: CreateBrush(0xFF, 0xFF, 0xD4, 0x7D),
+            hoverBg: CreateBrush(0x1E, 0xFF, 0xD4, 0x7D),
+            hoverBorder: CreateBrush(0x68, 0xFF, 0xD4, 0x7D),
             defaultBg: CreateBrush(0x14, 0xFF, 0xFF, 0xFF),
             defaultBorder: CreateBrush(0x24, 0xFF, 0xFF, 0xFF));
 
@@ -190,8 +289,11 @@ public partial class ModePickerWindow : Window
             Opt4Border,
             Opt4SelectedBadge,
             _selectedChoice == 4,
+            _hoveredChoice == 4,
             activeBg: CreateBrush(0x2C, 0x94, 0xA3, 0xB8),
             activeBorder: CreateBrush(0xFF, 0xCB, 0xD5, 0xE1),
+            hoverBg: CreateBrush(0x1C, 0x94, 0xA3, 0xB8),
+            hoverBorder: CreateBrush(0x60, 0xCB, 0xD5, 0xE1),
             defaultBg: CreateBrush(0x10, 0xFF, 0xFF, 0xFF),
             defaultBorder: CreateBrush(0x1C, 0xFF, 0xFF, 0xFF));
 
@@ -205,32 +307,32 @@ public partial class ModePickerWindow : Window
                 _ => Opt4Text.Text
             };
 
-            ConfirmBarBorder.Background = CreateBrush(0x2E, 0x4A, 0xC9, 0x7E);
-            ConfirmBarBorder.BorderBrush = CreateBrush(0xE6, 0x4A, 0xC9, 0x7E);
+            ConfirmBarBorder.Background = _hoverConfirm ? CreateBrush(0x42, 0x4A, 0xC9, 0x7E) : CreateBrush(0x2E, 0x4A, 0xC9, 0x7E);
+            ConfirmBarBorder.BorderBrush = _hoverConfirm ? CreateBrush(0xFF, 0x4A, 0xC9, 0x7E) : CreateBrush(0xE6, 0x4A, 0xC9, 0x7E);
             ConfirmKeyBadge.Background = CreateBrush(0x40, 0x4A, 0xC9, 0x7E);
             ConfirmKeyBadge.BorderBrush = CreateBrush(0xFF, 0x4A, 0xC9, 0x7E);
             ConfirmKeyText.Foreground = CreateBrush(0xFF, 0xEC, 0xFD, 0xF5);
             ConfirmActionText.Foreground = CreateBrush(0xFF, 0xEC, 0xFD, 0xF5);
             ConfirmActionText.Text = _language switch
             {
-                "zh-CN" => $"确认并启用「{chosenName}」",
-                "en" => $"Confirm & apply \"{chosenName}\"",
-                _ => $"確認並套用「{chosenName}」"
+                "zh-CN" => $"确认并启用「{chosenName}」（点击或 Ctrl+Enter）",
+                "en" => $"Confirm \"{chosenName}\" (Click or Ctrl+Enter)",
+                _ => $"確認並套用「{chosenName}」（點擊或 Ctrl+Enter）"
             };
         }
         else
         {
-            ConfirmBarBorder.Background = CreateBrush(0x12, 0xFF, 0xFF, 0xFF);
-            ConfirmBarBorder.BorderBrush = CreateBrush(0x26, 0xFF, 0xFF, 0xFF);
+            ConfirmBarBorder.Background = _hoverConfirm ? CreateBrush(0x1C, 0xFF, 0xFF, 0xFF) : CreateBrush(0x12, 0xFF, 0xFF, 0xFF);
+            ConfirmBarBorder.BorderBrush = _hoverConfirm ? CreateBrush(0x40, 0xFF, 0xFF, 0xFF) : CreateBrush(0x26, 0xFF, 0xFF, 0xFF);
             ConfirmKeyBadge.Background = CreateBrush(0x20, 0xFF, 0xFF, 0xFF);
             ConfirmKeyBadge.BorderBrush = CreateBrush(0x40, 0xFF, 0xFF, 0xFF);
             ConfirmKeyText.Foreground = CreateBrush(0xFF, 0x94, 0xA3, 0xB8);
             ConfirmActionText.Foreground = CreateBrush(0xFF, 0x94, 0xA3, 0xB8);
             ConfirmActionText.Text = _language switch
             {
-                "zh-CN" => "请先按 Ctrl+1~4 选择录制模式",
-                "en" => "Press Ctrl+1~4 first to choose a mode",
-                _ => "請先按 Ctrl+1~4 選擇錄影模式"
+                "zh-CN" => "请先按 Ctrl+1~4 或点击选择录制模式",
+                "en" => "Press Ctrl+1~4 or click a mode first",
+                _ => "請先按 Ctrl+1~4 或滑鼠點擊選擇錄影模式"
             };
         }
     }
@@ -239,13 +341,16 @@ public partial class ModePickerWindow : Window
         Border card,
         Border badge,
         bool isSelected,
+        bool isHovered,
         Brush activeBg,
         Brush activeBorder,
+        Brush hoverBg,
+        Brush hoverBorder,
         Brush defaultBg,
         Brush defaultBorder)
     {
-        card.Background = isSelected ? activeBg : defaultBg;
-        card.BorderBrush = isSelected ? activeBorder : defaultBorder;
+        card.Background = isSelected ? activeBg : isHovered ? hoverBg : defaultBg;
+        card.BorderBrush = isSelected ? activeBorder : isHovered ? hoverBorder : defaultBorder;
         card.BorderThickness = isSelected ? new Thickness(1.6) : new Thickness(1);
         badge.Visibility = isSelected ? Visibility.Visible : Visibility.Collapsed;
     }

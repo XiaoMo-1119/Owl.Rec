@@ -12,6 +12,8 @@ namespace OwlRec.App.Overlay;
 
 public partial class ToastWindow : Window
 {
+    private const double BaseWidth = 436.0;
+    private const double BaseHeight = 104.0;
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_TRANSPARENT = 0x00000020;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
@@ -52,7 +54,7 @@ public partial class ToastWindow : Window
             13);
     }
 
-    public void ShowToast(string title, string subtitle, string accentKind, double topOffset = 0)
+    public void ShowToast(string title, string subtitle, string accentKind, double topOffset = 0, int scalePercent = 100)
     {
         TitleText.Text = title;
         SubtitleText.Text = subtitle;
@@ -78,8 +80,16 @@ public partial class ToastWindow : Window
             new MediaPoint(0, 0.5),
             new MediaPoint(0.7, 0.5));
 
+        var clampedPct = Math.Clamp((int)(Math.Round(scalePercent / 25.0) * 25), 75, 200);
+        var scale = clampedPct / 100.0;
+        RootScaleGrid.LayoutTransform = Math.Abs(scale - 1.0) < 0.001
+            ? System.Windows.Media.Transform.Identity
+            : new ScaleTransform(scale, scale);
+        Width = Math.Round(BaseWidth * scale);
+        Height = Math.Round(BaseHeight * scale);
+
         var workArea = SystemParameters.WorkArea;
-        Left = workArea.Right - Width - 16;
+        Left = Math.Max(workArea.Left + 8, workArea.Right - Width - 16);
         Top = workArea.Top + 16 + Math.Max(0, topOffset);
 
         _hideTimer.Stop();

@@ -13,8 +13,7 @@
         Topmost="True"
         ShowInTaskbar="False"
         ShowActivated="False"
-        Focusable="False"
-        IsHitTestVisible="False">
+        Focusable="False">
     <Grid Margin="12"
           UseLayoutRounding="True"
           SnapsToDevicePixels="True"
@@ -134,6 +133,11 @@
 
                         <!-- Option 1: Replay + Highlights -->
                         <Border x:Name="Opt1Border"
+                                Tag="1"
+                                Cursor="Hand"
+                                MouseLeftButtonUp="OnOptionClick"
+                                MouseEnter="OnOptionMouseEnter"
+                                MouseLeave="OnOptionMouseLeave"
                                 CornerRadius="8"
                                 Background="#14FFFFFF"
                                 BorderBrush="#24FFFFFF"
@@ -163,6 +167,11 @@
 
                         <!-- Option 2: Full Match -->
                         <Border x:Name="Opt2Border"
+                                Tag="2"
+                                Cursor="Hand"
+                                MouseLeftButtonUp="OnOptionClick"
+                                MouseEnter="OnOptionMouseEnter"
+                                MouseLeave="OnOptionMouseLeave"
                                 CornerRadius="8"
                                 Background="#14FFFFFF"
                                 BorderBrush="#24FFFFFF"
@@ -187,6 +196,11 @@
 
                         <!-- Option 3: Manual Only -->
                         <Border x:Name="Opt3Border"
+                                Tag="3"
+                                Cursor="Hand"
+                                MouseLeftButtonUp="OnOptionClick"
+                                MouseEnter="OnOptionMouseEnter"
+                                MouseLeave="OnOptionMouseLeave"
                                 CornerRadius="8"
                                 Background="#14FFFFFF"
                                 BorderBrush="#24FFFFFF"
@@ -211,6 +225,11 @@
 
                         <!-- Option 4: Disabled -->
                         <Border x:Name="Opt4Border"
+                                Tag="4"
+                                Cursor="Hand"
+                                MouseLeftButtonUp="OnOptionClick"
+                                MouseEnter="OnOptionMouseEnter"
+                                MouseLeave="OnOptionMouseLeave"
                                 CornerRadius="8"
                                 Background="#10FFFFFF"
                                 BorderBrush="#1CFFFFFF"
@@ -235,6 +254,10 @@
 
                         <!-- Confirm Action Footer -->
                         <Border x:Name="ConfirmBarBorder"
+                                Cursor="Hand"
+                                MouseLeftButtonUp="OnConfirmClick"
+                                MouseEnter="OnConfirmMouseEnter"
+                                MouseLeave="OnConfirmMouseLeave"
                                 CornerRadius="8"
                                 Background="#12FFFFFF"
                                 BorderBrush="#26FFFFFF"

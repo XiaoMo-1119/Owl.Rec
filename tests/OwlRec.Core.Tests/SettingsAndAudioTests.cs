@@ -28,11 +28,15 @@ public class SettingsAndAudioTests
         Assert.Equal(CloseWindowBehavior.Ask, s.CloseBehavior);
         Assert.False(s.Audio.CaptureGameAudioOnly);
         Assert.Equal("XiaoMo-1119/Owl.Rec", s.GitHubRepo);
-        Assert.Equal(8, s.SettingsSchemaVersion);
+        Assert.Equal(9, s.SettingsSchemaVersion);
         Assert.Equal("rows", s.LibraryViewMode);
         Assert.False(s.DisclaimerAccepted);
         Assert.True(s.EnableManualToastOverlay);
+        Assert.True(s.EnableDetectionToast);
+        Assert.True(s.EnableAutoEventToast);
         Assert.True(s.EnableAutoToastOverlay);
+        Assert.Equal(100, s.NotificationScalePercent);
+        Assert.False(s.Audio.CaptureGameAndDiscordAudio);
         Assert.True(new GameEventFilter().RecordAssists);
         Assert.EndsWith("Videos", s.OutputDirectory);
         Assert.DoesNotContain(s.GameProfiles, g => g.GameId == "lol");
@@ -68,7 +72,7 @@ public class SettingsAndAudioTests
         Assert.Equal("Ctrl+F4", s.Hotkeys.ToggleRecording);
         Assert.Equal("F9", s.Hotkeys.AddBookmark);
         Assert.Equal(AppSettings.GetDefaultOutputDirectory(), s.OutputDirectory);
-        Assert.Equal(8, s.SettingsSchemaVersion);
+        Assert.Equal(9, s.SettingsSchemaVersion);
     }
 
     [Fact]
@@ -96,7 +100,7 @@ public class SettingsAndAudioTests
         Assert.Equal("F10", s.Hotkeys.SaveReplay);
         Assert.Equal("F11", s.Hotkeys.ToggleRecording);
         Assert.Equal("F12", s.Hotkeys.AddBookmark);
-        Assert.Equal(8, s.SettingsSchemaVersion);
+        Assert.Equal(9, s.SettingsSchemaVersion);
 
         var lowZoom = new AppSettings { UiZoomPercent = 20 };
         lowZoom.Normalize();
@@ -515,9 +519,219 @@ public class SettingsAndAudioTests
 
         settings.Normalize();
 
-        Assert.Equal(8, settings.SettingsSchemaVersion);
+        Assert.Equal(9, settings.SettingsSchemaVersion);
         Assert.DoesNotContain(settings.GameProfiles, g => g.GameId is "auto_krita" or "steam_280680");
         Assert.Contains(settings.GameProfiles, g => g.GameId == "custom_krita_manual");
         Assert.Contains(settings.GameProfiles, g => g.GameId == "steam_1245620");
+    }
+
+    [Fact]
+    public void V9Migration_CanonicalizesLolCleanupsChatGptAndSplitsNotifications()
+    {
+        var settings = new AppSettings
+        {
+            SettingsSchemaVersion = 8,
+            EnableAutoToastOverlay = false,
+            NotificationScalePercent = 138,
+            Audio = new AudioSettings
+            {
+                CaptureGameAudioOnly = true,
+                CaptureGameAndDiscordAudio = true
+            },
+            GameProfiles =
+            [
+                new GameProfile
+                {
+                    GameId = "auto_chatgpt",
+                    DisplayName = "ChatGPT",
+                    ProcessNames = ["ChatGPT"],
+                    ExecutablePath = @"C:\Program Files\WindowsApps\OpenAI.ChatGPT-Desktop_1.0\ChatGPT.exe"
+                },
+                new GameProfile
+                {
+                    GameId = "auto_leagueclientux",
+                    DisplayName = "LeagueClientUx",
+                    ProcessNames = ["LeagueClientUx"]
+                },
+                new GameProfile
+                {
+                    GameId = "auto_league_of_legends",
+                    DisplayName = "League of Legends",
+                    ProcessNames = ["League of Legends"],
+                    RecordingMode = RecordingMode.FullMatch,
+                    ModeConfirmed = true,
+                    ExecutablePath = @"D:\Riot Games\League of Legends\Game\League of Legends.exe"
+                },
+                new GameProfile
+                {
+                    GameId = "lol",
+                    DisplayName = "英雄聯盟",
+                    ProcessNames = ["League of Legends"],
+                    RecordingMode = RecordingMode.ReplayBufferAndHighlights,
+                    ModeConfirmed = false
+                }
+            ]
+        };
+
+        settings.Normalize();
+
+        Assert.Equal(9, settings.SettingsSchemaVersion);
+        Assert.False(settings.EnableDetectionToast);
+        Assert.False(settings.EnableAutoEventToast);
+        Assert.Equal(150, settings.NotificationScalePercent);
+        Assert.False(settings.Audio.CaptureGameAudioOnly);
+        Assert.True(settings.Audio.CaptureGameAndDiscordAudio);
+
+        Assert.DoesNotContain(settings.GameProfiles, g => g.GameId is "auto_chatgpt" or "auto_leagueclientux" or "auto_league_of_legends");
+        var lol = Assert.Single(settings.GameProfiles, g => g.GameId == "lol");
+        Assert.True(lol.ModeConfirmed);
+        Assert.Equal(RecordingMode.FullMatch, lol.RecordingMode);
+        Assert.Equal(@"D:\Riot Games\League of Legends\Game\League of Legends.exe", lol.ExecutablePath);
+        Assert.True(GameProfile.SupportsAutoEvents(lol));
+    }
+
+    [Fact]
+    public void GameDetection_ExcludesChatGptAndPreemptsStickyAutoWithKnownGame()
+    {
+        Assert.True(GameDetectionManager.IsExcludedGenericFullscreenProcess(
+            "ChatGPT", @"C:\Program Files\WindowsApps\OpenAI.ChatGPT-Desktop_1.2.3\ChatGPT.exe"));
+        Assert.True(GameDetectionManager.IsExcludedGenericFullscreenProcess(
+            "LeagueClientUx", @"D:\Riot Games\League of Legends\LeagueClientUx.exe"));
+
+        var lolProfile = new GameProfile
+        {
+            GameId = "lol",
+            DisplayName = "英雄聯盟",
+            ProcessNames = ["League of Legends"],
+            RecordingMode = RecordingMode.ReplayBufferAndHighlights,
+            ModeConfirmed = true
+        };
+        var someAutoProfile = new GameProfile
+        {
+            GameId = "auto_custom_viewer",
+            DisplayName = "SomeViewer",
+            ProcessNames = ["SomeViewer"],
+            RecordingMode = RecordingMode.FullMatch,
+            ModeConfirmed = false
+        };
+        var settings = new AppSettings
+        {
+            GameProfiles = [lolProfile, someAutoProfile]
+        };
+        settings.Normalize();
+
+        var sticky = new ActiveGameProcess(someAutoProfile, 100, "SomeViewer", IntPtr.Zero);
+        List<GameDetectionManager.ProcessSnapshot> snapshots =
+        [
+            new(100, "SomeViewer", IntPtr.Zero),
+            new(200, "ChatGPT", IntPtr.Zero, @"C:\Program Files\WindowsApps\OpenAI.ChatGPT-Desktop\ChatGPT.exe"),
+            new(300, "League of Legends", new IntPtr(1234), @"D:\Riot Games\League of Legends\Game\League of Legends.exe")
+        ];
+
+        int pendingPid = 0, pendingHits = 0;
+        var detected = GameDetectionManager.DetectFromSnapshots(
+            settings,
+            snapshots,
+            sticky,
+            IntPtr.Zero,
+            null,
+            ref pendingPid,
+            ref pendingHits);
+
+        Assert.NotNull(detected);
+        Assert.Equal("lol", detected.Profile.GameId);
+        Assert.Equal(300, detected.ProcessId);
+
+        // When sticky IS actively in fullscreen foreground (fgFullscreenPid == sticky.ProcessId), do NOT preempt unnecessarily
+        var stickyInForeground = GameDetectionManager.DetectFromSnapshots(
+            settings,
+            snapshots,
+            sticky,
+            new IntPtr(999),
+            100,
+            ref pendingPid,
+            ref pendingHits);
+        Assert.NotNull(stickyInForeground);
+        Assert.Equal(100, stickyInForeground.ProcessId);
+    }
+
+    [Fact]
+    public async Task Orchestrator_ResetSectionPreservesOtherTabsAndResolvesLolCanonically()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"owlrec_sec_{Guid.NewGuid():N}");
+        try
+        {
+            await using var orchestrator = new OwlRec.Core.Services.OwlRecOrchestrator(new AppPaths(root));
+            var s = orchestrator.CurrentSettings;
+            s.DisclaimerAccepted = true;
+            s.UiZoomPercent = 150;
+            s.NotificationScalePercent = 125;
+            s.Fps = 120;
+            s.Audio.CaptureGameAndDiscordAudio = true;
+            s.MaxStorageGb = 120;
+            s.GameProfiles.Add(new GameProfile
+            {
+                GameId = "steam_730",
+                DisplayName = "CS2",
+                ProcessNames = ["cs2"],
+                RecordingMode = RecordingMode.FullMatch,
+                ModeConfirmed = true
+            });
+            await orchestrator.SaveSettingsAsync(s);
+
+            // Reset ONLY General -> must keep Recording FPS/Audio, Storage MaxStorageGb, and GameProfiles
+            var afterGeneral = await orchestrator.ResetSettingsSectionAsync("general");
+            Assert.Equal(100, afterGeneral.UiZoomPercent);
+            Assert.Equal(100, afterGeneral.NotificationScalePercent);
+            Assert.Equal(120, afterGeneral.Fps);
+            Assert.True(afterGeneral.Audio.CaptureGameAndDiscordAudio);
+            Assert.Equal(120, afterGeneral.MaxStorageGb);
+            Assert.Contains(afterGeneral.GameProfiles, g => g.GameId == "steam_730" && g.ModeConfirmed);
+
+            // Reset ONLY Recording -> keeps Storage & GameProfiles
+            var afterRec = await orchestrator.ResetSettingsSectionAsync("recording");
+            Assert.Equal(60, afterRec.Fps);
+            Assert.False(afterRec.Audio.CaptureGameAndDiscordAudio);
+            Assert.Equal(120, afterRec.MaxStorageGb);
+            Assert.Contains(afterRec.GameProfiles, g => g.GameId == "steam_730" && g.ModeConfirmed);
+
+            // Canonical LoL resolution via ResolveOrRegisterProfile supports AutoEvents
+            var genericIncoming = new GameProfile { GameId = "generic", DisplayName = "League of Legends", ProcessNames = ["League of Legends"] };
+            var lolResolved = orchestrator.ResolveOrRegisterProfile(
+                new ActiveGameProcess(genericIncoming, 555, "League of Legends", new IntPtr(10), @"D:\Riot Games\League of Legends\Game\League of Legends.exe"),
+                out var added);
+            Assert.True(added);
+            Assert.Equal("lol", lolResolved.GameId);
+            Assert.True(GameProfile.SupportsAutoEvents(lolResolved));
+
+            // Full reset via "system" resets everything while preserving DisclaimerAccepted
+            var afterSystem = await orchestrator.ResetSettingsSectionAsync("system");
+            Assert.Equal(30.0, afterSystem.MaxStorageGb);
+            Assert.DoesNotContain(afterSystem.GameProfiles, g => g.GameId == "steam_730");
+            Assert.True(afterSystem.DisclaimerAccepted);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void WasapiAudioPipeMixer_SelectTreeRootPids_ExcludesChildSubprocesses()
+    {
+        var procs = new (int Pid, int ParentPid, string Name)[]
+        {
+            (100, 10, "Discord.exe"),
+            (101, 100, "Discord.exe"),
+            (102, 101, "Discord.exe"),
+            (200, 10, "DiscordPTB.exe"),
+            (300, 10, "chrome.exe")
+        };
+        var targets = new HashSet<string>(["Discord", "DiscordPTB", "DiscordCanary"], StringComparer.OrdinalIgnoreCase);
+
+        var roots = WasapiAudioPipeMixer.SelectTreeRootPids(procs, targets);
+
+        Assert.Equal([100, 200], roots);
     }
 }

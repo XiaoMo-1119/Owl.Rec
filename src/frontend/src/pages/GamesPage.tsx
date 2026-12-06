@@ -21,7 +21,7 @@ interface GamesPageProps {
   darktideDiagnostics: DarktideDiagnosticEntry[];
   darktideLogsDir: string;
   darktideActiveLog?: string | null;
-  onSaveSettings: (next: AppSettings) => Promise<void>;
+  onSaveSettings: (next: AppSettings | ((prev: AppSettings) => AppSettings)) => Promise<void>;
 }
 
 export function GamesPage({
@@ -93,8 +93,10 @@ export function GamesPage({
   }, [scanMenuOpen]);
 
   const updateProfile = (gameId: string, updater: (p: GameProfile) => GameProfile) => {
-    const nextProfiles = settings.gameProfiles.map((p) => (p.gameId === gameId ? updater(p) : p));
-    void onSaveSettings({ ...settings, gameProfiles: nextProfiles });
+    void onSaveSettings((prev) => ({
+      ...prev,
+      gameProfiles: prev.gameProfiles.map((p) => (p.gameId === gameId ? updater(p) : p)),
+    }));
   };
 
   const handleAddCustomGame = async () => {
@@ -103,13 +105,42 @@ export function GamesPage({
 
     const fileName = exePath.split(/[/\\]/).pop() ?? 'Game.exe';
     const baseName = fileName.replace(/\.exe$/i, '');
-    const id = `custom_${baseName.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${Date.now().toString(36)}`;
+    const lowerBase = baseName.toLowerCase();
+    const canonical =
+      lowerBase === 'league of legends'
+        ? { id: 'lol', name: '英雄聯盟', supportsAuto: true }
+        : lowerBase === 'tftclient-win64-shipping'
+        ? { id: 'tft', name: '聯盟戰棋', supportsAuto: true }
+        : lowerBase === 'valorant-win64-shipping'
+        ? { id: 'riot_valorant', name: '特戰英豪 (VALORANT)', supportsAuto: true }
+        : null;
+
+    if (canonical) {
+      const existing = settings.gameProfiles.find((g) => g.gameId.toLowerCase() === canonical.id);
+      if (existing) {
+        await onSaveSettings((prev) => ({
+          ...prev,
+          gameProfiles: prev.gameProfiles.map((g) =>
+            g.gameId === existing.gameId
+              ? {
+                  ...g,
+                  executablePath: exePath,
+                  processNames: g.processNames.includes(baseName) ? g.processNames : [...g.processNames, baseName],
+                }
+              : g
+          ),
+        }));
+        return;
+      }
+    }
+
+    const id = canonical ? canonical.id : `custom_${baseName.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${Date.now().toString(36)}`;
 
     const newProfile: GameProfile = {
       gameId: id,
-      displayName: baseName,
+      displayName: canonical ? canonical.name : baseName,
       processNames: [baseName],
-      recordingMode: 'FullMatch',
+      recordingMode: canonical?.supportsAuto ? 'ReplayBufferAndHighlights' : 'FullMatch',
       isBuiltIn: false,
       modeConfirmed: false,
       eventFilter: {
@@ -124,10 +155,10 @@ export function GamesPage({
       executablePath: exePath,
     };
 
-    await onSaveSettings({
-      ...settings,
-      gameProfiles: [...settings.gameProfiles, newProfile],
-    });
+    await onSaveSettings((prev) => ({
+      ...prev,
+      gameProfiles: [...prev.gameProfiles, newProfile],
+    }));
   };
 
   const runLibraryScan = async (platform: 'Steam' | 'Riot', drive: string, refreshDrives = false) => {
@@ -246,18 +277,24 @@ export function GamesPage({
       };
     });
 
-    await onSaveSettings({
-      ...settings,
-      gameProfiles: [...settings.gameProfiles, ...addedProfiles],
+    await onSaveSettings((prev) => {
+      const existingIds = new Set(prev.gameProfiles.map((p) => p.gameId.toLowerCase()));
+      return {
+        ...prev,
+        gameProfiles: [
+          ...prev.gameProfiles,
+          ...addedProfiles.filter((ap) => !existingIds.has(ap.gameId.toLowerCase())),
+        ],
+      };
     });
     setScanModalOpen(false);
   };
 
   const handleRemoveCustom = (gameId: string) => {
-    void onSaveSettings({
-      ...settings,
-      gameProfiles: settings.gameProfiles.filter((g) => g.gameId !== gameId),
-    });
+    void onSaveSettings((prev) => ({
+      ...prev,
+      gameProfiles: prev.gameProfiles.filter((g) => g.gameId !== gameId),
+    }));
   };
 
   const handleTestDarktideLog = async () => {
@@ -358,7 +395,7 @@ export function GamesPage({
         </div>
       </div>
 
-      <label className="dpm-glass rounded-md px-4 py-3 flex items-center justify-between cursor-pointer">
+      <label className="dpm-glass card-hover-lift rounded-md px-4 py-3 flex items-center justify-between cursor-pointer">
         <div>
           <p className="text-xs font-semibold text-white">{t('games.autoFullscreen')}</p>
           <p className="text-[11px] text-[#9B9C9E]">{t('games.autoFullscreenDesc')}</p>
@@ -366,7 +403,7 @@ export function GamesPage({
         <input
           type="checkbox"
           checked={settings.autoDetectFullscreenGames}
-          onChange={(e) => void onSaveSettings({ ...settings, autoDetectFullscreenGames: e.target.checked })}
+          onChange={(e) => void onSaveSettings((prev) => ({ ...prev, autoDetectFullscreenGames: e.target.checked }))}
           className="w-4 h-4 accent-[#A6B0F2] cursor-pointer"
         />
       </label>
@@ -483,7 +520,7 @@ export function GamesPage({
               ref={(el) => {
                 cardRefs.current[profile.gameId] = el;
               }}
-              className={`dpm-glass neon-edge-left ${neonEdge} rounded-md p-4 space-y-3.5 transition-shadow duration-300 ${
+              className={`dpm-glass card-hover-lift neon-edge-left ${neonEdge} rounded-md p-4 space-y-3.5 transition-shadow duration-300 ${
                 isHighlighted ? 'ring-1 ring-[#A6B0F2]/70 shadow-[0_0_24px_rgba(166,176,242,0.22)]' : ''
               }`}
             >

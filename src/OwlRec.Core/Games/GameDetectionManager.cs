@@ -19,20 +19,34 @@ public sealed class GameDetectionManager : IAsyncDisposable
     {
         // Browsers & dev tools
         "explorer", "chrome", "msedge", "firefox", "brave", "opera",
-        "code", "devenv", "rider64", "discord", "slack", "teams",
-        "spotify", "vlc", "mpv", "obs64", "owlrec", "dwm",
+        "code", "devenv", "rider64", "discord", "slack", "teams", "ms-teams",
+        "spotify", "vlc", "mpv", "obs64", "owlrec", "owl.rec", "dwm",
         "applicationframehost", "shellexperiencehost", "searchhost", "taskmgr",
         "powershell", "pwsh", "cmd", "windowsterminal",
+        // AI assistants, notes & chat desktop apps
+        "chatgpt", "claude", "copilot", "perplexity", "cursor", "notion", "obsidian",
+        "wechat", "weixin", "line", "telegram", "qq", "tim", "lark", "feishu", "zoom",
+        "msedgewebview2", "webview2",
+        // Game launchers & client UI shells (avoid confusing launchers/clients with actual match binaries)
+        "leagueclient", "leagueclientux", "leagueclientuxrender",
+        "riotclientservices", "riotclientux", "riotclientuxrender", "riot client",
+        "steam", "steamwebhelper", "epicgameslauncher", "battle.net", "ubisoftconnect",
+        "eadesktop", "gog galaxy", "playnite.desktopapp", "xboxpcapp", "winstore.app",
         // Screenshot & snipping utilities (Win+Shift+S, etc.)
         "screenclippinghost", "snippingtool", "screensketch", "snipaste",
         "sharex", "greenshot", "lightshot", "pixpin", "flameshot",
-        // Windows shell overlays & system UI
+        // Windows shell overlays, productivity & system UI
         "startmenuexperiencehost", "shellhost", "lockapp", "logonui",
         "textinputhost", "searchapp", "searchui", "widgets", "systemsettings",
         "pickerhost", "credentialuibroker", "cortana", "phoneexperiencehost", "crossdeviceresume",
-        // Overlays, remote desktop & players
+        "mspaint", "notepad", "calc", "calculatorapp", "winword", "excel", "onenote",
+        "outlook", "olk", "thunderbird", "foxmail", "everything", "qbittorrent", "utorrent",
+        "bitcomet", "idman", "7zfm", "winrar", "bandizip",
+        // Overlays, hardware utilities, wallpapers & players
         "gamebar", "gamebarftserver", "xboxgamebar", "nvidia overlay",
         "nvdisplay.container", "radeonsoftware", "overwolf", "rtss",
+        "hwinfo64", "cpuz", "gpuz", "msiafterburner", "icue", "lghub", "lghub_agent",
+        "armourycrate", "synapse3", "wallpaper32", "wallpaper64", "lively", "translucenttb", "powertoys",
         "mstsc", "msrdc", "anydesk", "teamviewer", "powerpnt",
         "photos", "microsoft.photos", "video.ui", "potplayermini64", "potplayer", "mpc-hc64", "kodi",
         // Drawing, creative & editing software
@@ -40,6 +54,8 @@ public sealed class GameDetectionManager : IAsyncDisposable
         "paintdotnet", "sai", "sai2", "medibangpaintpro", "blender", "aseprite",
         "resolve", "figma"
     };
+
+    internal sealed record ProcessSnapshot(int ProcessId, string ProcessName, IntPtr MainWindowHandle, string? ExecutablePath = null);
 
     private readonly MonitorLocator _monitorLocator;
     private readonly Func<AppSettings> _getSettings;
@@ -138,38 +154,72 @@ public sealed class GameDetectionManager : IAsyncDisposable
         var processes = Process.GetProcesses();
         try
         {
-            // Keep sticky if current process is still alive.
+            var snapshots = processes
+                .Select(p => new ProcessSnapshot(p.Id, p.ProcessName, SafeGetWindowHandle(p)))
+                .ToList();
+
             ActiveGameProcess? sticky;
             lock (_gate) { sticky = _current; }
-            if (sticky is not null)
+
+            var fgHwnd = GetForegroundWindow();
+            int? fgFullscreenPid = null;
+            if (fgHwnd != IntPtr.Zero && _monitorLocator.IsWindowFullscreen(fgHwnd))
             {
-                var stillAlive = processes.FirstOrDefault(p => p.Id == sticky.ProcessId);
-                if (stillAlive is not null)
-                {
-                    var latestProfile = settings.GameProfiles.FirstOrDefault(g =>
-                        !g.GameId.Equals("generic", StringComparison.OrdinalIgnoreCase) &&
-                        (g.GameId.Equals(sticky.Profile.GameId, StringComparison.OrdinalIgnoreCase) ||
-                         g.ProcessNames.Any(pn => string.Equals(Path.GetFileNameWithoutExtension(pn), sticky.ProcessName, StringComparison.OrdinalIgnoreCase))))
-                        ?? settings.GameProfiles.FirstOrDefault(g => g.GameId.Equals(sticky.Profile.GameId, StringComparison.OrdinalIgnoreCase))
-                        ?? sticky.Profile;
-                    if (latestProfile.RecordingMode != RecordingMode.Disabled)
-                    {
-                        var hwnd = SafeGetWindowHandle(stillAlive);
-                        return sticky with { Profile = latestProfile, MainWindowHandle = hwnd != IntPtr.Zero ? hwnd : sticky.MainWindowHandle };
-                    }
-                    return null;
-                }
+                GetWindowThreadProcessId(fgHwnd, out var pid);
+                if (pid > 0) fgFullscreenPid = (int)pid;
             }
 
-            // 1. Check built-in and custom profiles in priority order (LoL -> Darktide -> custom).
+            return DetectFromSnapshots(
+                settings,
+                snapshots,
+                sticky,
+                fgHwnd,
+                fgFullscreenPid,
+                ref _pendingFullscreenPid,
+                ref _pendingFullscreenHits,
+                TryGetProcessExecutablePath);
+        }
+        finally
+        {
+            foreach (var p in processes)
+            {
+                p.Dispose();
+            }
+        }
+    }
+
+    internal static ActiveGameProcess? DetectFromSnapshots(
+        AppSettings settings,
+        IReadOnlyList<ProcessSnapshot> processes,
+        ActiveGameProcess? sticky,
+        IntPtr fgHwnd,
+        int? fgFullscreenPid,
+        ref int pendingFullscreenPid,
+        ref int pendingFullscreenHits,
+        Func<int, string?>? resolveExecutablePath = null)
+    {
+        static bool IsAutoOrGenericId(string? id) =>
+            string.IsNullOrWhiteSpace(id) ||
+            id.Equals("generic", StringComparison.OrdinalIgnoreCase) ||
+            id.StartsWith("auto_", StringComparison.OrdinalIgnoreCase);
+
+        static int ProfilePriority(GameProfile g) => g.GameId.ToLowerInvariant() switch
+        {
+            "lol" => 0,
+            "tft" => 1,
+            "riot_valorant" => 2,
+            "darktide" => 3,
+            _ when !g.GameId.StartsWith("auto_", StringComparison.OrdinalIgnoreCase) => 4,
+            _ => 5
+        };
+
+        ActiveGameProcess? MatchConfiguredProfile(bool excludeAutoProfiles)
+        {
             var orderedProfiles = settings.GameProfiles
-                .Where(g => g.RecordingMode != RecordingMode.Disabled && g.ProcessNames.Count > 0)
-                .OrderBy(g => g.GameId switch
-                {
-                    "lol" => 0,
-                    "darktide" => 1,
-                    _ => 2
-                });
+                .Where(g => g.RecordingMode != RecordingMode.Disabled &&
+                            g.ProcessNames.Count > 0 &&
+                            (!excludeAutoProfiles || !IsAutoOrGenericId(g.GameId)))
+                .OrderBy(ProfilePriority);
 
             foreach (var profile in orderedProfiles)
             {
@@ -181,84 +231,199 @@ public sealed class GameDetectionManager : IAsyncDisposable
 
                     if (match is not null)
                     {
+                        var exe = match.ExecutablePath ?? resolveExecutablePath?.Invoke(match.ProcessId);
+                        if (IsAutoOrGenericId(profile.GameId) && IsExcludedGenericFullscreenProcess(match.ProcessName, exe))
+                        {
+                            continue;
+                        }
+
                         return new ActiveGameProcess(
                             profile,
-                            match.Id,
+                            match.ProcessId,
                             match.ProcessName,
-                            SafeGetWindowHandle(match),
-                            TryGetProcessExecutablePath(match.Id));
+                            match.MainWindowHandle,
+                            exe);
                     }
                 }
             }
 
-            // 2. Fallback: fullscreen foreground game detection under generic profile.
-            var generic = settings.GameProfiles.FirstOrDefault(g => g.GameId == "generic");
-            if (settings.AutoDetectFullscreenGames && generic is { RecordingMode: not RecordingMode.Disabled })
-            {
-                var fgHwnd = GetForegroundWindow();
-                if (fgHwnd != IntPtr.Zero && _monitorLocator.IsWindowFullscreen(fgHwnd))
-                {
-                    GetWindowThreadProcessId(fgHwnd, out var pid);
-                    if (pid > 0)
-                    {
-                        var fgProc = processes.FirstOrDefault(p => p.Id == (int)pid);
-                        var exePath = fgProc is not null ? TryGetProcessExecutablePath(fgProc.Id) : null;
-                        var alreadyKnownDisabled = fgProc is not null && settings.GameProfiles.Any(g =>
-                            g.RecordingMode == RecordingMode.Disabled &&
-                            (g.ProcessNames.Any(pn => string.Equals(Path.GetFileNameWithoutExtension(pn), fgProc.ProcessName, StringComparison.OrdinalIgnoreCase)) ||
-                             (!string.IsNullOrWhiteSpace(exePath) && !string.IsNullOrWhiteSpace(g.ExecutablePath) &&
-                              string.Equals(g.ExecutablePath, exePath, StringComparison.OrdinalIgnoreCase))));
-                        if (fgProc is not null && !alreadyKnownDisabled && !IsExcludedGenericFullscreenProcess(fgProc.ProcessName, exePath))
-                        {
-                            if (_pendingFullscreenPid == fgProc.Id)
-                            {
-                                _pendingFullscreenHits++;
-                            }
-                            else
-                            {
-                                _pendingFullscreenPid = fgProc.Id;
-                                _pendingFullscreenHits = 1;
-                            }
-
-                            if (_pendingFullscreenHits >= 2)
-                            {
-                                var customProfile = new GameProfile
-                                {
-                                    GameId = "generic",
-                                    DisplayName = fgProc.ProcessName,
-                                    ProcessNames = [fgProc.ProcessName],
-                                    RecordingMode = generic.RecordingMode,
-                                    IsBuiltIn = false,
-                                    EventFilter = generic.EventFilter,
-                                    PreRollSeconds = generic.PreRollSeconds,
-                                    PostRollSeconds = generic.PostRollSeconds,
-                                    ExecutablePath = exePath
-                                };
-                                return new ActiveGameProcess(
-                                    customProfile,
-                                    fgProc.Id,
-                                    fgProc.ProcessName,
-                                    fgHwnd,
-                                    exePath);
-                            }
-
-                            return null;
-                        }
-                    }
-                }
-            }
-
-            _pendingFullscreenPid = 0;
-            _pendingFullscreenHits = 0;
             return null;
         }
-        finally
+
+        // Check if current sticky process is still alive (and not preempted by a known configured game).
+        if (sticky is not null)
         {
-            foreach (var p in processes)
+            var stillAlive = processes.FirstOrDefault(p => p.ProcessId == sticky.ProcessId);
+            if (stillAlive is not null)
             {
-                p.Dispose();
+                var stickyExe = sticky.ExecutablePath ?? stillAlive.ExecutablePath ?? resolveExecutablePath?.Invoke(stillAlive.ProcessId);
+                var latestProfile = settings.GameProfiles.FirstOrDefault(g =>
+                    !g.GameId.Equals("generic", StringComparison.OrdinalIgnoreCase) &&
+                    (g.GameId.Equals(sticky.Profile.GameId, StringComparison.OrdinalIgnoreCase) ||
+                     g.ProcessNames.Any(pn => string.Equals(Path.GetFileNameWithoutExtension(pn), sticky.ProcessName, StringComparison.OrdinalIgnoreCase))))
+                    ?? settings.GameProfiles.FirstOrDefault(g => g.GameId.Equals(sticky.Profile.GameId, StringComparison.OrdinalIgnoreCase))
+                    ?? sticky.Profile;
+
+                var stickyIsAutoOrGeneric = IsAutoOrGenericId(latestProfile.GameId);
+                if (stickyIsAutoOrGeneric && IsExcludedGenericFullscreenProcess(sticky.ProcessName, stickyExe))
+                {
+                    sticky = null;
+                }
+                else if (latestProfile.RecordingMode == RecordingMode.Disabled)
+                {
+                    return null;
+                }
+                else
+                {
+                    if (stickyIsAutoOrGeneric)
+                    {
+                        var preemptingKnownGame = MatchConfiguredProfile(excludeAutoProfiles: true);
+                        if (preemptingKnownGame is not null &&
+                            (fgFullscreenPid != sticky.ProcessId || preemptingKnownGame.ProcessId == fgFullscreenPid))
+                        {
+                            pendingFullscreenPid = 0;
+                            pendingFullscreenHits = 0;
+                            return preemptingKnownGame;
+                        }
+                    }
+
+                    // If current process is an unconfirmed generic/auto detection and user switched to another fullscreen game, allow preemption after 2 hits.
+                    if (stickyIsAutoOrGeneric &&
+                        !latestProfile.ModeConfirmed &&
+                        fgFullscreenPid is int fgPid &&
+                        fgPid != sticky.ProcessId)
+                    {
+                        var preemptingFg = TryDetectFullscreenFallback(
+                            settings,
+                            processes,
+                            fgHwnd,
+                            fgPid,
+                            ref pendingFullscreenPid,
+                            ref pendingFullscreenHits,
+                            resolveExecutablePath);
+                        if (preemptingFg is not null)
+                        {
+                            return preemptingFg;
+                        }
+                    }
+
+                    var hwnd = stillAlive.MainWindowHandle;
+                    return sticky with
+                    {
+                        Profile = latestProfile,
+                        MainWindowHandle = hwnd != IntPtr.Zero ? hwnd : sticky.MainWindowHandle,
+                        ExecutablePath = stickyExe
+                    };
+                }
             }
         }
+
+        // 1. Check built-in, scanned, and custom profiles in priority order.
+        var configuredMatch = MatchConfiguredProfile(excludeAutoProfiles: false);
+        if (configuredMatch is not null)
+        {
+            pendingFullscreenPid = 0;
+            pendingFullscreenHits = 0;
+            return configuredMatch;
+        }
+
+        // 2. Fallback: fullscreen foreground game detection under generic profile.
+        if (fgFullscreenPid is int fallbackFgPid)
+        {
+            var fgDetected = TryDetectFullscreenFallback(
+                settings,
+                processes,
+                fgHwnd,
+                fallbackFgPid,
+                ref pendingFullscreenPid,
+                ref pendingFullscreenHits,
+                resolveExecutablePath);
+            if (fgDetected is not null)
+            {
+                return fgDetected;
+            }
+            return null;
+        }
+
+        pendingFullscreenPid = 0;
+        pendingFullscreenHits = 0;
+        return null;
+    }
+
+    private static ActiveGameProcess? TryDetectFullscreenFallback(
+        AppSettings settings,
+        IReadOnlyList<ProcessSnapshot> processes,
+        IntPtr fgHwnd,
+        int fgPid,
+        ref int pendingFullscreenPid,
+        ref int pendingFullscreenHits,
+        Func<int, string?>? resolveExecutablePath)
+    {
+        var generic = settings.GameProfiles.FirstOrDefault(g => g.GameId == "generic");
+        if (!settings.AutoDetectFullscreenGames || generic is not { RecordingMode: not RecordingMode.Disabled })
+        {
+            pendingFullscreenPid = 0;
+            pendingFullscreenHits = 0;
+            return null;
+        }
+
+        var fgProc = processes.FirstOrDefault(p => p.ProcessId == fgPid);
+        if (fgProc is null)
+        {
+            pendingFullscreenPid = 0;
+            pendingFullscreenHits = 0;
+            return null;
+        }
+
+        var exePath = fgProc.ExecutablePath ?? resolveExecutablePath?.Invoke(fgProc.ProcessId);
+        var canonRiot = GameProfile.TryResolveCanonicalRiotGame(fgProc.ProcessName, exePath);
+        var alreadyKnownDisabled = settings.GameProfiles.Any(g =>
+            g.RecordingMode == RecordingMode.Disabled &&
+            ((canonRiot is { } canon && string.Equals(g.GameId, canon.GameId, StringComparison.OrdinalIgnoreCase)) ||
+             g.ProcessNames.Any(pn => string.Equals(Path.GetFileNameWithoutExtension(pn), fgProc.ProcessName, StringComparison.OrdinalIgnoreCase)) ||
+             (!string.IsNullOrWhiteSpace(exePath) && !string.IsNullOrWhiteSpace(g.ExecutablePath) &&
+              string.Equals(g.ExecutablePath, exePath, StringComparison.OrdinalIgnoreCase))));
+
+        if (alreadyKnownDisabled || IsExcludedGenericFullscreenProcess(fgProc.ProcessName, exePath))
+        {
+            pendingFullscreenPid = 0;
+            pendingFullscreenHits = 0;
+            return null;
+        }
+
+        if (pendingFullscreenPid == fgProc.ProcessId)
+        {
+            pendingFullscreenHits++;
+        }
+        else
+        {
+            pendingFullscreenPid = fgProc.ProcessId;
+            pendingFullscreenHits = 1;
+        }
+
+        if (pendingFullscreenHits < 2)
+        {
+            return null;
+        }
+
+        var customProfile = new GameProfile
+        {
+            GameId = canonRiot?.GameId ?? "generic",
+            DisplayName = canonRiot?.DisplayName ?? fgProc.ProcessName,
+            ProcessNames = [canonRiot?.CanonicalProcess ?? fgProc.ProcessName],
+            RecordingMode = canonRiot is not null ? RecordingMode.ReplayBufferAndHighlights : generic.RecordingMode,
+            IsBuiltIn = false,
+            EventFilter = generic.EventFilter,
+            PreRollSeconds = generic.PreRollSeconds,
+            PostRollSeconds = generic.PostRollSeconds,
+            ExecutablePath = exePath
+        };
+        return new ActiveGameProcess(
+            customProfile,
+            fgProc.ProcessId,
+            fgProc.ProcessName,
+            fgHwnd != IntPtr.Zero ? fgHwnd : fgProc.MainWindowHandle,
+            exePath);
     }
 
     public static bool IsExcludedGenericFullscreenProcess(string? processName, string? executablePath)
@@ -266,7 +431,13 @@ public sealed class GameDetectionManager : IAsyncDisposable
         if (string.IsNullOrWhiteSpace(processName)) return true;
         var trimmed = processName.Trim();
         var cleanName = trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? trimmed[..^4] : trimmed;
-        if (ExcludedFullscreenProcesses.Contains(cleanName)) return true;
+        if (ExcludedFullscreenProcesses.Contains(cleanName) ||
+            cleanName.StartsWith("ChatGPT", StringComparison.OrdinalIgnoreCase) ||
+            cleanName.StartsWith("LeagueClient", StringComparison.OrdinalIgnoreCase) ||
+            cleanName.StartsWith("RiotClient", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
 
         if (!string.IsNullOrWhiteSpace(executablePath))
         {
@@ -278,6 +449,13 @@ public sealed class GameDetectionManager : IAsyncDisposable
                 {
                     return true;
                 }
+            }
+
+            if (executablePath.Contains(@"\OpenAI.ChatGPT-Desktop", StringComparison.OrdinalIgnoreCase) ||
+                executablePath.Contains(@"\ChatGPT\", StringComparison.OrdinalIgnoreCase) ||
+                executablePath.Contains(@"\Riot Client\", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
             }
         }
 

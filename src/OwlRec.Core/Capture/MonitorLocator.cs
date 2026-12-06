@@ -8,6 +8,10 @@ public sealed class MonitorLocator
 {
     private const uint MONITORINFOF_PRIMARY = 1;
     private const uint MONITOR_DEFAULTTONEAREST = 2;
+    private const int GWL_STYLE = -16;
+    private const uint WS_CAPTION = 0x00C00000;
+    private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+    private const int DWMWA_CLOAKED = 14;
     private const uint QDC_ONLY_ACTIVE_PATHS = 0x00000002;
     private const uint DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME = 1;
     private const uint DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME = 2;
@@ -48,6 +52,24 @@ public sealed class MonitorLocator
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hwnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsZoomed(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool EnumDisplayDevices(string? lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
@@ -374,7 +396,23 @@ public sealed class MonitorLocator
     public bool IsWindowFullscreen(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero) return false;
-        if (!GetWindowRect(hwnd, out var winRect)) return false;
+        if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return false;
+
+        if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
+        {
+            return false;
+        }
+
+        var style = GetWindowLong(hwnd, GWL_STYLE);
+        if (IsZoomed(hwnd) && (style & WS_CAPTION) == WS_CAPTION)
+        {
+            return false;
+        }
+
+        if (DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT winRect, Marshal.SizeOf<RECT>()) != 0)
+        {
+            if (!GetWindowRect(hwnd, out winRect)) return false;
+        }
 
         var hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
@@ -385,6 +423,9 @@ public sealed class MonitorLocator
         var winWidth = winRect.Right - winRect.Left;
         var winHeight = winRect.Bottom - winRect.Top;
 
-        return winWidth >= monWidth * 0.95 && winHeight >= monHeight * 0.95;
+        return winWidth >= monWidth - 4 &&
+               winHeight >= monHeight - 4 &&
+               winRect.Left <= mi.rcMonitor.Left + 4 &&
+               winRect.Top <= mi.rcMonitor.Top + 4;
     }
 }

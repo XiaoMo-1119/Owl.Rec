@@ -193,6 +193,39 @@ public sealed class GameProfile
                gameId.Equals("riot_valorant", StringComparison.OrdinalIgnoreCase);
     }
 
+    public static bool SupportsAutoEvents(GameProfile? profile)
+    {
+        if (profile is null) return false;
+        if (SupportsAutoEvents(profile.GameId)) return true;
+        if (TryResolveCanonicalRiotGame(null, profile.ExecutablePath) is not null) return true;
+        return profile.ProcessNames.Any(p => TryResolveCanonicalRiotGame(p, null) is not null);
+    }
+
+    public static (string GameId, string DisplayName, string CanonicalProcess)? TryResolveCanonicalRiotGame(
+        string? processName,
+        string? executablePath = null)
+    {
+        foreach (var candidate in new[] { processName, executablePath })
+        {
+            if (string.IsNullOrWhiteSpace(candidate)) continue;
+            var clean = Path.GetFileNameWithoutExtension(candidate.Trim().Trim('"'));
+            if (clean.Equals("League of Legends", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("lol", "英雄聯盟", "League of Legends");
+            }
+            if (clean.Equals("TFTClient-Win64-Shipping", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("tft", "聯盟戰棋", "TFTClient-Win64-Shipping");
+            }
+            if (clean.Equals("VALORANT-Win64-Shipping", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("riot_valorant", "特戰英豪 (VALORANT)", "VALORANT-Win64-Shipping");
+            }
+        }
+
+        return null;
+    }
+
     public static List<GameProfile> CreateDefaultProfiles() =>
     [
         new GameProfile
@@ -221,6 +254,7 @@ public sealed class AudioSettings
 {
     public bool CaptureSystemAudio { get; set; } = true;
     public bool CaptureGameAudioOnly { get; set; } = false;
+    public bool CaptureGameAndDiscordAudio { get; set; } = false;
     public string SystemDeviceId { get; set; } = string.Empty;
     public double SystemVolume { get; set; } = 1.0;
     public bool CaptureMicrophone { get; set; } = true;
@@ -255,7 +289,7 @@ public sealed class AppSettings
         return "en";
     }
 
-    public int SettingsSchemaVersion { get; set; } = 7;
+    public int SettingsSchemaVersion { get; set; } = 9;
     public string Language { get; set; } = DetectDefaultLanguage();
     public CaptureSourceMode CaptureSource { get; set; } = CaptureSourceMode.AutoGameMonitorDxgi;
     public int MonitorIndex { get; set; } = 0;
@@ -279,6 +313,9 @@ public sealed class AppSettings
     public bool EnableToastOverlay { get; set; } = true;
     public bool EnableManualToastOverlay { get; set; } = true;
     public bool EnableAutoToastOverlay { get; set; } = true;
+    public bool EnableDetectionToast { get; set; } = true;
+    public bool EnableAutoEventToast { get; set; } = true;
+    public int NotificationScalePercent { get; set; } = 100;
     public bool AutoDetectFullscreenGames { get; set; } = true;
     public string CustomFfmpegPath { get; set; } = string.Empty;
     public string GitHubRepo { get; set; } = "XiaoMo-1119/Owl.Rec";
@@ -318,6 +355,10 @@ public sealed class AppSettings
             _ => "zh-TW"
         };
         Audio ??= new AudioSettings();
+        if (Audio.CaptureGameAudioOnly && Audio.CaptureGameAndDiscordAudio)
+        {
+            Audio.CaptureGameAudioOnly = false;
+        }
         Audio.SystemVolume = Math.Clamp(Audio.SystemVolume, 0.0, 2.0);
         Audio.MicrophoneVolume = Math.Clamp(Audio.MicrophoneVolume, 0.0, 2.0);
         Hotkeys ??= new HotkeySettings();
@@ -449,7 +490,29 @@ public sealed class AppSettings
             SettingsSchemaVersion = 8;
         }
 
+        if (SettingsSchemaVersion < 9)
+        {
+            EnableDetectionToast = EnableAutoToastOverlay;
+            EnableAutoEventToast = EnableAutoToastOverlay;
+            if (NotificationScalePercent < 75 || NotificationScalePercent > 200)
+            {
+                NotificationScalePercent = 100;
+            }
+
+            GameProfiles.RemoveAll(g =>
+                (g.GameId.StartsWith("steam_", StringComparison.OrdinalIgnoreCase) ||
+                 g.GameId.StartsWith("auto_", StringComparison.OrdinalIgnoreCase)) &&
+                (SteamAppFilter.IsExcludedProfile(g.GameId, g.DisplayName) ||
+                 GameDetectionManager.IsExcludedGenericFullscreenProcess(g.ProcessNames.FirstOrDefault() ?? g.DisplayName, g.ExecutablePath)));
+
+            SettingsSchemaVersion = 9;
+        }
+
+        NotificationScalePercent = Math.Clamp((int)(Math.Round(NotificationScalePercent / 25.0) * 25), 75, 200);
+        EnableAutoToastOverlay = EnableDetectionToast || EnableAutoEventToast;
         EnableToastOverlay = EnableManualToastOverlay || EnableAutoToastOverlay;
+
+        NormalizeCanonicalRiotProfiles();
 
         // Migrate default install Videos folder from old Programs\OWLREC\Videos to Programs\Owl.Rec\Videos
         var oldProgramsVideos = Path.Combine(
@@ -486,11 +549,80 @@ public sealed class AppSettings
             {
                 profile.ModeConfirmed = true;
             }
-            if (!GameProfile.SupportsAutoEvents(profile.GameId) &&
+            if (!GameProfile.SupportsAutoEvents(profile) &&
                 profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights)
             {
                 profile.RecordingMode = RecordingMode.FullMatch;
             }
+        }
+    }
+
+    private void NormalizeCanonicalRiotProfiles()
+    {
+        if (GameProfiles.Count == 0) return;
+        const StringComparison comp = StringComparison.OrdinalIgnoreCase;
+        var comparer = StringComparer.OrdinalIgnoreCase;
+
+        string[] riotLauncherClients = ["leagueclient", "leagueclientux", "leagueclientuxrender", "riotclientservices", "riotclientux", "riotclientuxrender", "riot client"];
+        GameProfiles.RemoveAll(g =>
+            g.GameId.StartsWith("auto_leagueclient", comp) ||
+            g.GameId.StartsWith("auto_riotclient", comp) ||
+            (g.GameId.StartsWith("auto_", comp) && g.ProcessNames.Any(pn => riotLauncherClients.Contains(Path.GetFileNameWithoutExtension(pn), comparer))));
+
+        (string Id, string Name, string Proc, string[] ExtraIdPrefixes)[] canonicalSpecs =
+        [
+            ("lol", "英雄聯盟", "League of Legends", ["auto_league_of_legends", "riot_league_of_legends", "riot_lol"]),
+            ("tft", "聯盟戰棋", "TFTClient-Win64-Shipping", ["auto_tft", "riot_teamfight_tactics"]),
+            ("riot_valorant", "特戰英豪 (VALORANT)", "VALORANT-Win64-Shipping", ["auto_valorant"])
+        ];
+
+        foreach (var (canonId, canonDisplay, canonProc, extraPrefixes) in canonicalSpecs)
+        {
+            var matches = GameProfiles.Where(g =>
+                string.Equals(g.GameId, canonId, comp) ||
+                extraPrefixes.Any(prefix => string.Equals(g.GameId, prefix, comp) || g.GameId.StartsWith(prefix + "_", comp)) ||
+                string.Equals(GameProfile.TryResolveCanonicalRiotGame(null, g.ExecutablePath)?.GameId, canonId, comp) ||
+                g.ProcessNames.Any(pn => string.Equals(GameProfile.TryResolveCanonicalRiotGame(pn, null)?.GameId, canonId, comp)))
+                .ToList();
+
+            if (matches.Count == 0) continue;
+
+            var confirmed = matches.FirstOrDefault(m => m.ModeConfirmed);
+            var survivor = confirmed
+                ?? matches.FirstOrDefault(m => string.Equals(m.GameId, canonId, comp) && !string.IsNullOrWhiteSpace(m.ExecutablePath))
+                ?? matches.FirstOrDefault(m => string.Equals(m.GameId, canonId, comp))
+                ?? matches.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m.ExecutablePath))
+                ?? matches[0];
+
+            var bestExePath = matches
+                .Select(m => m.ExecutablePath)
+                .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p) &&
+                                     !riotLauncherClients.Contains(Path.GetFileNameWithoutExtension(p), comparer))
+                ?? matches.Select(m => m.ExecutablePath).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p));
+
+            var wasCanonicalId = string.Equals(survivor.GameId, canonId, comp);
+            survivor.GameId = canonId;
+            if (string.IsNullOrWhiteSpace(survivor.DisplayName) ||
+                !wasCanonicalId ||
+                string.Equals(survivor.DisplayName, canonProc, comp))
+            {
+                survivor.DisplayName = canonDisplay;
+            }
+            survivor.ProcessNames = [canonProc];
+            if (!string.IsNullOrWhiteSpace(bestExePath))
+            {
+                survivor.ExecutablePath = bestExePath;
+            }
+            if (confirmed is not null)
+            {
+                survivor.ModeConfirmed = true;
+                survivor.RecordingMode = confirmed.RecordingMode;
+                survivor.EventFilter = confirmed.EventFilter ?? new GameEventFilter();
+                survivor.PreRollSeconds = confirmed.PreRollSeconds;
+                survivor.PostRollSeconds = confirmed.PostRollSeconds;
+            }
+
+            GameProfiles.RemoveAll(g => !ReferenceEquals(g, survivor) && matches.Contains(g));
         }
     }
 }
