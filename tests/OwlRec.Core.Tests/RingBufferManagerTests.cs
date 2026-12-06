@@ -1,4 +1,6 @@
 using OwlRec.Core.Capture;
+using OwlRec.Core.Models;
+using OwlRec.Core.Storage;
 using Xunit;
 
 namespace OwlRec.Core.Tests;
@@ -60,6 +62,31 @@ public sealed class RingBufferManagerTests : IDisposable
         Assert.EndsWith("seg_00000002.ts", files[0]);
         Assert.EndsWith("seg_00000003.ts", files[1]);
         Assert.Equal(t0.AddSeconds(2), firstStart);
+    }
+
+    [Fact]
+    public async Task BufferedManualRecording_ReturnsFalseWhenIdleAndFinalizeRestoresTargetMode()
+    {
+        var paths = new AppPaths(_tempDir);
+        await using var recorder = new UnifiedSegmentRecorder(paths, new MonitorLocator());
+
+        Assert.False(await recorder.BeginBufferedManualRecordingAsync(DateTimeOffset.UtcNow));
+
+        await recorder.FinalizeMatchAsync(
+            overrideTitle: null,
+            matchMetadata: null,
+            matchEndUtc: DateTimeOffset.UtcNow,
+            keepBufferRunning: true,
+            restoreMode: RecordingMode.ManualOnly);
+        Assert.Equal(RecordingMode.ManualOnly, recorder.CurrentMode);
+
+        await recorder.FinalizeMatchAsync(
+            overrideTitle: null,
+            matchMetadata: null,
+            matchEndUtc: DateTimeOffset.UtcNow,
+            keepBufferRunning: true,
+            restoreMode: RecordingMode.ReplayBufferAndHighlights);
+        Assert.Equal(RecordingMode.ReplayBufferAndHighlights, recorder.CurrentMode);
     }
 
     public void Dispose()

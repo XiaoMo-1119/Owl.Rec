@@ -51,7 +51,7 @@
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="../docs/images/features/montage.svg" width="410" alt="跨对局多片段合集剪辑器"><br><b>跨对局多片段剪辑器</b>：将来自不同游戏和不同对局的精彩片段拖入同一时间轴，支持分割、复制、独立音量调节、起止秒数精确输入与多规格合成导出。</td>
-<td width="50%" valign="top"><img src="../docs/images/features/game-rules.svg" width="410" alt="10 款游戏自动检测与 5 种录制模式"><br><b>5 种录制模式与 10 款游戏规则</b>：细分「回放 + 事件精华」、「完整对局」、「完整游戏（从开启录到退出）」、「仅手动」与「禁用」；前导／延伸秒数上限达 180 秒，并自动分流 LoL 与云顶之弈大厅。</td>
+<td width="50%" valign="top"><img src="../docs/images/features/game-rules.svg" width="410" alt="10 款游戏自动检测与 5 种录制模式"><br><b>5 种录制模式与 10 款游戏规则</b>：细分「精华模式」、「完整对局」、「完整游戏（从开启录到退出）」、「仅手动」与「禁用」；精华模式同时支持 <kbd>F8</kbd> 重播与 <kbd>Ctrl</kbd>+<kbd>F4</kbd> 手动录制，前导／延伸秒数上限达 180 秒，并自动分流 LoL 与云顶之弈大厅。</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="../docs/images/features/osd-picker.svg" width="410" alt="游戏内无干扰 OSD 与模式选择器"><br><b>零干扰游戏内 OSD 与模式选择器</b>：首次启动新游戏在右上角无焦点弹窗（<kbd>Ctrl</kbd>+<kbd>1</kbd>～<kbd>Ctrl</kbd>+<kbd>5</kbd> 选择、<kbd>Ctrl</kbd>+<kbd>Enter</kbd> 确认），触发事件实时弹窗提醒，并可在通用设置中 50%–300% 缩放预览。</td>

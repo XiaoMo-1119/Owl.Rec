@@ -16,17 +16,15 @@
         Focusable="False"
         IsHitTestVisible="False">
     <Grid x:Name="RootScaleGrid"
-          Width="436"
-          Height="104"
           UseLayoutRounding="True"
           SnapsToDevicePixels="True"
-          TextOptions.TextFormattingMode="Display"
+          TextOptions.TextFormattingMode="Ideal"
           TextOptions.TextRenderingMode="ClearType">
-        <Grid Margin="14">
+        <Grid x:Name="OuterMarginGrid" Margin="14">
         <!-- Ambient shadow strictly on background sibling so text stays razor sharp -->
-        <Border Background="#090D18" CornerRadius="14" IsHitTestVisible="False">
+        <Border x:Name="ShadowBorder" Background="#090D18" CornerRadius="14" IsHitTestVisible="False">
             <Border.Effect>
-                <DropShadowEffect BlurRadius="22" ShadowDepth="5" Opacity="0.72" Color="#000000" />
+                <DropShadowEffect x:Name="ShadowEffect" BlurRadius="22" ShadowDepth="5" Opacity="0.72" Color="#000000" />
             </Border.Effect>
         </Border>
 
@@ -41,7 +39,7 @@
                 Opacity="0.55"
                 IsHitTestVisible="False">
             <Border.Effect>
-                <BlurEffect Radius="13" />
+                <BlurEffect x:Name="AccentGlowBlur" Radius="13" />
             </Border.Effect>
         </Border>
 
@@ -66,14 +64,15 @@
                         Opacity="0.16" />
 
                 <!-- Specular frosted glass top highlight hairline -->
-                <Border Height="1"
+                <Border x:Name="SpecularHairline"
+                        Height="1"
                         VerticalAlignment="Top"
                         Background="#30FFFFFF"
                         IsHitTestVisible="False" />
 
                 <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="4" />
+                        <ColumnDefinition x:Name="AccentBarColumn" Width="4" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
@@ -82,14 +81,15 @@
                             Grid.Column="0"
                             Background="#A6B0F2" />
 
-                    <Grid Grid.Column="1" Margin="14,10,16,10" VerticalAlignment="Center">
+                    <Grid x:Name="InnerContentGrid" Grid.Column="1" Margin="14,10,16,10" VerticalAlignment="Center">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
 
                         <!-- Frameless glowing Owl.Rec logo matching main header -->
-                        <Image Grid.Column="0"
+                        <Image x:Name="LogoImage"
+                               Grid.Column="0"
                                Source="pack://application:,,,/Assets/owlrec-logo.png"
                                Width="38"
                                Height="38"
@@ -98,12 +98,12 @@
                                HorizontalAlignment="Center"
                                VerticalAlignment="Center">
                             <Image.Effect>
-                                <DropShadowEffect BlurRadius="14" ShadowDepth="0" Opacity="0.72" Color="#A6B0F2" />
+                                <DropShadowEffect x:Name="LogoShadow" BlurRadius="14" ShadowDepth="0" Opacity="0.72" Color="#A6B0F2" />
                             </Image.Effect>
                         </Image>
 
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                            <StackPanel x:Name="HeaderRowPanel" Orientation="Horizontal" Margin="0,0,0,3">
                                 <Border x:Name="BrandBadge"
                                         CornerRadius="4"
                                         Padding="6,1.5"
@@ -112,7 +112,8 @@
                                         BorderBrush="#4DA6B0F2"
                                         BorderThickness="1"
                                         VerticalAlignment="Center">
-                                    <TextBlock Text="Owl.Rec"
+                                    <TextBlock x:Name="BrandBadgeText"
+                                               Text="Owl.Rec"
                                                FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI, Meiryo UI"
                                                FontSize="10.5"
                                                FontWeight="Bold"

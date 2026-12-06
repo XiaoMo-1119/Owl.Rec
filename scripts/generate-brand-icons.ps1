@@ -121,8 +121,117 @@ function Save-OwlPng([int]$sz, [string]$outPath) {
     }
 }
 
-function Get-OwlPngBytes([int]$sz) {
-    $bmp = New-MinimalistOwlBitmap $sz
+function New-RoundedRectPath([float]$x, [float]$y, [float]$w, [float]$h, [float]$r) {
+    $path = [System.Drawing.Drawing2D.GraphicsPath]::new()
+    $d = $r * 2
+    $path.AddArc($x, $y, $d, $d, 180, 90)
+    $path.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
+    $path.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
+    $path.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+    $path.CloseFigure()
+    return $path
+}
+
+function New-AppTileIconBitmap([int]$size) {
+    $bmp = [System.Drawing.Bitmap]::new($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.Clear([System.Drawing.Color]::Transparent)
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+
+    $u = $size / 128.0
+    $inset = 4.0 * $u
+    $rectSize = 120.0 * $u
+    $radius = 28.0 * $u
+
+    $tilePath = New-RoundedRectPath $inset $inset $rectSize $rectSize $radius
+    try {
+        # Diagonal obsidian gradient matching docs/images/logo.svg
+        $bgBrush = [System.Drawing.Drawing2D.LinearGradientBrush]::new(
+            [System.Drawing.PointF]::new($inset, $inset),
+            [System.Drawing.PointF]::new($inset + $rectSize, $inset + $rectSize),
+            [System.Drawing.Color]::FromArgb(255, 0x13, 0x1B, 0x2E),
+            [System.Drawing.Color]::FromArgb(255, 0x07, 0x0A, 0x12))
+        $blend = [System.Drawing.Drawing2D.ColorBlend]::new()
+        $blend.Colors = @(
+            [System.Drawing.Color]::FromArgb(255, 0x13, 0x1B, 0x2E),
+            [System.Drawing.Color]::FromArgb(255, 0x0B, 0x0F, 0x1A),
+            [System.Drawing.Color]::FromArgb(255, 0x07, 0x0A, 0x12)
+        )
+        $blend.Positions = @([float]0.0, [float]0.55, [float]1.0)
+        $bgBrush.InterpolationColors = $blend
+        $g.FillPath($bgBrush, $tilePath)
+        $bgBrush.Dispose()
+
+        # Subtle radial cyan/violet inner glow clipped inside tile
+        $g.SetClip($tilePath)
+        $glowPath = [System.Drawing.Drawing2D.GraphicsPath]::new()
+        $glowPath.AddEllipse([float](4 * $u), [float](-8 * $u), [float](120 * $u), [float](120 * $u))
+        $glowBrush = [System.Drawing.Drawing2D.PathGradientBrush]::new($glowPath)
+        $glowBrush.CenterPoint = [System.Drawing.PointF]::new([float](64 * $u), [float](52 * $u))
+        $glowBrush.CenterColor = [System.Drawing.Color]::FromArgb(68, 0x82, 0xDB, 0xF7)
+        $glowBrush.SurroundColors = @([System.Drawing.Color]::FromArgb(0, 0x09, 0x0D, 0x18))
+        $g.FillPath($glowBrush, $glowPath)
+        $glowBrush.Dispose()
+        $glowPath.Dispose()
+
+        # Top specular highlight hairline
+        if ($size -ge 24) {
+            $hairPen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(56, 255, 255, 255), [float][Math]::Max(1.0, 1.2 * $u))
+            $hairPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
+            $hairPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
+            $g.DrawLine($hairPen, [float](24 * $u), [float](7 * $u), [float](104 * $u), [float](7 * $u))
+            $hairPen.Dispose()
+        }
+        $g.ResetClip()
+
+        # Gradient cyan -> violet neon outline
+        $ringWidth = [float][Math]::Max($(if ($size -le 24) { 1.35 } else { 1.6 }), 2.4 * $u)
+        $ringBrush = [System.Drawing.Drawing2D.LinearGradientBrush]::new(
+            [System.Drawing.PointF]::new($inset, $inset),
+            [System.Drawing.PointF]::new($inset + $rectSize, $inset + $rectSize),
+            [System.Drawing.Color]::FromArgb(255, 0x82, 0xDB, 0xF7),
+            [System.Drawing.Color]::FromArgb(200, 0xA6, 0xB0, 0xF2))
+        $ringPen = [System.Drawing.Pen]::new($ringBrush, $ringWidth)
+        $g.DrawPath($ringPen, $tilePath)
+        $ringPen.Dispose()
+        $ringBrush.Dispose()
+    }
+    finally {
+        $tilePath.Dispose()
+    }
+
+    # Centered pure-white minimalist owl (rendered from high-res source scaled cleanly inside tile)
+    $owlSource = New-MinimalistOwlBitmap ([Math]::Max(128, $size))
+    try {
+        $owlBox = 86.0 * $u
+        $owlMargin = ($size - $owlBox) / 2.0
+        $g.DrawImage($owlSource, [float]$owlMargin, [float]($owlMargin + 1.0 * $u), [float]$owlBox, [float]$owlBox)
+    }
+    finally {
+        $owlSource.Dispose()
+    }
+
+    # Subtle REC coral dot & soft glow at top-right (matches logo.svg)
+    $dotCx = 101.0 * $u
+    $dotCy = 27.0 * $u
+    $haloR = [Math]::Max(2.2, 8.0 * $u)
+    $haloBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(58, 0xFB, 0x71, 0x85))
+    $g.FillEllipse($haloBrush, [float]($dotCx - $haloR), [float]($dotCy - $haloR), [float](2 * $haloR), [float](2 * $haloR))
+    $haloBrush.Dispose()
+
+    $dotR = [Math]::Max(1.4, 4.5 * $u)
+    $dotBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 0xFB, 0x71, 0x85))
+    $g.FillEllipse($dotBrush, [float]($dotCx - $dotR), [float]($dotCy - $dotR), [float](2 * $dotR), [float](2 * $dotR))
+    $dotBrush.Dispose()
+
+    $g.Dispose()
+    return $bmp
+}
+
+function Get-AppTilePngBytes([int]$sz) {
+    $bmp = New-AppTileIconBitmap $sz
     $ms = [System.IO.MemoryStream]::new()
     try {
         $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
@@ -142,7 +251,7 @@ $frames = @()
 foreach ($sz in $icoSizes) {
     $frames += [pscustomobject]@{
         Size = $sz
-        Data = (Get-OwlPngBytes $sz)
+        Data = (Get-AppTilePngBytes $sz)
     }
 }
 

@@ -18,6 +18,8 @@ public partial class MainWindow : Window
     private const int HTCAPTION = 0x0002;
     private const int WM_GETMINMAXINFO = 0x0024;
     private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
 
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     private const int DWMWA_BORDER_COLOR = 34;
@@ -514,31 +516,101 @@ public partial class MainWindow : Window
         if (WebView.CoreWebView2 is null) return;
         var clamped = Math.Clamp((int)(Math.Round(zoomPercent / 25.0) * 25), 50, 300);
         var scale = clamped / 100.0;
-        WebView.ZoomFactor = scale;
 
-        var work = GetCurrentMonitorWorkAreaDip();
-        MinWidth = Math.Min(work.Width - 16, Math.Max(520, Math.Round(960 * scale)));
-        MinHeight = Math.Min(work.Height - 16, Math.Max(360, Math.Round(600 * scale)));
+        var workDip = GetCurrentMonitorWorkAreaDip();
+        var newMinW = Math.Min(workDip.Width - 16, Math.Max(520, Math.Round(960 * scale)));
+        var newMinH = Math.Min(workDip.Height - 16, Math.Max(360, Math.Round(600 * scale)));
 
         if (resizeWindow &&
             clamped != _lastAppliedZoomPercent &&
             WindowState == WindowState.Normal &&
             !_isWebFullscreen)
         {
-            var targetW = Math.Clamp(Math.Round(1360 * scale), MinWidth, Math.Max(MinWidth, work.Width - 24));
-            var targetH = Math.Clamp(Math.Round(860 * scale), MinHeight, Math.Max(MinHeight, work.Height - 24));
+            var targetWDip = Math.Clamp(Math.Round(1360 * scale), newMinW, Math.Max(newMinW, workDip.Width - 24));
+            var targetHDip = Math.Clamp(Math.Round(860 * scale), newMinH, Math.Max(newMinH, workDip.Height - 24));
 
-            var centerX = Left + (ActualWidth > 0 ? ActualWidth : Width) / 2.0;
-            var centerY = Top + (ActualHeight > 0 ? ActualHeight : Height) / 2.0;
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero &&
+                GetWindowRect(hwnd, out var wr) &&
+                TryGetMonitorWorkRectPx(hwnd, out var rcWork))
+            {
+                var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+                var dpiX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+                var dpiY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
 
-            Left = Math.Clamp(centerX - targetW / 2.0, work.Left + 8, Math.Max(work.Left + 8, work.Right - targetW - 8));
-            Top = Math.Clamp(centerY - targetH / 2.0, work.Top + 8, Math.Max(work.Top + 8, work.Bottom - targetH - 8));
-            Width = targetW;
-            Height = targetH;
+                // Capture exact current window center in physical pixels BEFORE touching MinWidth/MinHeight or ZoomFactor.
+                var cxPx = (wr.Left + wr.Right) / 2.0;
+                var cyPx = (wr.Top + wr.Bottom) / 2.0;
+
+                var marginXPx = (int)Math.Round(8 * dpiX);
+                var marginYPx = (int)Math.Round(8 * dpiY);
+                var maxWPx = Math.Max(1, (rcWork.Right - rcWork.Left) - marginXPx * 2);
+                var maxHPx = Math.Max(1, (rcWork.Bottom - rcWork.Top) - marginYPx * 2);
+                var targetWPx = Math.Clamp((int)Math.Round(targetWDip * dpiX), 1, maxWPx);
+                var targetHPx = Math.Clamp((int)Math.Round(targetHDip * dpiY), 1, maxHPx);
+
+                var targetLeftPx = Math.Clamp(
+                    (int)Math.Round(cxPx - targetWPx / 2.0),
+                    rcWork.Left + marginXPx,
+                    Math.Max(rcWork.Left + marginXPx, rcWork.Right - targetWPx - marginXPx));
+                var targetTopPx = Math.Clamp(
+                    (int)Math.Round(cyPx - targetHPx / 2.0),
+                    rcWork.Top + marginYPx,
+                    Math.Max(rcWork.Top + marginYPx, rcWork.Bottom - targetHPx - marginYPx));
+
+                // Relax MinWidth/MinHeight before shrinking so WM_GETMINMAXINFO never rejects SetWindowPos.
+                MinWidth = Math.Min(MinWidth, targetWDip);
+                MinHeight = Math.Min(MinHeight, targetHDip);
+
+                SetWindowPos(hwnd, IntPtr.Zero, targetLeftPx, targetTopPx, targetWPx, targetHPx, SWP_NOZORDER | SWP_NOACTIVATE);
+                WebView.ZoomFactor = scale;
+                MinWidth = newMinW;
+                MinHeight = newMinH;
+            }
+            else
+            {
+                var curW = ActualWidth > 0 ? ActualWidth : Width;
+                var curH = ActualHeight > 0 ? ActualHeight : Height;
+                var centerX = Left + curW / 2.0;
+                var centerY = Top + curH / 2.0;
+
+                MinWidth = Math.Min(MinWidth, targetWDip);
+                MinHeight = Math.Min(MinHeight, targetHDip);
+                WebView.ZoomFactor = scale;
+
+                Left = Math.Clamp(centerX - targetWDip / 2.0, workDip.Left + 8, Math.Max(workDip.Left + 8, workDip.Right - targetWDip - 8));
+                Top = Math.Clamp(centerY - targetHDip / 2.0, workDip.Top + 8, Math.Max(workDip.Top + 8, workDip.Bottom - targetHDip - 8));
+                Width = targetWDip;
+                Height = targetHDip;
+
+                MinWidth = newMinW;
+                MinHeight = newMinH;
+            }
+
             ScheduleWindowBoundsSave();
+        }
+        else
+        {
+            WebView.ZoomFactor = scale;
+            MinWidth = newMinW;
+            MinHeight = newMinH;
         }
 
         _lastAppliedZoomPercent = clamped;
+    }
+
+    private static bool TryGetMonitorWorkRectPx(IntPtr hwnd, out RECT rcWork)
+    {
+        var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref mi))
+        {
+            rcWork = mi.rcWork;
+            return true;
+        }
+
+        rcWork = default;
+        return false;
     }
 
     private Rect GetCurrentMonitorWorkAreaDip()
@@ -744,6 +816,12 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterWindowMessage(string lpString);

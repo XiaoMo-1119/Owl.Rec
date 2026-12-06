@@ -467,6 +467,27 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         }
     }
 
+    internal async Task<bool> BeginBufferedManualRecordingAsync(DateTimeOffset startUtc)
+    {
+        await _lifecycleGate.WaitAsync();
+        try
+        {
+            if (!IsRunning || _currentMode is not (RecordingMode.ReplayBufferAndHighlights or RecordingMode.ManualOnly))
+            {
+                return false;
+            }
+
+            _fullMatchPin = _ringBuffer.PinFrom(startUtc);
+            _fullMatchStartUtc = startUtc;
+            _currentMode = RecordingMode.FullMatch;
+            return true;
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
     public async Task<ClipRecord?> StopAndFinalizeMatchAsync(
         string? overrideTitle = null,
         ClipMetadata? matchMetadata = null,
@@ -489,7 +510,8 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
 
     internal async Task<ClipRecord?> FinalizeMatchAsync(
         string? overrideTitle, ClipMetadata? matchMetadata, DateTimeOffset? matchEndUtc,
-        bool keepBufferRunning, CancellationToken ct = default)
+        bool keepBufferRunning, CancellationToken ct = default,
+        RecordingMode restoreMode = RecordingMode.ReplayBufferAndHighlights)
     {
         await _lifecycleGate.WaitAsync(ct);
         try
@@ -528,7 +550,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             _fullMatchPin?.Dispose();
             _fullMatchPin = null;
             _fullMatchStartUtc = null;
-            _currentMode = RecordingMode.ReplayBufferAndHighlights;
+            _currentMode = restoreMode;
             try
             {
                 if (!keepBufferRunning) await CleanupBufferFilesAsync();

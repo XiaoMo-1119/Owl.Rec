@@ -51,7 +51,7 @@ If **Owl.Rec** helped you save an unforgettable clutch or pentakill, consider gi
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="../docs/images/features/montage.svg" width="410" alt="Multi-Clip Cross-Match Montage Editor"><br><b>Cross-Match Montage Editor</b>: Stitch clips across different matches and games on one timeline with split, duplicate, per-segment volume, exact numeric trim inputs, and multi-preset exports.</td>
-<td width="50%" valign="top"><img src="../docs/images/features/game-rules.svg" width="410" alt="5 Recording Modes and 10 Supported Games"><br><b>5 Recording Modes & 10 Built-in Games</b>: Choose Replay+Highlights, Full Match, Full Game (launch to exit), Manual Only, or Disabled per title with up to 180s pre/post-roll and automatic LoL/TFT split detection.</td>
+<td width="50%" valign="top"><img src="../docs/images/features/game-rules.svg" width="410" alt="5 Recording Modes and 10 Supported Games"><br><b>5 Recording Modes & 10 Built-in Games</b>: Choose Highlights Mode, Full Match, Full Game (launch to exit), Manual Only, or Disabled per title; Highlights Mode also supports <kbd>Ctrl</kbd>+<kbd>F4</kbd> manual recording, with up to 180s pre/post-roll and automatic LoL/TFT split detection.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="../docs/images/features/osd-picker.svg" width="410" alt="Zero-focus In-Game OSD Mode Picker and Event Notifications"><br><b>Non-Intrusive In-Game OSD</b>: Select modes smoothly on first game launch via <kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>Ctrl</kbd>+<kbd>5</kbd> + <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, receive instant event toasts, and preview 50%–300% OSD scale directly in Settings.</td>
@@ -133,7 +133,7 @@ If **Owl.Rec** helped you save an unforgettable clutch or pentakill, consider gi
 | **Replay / Bookmark** | <kbd>F8</kbd> | Save instant replay (Replay/Standby/Manual) or add bookmark (Full Match/Screen Rec) |
 | **Screen Recording** | <kbd>Ctrl</kbd>+<kbd>F4</kbd> | Start / Stop manual recording of the active capture source |
 | **Manual Bookmark** | <kbd>F9</kbd> | Drop a custom timeline marker anytime during active capture |
-| **OSD Mode Selection** | <kbd>Ctrl</kbd>+<kbd>1</kbd> – <kbd>Ctrl</kbd>+<kbd>5</kbd> | Pick Highlights / Full Match / Full Game / Manual Only / Disabled |
+| **OSD Mode Selection** | <kbd>Ctrl</kbd>+<kbd>1</kbd> – <kbd>Ctrl</kbd>+<kbd>5</kbd> | Pick Highlights Mode / Full Match / Full Game / Manual Only / Disabled |
 | **OSD Confirm** | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Apply selected mode and close overlay |
 | **Player Navigation** | <kbd>Space</kbd> / <kbd>←</kbd> <kbd>→</kbd> | Play / Pause, or seek backward / forward 5s |
 | **Quick Trim Points** | <kbd>I</kbd> / <kbd>O</kbd> | Set Trim In / Out point while Trim mode is enabled |

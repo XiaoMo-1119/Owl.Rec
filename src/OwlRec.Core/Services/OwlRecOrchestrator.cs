@@ -56,6 +56,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private bool _isStandbyMode;
     private string? _lastError;
     private DateTimeOffset? _manualStartUtc;
+    private RecordingMode? _manualReturnMode;
     private ActiveGameProcess? _currentGame;
     private ActiveGameProcess? _pendingModePromptGame;
     private MatchHighlightSession? _activeHighlightSession;
@@ -447,6 +448,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             _isManualRecording = false;
             _isStandbyMode = false;
             _manualStartUtc = null;
+            _manualReturnMode = null;
 
             if (saved is not null)
             {
@@ -470,15 +472,76 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public async Task ToggleManualRecordingAsync(CancellationToken ct = default)
     {
-        if (_isManualRecording && _recorder.IsRunning)
-        {
-            await StopRecorderAsync(ct);
-            return;
-        }
-
         await _opGate.WaitAsync(ct);
         try
         {
+            if (_isManualRecording && _recorder.IsRunning)
+            {
+                var returnMode = _manualReturnMode;
+                var canKeepBuffer = returnMode.HasValue &&
+                    (_isStandbyMode || _currentGame is { Profile.RecordingMode: not RecordingMode.Disabled });
+
+                if (canKeepBuffer && returnMode is { } targetBufferMode)
+                {
+                    var activeGameName = _currentGame?.Profile.DisplayName ?? "手動錄影";
+                    var savedBuffered = await _recorder.FinalizeMatchAsync(
+                        overrideTitle: $"{activeGameName} 手動錄影 {DateTimeOffset.Now:MM/dd HH:mm}",
+                        matchMetadata: null,
+                        matchEndUtc: DateTimeOffset.UtcNow,
+                        keepBufferRunning: true,
+                        ct: ct,
+                        restoreMode: targetBufferMode);
+
+                    _isManualRecording = false;
+                    _manualStartUtc = null;
+                    _manualReturnMode = null;
+
+                    if (savedBuffered is not null)
+                    {
+                        var notifyText = _currentGame?.Profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights
+                            ? "已儲存手動錄影（精華模式持續待機中）"
+                            : "已儲存手動錄影";
+                        await PersistAndNotifyClipAsync(savedBuffered, notifyText, ct, isAutoEvent: false);
+                    }
+                    else
+                    {
+                        ToastRequested?.Invoke(new ToastNotificationEvent(
+                            "手動錄影已停止",
+                            "未產出可匯出的錄影檔案（錄影時間或分段尚不足）",
+                            "info"));
+                    }
+
+                    PublishStatus();
+                    return;
+                }
+
+                var savedStandalone = await _recorder.StopAndFinalizeMatchAsync(ct: ct);
+                _isManualRecording = false;
+                _isStandbyMode = false;
+                _manualStartUtc = null;
+                _manualReturnMode = null;
+
+                if (savedStandalone is not null)
+                {
+                    await PersistAndNotifyClipAsync(savedStandalone, "已儲存手動錄影", ct, isAutoEvent: false);
+                }
+                else
+                {
+                    ToastRequested?.Invoke(new ToastNotificationEvent(
+                        "錄影已停止",
+                        "未產出可匯出的錄影檔案（錄影時間或分段尚不足）",
+                        "info"));
+                }
+
+                if (_currentGame is { Profile.RecordingMode: RecordingMode.ReplayBufferAndHighlights } activeGame)
+                {
+                    await StartGameRecordingInternalAsync(activeGame, ct);
+                }
+
+                PublishStatus();
+                return;
+            }
+
             if (!_settings.DisclaimerAccepted)
             {
                 ToastRequested?.Invoke(new ToastNotificationEvent("請先同意免責聲明", "開啟 Owl.Rec 視窗並同意條款後即可開始錄影", "error"));
@@ -491,15 +554,46 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 return;
             }
 
+            if (_recorder.IsRunning &&
+                _recorder.CurrentMode is RecordingMode.ReplayBufferAndHighlights or RecordingMode.ManualOnly)
+            {
+                var previousBufferMode = _recorder.CurrentMode;
+                var manualStart = DateTimeOffset.UtcNow;
+                if (await _recorder.BeginBufferedManualRecordingAsync(manualStart))
+                {
+                    _manualReturnMode = previousBufferMode;
+                    _lastError = null;
+                    _isManualRecording = true;
+                    _manualStartUtc = manualStart;
+
+                    var activeProfile = _currentGame?.Profile;
+                    var inHighlightsMode = activeProfile?.RecordingMode == RecordingMode.ReplayBufferAndHighlights ||
+                        (previousBufferMode == RecordingMode.ReplayBufferAndHighlights && activeProfile?.RecordingMode != RecordingMode.ManualOnly);
+                    ToastRequested?.Invoke(new ToastNotificationEvent(
+                        "開始手動錄影",
+                        inHighlightsMode
+                            ? $"精華模式持續待機中 · 按 {_settings.Hotkeys.SaveReplay} 標記書籤 · 按 {_settings.Hotkeys.ToggleRecording} 停止並儲存"
+                            : $"按 {_settings.Hotkeys.SaveReplay} 標記書籤 · 按 {_settings.Hotkeys.ToggleRecording} 停止並儲存",
+                        "record"));
+                    PublishStatus();
+                    return;
+                }
+            }
+
             if (_recorder.IsRunning)
             {
-                await _recorder.StopAndFinalizeMatchAsync(ct: ct);
+                var savedExisting = await _recorder.StopAndFinalizeMatchAsync(ct: ct);
+                if (savedExisting is not null)
+                {
+                    await PersistAndNotifyClipAsync(savedExisting, "已儲存先前的錄影", ct, isAutoEvent: false);
+                }
             }
 
             _lastError = null;
             _isStandbyMode = false;
             _isManualRecording = true;
             _manualStartUtc = DateTimeOffset.UtcNow;
+            _manualReturnMode = null;
 
             var gameId = _currentGame?.Profile.GameId ?? "generic";
             var gameName = _currentGame?.Profile.DisplayName ?? "螢幕錄影";
@@ -1323,7 +1417,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                  savedProfile.GameId.Equals("darktide", StringComparison.OrdinalIgnoreCase));
             var modeLabel = chosenMode.Value switch
             {
-                RecordingMode.ReplayBufferAndHighlights => $"重播 + 事件精華 · 按 {_settings.Hotkeys.SaveReplay} 存重播",
+                RecordingMode.ReplayBufferAndHighlights => $"精華模式 · 按 {_settings.Hotkeys.SaveReplay} 存重播 / {_settings.Hotkeys.ToggleRecording} 手動錄影",
                 RecordingMode.FullMatch => isDeferredFullMatch
                     ? $"完整對局（開局前待機中 · 按 {_settings.Hotkeys.SaveReplay} 存重播）"
                     : $"完整對局 · 開錄後按 {_settings.Hotkeys.SaveReplay} 標記書籤",
@@ -1487,7 +1581,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     ? $"完整對局錄影中 · 按 {_settings.Hotkeys.SaveReplay} 標記時間軸書籤"
                     : game.Profile.RecordingMode == RecordingMode.FullMatch
                     ? $"完整對局待機中 · 開局自動錄影，按 {_settings.Hotkeys.SaveReplay} 存重播"
-                    : $"自動偵測事件 · 按 {_settings.Hotkeys.SaveReplay} 存重播（前 {_settings.ReplayBufferSeconds}s / 後 {_settings.ReplayPostSeconds}s）",
+                    : $"精華模式 · 自動偵測事件，按 {_settings.Hotkeys.SaveReplay} 存重播 / {_settings.Hotkeys.ToggleRecording} 手動錄影",
                 "info",
                 IsAutoEvent: true,
                 Category: ToastCategory.Detection));
@@ -1531,7 +1625,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 var saved = await _recorder.StopAndFinalizeMatchAsync();
                 if (saved is not null)
                 {
-                    await PersistAndNotifyClipAsync(saved, "已儲存整場對局", CancellationToken.None, isAutoEvent: true);
+                    await PersistAndNotifyClipAsync(
+                        saved,
+                        _isManualRecording ? "已儲存手動錄影" : "已儲存整場對局",
+                        CancellationToken.None,
+                        isAutoEvent: !_isManualRecording);
                 }
             }
 
@@ -1539,6 +1637,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             _currentGame = null;
             _isManualRecording = false;
             _isStandbyMode = false;
+            _manualStartUtc = null;
+            _manualReturnMode = null;
             PublishStatus();
 
             void CaptureResult(MatchResultInfo end) => result = end;

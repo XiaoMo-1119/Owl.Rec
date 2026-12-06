@@ -131,7 +131,7 @@
                             </StackPanel>
                         </Grid>
 
-                        <!-- Option 1: Replay + Highlights -->
+                        <!-- Option 1: Highlights Mode -->
                         <Border x:Name="Opt1Border"
                                 Tag="1"
                                 Cursor="Hand"
@@ -153,7 +153,7 @@
                                 <Border CornerRadius="5" Background="#28A6B0F2" BorderBrush="#66A6B0F2" BorderThickness="1" Padding="7,2" Margin="0,0,10,0">
                                     <TextBlock Text="Ctrl+1" FontFamily="Consolas, Segoe UI" FontSize="11.5" FontWeight="Bold" Foreground="#DECCFB" />
                                 </Border>
-                                <TextBlock x:Name="Opt1Text" Grid.Column="1" Text="重播 + 事件精華" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                                <TextBlock x:Name="Opt1Text" Grid.Column="1" Text="精華模式" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Border x:Name="Opt1SelectedBadge" CornerRadius="4" Background="#36A6B0F2" BorderBrush="#FFA6B0F2" BorderThickness="1" Padding="7,2" Visibility="Collapsed">
                                         <TextBlock x:Name="Opt1SelectedText" Text="✓ 已選擇" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="10.5" FontWeight="Bold" Foreground="#EEF2FF" />

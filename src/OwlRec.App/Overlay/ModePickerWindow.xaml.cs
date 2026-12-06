@@ -90,9 +90,9 @@ public partial class ModePickerWindow : Window
 
         Opt1Text.Text = language switch
         {
-            "zh-CN" => "重播 + 事件精华",
-            "en" => "Replay + Auto Highlights",
-            _ => "重播 + 事件精華"
+            "zh-CN" => "精华模式",
+            "en" => "Highlights Mode",
+            _ => "精華模式"
         };
         var unsupportedText = language switch
         {
