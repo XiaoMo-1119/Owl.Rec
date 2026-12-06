@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Download,
@@ -81,7 +81,7 @@ const ZOOM_OPTIONS = [50, 75, 100, 125, 150, 175, 200, 225, 250, 275, 300].map((
   label: `${v}%`,
 }));
 
-const NOTIFY_SCALE_OPTIONS = [75, 100, 125, 150, 175, 200].map((v) => ({
+const NOTIFY_SCALE_OPTIONS = [50, 75, 100, 125, 150, 175, 200, 225, 250, 275, 300].map((v) => ({
   value: v,
   label: `${v}%`,
 }));
@@ -160,11 +160,21 @@ export function SettingsPage({
   const [changelogExpanded, setChangelogExpanded] = useState(false);
   const [trashDaysInput, setTrashDaysInput] = useState(() => String(settings.trashRetentionDays ?? 7));
   const [soundVolDraft, setSoundVolDraft] = useState(() => Math.round((settings.soundFeedbackVolume ?? 0.8) * 100));
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setConfirmingReset(false);
     setFullResetWarningOpen(false);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
   }, [section]);
+
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [recordingSubTab]);
 
   useEffect(() => {
     if (recordingSubTabResetTick > 0) {
@@ -217,7 +227,7 @@ export function SettingsPage({
   const handlePickOutputFolder = async () => {
     const picked = await api.pickFolder();
     if (picked) {
-      patch({ outputDirectory: picked });
+      patch({ outputDirectory: picked, outputDirectoryIsCustom: true });
     }
   };
 
@@ -284,58 +294,64 @@ export function SettingsPage({
   };
 
   return (
-    <div className="h-full overflow-y-auto p-6 pb-14 space-y-6 max-w-4xl mx-auto">
-      {/* Header with section-specific right controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
-        <div className="min-w-0">
-          <h1 className="text-base font-bold text-white">{sectionHeader.title}</h1>
-          <p className="text-xs text-[#9B9C9E] mt-0.5">{sectionHeader.subtitle}</p>
+    <div className="h-full flex flex-col overflow-hidden">
+      {/* Pinned top header so right-side Language & Recording sub-tabs stay floating while scrolling */}
+      <div className="shrink-0 bg-[#080B13]/80 backdrop-blur-xl border-b border-white/[0.08] px-6 py-4 z-20">
+        <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-base font-bold text-white">{sectionHeader.title}</h1>
+            <p className="text-xs text-[#9B9C9E] mt-0.5">{sectionHeader.subtitle}</p>
+          </div>
+
+          {section === 'general' && (
+            <div className="lang-glow-frame shrink-0 flex items-center gap-1.5">
+              <span className="pl-2 pr-0.5 flex items-center gap-1 text-[11px] font-semibold text-[#DECCFB] whitespace-nowrap">
+                <Globe className="w-3.5 h-3.5 text-[#82DBF7]" />
+                {t('settings.language')}
+              </span>
+              <SelectDropdown
+                className="w-32 text-xs"
+                value={settings.language}
+                options={LANGUAGE_OPTIONS}
+                onChange={(lang) => patch({ language: lang })}
+              />
+            </div>
+          )}
+
+          {section === 'recording' && (
+            <div className="dpm-glass rounded-lg p-1 inline-flex items-center gap-1 shrink-0">
+              {(
+                [
+                  ['video', Video, t('settings.subtab.video')],
+                  ['audio', Headphones, t('settings.subtab.audio')],
+                  ['hotkeys', Keyboard, t('settings.subtab.hotkeys')],
+                ] as const
+              ).map(([subKey, Icon, label]) => {
+                const active = recordingSubTab === subKey;
+                return (
+                  <button
+                    key={subKey}
+                    type="button"
+                    onClick={() => setRecordingSubTab(subKey)}
+                    className={`btn-press flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold cursor-pointer ${
+                      active
+                        ? 'bg-[#A6B0F2]/22 text-white border border-[#A6B0F2]/50 shadow-[0_0_12px_rgba(166,176,242,0.22)]'
+                        : 'text-[#CDCECF] hover:text-white hover:bg-white/[0.06] border border-transparent'
+                    }`}
+                  >
+                    <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#82DBF7]' : 'text-[#9B9C9E]'}`} />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
-
-        {section === 'general' && (
-          <div className="lang-glow-frame shrink-0 flex items-center gap-1.5">
-            <span className="pl-2 pr-0.5 flex items-center gap-1 text-[11px] font-semibold text-[#DECCFB] whitespace-nowrap">
-              <Globe className="w-3.5 h-3.5 text-[#82DBF7]" />
-              {t('settings.language')}
-            </span>
-            <SelectDropdown
-              className="w-32 text-xs"
-              value={settings.language}
-              options={LANGUAGE_OPTIONS}
-              onChange={(lang) => patch({ language: lang })}
-            />
-          </div>
-        )}
-
-        {section === 'recording' && (
-          <div className="dpm-glass rounded-lg p-1 inline-flex items-center gap-1 shrink-0">
-            {(
-              [
-                ['video', Video, t('settings.subtab.video')],
-                ['audio', Headphones, t('settings.subtab.audio')],
-                ['hotkeys', Keyboard, t('settings.subtab.hotkeys')],
-              ] as const
-            ).map(([subKey, Icon, label]) => {
-              const active = recordingSubTab === subKey;
-              return (
-                <button
-                  key={subKey}
-                  type="button"
-                  onClick={() => setRecordingSubTab(subKey)}
-                  className={`btn-press flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold cursor-pointer ${
-                    active
-                      ? 'bg-[#A6B0F2]/22 text-white border border-[#A6B0F2]/50 shadow-[0_0_12px_rgba(166,176,242,0.22)]'
-                      : 'text-[#CDCECF] hover:text-white hover:bg-white/[0.06] border border-transparent'
-                  }`}
-                >
-                  <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#82DBF7]' : 'text-[#9B9C9E]'}`} />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
+
+      {/* Scrollable Settings Content */}
+      <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto px-6 py-5 pb-14">
+        <div className="max-w-4xl mx-auto space-y-6">
 
       {/* SECTION 1: GENERAL */}
       {section === 'general' && (
@@ -1452,6 +1468,8 @@ export function SettingsPage({
           </div>,
           document.body
         )}
+        </div>
+      </div>
     </div>
   );
 }

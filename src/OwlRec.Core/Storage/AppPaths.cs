@@ -10,16 +10,20 @@ public sealed class AppPaths
     public string ThumbnailsDir => Path.Combine(DataRoot, "thumbnails");
     public string GameIconsDir => Path.Combine(DataRoot, "game_icons");
     public string UpdatesDir => Path.Combine(DataRoot, "updates");
-    public string UserFfmpegDir => Path.Combine(DataRoot, "tools", "ffmpeg");
-    public string BundledFfmpegDir => Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg");
+    public string BundledFfmpegDir { get; }
+    public string UserFfmpegDir => BundledFfmpegDir;
     public string WebView2DataDir => Path.Combine(DataRoot, "WebView2");
     public string DarktidePatternsPath => Path.Combine(AppContext.BaseDirectory, "Config", "darktide_patterns.json");
 
-    public AppPaths(string? dataRootOverride = null)
+    public AppPaths(string? dataRootOverride = null, string? ffmpegDirOverride = null)
     {
         DataRoot = string.IsNullOrWhiteSpace(dataRootOverride)
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OwlRec")
             : dataRootOverride;
+
+        BundledFfmpegDir = string.IsNullOrWhiteSpace(ffmpegDirOverride)
+            ? Path.Combine(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), "tools", "ffmpeg")
+            : ffmpegDirOverride;
     }
 
     public void EnsureDirectories()
@@ -29,6 +33,5 @@ public sealed class AppPaths
         Directory.CreateDirectory(ThumbnailsDir);
         Directory.CreateDirectory(GameIconsDir);
         Directory.CreateDirectory(UpdatesDir);
-        Directory.CreateDirectory(UserFfmpegDir);
     }
 }

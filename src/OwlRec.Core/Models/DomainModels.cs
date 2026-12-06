@@ -266,7 +266,7 @@ public sealed class AudioSettings
 public sealed class AppSettings
 {
     public static string GetDefaultOutputDirectory() =>
-        Path.Combine(AppContext.BaseDirectory, "Videos");
+        Path.Combine(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), "Videos");
 
     public static string DetectDefaultLanguage(CultureInfo? culture = null)
     {
@@ -289,7 +289,7 @@ public sealed class AppSettings
         return "en";
     }
 
-    public int SettingsSchemaVersion { get; set; } = 9;
+    public int SettingsSchemaVersion { get; set; } = 10;
     public string Language { get; set; } = DetectDefaultLanguage();
     public CaptureSourceMode CaptureSource { get; set; } = CaptureSourceMode.AutoGameMonitorDxgi;
     public int MonitorIndex { get; set; } = 0;
@@ -303,6 +303,7 @@ public sealed class AppSettings
     public AudioSettings Audio { get; set; } = new();
     public HotkeySettings Hotkeys { get; set; } = new();
     public string OutputDirectory { get; set; } = GetDefaultOutputDirectory();
+    public bool OutputDirectoryIsCustom { get; set; } = false;
     public double MaxStorageGb { get; set; } = 30.0;
     public int TrashRetentionDays { get; set; } = 7;
     public bool AutoCleanStorage { get; set; } = true;
@@ -508,26 +509,53 @@ public sealed class AppSettings
             SettingsSchemaVersion = 9;
         }
 
-        NotificationScalePercent = Math.Clamp((int)(Math.Round(NotificationScalePercent / 25.0) * 25), 75, 200);
+        if (SettingsSchemaVersion < 10)
+        {
+            var defaultDir = GetDefaultOutputDirectory().TrimEnd('\\', '/');
+            var localAppPrograms = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Programs");
+            var legacyMyVideos = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+                "OWLREC");
+            var pf86Videos = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                "Owl.Rec",
+                "Videos");
+
+            string[] knownDefaultDirs =
+            [
+                defaultDir,
+                Path.Combine(localAppPrograms, "OWLREC", "Videos"),
+                Path.Combine(localAppPrograms, "Owl.Rec", "Videos"),
+                legacyMyVideos,
+                pf86Videos
+            ];
+
+            var trimmedOut = (OutputDirectory ?? string.Empty).Trim().TrimEnd('\\', '/');
+            var isKnownDefault = string.IsNullOrWhiteSpace(trimmedOut) ||
+                knownDefaultDirs.Any(d => string.Equals(trimmedOut, d.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
+
+            if (isKnownDefault)
+            {
+                OutputDirectoryIsCustom = false;
+                OutputDirectory = GetDefaultOutputDirectory();
+            }
+            else
+            {
+                OutputDirectoryIsCustom = true;
+            }
+
+            SettingsSchemaVersion = 10;
+        }
+
+        NotificationScalePercent = Math.Clamp((int)(Math.Round(NotificationScalePercent / 25.0) * 25), 50, 300);
         EnableAutoToastOverlay = EnableDetectionToast || EnableAutoEventToast;
         EnableToastOverlay = EnableManualToastOverlay || EnableAutoToastOverlay;
 
         NormalizeCanonicalRiotProfiles();
 
-        // Migrate default install Videos folder from old Programs\OWLREC\Videos to Programs\Owl.Rec\Videos
-        var oldProgramsVideos = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Programs",
-            "OWLREC",
-            "Videos");
-        if (!string.IsNullOrWhiteSpace(OutputDirectory) &&
-            string.Equals(OutputDirectory.TrimEnd('\\', '/'), oldProgramsVideos.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase) &&
-            !Directory.Exists(oldProgramsVideos))
-        {
-            OutputDirectory = GetDefaultOutputDirectory();
-        }
-
-        if (string.IsNullOrWhiteSpace(OutputDirectory))
+        if (!OutputDirectoryIsCustom || string.IsNullOrWhiteSpace(OutputDirectory))
         {
             OutputDirectory = GetDefaultOutputDirectory();
         }

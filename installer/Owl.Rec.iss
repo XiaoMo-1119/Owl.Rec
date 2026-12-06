@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "2.2.0"
+  #define MyAppVersion "2.3.0"
 #endif
 
 [Setup]
@@ -11,9 +11,9 @@ AppPublisher=XiaoMo
 AppPublisherURL=https://github.com/XiaoMo-1119/Owl.Rec
 AppSupportURL=https://github.com/XiaoMo-1119/Owl.Rec/issues
 AppUpdatesURL=https://github.com/XiaoMo-1119/Owl.Rec/releases
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
 UsePreviousAppDir=no
-DefaultDirName={localappdata}\Programs\Owl.Rec
+DefaultDirName={commonpf32}\Owl.Rec
 DefaultGroupName=Owl.Rec
 AllowNoIcons=yes
 OutputDir=..\dist\releases
@@ -44,20 +44,26 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "..\dist\Owl.Rec\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[Dirs]
+Name: "{app}\Videos"; Permissions: users-modify
+Name: "{app}\tools\ffmpeg"; Permissions: users-modify
+
 [Icons]
 Name: "{group}\Owl.Rec"; Filename: "{app}\OwlRec.exe"; IconFilename: "{app}\OwlRec.exe"
 Name: "{group}\{cm:UninstallApp}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Owl.Rec"; Filename: "{app}\OwlRec.exe"; IconFilename: "{app}\OwlRec.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\OwlRec.exe"; Description: "{cm:LaunchProgram,Owl.Rec}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\OwlRec.exe"; Flags: nowait postinstall skipifnotsilent
+Filename: "{app}\OwlRec.exe"; Description: "{cm:LaunchProgram,Owl.Rec}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\OwlRec.exe"; Flags: nowait postinstall skipifnotsilent runasoriginaluser
 
 [Code]
 var
   LegacyDirResolved: string;
+  PrevUserOwlRecDir: string;
   LegacyCustomInstall: Boolean;
   VideosMigratedSafely: Boolean;
+  PrevUserVideosMigratedSafely: Boolean;
 
 procedure ResolveLegacyInstallDir();
 var
@@ -82,6 +88,8 @@ begin
   begin
     LegacyDirResolved := RemoveBackslash(ExpandConstant('{localappdata}\Programs\OWLREC'));
   end;
+
+  PrevUserOwlRecDir := RemoveBackslash(ExpandConstant('{localappdata}\Programs\Owl.Rec'));
 end;
 
 procedure CloseRunningOwlRecProcess();
@@ -189,17 +197,37 @@ begin
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'OWLREC');
     RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E8E1E6B-8C43-4D6B-9E88-7F2B41C5A901}_is1');
   end;
+
+  if (PrevUserOwlRecDir <> '') and
+     (CompareText(PrevUserOwlRecDir, RemoveBackslash(ExpandConstant('{app}'))) <> 0) and
+     DirExists(PrevUserOwlRecDir) then
+  begin
+    OldVideos := AddBackslash(PrevUserOwlRecDir) + 'Videos';
+    if (not DirExists(OldVideos)) or PrevUserVideosMigratedSafely then
+    begin
+      if DelTree(PrevUserOwlRecDir, True, True, True) then
+      begin
+        OldProgramsGroup := ExpandConstant('{userprograms}\Owl.Rec');
+        if DirExists(OldProgramsGroup) then
+          DelTree(OldProgramsGroup, True, True, True);
+        if FileExists(ExpandConstant('{userdesktop}\Owl.Rec.lnk')) then
+          DeleteFile(ExpandConstant('{userdesktop}\Owl.Rec.lnk'));
+        RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{A9C4F1E2-5B7D-4E81-9C3A-2D8F6E1B4C90}_is1');
+      end;
+    end;
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  OldVideos, NewVideos: string;
+  OldVideos, PrevUserVideos, NewVideos: string;
 begin
   if CurStep = ssInstall then
   begin
     ResolveLegacyInstallDir();
     CloseRunningOwlRecProcess();
     VideosMigratedSafely := True;
+    PrevUserVideosMigratedSafely := True;
 
     if (LegacyDirResolved <> '') and
        (CompareText(LegacyDirResolved, RemoveBackslash(ExpandConstant('{app}'))) <> 0) and
@@ -210,6 +238,18 @@ begin
       if DirExists(OldVideos) then
       begin
         VideosMigratedSafely := MoveDirectoryContentsSafe(OldVideos, NewVideos);
+      end;
+    end;
+
+    if (PrevUserOwlRecDir <> '') and
+       (CompareText(PrevUserOwlRecDir, RemoveBackslash(ExpandConstant('{app}'))) <> 0) and
+       DirExists(PrevUserOwlRecDir) then
+    begin
+      PrevUserVideos := AddBackslash(PrevUserOwlRecDir) + 'Videos';
+      NewVideos := AddBackslash(ExpandConstant('{app}')) + 'Videos';
+      if DirExists(PrevUserVideos) then
+      begin
+        PrevUserVideosMigratedSafely := MoveDirectoryContentsSafe(PrevUserVideos, NewVideos);
       end;
     end;
   end

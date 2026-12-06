@@ -80,17 +80,21 @@ public partial class ToastWindow : Window
             new MediaPoint(0, 0.5),
             new MediaPoint(0.7, 0.5));
 
-        var clampedPct = Math.Clamp((int)(Math.Round(scalePercent / 25.0) * 25), 75, 200);
-        var scale = clampedPct / 100.0;
+        var workArea = SystemParameters.WorkArea;
+        var clampedPct = Math.Clamp((int)(Math.Round(scalePercent / 25.0) * 25), 50, 300);
+        var requestedScale = clampedPct / 100.0;
+        var maxScaleX = Math.Max(0.5, (workArea.Width - 24) / BaseWidth);
+        var maxScaleY = Math.Max(0.5, (workArea.Height - 24) / BaseHeight);
+        var scale = Math.Min(requestedScale, Math.Min(maxScaleX, maxScaleY));
+
         RootScaleGrid.LayoutTransform = Math.Abs(scale - 1.0) < 0.001
             ? System.Windows.Media.Transform.Identity
             : new ScaleTransform(scale, scale);
         Width = Math.Round(BaseWidth * scale);
         Height = Math.Round(BaseHeight * scale);
 
-        var workArea = SystemParameters.WorkArea;
         Left = Math.Max(workArea.Left + 8, workArea.Right - Width - 16);
-        Top = workArea.Top + 16 + Math.Max(0, topOffset);
+        Top = Math.Clamp(workArea.Top + 16 + Math.Max(0, topOffset), workArea.Top + 8, Math.Max(workArea.Top + 8, workArea.Bottom - Height - 8));
 
         _hideTimer.Stop();
         BeginAnimation(OpacityProperty, null);

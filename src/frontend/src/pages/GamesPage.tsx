@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Trash2, FileSearch, Terminal, Radio, ScanSearch, Search, Check, Loader2, X, ChevronDown, HardDrive, ChevronsRight, ChevronsDown, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, FileSearch, Terminal, Radio, ScanSearch, Search, Check, Loader2, X, ChevronDown, HardDrive, ChevronsRight, ChevronsDown, RefreshCw, ArrowUp } from 'lucide-react';
 import { api } from '../api/bridge';
 import { GameIcon } from '../components/GameIcon';
 import { SelectDropdown } from '../components/SelectDropdown';
@@ -50,6 +50,8 @@ export function GamesPage({
   const [profileSearch, setProfileSearch] = useState('');
   const [jumpBarCollapsed, setJumpBarCollapsed] = useState(true);
   const [highlightedGameId, setHighlightedGameId] = useState<string | null>(null);
+  const [showScrollTop, setShowScrollTop] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const [scanModalOpen, setScanModalOpen] = useState(false);
@@ -327,73 +329,84 @@ export function GamesPage({
   };
 
   return (
-    <div className="h-full overflow-y-auto p-6 space-y-5 max-w-5xl mx-auto">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
-        <div>
-          <h1 className="text-base font-bold text-white">{t('games.title')}</h1>
-          <p className="text-xs text-[#9B9C9E] mt-0.5">{t('games.subtitle')}</p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <button
-              ref={scanBtnRef}
-              onClick={() => {
-                if (!scanMenuOpen && scanBtnRef.current) {
-                  const rect = scanBtnRef.current.getBoundingClientRect();
-                  const left = Math.max(8, Math.min(rect.right - 176, window.innerWidth - 184));
-                  setScanMenuPos({ top: rect.bottom + 6, left });
-                }
-                setScanMenuOpen((o) => !o);
-              }}
-              className="btn-press flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-[#82DBF7]/35 text-[#82DBF7] text-xs font-semibold cursor-pointer"
-            >
-              <ScanSearch className="w-3.5 h-3.5" />
-              <span>{t('games.scanSteam')}</span>
-              <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${scanMenuOpen ? 'rotate-180' : ''}`} />
-            </button>
-
-            {scanMenuOpen &&
-              createPortal(
-                <div
-                  ref={scanMenuRef}
-                  style={{
-                    position: 'fixed',
-                    top: scanMenuPos.top,
-                    left: scanMenuPos.left,
-                    zIndex: 9999,
-                    transformOrigin: 'top right',
-                  }}
-                  className="modal-enter dpm-glass-popover w-44 rounded-md py-1"
-                >
-                  <button
-                    onClick={() => void handleOpenLibraryScan('Steam')}
-                    className="w-full px-3 py-2 text-left text-xs text-[#E8E8E8] hover:bg-white/[0.08] hover:text-white flex items-center justify-between cursor-pointer"
-                  >
-                    <span className="font-semibold">Steam</span>
-                    <span className="text-[10px] font-mono-stats text-[#82DBF7]">SteamLibrary</span>
-                  </button>
-                  <button
-                    onClick={() => void handleOpenLibraryScan('Riot')}
-                    className="w-full px-3 py-2 text-left text-xs text-[#E8E8E8] hover:bg-white/[0.08] hover:text-white flex items-center justify-between cursor-pointer"
-                  >
-                    <span className="font-semibold">Riot</span>
-                    <span className="text-[10px] font-mono-stats text-[#FFD47D]">LoL / TFT / VAL</span>
-                  </button>
-                </div>,
-                document.body
-              )}
+    <div className="relative h-full flex flex-col overflow-hidden">
+      {/* Pinned top header so Scan & Add Game buttons stay floating in top-right while scrolling */}
+      <div className="shrink-0 bg-[#080B13]/80 backdrop-blur-xl border-b border-white/[0.08] px-6 py-4 z-20">
+        <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-base font-bold text-white">{t('games.title')}</h1>
+            <p className="text-xs text-[#9B9C9E] mt-0.5">{t('games.subtitle')}</p>
           </div>
 
-          <button
-            onClick={handleAddCustomGame}
-            className="btn-press dpm-gold-cta flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            {t('games.addCustom')}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <button
+                ref={scanBtnRef}
+                onClick={() => {
+                  if (!scanMenuOpen && scanBtnRef.current) {
+                    const rect = scanBtnRef.current.getBoundingClientRect();
+                    const left = Math.max(8, Math.min(rect.right - 176, window.innerWidth - 184));
+                    setScanMenuPos({ top: rect.bottom + 6, left });
+                  }
+                  setScanMenuOpen((o) => !o);
+                }}
+                className="btn-press flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-[#82DBF7]/35 text-[#82DBF7] text-xs font-semibold cursor-pointer"
+              >
+                <ScanSearch className="w-3.5 h-3.5" />
+                <span>{t('games.scanSteam')}</span>
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${scanMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {scanMenuOpen &&
+                createPortal(
+                  <div
+                    ref={scanMenuRef}
+                    style={{
+                      position: 'fixed',
+                      top: scanMenuPos.top,
+                      left: scanMenuPos.left,
+                      zIndex: 9999,
+                      transformOrigin: 'top right',
+                    }}
+                    className="modal-enter dpm-glass-popover w-44 rounded-md py-1"
+                  >
+                    <button
+                      onClick={() => void handleOpenLibraryScan('Steam')}
+                      className="w-full px-3 py-2 text-left text-xs text-[#E8E8E8] hover:bg-white/[0.08] hover:text-white flex items-center justify-between cursor-pointer"
+                    >
+                      <span className="font-semibold">Steam</span>
+                      <span className="text-[10px] font-mono-stats text-[#82DBF7]">SteamLibrary</span>
+                    </button>
+                    <button
+                      onClick={() => void handleOpenLibraryScan('Riot')}
+                      className="w-full px-3 py-2 text-left text-xs text-[#E8E8E8] hover:bg-white/[0.08] hover:text-white flex items-center justify-between cursor-pointer"
+                    >
+                      <span className="font-semibold">Riot</span>
+                      <span className="text-[10px] font-mono-stats text-[#FFD47D]">LoL / TFT / VAL</span>
+                    </button>
+                  </div>,
+                  document.body
+                )}
+            </div>
+
+            <button
+              onClick={handleAddCustomGame}
+              className="btn-press dpm-gold-cta flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {t('games.addCustom')}
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Scrollable Game Rules Body */}
+      <div
+        ref={scrollContainerRef}
+        onScroll={(e) => setShowScrollTop(e.currentTarget.scrollTop > 140)}
+        className="flex-1 min-h-0 overflow-y-auto px-6 py-5 pb-16"
+      >
+        <div className="max-w-5xl mx-auto space-y-5">
 
       <label className="dpm-glass card-hover-lift rounded-md px-4 py-3 flex items-center justify-between cursor-pointer">
         <div>
@@ -697,7 +710,7 @@ export function GamesPage({
         )}
       </div>
 
-      <div className="dpm-glass rounded-md px-4 py-3 flex items-center justify-between gap-4">
+      <div className="dpm-glass card-hover-lift rounded-md px-4 py-3 flex items-center justify-between gap-4">
         <div className="space-y-0.5">
           <p className="text-xs font-semibold text-[#E8E8E8] flex items-center gap-1.5">
             <Radio className="w-3.5 h-3.5 text-[#A6B0F2]" />
@@ -706,6 +719,8 @@ export function GamesPage({
           <p className="text-[11px] font-mono-stats text-[#9B9C9E]">
             POST http://127.0.0.1:{status.webhookPort}/api/events/external
           </p>
+        </div>
+      </div>
         </div>
       </div>
 
@@ -907,6 +922,19 @@ export function GamesPage({
           </div>
         </div>
       )}
+
+      {/* Floating Circular Scroll-to-Top Button (appears only after scrolling down) */}
+      <button
+        type="button"
+        onClick={() => scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+        title={t('games.scrollTop')}
+        aria-label={t('games.scrollTop')}
+        className={`btn-press absolute bottom-6 right-7 z-30 w-10 h-10 rounded-full flex items-center justify-center bg-[#141A2C]/90 hover:bg-[#1E2640] backdrop-blur-xl border border-[#82DBF7]/45 hover:border-[#A6B0F2] text-[#82DBF7] hover:text-white shadow-[0_6px_22px_rgba(0,0,0,0.6),0_0_16px_rgba(130,219,247,0.3)] transition-all duration-200 cursor-pointer ${
+          showScrollTop ? 'opacity-100 translate-y-0 pointer-events-auto' : 'opacity-0 translate-y-3 pointer-events-none'
+        }`}
+      >
+        <ArrowUp className="w-4 h-4" />
+      </button>
     </div>
   );
 }

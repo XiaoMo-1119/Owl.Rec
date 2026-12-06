@@ -125,12 +125,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
-        var legacyProgramsVideos = Path.Combine(
+        var localPrograms = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Programs",
-            "OWLREC",
-            "Videos");
-        await _clipRepo.MigrateClipPathsPrefixAsync(legacyProgramsVideos, _settings.OutputDirectory, ct);
+            "Programs");
+        await _clipRepo.MigrateClipPathsPrefixAsync(Path.Combine(localPrograms, "OWLREC", "Videos"), _settings.OutputDirectory, ct);
+        await _clipRepo.MigrateClipPathsPrefixAsync(Path.Combine(localPrograms, "Owl.Rec", "Videos"), _settings.OutputDirectory, ct);
         await PurgeExpiredTrashedClipsAsync(ct);
 
         _ffmpegLocation = _ffmpegProvisioner.Resolve(_settings.CustomFfmpegPath);
@@ -304,6 +303,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     break;
 
                 case "storage":
+                    current.OutputDirectoryIsCustom = false;
                     current.OutputDirectory = defaults.OutputDirectory;
                     current.MaxStorageGb = defaults.MaxStorageGb;
                     current.TrashRetentionDays = defaults.TrashRetentionDays;

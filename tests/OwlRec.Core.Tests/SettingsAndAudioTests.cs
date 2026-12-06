@@ -28,7 +28,8 @@ public class SettingsAndAudioTests
         Assert.Equal(CloseWindowBehavior.Ask, s.CloseBehavior);
         Assert.False(s.Audio.CaptureGameAudioOnly);
         Assert.Equal("XiaoMo-1119/Owl.Rec", s.GitHubRepo);
-        Assert.Equal(9, s.SettingsSchemaVersion);
+        Assert.Equal(10, s.SettingsSchemaVersion);
+        Assert.False(s.OutputDirectoryIsCustom);
         Assert.Equal("rows", s.LibraryViewMode);
         Assert.False(s.DisclaimerAccepted);
         Assert.True(s.EnableManualToastOverlay);
@@ -72,7 +73,7 @@ public class SettingsAndAudioTests
         Assert.Equal("Ctrl+F4", s.Hotkeys.ToggleRecording);
         Assert.Equal("F9", s.Hotkeys.AddBookmark);
         Assert.Equal(AppSettings.GetDefaultOutputDirectory(), s.OutputDirectory);
-        Assert.Equal(9, s.SettingsSchemaVersion);
+        Assert.Equal(10, s.SettingsSchemaVersion);
     }
 
     [Fact]
@@ -100,7 +101,7 @@ public class SettingsAndAudioTests
         Assert.Equal("F10", s.Hotkeys.SaveReplay);
         Assert.Equal("F11", s.Hotkeys.ToggleRecording);
         Assert.Equal("F12", s.Hotkeys.AddBookmark);
-        Assert.Equal(9, s.SettingsSchemaVersion);
+        Assert.Equal(10, s.SettingsSchemaVersion);
 
         var lowZoom = new AppSettings { UiZoomPercent = 20 };
         lowZoom.Normalize();
@@ -519,7 +520,7 @@ public class SettingsAndAudioTests
 
         settings.Normalize();
 
-        Assert.Equal(9, settings.SettingsSchemaVersion);
+        Assert.Equal(10, settings.SettingsSchemaVersion);
         Assert.DoesNotContain(settings.GameProfiles, g => g.GameId is "auto_krita" or "steam_280680");
         Assert.Contains(settings.GameProfiles, g => g.GameId == "custom_krita_manual");
         Assert.Contains(settings.GameProfiles, g => g.GameId == "steam_1245620");
@@ -575,7 +576,7 @@ public class SettingsAndAudioTests
 
         settings.Normalize();
 
-        Assert.Equal(9, settings.SettingsSchemaVersion);
+        Assert.Equal(10, settings.SettingsSchemaVersion);
         Assert.False(settings.EnableDetectionToast);
         Assert.False(settings.EnableAutoEventToast);
         Assert.Equal(150, settings.NotificationScalePercent);
@@ -733,5 +734,95 @@ public class SettingsAndAudioTests
         var roots = WasapiAudioPipeMixer.SelectTreeRootPids(procs, targets);
 
         Assert.Equal([100, 200], roots);
+    }
+
+    [Fact]
+    public void NotificationScalePercent_ClampsFrom50To300Percent()
+    {
+        var low = new AppSettings { NotificationScalePercent = 20 };
+        low.Normalize();
+        Assert.Equal(50, low.NotificationScalePercent);
+
+        var fifty = new AppSettings { NotificationScalePercent = 50 };
+        fifty.Normalize();
+        Assert.Equal(50, fifty.NotificationScalePercent);
+
+        var high = new AppSettings { NotificationScalePercent = 420 };
+        high.Normalize();
+        Assert.Equal(300, high.NotificationScalePercent);
+
+        var threeHundred = new AppSettings { NotificationScalePercent = 300 };
+        threeHundred.Normalize();
+        Assert.Equal(300, threeHundred.NotificationScalePercent);
+    }
+
+    [Fact]
+    public void V10Migration_TracksInstallDirVideosWhenDefaultAndPreservesCustomDirectory()
+    {
+        var oldPerUserVideos = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Programs",
+            "Owl.Rec",
+            "Videos");
+
+        var migratedDefault = new AppSettings
+        {
+            SettingsSchemaVersion = 9,
+            OutputDirectory = oldPerUserVideos
+        };
+        migratedDefault.Normalize();
+        Assert.Equal(10, migratedDefault.SettingsSchemaVersion);
+        Assert.False(migratedDefault.OutputDirectoryIsCustom);
+        Assert.Equal(AppSettings.GetDefaultOutputDirectory(), migratedDefault.OutputDirectory);
+
+        const string customDir = @"D:\MyGameRecordings";
+        var migratedCustom = new AppSettings
+        {
+            SettingsSchemaVersion = 9,
+            OutputDirectory = customDir
+        };
+        migratedCustom.Normalize();
+        Assert.True(migratedCustom.OutputDirectoryIsCustom);
+        Assert.Equal(customDir, migratedCustom.OutputDirectory);
+
+        // When OutputDirectoryIsCustom is false, any stale directory always re-binds to <InstallDir>\Videos
+        var dynamicDefault = new AppSettings
+        {
+            SettingsSchemaVersion = 10,
+            OutputDirectoryIsCustom = false,
+            OutputDirectory = @"E:\OldLocation\Videos"
+        };
+        dynamicDefault.Normalize();
+        Assert.Equal(AppSettings.GetDefaultOutputDirectory(), dynamicDefault.OutputDirectory);
+    }
+
+    [Fact]
+    public void AppPaths_And_FfmpegProvisioner_PreferInstallDirToolsFfmpeg()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"owlrec_fftest_{Guid.NewGuid():N}");
+        var dataRoot = Path.Combine(root, "AppData");
+        var fakeInstallFfmpegDir = Path.Combine(root, "InstallDir", "tools", "ffmpeg");
+        try
+        {
+            var paths = new AppPaths(dataRoot, fakeInstallFfmpegDir);
+            paths.EnsureDirectories();
+
+            Assert.Equal(fakeInstallFfmpegDir, paths.BundledFfmpegDir);
+            Assert.Equal(fakeInstallFfmpegDir, paths.UserFfmpegDir);
+            Assert.False(Directory.Exists(Path.Combine(dataRoot, "tools", "ffmpeg")));
+
+            Directory.CreateDirectory(fakeInstallFfmpegDir);
+            var fakeExe = Path.Combine(fakeInstallFfmpegDir, "ffmpeg.exe");
+            File.WriteAllBytes(fakeExe, [0x4D, 0x5A]);
+
+            var provisioner = new FfmpegProvisioner(paths);
+            var loc = provisioner.Resolve();
+            Assert.True(loc.IsReady);
+            Assert.Equal(fakeExe, loc.FfmpegPath);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
     }
 }

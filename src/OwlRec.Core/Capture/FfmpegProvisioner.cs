@@ -31,46 +31,30 @@ public sealed class FfmpegProvisioner
             return new FfmpegLocation(true, customFfmpegPath, File.Exists(probe) ? probe : string.Empty);
         }
 
-        // Check bundled tools next to OwlRec.exe, repo tools/ffmpeg (when running from dev), and user LocalAppData
+        // Strictly look in the app install directory (<InstallDir>\tools\ffmpeg), plus dev-repo root during source runs/tests.
         var candidateDirs = new List<string>
         {
-            _paths.BundledFfmpegDir,
-            _paths.UserFfmpegDir
+            _paths.BundledFfmpegDir
         };
 
         var current = new DirectoryInfo(AppContext.BaseDirectory);
         for (var i = 0; i < 6 && current is not null; i++)
         {
-            candidateDirs.Add(Path.Combine(current.FullName, "tools", "ffmpeg"));
+            if (File.Exists(Path.Combine(current.FullName, "OwlRec.sln")))
+            {
+                candidateDirs.Add(Path.Combine(current.FullName, "tools", "ffmpeg"));
+                break;
+            }
             current = current.Parent;
         }
 
-        foreach (var dir in candidateDirs)
+        foreach (var dir in candidateDirs.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var exe = Path.Combine(dir, "ffmpeg.exe");
             if (File.Exists(exe))
             {
                 var probe = Path.Combine(dir, "ffprobe.exe");
                 return new FfmpegLocation(true, exe, File.Exists(probe) ? probe : string.Empty);
-            }
-        }
-
-        // Check PATH
-        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-        foreach (var segment in pathEnv.Split(';', StringSplitOptions.RemoveEmptyEntries))
-        {
-            try
-            {
-                var exe = Path.Combine(segment.Trim(), "ffmpeg.exe");
-                if (File.Exists(exe))
-                {
-                    var probe = Path.Combine(segment.Trim(), "ffprobe.exe");
-                    return new FfmpegLocation(true, exe, File.Exists(probe) ? probe : string.Empty);
-                }
-            }
-            catch
-            {
-                // Ignore invalid PATH segments.
             }
         }
 
@@ -133,8 +117,10 @@ public sealed class FfmpegProvisioner
 
             progress?.Report(new DownloadProgress(92, 0, null, "正在解壓縮 ffmpeg.exe 與 ffprobe.exe..."));
 
-            var targetFfmpeg = Path.Combine(_paths.UserFfmpegDir, "ffmpeg.exe");
-            var targetFfprobe = Path.Combine(_paths.UserFfmpegDir, "ffprobe.exe");
+            var targetDir = _paths.BundledFfmpegDir;
+            Directory.CreateDirectory(targetDir);
+            var targetFfmpeg = Path.Combine(targetDir, "ffmpeg.exe");
+            var targetFfprobe = Path.Combine(targetDir, "ffprobe.exe");
 
             using (var archive = ZipFile.OpenRead(zipPath))
             {

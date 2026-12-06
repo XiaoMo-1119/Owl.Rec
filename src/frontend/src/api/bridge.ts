@@ -107,7 +107,7 @@ class OwlRecBridge {
   private async handleMock<T>(method: string, _params?: unknown): Promise<T> {
     if (method === 'app:getBootstrap') {
       const mock: BootstrapPayload = {
-        appVersion: '2.2.0',
+        appVersion: '2.3.0',
         mediaServerBaseUrl: 'http://127.0.0.1:0',
         usedStorageBytes: 2.4 * 1024 * 1024 * 1024,
         monitors: [{ index: 0, name: 'ROG PG279Q (2560x1440)', width: 2560, height: 1440, isPrimary: true, deviceName: '\\\\.\\DISPLAY1', modelName: 'ROG PG279Q' }],
@@ -157,7 +157,8 @@ class OwlRecBridge {
             toggleRecording: 'Ctrl+F4',
             addBookmark: 'F9',
           },
-          outputDirectory: 'C:\\Program Files\\Owl.Rec\\Videos',
+          outputDirectory: 'C:\\Program Files (x86)\\Owl.Rec\\Videos',
+          outputDirectoryIsCustom: false,
           maxStorageGb: 30,
           trashRetentionDays: 7,
           autoCleanStorage: true,

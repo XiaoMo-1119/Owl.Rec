@@ -37,3 +37,69 @@
 4. **System Reliability & Backups**: Video encoding, disk quota cleanup, and file operations depend on hardware, drivers, and storage health. The author makes no guarantee against missed captures, corrupted files, or data loss; please back up important clips independently.
 5. **Provided "AS IS"**: Owl.Rec is provided on an "AS IS" and "AS AVAILABLE" basis without warranties of any kind, express or implied. By installing or using Owl.Rec, you acknowledge and agree to these terms.
 6. **Free Forever Statement**: **Owl.Rec is completely free forever and is never sold or charged anywhere. If you paid to obtain this software, you have been scammed!** Always download it for free exclusively from the official GitHub repository (`XiaoMo-1119/Owl.Rec`).
+
+---
+
+## 安裝與使用指南 / Installation & User Guide
+
+### 繁體中文
+
+#### 一、下載與安裝方式
+1. 前往本專案的 [**GitHub Releases**](https://github.com/XiaoMo-1119/Owl.Rec/releases) 頁面，展開最新版本的 **Assets** 區塊。
+2. 下載安裝包檔案 **`Owl.Rec-vX.X.X-Setup.exe`**（一般使用者無需下載 `-patch.zip`，僅安裝 `.exe` 即可）。
+3. 執行下載好的 `.exe` 安裝程式（若 Windows Defender SmartScreen 出現「保護您的電腦」提示，點選 **「其他資訊」→「仍要執行」** 即可）。
+4. 選擇安裝語言後，可直接使用預設安裝路徑 **`C:\Program Files (x86)\Owl.Rec`**，或依需求更改至其他磁碟（例如 `D:\Owl.Rec`）：
+   - **預設影片輸出資料夾**：會自動設於您的安裝路徑底下（例如 `D:\Owl.Rec\Videos`），可在「設定 → 儲存空間」手動變更。
+   - **FFmpeg 錄影核心**：直接整合放置於安裝路徑底下的 `tools\ffmpeg\`（例如 `D:\Owl.Rec\tools\ffmpeg\ffmpeg.exe`），不會額外散落在使用者目錄。
+
+#### 二、首次啟動與遊戲掃描
+1. **閱讀並同意免責聲明**：首次開啟 Owl.Rec 會彈出免責聲明，勾選同意後即可進入主畫面。
+2. **自動掃描遊戲庫**：首次啟動（或版本更新後啟動）會自動掃描 Steam 與 Riot（英雄聯盟、聯盟戰棋、特戰英豪）遊戲，您也可隨時於 **「遊戲錄製規則」→「掃描遊戲」** 挑選指定磁碟手動刷新掃描，或點擊 **「新增遊戲 (.exe)」** 加入任意遊戲。
+
+#### 三、日常錄影與操作教學
+1. **初次啟動新遊戲（模式選擇浮窗）**：
+   - 當開啟尚未確認過錄影規則的遊戲時，右上角會彈出選擇器，可用 **滑鼠直接點擊** 或按 **`Ctrl + 1~4`** 挑選模式，再點擊確認或按 **`Ctrl + Enter`** 套用：
+     - **重播 + 事件精華**（支援 英雄聯盟 LoL、聯盟戰棋 TFT、特戰英豪 VALORANT）：自動偵測擊殺／回合／大型物件並串接成對局精華，同時支援隨時按 `F8` 存即時重播。
+     - **整場對局錄影**：從開局自動錄製至對戰結束；錄影途中按 `F8` 可新增時間軸書籤。
+     - **僅手動錄影**：進入遊戲後只待命不自動存檔，按 `F8` 時才儲存重播，或按 `Ctrl + F4` 手動錄屏。
+     - **停用**：不自動開啟錄影。
+2. **沒有開遊戲也能隨時錄（標題列快速操作）**：
+   - **啟動待機錄影**：僅於背景寫入重播緩衝，**按下 `F8`（儲存重播）時才輸出影片檔**，平常不會無端佔用硬碟。
+   - **開始螢幕錄影 (`Ctrl + F4`)**：立即錄製目前設定的螢幕或視窗，再按一次停止並儲存（錄製期間按 `F8` 可加上書籤）。
+3. **進階設定推薦**：
+   - **音訊隔離**：可於 **「錄影與音訊 → 音訊」** 勾選 **「只錄製遊戲音訊」** 或 **「只錄製遊戲 + Discord」**，輕鬆排除瀏覽器與系統提示音。
+   - **畫質與編碼**：點擊軟體最上方青藍色的 **`1080p 60FPS`** 膠囊按鈕可直達錄影設定，推薦使用 GPU 硬體編碼器（NVENC / AMF / QSV）與系統建議碼率。
+   - **剪輯與匯出**：於 **「影片庫」** 點開影片即可開關裁切把手、快速跳轉事件時間軸，支援無損匯出、Discord 10MB / 25MB 壓縮與 **一鍵複製檔案貼上 Discord**；亦可在左側 **「剪輯器」** 跨對局串接多段精華。
+   - **線上增量更新**：之後若有新版，只需在 **「設定 → 系統與更新」** 點擊一鍵更新；若安裝於可寫入目錄將優先以增量更新下載變更的應用程式檔案，若安裝於 `C:\Program Files (x86)\Owl.Rec` 等受保護目錄則會自動透過 `Setup.exe` 完成提權升級（`tools\ffmpeg` 核心可於系統設定中獨立更新或隨安裝包更新）。
+
+---
+
+### English
+
+#### 1. Download & Installation
+1. Open the [**GitHub Releases**](https://github.com/XiaoMo-1119/Owl.Rec/releases) page and expand **Assets** on the latest release.
+2. Download the installer **`Owl.Rec-vX.X.X-Setup.exe`** (you do **not** need `-patch.zip` for installation).
+3. Run the `.exe` installer (if Windows Defender SmartScreen appears, click **More info → Run anyway**).
+4. Pick your installer language and install to the default path **`C:\Program Files (x86)\Owl.Rec`** or any custom drive/folder such as `D:\Owl.Rec`:
+   - **Default Recordings Folder**: Automatically maps to `<InstallDir>\Videos` (e.g., `D:\Owl.Rec\Videos`), and can be customized anytime under **Settings → Storage**.
+   - **FFmpeg Engine**: Stored directly inside `<InstallDir>\tools\ffmpeg\` (e.g., `D:\Owl.Rec\tools\ffmpeg\ffmpeg.exe`) cleanly alongside the app.
+
+#### 2. First Launch & Game Library Setup
+1. **Disclaimer Consent**: On first launch, review and accept the Free-Forever & Local-First disclaimer.
+2. **Automatic Game Scan**: Owl.Rec automatically scans installed Steam and Riot titles (League of Legends, Teamfight Tactics, VALORANT) on first launch and updates. You can re-scan specific drives anytime from **Game Integrations → Scan Games**, or click **Add Game (.exe)** to add custom titles.
+
+#### 3. Recording & Everyday Workflow
+1. **First-Time Game Mode Picker**:
+   - The first time you launch an unconfigured game, an unobtrusive overlay appears in the top-right corner without stealing focus. Choose a mode using **Mouse Click** or **`Ctrl + 1~4`**, then click **Confirm** or press **`Ctrl + Enter`**:
+     - **Replay + Auto Highlights** *(LoL, TFT, VALORANT)*: Automatically stitches kills, rounds, and major objectives into a match highlight reel, while still letting you save instant replays with `F8`.
+     - **Full Match Recording**: Records the entire match start-to-finish; press `F8` anytime to drop a timeline bookmark.
+     - **Manual Only**: Keeps a lightweight standby buffer without saving automatically until you press `F8` (Save Replay) or `Ctrl + F4` (Screen Rec).
+     - **Disabled**: Disables automatic capture for that game.
+2. **Quick Actions Anytime (Title Bar)**:
+   - **Standby Recording**: Buffers quietly and saves clips **only when you press `F8`**.
+   - **Screen Recording (`Ctrl + F4`)**: Starts recording your configured capture source immediately; press `F8` while recording to add bookmarks, and press `Ctrl + F4` again to stop & save.
+3. **Useful Features & Tips**:
+   - **Audio Isolation**: Under **Recording & Audio → Audio**, pick **Record Game Audio Only** or **Record Game + Discord** to exclude browser tabs and Windows system sounds cleanly.
+   - **Quality Shortcut**: Click the glowing cyan **`1080p 60FPS`** pill in the title bar to jump directly to Video Capture settings.
+   - **Trim, Share & Montage**: Open any clip in **Library** to toggle trim handles, jump to event markers, export for Discord (10 MB / 25 MB), or **copy `.mp4` straight to your clipboard** to paste into Discord; use **Video Editor** to merge highlights across matches.
+   - **One-Click Updates**: Check **System & Updates** anytime; user-writable folders (e.g., `D:\Owl.Rec`) apply lightweight delta updates for changed app files automatically, while protected Program Files installs fall back cleanly to the elevated `Setup.exe` installer (FFmpeg binaries under `tools\ffmpeg` update via Settings or the installer).

@@ -128,6 +128,7 @@ export interface AppSettings {
   audio: AudioSettings;
   hotkeys: HotkeySettings;
   outputDirectory: string;
+  outputDirectoryIsCustom?: boolean;
   maxStorageGb: number;
   trashRetentionDays: number;
   autoCleanStorage: boolean;
