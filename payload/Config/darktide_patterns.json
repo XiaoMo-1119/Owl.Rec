@@ -1,0 +1,34 @@
+{
+  "hubPatterns": [
+    "hub_ship",
+    "StateHub",
+    "Mourningstar",
+    "loading_state.*hub"
+  ],
+  "missionStartPatterns": [
+    "\\[MissionManager\\].*mission_name[:=]\\s*([\\w\\-]+)",
+    "\\[GameModeManager\\].*StateGameplay",
+    "coop_complete_objective",
+    "MechanismManager.*MISSION_IN_PROGRESS",
+    "level_name[:=]\\s*content/levels/missions/([\\w\\-/]+)"
+  ],
+  "missionEndPatterns": [
+    "StateEndOfRound",
+    "end_of_round",
+    "StateMainMenu",
+    "mission_completed",
+    "mission_failed",
+    "\\[MissionManager\\].*end_mission",
+    "MechanismManager.*HUB"
+  ],
+  "victoryPatterns": [
+    "end_result[:=]\\s*won",
+    "mission_completed",
+    "victory"
+  ],
+  "defeatPatterns": [
+    "end_result[:=]\\s*lost",
+    "mission_failed",
+    "defeat"
+  ]
+}
