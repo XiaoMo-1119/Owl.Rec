@@ -1,8 +1,11 @@
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using Brush = System.Windows.Media.Brush;
+using Color = System.Windows.Media.Color;
 
 namespace OwlRec.App.Overlay;
 
@@ -12,6 +15,12 @@ public partial class ModePickerWindow : Window
     private const int WS_EX_TRANSPARENT = 0x00000020;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_NOACTIVATE = 0x08000000;
+
+    private bool _supportsAutoEvents;
+    private string _language = "zh-TW";
+    private int? _selectedChoice;
+
+    public int? SelectedChoice => _selectedChoice;
 
     public ModePickerWindow()
     {
@@ -37,12 +46,16 @@ public partial class ModePickerWindow : Window
 
     public void ShowPrompt(string gameName, bool supportsAutoEvents, string language)
     {
+        _supportsAutoEvents = supportsAutoEvents;
+        _language = language;
+        _selectedChoice = null;
+
         GameTitleText.Text = gameName;
         PromptHintText.Text = language switch
         {
-            "zh-CN" => "首次检测到此游戏，请按快捷键选择录制模式（选择前不会自动消失）",
-            "en" => "First time detecting this game — press a shortcut below to choose its recording mode",
-            _ => "首次偵測到此遊戲，請按快捷鍵選擇錄影模式（選擇前不會自動消失）"
+            "zh-CN" => "先按 Ctrl+1~4 选择模式，再按 Ctrl+Enter 确认（未确认前不会消失）",
+            "en" => "Press Ctrl+1~4 to highlight a mode, then press Ctrl+Enter to confirm",
+            _ => "先按 Ctrl+1~4 選擇模式，再按 Ctrl+Enter 確認（確認前不會自動消失）"
         };
 
         Opt1Text.Text = language switch
@@ -76,8 +89,21 @@ public partial class ModePickerWindow : Window
             _ => "停用"
         };
 
+        var selectedLabel = language switch
+        {
+            "zh-CN" => "✓ 已选择",
+            "en" => "✓ Selected",
+            _ => "✓ 已選擇"
+        };
+        Opt1SelectedText.Text = selectedLabel;
+        Opt2SelectedText.Text = selectedLabel;
+        Opt3SelectedText.Text = selectedLabel;
+        Opt4SelectedText.Text = selectedLabel;
+
         Opt1Border.Opacity = supportsAutoEvents ? 1.0 : 0.42;
         Opt1UnsupportedBadge.Visibility = supportsAutoEvents ? Visibility.Collapsed : Visibility.Visible;
+
+        RefreshSelectionVisuals();
 
         var workArea = SystemParameters.WorkArea;
         Left = workArea.Right - Width - 16;
@@ -93,8 +119,35 @@ public partial class ModePickerWindow : Window
         });
     }
 
+    public bool SelectChoice(int choice)
+    {
+        if (!IsVisible) return false;
+        if (choice is < 1 or > 4) return false;
+        if (choice == 1 && !_supportsAutoEvents) return false;
+
+        _selectedChoice = choice;
+        RefreshSelectionVisuals();
+        UpdateLayout();
+        return true;
+    }
+
+    public void NudgeSelectionRequired()
+    {
+        if (!IsVisible) return;
+        ConfirmBarBorder.BorderBrush = CreateBrush(0xE0, 0xFF, 0xD4, 0x7D);
+        ConfirmBarBorder.Background = CreateBrush(0x28, 0xFF, 0xD4, 0x7D);
+        ConfirmActionText.Foreground = CreateBrush(0xFF, 0xFE, 0xF3, 0xC7);
+        ConfirmActionText.Text = _language switch
+        {
+            "zh-CN" => "请先按 Ctrl+1~4 选择一个模式后再按 Ctrl+Enter！",
+            "en" => "Press Ctrl+1~4 to choose a mode before confirming!",
+            _ => "請先按 Ctrl+1~4 選擇錄影模式後再按 Ctrl+Enter！"
+        };
+    }
+
     public void HidePrompt()
     {
+        _selectedChoice = null;
         if (!IsVisible) return;
         var fadeOut = new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(150))
         {
@@ -102,6 +155,106 @@ public partial class ModePickerWindow : Window
         };
         fadeOut.Completed += (_, _) => Hide();
         BeginAnimation(OpacityProperty, fadeOut);
+    }
+
+    private void RefreshSelectionVisuals()
+    {
+        ApplyOptionVisual(
+            Opt1Border,
+            Opt1SelectedBadge,
+            _selectedChoice == 1,
+            activeBg: CreateBrush(0x36, 0xA6, 0xB0, 0xF2),
+            activeBorder: CreateBrush(0xFF, 0xA6, 0xB0, 0xF2),
+            defaultBg: CreateBrush(0x14, 0xFF, 0xFF, 0xFF),
+            defaultBorder: CreateBrush(0x24, 0xFF, 0xFF, 0xFF));
+
+        ApplyOptionVisual(
+            Opt2Border,
+            Opt2SelectedBadge,
+            _selectedChoice == 2,
+            activeBg: CreateBrush(0x30, 0x82, 0xDB, 0xF7),
+            activeBorder: CreateBrush(0xFF, 0x82, 0xDB, 0xF7),
+            defaultBg: CreateBrush(0x14, 0xFF, 0xFF, 0xFF),
+            defaultBorder: CreateBrush(0x24, 0xFF, 0xFF, 0xFF));
+
+        ApplyOptionVisual(
+            Opt3Border,
+            Opt3SelectedBadge,
+            _selectedChoice == 3,
+            activeBg: CreateBrush(0x2E, 0xFF, 0xD4, 0x7D),
+            activeBorder: CreateBrush(0xFF, 0xFF, 0xD4, 0x7D),
+            defaultBg: CreateBrush(0x14, 0xFF, 0xFF, 0xFF),
+            defaultBorder: CreateBrush(0x24, 0xFF, 0xFF, 0xFF));
+
+        ApplyOptionVisual(
+            Opt4Border,
+            Opt4SelectedBadge,
+            _selectedChoice == 4,
+            activeBg: CreateBrush(0x2C, 0x94, 0xA3, 0xB8),
+            activeBorder: CreateBrush(0xFF, 0xCB, 0xD5, 0xE1),
+            defaultBg: CreateBrush(0x10, 0xFF, 0xFF, 0xFF),
+            defaultBorder: CreateBrush(0x1C, 0xFF, 0xFF, 0xFF));
+
+        if (_selectedChoice is int chosen)
+        {
+            var chosenName = chosen switch
+            {
+                1 => Opt1Text.Text,
+                2 => Opt2Text.Text,
+                3 => Opt3Text.Text,
+                _ => Opt4Text.Text
+            };
+
+            ConfirmBarBorder.Background = CreateBrush(0x2E, 0x4A, 0xC9, 0x7E);
+            ConfirmBarBorder.BorderBrush = CreateBrush(0xE6, 0x4A, 0xC9, 0x7E);
+            ConfirmKeyBadge.Background = CreateBrush(0x40, 0x4A, 0xC9, 0x7E);
+            ConfirmKeyBadge.BorderBrush = CreateBrush(0xFF, 0x4A, 0xC9, 0x7E);
+            ConfirmKeyText.Foreground = CreateBrush(0xFF, 0xEC, 0xFD, 0xF5);
+            ConfirmActionText.Foreground = CreateBrush(0xFF, 0xEC, 0xFD, 0xF5);
+            ConfirmActionText.Text = _language switch
+            {
+                "zh-CN" => $"确认并启用「{chosenName}」",
+                "en" => $"Confirm & apply \"{chosenName}\"",
+                _ => $"確認並套用「{chosenName}」"
+            };
+        }
+        else
+        {
+            ConfirmBarBorder.Background = CreateBrush(0x12, 0xFF, 0xFF, 0xFF);
+            ConfirmBarBorder.BorderBrush = CreateBrush(0x26, 0xFF, 0xFF, 0xFF);
+            ConfirmKeyBadge.Background = CreateBrush(0x20, 0xFF, 0xFF, 0xFF);
+            ConfirmKeyBadge.BorderBrush = CreateBrush(0x40, 0xFF, 0xFF, 0xFF);
+            ConfirmKeyText.Foreground = CreateBrush(0xFF, 0x94, 0xA3, 0xB8);
+            ConfirmActionText.Foreground = CreateBrush(0xFF, 0x94, 0xA3, 0xB8);
+            ConfirmActionText.Text = _language switch
+            {
+                "zh-CN" => "请先按 Ctrl+1~4 选择录制模式",
+                "en" => "Press Ctrl+1~4 first to choose a mode",
+                _ => "請先按 Ctrl+1~4 選擇錄影模式"
+            };
+        }
+    }
+
+    private static void ApplyOptionVisual(
+        Border card,
+        Border badge,
+        bool isSelected,
+        Brush activeBg,
+        Brush activeBorder,
+        Brush defaultBg,
+        Brush defaultBorder)
+    {
+        card.Background = isSelected ? activeBg : defaultBg;
+        card.BorderBrush = isSelected ? activeBorder : defaultBorder;
+        card.BorderThickness = isSelected ? new Thickness(1.6) : new Thickness(1);
+        badge.Visibility = isSelected ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static SolidColorBrush CreateBrush(byte a, byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+        brush.Freeze();
+        return brush;
     }
 
     [DllImport("user32.dll")]

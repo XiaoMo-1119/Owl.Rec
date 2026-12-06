@@ -955,7 +955,7 @@ export function SettingsPage({
                   {checkingUpdates ? t('settings.checking') : t('settings.checkUpdate')}
                 </button>
 
-                {updateInfo?.hasUpdate && updateInfo.downloadUrl && (
+                {updateInfo?.hasUpdate && updateInfo.downloadUrl && !pendingUpdateVersion && (
                   <button
                     onClick={() => void onInstallUpdate(updateInfo)}
                     disabled={Boolean(updateDownloading)}
@@ -1035,9 +1035,11 @@ export function SettingsPage({
                     {updateInfo.error
                       ? updateInfo.error
                       : updateInfo.hasUpdate
-                      ? `${t('settings.foundUpdateText', { v: updateInfo.latestVersion })} (${updateInfo.assetName ?? 'GitHub Release'}${
-                          updateInfo.assetSizeBytes > 0 ? ` · ${formatBytes(updateInfo.assetSizeBytes)}` : ''
-                        })`
+                      ? `${t('settings.foundUpdateText', { v: updateInfo.latestVersion })} (${
+                          updateInfo.isPatchAsset && (updateInfo.deltaChangedFileCount ?? 0) > 0
+                            ? t('settings.deltaUpdateLabel', { n: updateInfo.deltaChangedFileCount ?? 0 })
+                            : updateInfo.assetName ?? 'GitHub Release'
+                        }${updateInfo.assetSizeBytes > 0 ? ` · ${formatBytes(updateInfo.assetSizeBytes)}` : ''})`
                       : t('settings.latestText', { v: updateInfo.currentVersion })}
                   </span>
                   <button
@@ -1198,6 +1200,15 @@ export function SettingsPage({
                 <ShieldCheck className="w-4 h-4 text-[#A6B0F2]" />
                 {t('about.disclaimerBtn')}
               </button>
+            </div>
+
+            <div className="pt-3 border-t border-white/[0.08] flex items-center justify-between text-xs">
+              <span className="font-mono-stats font-semibold text-[#A6B0F2]">
+                Made by XiaoMo-1119
+              </span>
+              <span className="text-[11px] text-[#686B6E] font-mono-stats">
+                Owl.Rec beta {appVersion}
+              </span>
             </div>
           </section>
         </div>

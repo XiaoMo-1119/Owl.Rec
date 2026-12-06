@@ -7,7 +7,7 @@ import { bumpGameIconVersion, configureGameIconServer } from './components/GameI
 import { Sidebar, type NavTab } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { UpdateReadyModal } from './components/UpdateReadyModal';
-import { I18nProvider } from './i18n';
+import { I18nProvider, useI18n } from './i18n';
 import { ClipDetailPage } from './pages/ClipDetailPage';
 import { EditorPage } from './pages/EditorPage';
 import { GamesPage } from './pages/GamesPage';
@@ -25,9 +25,25 @@ import type {
   UpdateCheckResult,
 } from './types/models';
 
+function SidebarDivider({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
+  const { t } = useI18n();
+  const label = collapsed ? t('sidebar.expand') : t('sidebar.collapse');
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-label={label}
+      title={label}
+      className="group relative w-[7px] -mx-[3px] shrink-0 self-stretch z-20 cursor-pointer flex items-center justify-center focus:outline-none"
+    >
+      <span className="w-px h-full bg-white/[0.09] transition-all duration-200 group-hover:w-[2.5px] group-hover:bg-gradient-to-b group-hover:from-[#818CF8] group-hover:via-[#A6B0F2] group-hover:to-[#C084FC] group-hover:shadow-[0_0_10px_rgba(129,140,248,0.95),0_0_22px_rgba(192,132,252,0.75)]" />
+    </button>
+  );
+}
+
 export function App() {
   const [tab, setTab] = useState<NavTab>('library');
-  const [appVersion, setAppVersion] = useState('2.0.1');
+  const [appVersion, setAppVersion] = useState('2.1.0');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [status, setStatus] = useState<RecorderStatusSnapshot | null>(null);
   const [mediaBaseUrl, setMediaBaseUrl] = useState('');
@@ -60,7 +76,27 @@ export function App() {
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const [disclaimerViewOpen, setDisclaimerViewOpen] = useState(false);
   const [montageExportProgress, setMontageExportProgress] = useState<number | null>(null);
+  const [focusSearchTick, setFocusSearchTick] = useState(0);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('owlrec.sidebarCollapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const noticeTimerRef = useRef<number | null>(null);
+
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('owlrec.sidebarCollapsed', String(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
 
   const notify = useCallback((msg: string) => {
     setBannerNotice(msg);
@@ -90,6 +126,11 @@ export function App() {
     }
   }, []);
 
+  const tabRef = useRef<NavTab>('library');
+  useEffect(() => {
+    tabRef.current = tab;
+  }, [tab]);
+
   // Block all browser zoom & irrelevant browser shortcuts (Ctrl+F, Ctrl+R, F5, Ctrl+P, etc.)
   useEffect(() => {
     const onWheel = (e: WheelEvent) => {
@@ -103,9 +144,18 @@ export function App() {
 
       const key = e.key.toLowerCase();
       if (e.ctrlKey || e.metaKey) {
-        // Keep Ctrl+K (Owl.Rec search) and normal editing keys (C/V/X/A/Z/Y) inside inputs
+        // Preserve Ctrl+K for Library search without discarding active Video Editor session state
+        if (key === 'k') {
+          e.preventDefault();
+          if (tabRef.current !== 'editor') {
+            setTab('library');
+            setSelectedClip(null);
+            setFocusSearchTick((n) => n + 1);
+          }
+          return;
+        }
         const isEditingKey = ['c', 'v', 'x', 'a', 'z', 'y'].includes(key);
-        if (key === 'k' || (isEditingKey && (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA'))) {
+        if (isEditingKey && (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA')) {
           return;
         }
         e.preventDefault();
@@ -137,7 +187,7 @@ export function App() {
     void (async () => {
       const boot = await api.getBootstrap();
       if (!active) return;
-      setAppVersion(boot.appVersion || '2.0.1');
+      setAppVersion(boot.appVersion || '2.1.0');
       setSettings(boot.settings);
       setStatus(boot.status);
       setMediaBaseUrl(boot.mediaServerBaseUrl);
@@ -466,15 +516,6 @@ export function App() {
         <TitleBar
           status={status}
           settings={settings}
-          searchQuery={searchQuery}
-          showSearch={tab !== 'games' && tab !== 'editor'}
-          onSearchChange={(q) => {
-            setSearchQuery(q);
-            if (tab !== 'library' || selectedClip) {
-              setTab('library');
-              setSelectedClip(null);
-            }
-          }}
           onStartStandby={() => void api.startBuffer()}
           onStartScreenRec={() => void api.toggleRecording()}
           onTriggerReplayOrBookmark={() => void api.triggerReplayOrBookmark()}
@@ -487,6 +528,7 @@ export function App() {
             appVersion={appVersion}
             updateInfo={updateInfo}
             activeTab={tab}
+            collapsed={sidebarCollapsed}
             onSelectTab={(t) => {
               setTab(t);
               setSelectedClip(null);
@@ -495,6 +537,9 @@ export function App() {
             settings={settings}
             usedStorageBytes={usedStorageBytes}
           />
+
+          {/* Interactive glowing divider to collapse/expand sidebar */}
+          <SidebarDivider collapsed={sidebarCollapsed} onToggle={toggleSidebar} />
 
           <main className="flex-1 min-w-0 relative overflow-hidden flex flex-col">
             {status.lastError && (
@@ -532,10 +577,13 @@ export function App() {
                   mediaServerBaseUrl={mediaBaseUrl}
                   selectedGame={selectedGame}
                   selectedType={selectedType}
+                  searchQuery={searchQuery}
+                  focusSearchTick={focusSearchTick}
                   viewMode={settings.libraryViewMode === 'grid' ? 'grid' : 'rows'}
                   ffmpegDownloading={ffmpegDownloading}
                   onSelectGame={setSelectedGame}
                   onSelectType={setSelectedType}
+                  onSearchChange={setSearchQuery}
                   onChangeViewMode={handleChangeLibraryViewMode}
                   onOpenClip={setSelectedClip}
                   onToggleFavorite={handleToggleFavorite}

@@ -38,11 +38,12 @@ export function DisclaimerModal({
   if (!open) return null;
 
   const clauses = [
-    { title: t('disclaimer.s1.title'), body: t('disclaimer.s1.body') },
-    { title: t('disclaimer.s2.title'), body: t('disclaimer.s2.body') },
-    { title: t('disclaimer.s3.title'), body: t('disclaimer.s3.body') },
-    { title: t('disclaimer.s4.title'), body: t('disclaimer.s4.body') },
-    { title: t('disclaimer.s5.title'), body: t('disclaimer.s5.body') },
+    { title: t('disclaimer.s1.title'), body: t('disclaimer.s1.body'), highlight: false },
+    { title: t('disclaimer.s2.title'), body: t('disclaimer.s2.body'), highlight: false },
+    { title: t('disclaimer.s3.title'), body: t('disclaimer.s3.body'), highlight: false },
+    { title: t('disclaimer.s4.title'), body: t('disclaimer.s4.body'), highlight: false },
+    { title: t('disclaimer.s5.title'), body: t('disclaimer.s5.body'), highlight: false },
+    { title: t('disclaimer.s6.title'), body: t('disclaimer.s6.body'), highlight: true },
   ];
 
   return (
@@ -88,10 +89,14 @@ export function DisclaimerModal({
           {clauses.map((c, idx) => (
             <div
               key={idx}
-              className="p-3.5 rounded-lg bg-[#0A0D16]/75 border border-white/[0.08] space-y-1"
+              className={`p-3.5 rounded-lg space-y-1 border ${
+                c.highlight
+                  ? 'bg-[#FFD47D]/[0.08] border-[#FFD47D]/35'
+                  : 'bg-[#0A0D16]/75 border-white/[0.08]'
+              }`}
             >
-              <p className="font-bold text-[#82DBF7]">{c.title}</p>
-              <p className="text-[#CDCECF] leading-relaxed">{c.body}</p>
+              <p className={`font-bold ${c.highlight ? 'text-[#FFD47D]' : 'text-[#82DBF7]'}`}>{c.title}</p>
+              <p className={`leading-relaxed ${c.highlight ? 'text-[#FEF3C7]' : 'text-[#CDCECF]'}`}>{c.body}</p>
             </div>
           ))}
         </div>

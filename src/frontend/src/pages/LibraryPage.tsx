@@ -38,10 +38,13 @@ interface LibraryPageProps {
   mediaServerBaseUrl: string;
   selectedGame: string;
   selectedType: LibraryFilterTab;
+  searchQuery: string;
+  focusSearchTick?: number;
   viewMode: 'rows' | 'grid';
   ffmpegDownloading: DownloadProgress | null;
   onSelectGame: (gameId: string) => void;
   onSelectType: (t: LibraryFilterTab) => void;
+  onSearchChange: (q: string) => void;
   onChangeViewMode: (mode: 'rows' | 'grid') => void;
   onOpenClip: (clip: ClipRecord) => void;
   onToggleFavorite: (clip: ClipRecord) => void;
@@ -369,10 +372,13 @@ export function LibraryPage({
   mediaServerBaseUrl,
   selectedGame,
   selectedType,
+  searchQuery,
+  focusSearchTick = 0,
   viewMode,
   ffmpegDownloading,
   onSelectGame,
   onSelectType,
+  onSearchChange,
   onChangeViewMode,
   onOpenClip,
   onToggleFavorite,
@@ -399,6 +405,16 @@ export function LibraryPage({
   const dropdownBtnRef = useRef<HTMLButtonElement>(null);
   const dropdownMenuRef = useRef<HTMLDivElement>(null);
   const dropdownSearchRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (focusSearchTick > 0) {
+      window.setTimeout(() => {
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }, 20);
+    }
+  }, [focusSearchTick]);
 
   const isTrashMode = selectedType === 'TRASH';
 
@@ -649,14 +665,14 @@ export function LibraryPage({
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Outplayed-style: "All Games" + Single Game Dropdown */}
-          <div className="flex items-center gap-1.5">
+          {/* Left: "All Games" + Single Game Dropdown + Search Bar */}
+          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
             <button
               onClick={() => {
                 onSelectGame('all');
                 setDropdownOpen(false);
               }}
-              className={`btn-press flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-semibold border cursor-pointer ${
+              className={`btn-press flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-semibold border cursor-pointer shrink-0 ${
                 selectedGame === 'all'
                   ? 'bg-[#A6B0F2] border-[#A6B0F2] text-[#060708]'
                   : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-[#E8E8E8]'
@@ -667,7 +683,7 @@ export function LibraryPage({
             </button>
 
             {availableGames.length > 0 && activeDropdownGame && (
-              <div className="relative">
+              <div className="relative shrink-0">
                 <button
                   ref={dropdownBtnRef}
                   onClick={() => {
@@ -767,6 +783,32 @@ export function LibraryPage({
                   )}
               </div>
             )}
+
+            {/* Main Search Input placed beside the game selector */}
+            <div className="relative flex-1 max-w-sm min-w-[200px]">
+              <Search className="w-3.5 h-3.5 text-[#686B6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder={t('title.searchPlaceholder')}
+                className="w-full h-8 pl-8 pr-16 rounded-md bg-white/[0.05] hover:bg-white/[0.08] focus:bg-white/[0.1] backdrop-blur-md border border-white/[0.1] focus:border-[#A6B0F2]/60 focus:outline-none text-xs text-white placeholder:text-[#9B9C9E] transition-colors"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => onSearchChange('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#9B9C9E] hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <kbd className="font-mono-stats text-[10px] text-[#9B9C9E] bg-[#0D0F10] border border-white/[0.08] rounded px-1.5 py-0.5 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
+                  Ctrl+K
+                </kbd>
+              )}
+            </div>
           </div>
 
           {/* Right Controls: View Switch + Selection Mode */}

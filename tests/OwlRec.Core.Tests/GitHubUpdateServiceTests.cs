@@ -58,4 +58,63 @@ public class GitHubUpdateServiceTests
         var pick = GitHubUpdateService.SelectBestWindowsAsset(onlySetup, isInstalledViaSetup: false);
         Assert.Equal("Owl.Rec-v1.5.0-Setup.exe", pick?.Name);
     }
+
+    [Theory]
+    [InlineData("OwlRec.dll", true)]
+    [InlineData("wwwroot/assets/index-abc123.js", true)]
+    [InlineData("Assets/owlrec-logo.png", true)]
+    [InlineData("../evil.dll", false)]
+    [InlineData("wwwroot/../../evil.dll", false)]
+    [InlineData("C:\\evil.dll", false)]
+    [InlineData("/etc/passwd", false)]
+    [InlineData("", false)]
+    public void IsSafeRelativePath_ValidatesPathsStrictly(string path, bool expected)
+    {
+        Assert.Equal(expected, GitHubUpdateService.IsSafeRelativePath(path));
+    }
+
+    [Theory]
+    [InlineData("https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/manifest.json", true)]
+    [InlineData("https://github.com/XiaoMo-1119/Owl.Rec/releases", true)]
+    [InlineData("http://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/manifest.json", false)]
+    [InlineData("https://evil.example.com/manifest.json", false)]
+    public void IsAllowedUpdateHost_RestrictsToTrustedHttpsHosts(string url, bool expected)
+    {
+        Assert.Equal(expected, GitHubUpdateService.IsAllowedUpdateHost(new Uri(url)));
+    }
+
+    [Fact]
+    public void ComputeChangedDeltaFiles_SkipsIdenticalAndSelectsModifiedOrMissing()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "owlrec-delta-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        Directory.CreateDirectory(Path.Combine(tempDir, "wwwroot"));
+        try
+        {
+            var unchangedPath = Path.Combine(tempDir, "OwlRec.dll");
+            var modifiedPath = Path.Combine(tempDir, "wwwroot", "index.html");
+            File.WriteAllText(unchangedPath, "same-binary-content");
+            File.WriteAllText(modifiedPath, "old-html");
+
+            var unchangedHash = GitHubUpdateService.ComputeFileSha256Hex(unchangedPath);
+            var manifest = new DeltaManifest(
+                "2.1.0",
+                "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/payload/",
+                [
+                    new DeltaFileEntry("OwlRec.dll", 19, unchangedHash),
+                    new DeltaFileEntry("wwwroot/index.html", 8, new string('A', 64)),
+                    new DeltaFileEntry("wwwroot/assets/new-bundle.js", 1024, new string('B', 64)),
+                    new DeltaFileEntry("../traversal.dll", 10, new string('C', 64)),
+                ]);
+
+            var changed = GitHubUpdateService.ComputeChangedDeltaFiles(manifest, tempDir);
+            Assert.Equal(2, changed.Count);
+            Assert.Contains(changed, c => c.Path == "wwwroot/index.html");
+            Assert.Contains(changed, c => c.Path == "wwwroot/assets/new-bundle.js");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

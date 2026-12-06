@@ -94,6 +94,35 @@ if (Test-Path $toolsDir) {
     Copy-Item -Path (Join-Path $toolsDir "*.exe") -Destination $distTools -Force -ErrorAction SilentlyContinue
 }
 
+# Always stage full non-ffmpeg app payload for the dedicated `updates` branch so BOTH
+# core binaries and any changed managed/runtime dependencies stay hash-verified without zip clutter on Releases
+$updatesPayloadRoot = Join-Path $repoRoot "dist\updates-payload"
+$updatesFilesDir = Join-Path $updatesPayloadRoot "payload"
+if (Test-Path $updatesPayloadRoot) { Remove-Item -Recurse -Force $updatesPayloadRoot }
+New-Item -ItemType Directory -Force -Path $updatesFilesDir | Out-Null
+
+Get-ChildItem -Path $distDir -Force | Where-Object {
+    -not ($_.PSIsContainer -and $_.Name -ieq "tools")
+} | ForEach-Object {
+    Copy-Item -Path $_.FullName -Destination (Join-Path $updatesFilesDir $_.Name) -Recurse -Force
+}
+
+$deltaItems = @(Get-ChildItem -Path $updatesFilesDir -Recurse -File | ForEach-Object {
+    [pscustomobject]@{
+        path = $_.FullName.Substring($updatesFilesDir.Length).TrimStart('\', '/').Replace('\', '/')
+        size = $_.Length
+        sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+    }
+})
+$deltaManifest = [ordered]@{
+    version = $appVersion
+    baseUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/payload/"
+    files = $deltaItems
+}
+$manifestJson = $deltaManifest | ConvertTo-Json -Depth 4
+[System.IO.File]::WriteAllText((Join-Path $updatesPayloadRoot "manifest.json"), $manifestJson, [System.Text.UTF8Encoding]::new($false))
+Write-Host "[Owl.Rec] 已生成增量更新清單：$updatesPayloadRoot\manifest.json ($($deltaItems.Count) 個檔案)" -ForegroundColor Cyan
+
 $patchZipPath = $null
 $zipPath = $null
 if ($IncludeZip) {

@@ -235,6 +235,8 @@ export interface UpdateCheckResult {
   assetSizeBytes: number;
   isInstallerAsset: boolean;
   isPatchAsset?: boolean;
+  deltaManifestUrl?: string | null;
+  deltaChangedFileCount?: number;
   checkedAtUtc: string;
   error?: string | null;
 }

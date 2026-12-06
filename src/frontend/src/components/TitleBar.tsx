@@ -1,5 +1,4 @@
-import { useEffect, useRef } from 'react';
-import { Minus, Square, X, Search, Disc, Play, Bookmark } from 'lucide-react';
+import { Minus, Square, X, Disc, Play, Bookmark } from 'lucide-react';
 import { api, formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { AppSettings, RecorderStatusSnapshot } from '../types/models';
@@ -7,9 +6,6 @@ import type { AppSettings, RecorderStatusSnapshot } from '../types/models';
 interface TitleBarProps {
   status: RecorderStatusSnapshot;
   settings: AppSettings;
-  searchQuery: string;
-  showSearch?: boolean;
-  onSearchChange: (q: string) => void;
   onStartStandby: () => void;
   onStartScreenRec: () => void;
   onTriggerReplayOrBookmark: () => void;
@@ -20,9 +16,6 @@ interface TitleBarProps {
 export function TitleBar({
   status,
   settings,
-  searchQuery,
-  showSearch = true,
-  onSearchChange,
   onStartStandby,
   onStartScreenRec,
   onTriggerReplayOrBookmark,
@@ -30,23 +23,10 @@ export function TitleBar({
   onRequestClose,
 }: TitleBarProps) {
   const { t } = useI18n();
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const isBuffering = status.state === 'Buffering';
   const isRecording = status.state === 'RecordingMatch';
   const isRunning = isBuffering || isRecording;
   const replayPre = settings.replayBufferSeconds;
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
 
   const handleMouseDown = (e: React.MouseEvent<HTMLElement>) => {
     if (e.button !== 0) return;
@@ -59,9 +39,12 @@ export function TitleBar({
     void api.maximizeWindow();
   };
 
-  const qualitySummary = `${
-    settings.resolution === 'Native' ? t('sidebar.native') : settings.resolution.replace('P', '') + 'p'
-  } ${settings.fps}FPS · ${replayPre}s+${settings.replayPostSeconds}s`;
+  const resolutionLabel =
+    settings.resolution === 'Native'
+      ? t('sidebar.native')
+      : `${settings.resolution.replace('P', '')}p`;
+  const qualityBadge = `${resolutionLabel} ${settings.fps}FPS`;
+  const qualityTooltip = `${qualityBadge} · ${replayPre}s+${settings.replayPostSeconds}s`;
 
   return (
     <header
@@ -102,34 +85,24 @@ export function TitleBar({
         </div>
       </div>
 
-      {/* Center: DPM-style Search Bar (hidden on Games and Editor pages) */}
-      {showSearch ? (
-        <div data-no-drag className="flex-1 max-w-md min-w-[160px] relative">
-          <Search className="w-3.5 h-3.5 text-[#686B6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder={t('title.searchPlaceholder')}
-            className="w-full h-8 pl-8 pr-14 rounded-lg bg-white/[0.06] hover:bg-white/[0.09] focus:bg-white/[0.1] backdrop-blur-md border border-white/[0.11] focus:border-[#A6B0F2]/60 focus:outline-none text-xs text-white placeholder:text-[#9B9C9E] transition-colors shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-          />
-          <kbd className="font-mono-stats text-[10px] text-[#9B9C9E] bg-[#0D0F10] border border-white/[0.08] rounded px-1.5 py-0.5 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
-            Ctrl+K
-          </kbd>
-        </div>
-      ) : (
-        <div className="flex-1" />
-      )}
+      {/* Center Drag Spacer */}
+      <div className="flex-1" />
 
-      {/* Right: Compact Quick Actions + Window Controls */}
-      <div data-no-drag className="flex items-center gap-1.5 shrink-0">
+      {/* Right: Glowing Cyan Resolution & FPS + Compact Quick Actions + Window Controls */}
+      <div data-no-drag className="flex items-center gap-2 shrink-0">
+        <span
+          title={qualityTooltip}
+          className="px-2.5 py-1 rounded-md bg-[#82DBF7]/[0.08] border border-[#82DBF7]/35 shadow-[0_0_12px_rgba(130,219,247,0.22)] font-mono-stats text-[11.5px] font-bold text-[#82DBF7] [text-shadow:0_0_10px_rgba(130,219,247,0.85)] whitespace-nowrap pointer-events-none"
+        >
+          {qualityBadge}
+        </span>
+
         {!isRunning ? (
           <div className="flex items-center gap-1.5">
             <button
               onClick={onStartStandby}
               disabled={!status.ffmpegReady}
-              title={`${qualitySummary} · ${settings.hotkeys.saveReplay}`}
+              title={`${qualityTooltip} · ${settings.hotkeys.saveReplay}`}
               className="btn-press dpm-gold-cta h-7 px-2.5 rounded-md flex items-center gap-1.5 text-[11px] font-bold whitespace-nowrap disabled:opacity-40 cursor-pointer"
             >
               <Play className="w-3 h-3 fill-current shrink-0" />
@@ -139,7 +112,7 @@ export function TitleBar({
             <button
               onClick={onStartScreenRec}
               disabled={!status.ffmpegReady}
-              title={`${qualitySummary} · ${settings.hotkeys.toggleRecording}`}
+              title={`${qualityTooltip} · ${settings.hotkeys.toggleRecording}`}
               className="btn-press h-7 px-2.5 rounded-md flex items-center gap-1.5 bg-[#F03A38]/14 hover:bg-[#F03A38]/24 border border-[#F03A38]/35 text-[#FCA5A5] text-[11px] font-semibold whitespace-nowrap disabled:opacity-40 cursor-pointer"
             >
               <Disc className="w-3 h-3 shrink-0" />
@@ -170,7 +143,7 @@ export function TitleBar({
           </div>
         )}
 
-        <div className="h-4 w-px bg-white/[0.12] mx-1" />
+        <div className="h-4 w-px bg-white/[0.12] mx-0.5" />
 
         <div className="flex items-center gap-0.5">
           <button

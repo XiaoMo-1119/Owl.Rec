@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using OwlRec.Core.Models;
 
 namespace OwlRec.App.Services;
@@ -19,24 +20,50 @@ public sealed class GlobalHotkeyService : IDisposable
     private const int IdModeChoice2 = 9102;
     private const int IdModeChoice3 = 9103;
     private const int IdModeChoice4 = 9104;
+    private const int IdModeNum1 = 9111;
+    private const int IdModeNum2 = 9112;
+    private const int IdModeNum3 = 9113;
+    private const int IdModeNum4 = 9114;
+    private const int IdModeConfirm = 9120;
 
-    private const uint VK_1 = 0x31;
-    private const uint VK_2 = 0x32;
-    private const uint VK_3 = 0x33;
-    private const uint VK_4 = 0x34;
+    private const int VK_RETURN = 0x0D;
+    private const int VK_SHIFT = 0x10;
+    private const int VK_CONTROL = 0x11;
+    private const int VK_MENU = 0x12;
+    private const int VK_1 = 0x31;
+    private const int VK_2 = 0x32;
+    private const int VK_3 = 0x33;
+    private const int VK_4 = 0x34;
+    private const int VK_NUMPAD1 = 0x61;
+    private const int VK_NUMPAD2 = 0x62;
+    private const int VK_NUMPAD3 = 0x63;
+    private const int VK_NUMPAD4 = 0x64;
 
     private readonly IntPtr _hwnd;
     private readonly HwndSource _source;
+    private readonly DispatcherTimer _modePickerPollTimer;
+    private readonly bool[] _prevChoiceDown = new bool[5];
+    private readonly long[] _lastChoiceTick = new long[5];
+    private bool _prevConfirmDown;
+    private long _lastConfirmTick;
+    private bool _modePickerActive;
 
     public event Action? SaveReplayPressed;
     public event Action? ToggleRecordingPressed;
     public event Action<int>? ModePickerChoicePressed;
+    public event Action? ModePickerConfirmPressed;
 
     public GlobalHotkeyService(IntPtr hwnd)
     {
         _hwnd = hwnd;
         _source = HwndSource.FromHwnd(hwnd) ?? throw new InvalidOperationException("無法建立 HwndSource。");
         _source.AddHook(WndProc);
+
+        _modePickerPollTimer = new DispatcherTimer(DispatcherPriority.Input, _source.Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(12)
+        };
+        _modePickerPollTimer.Tick += OnModePickerPollTick;
     }
 
     public void ApplySettings(HotkeySettings settings)
@@ -49,31 +76,113 @@ public sealed class GlobalHotkeyService : IDisposable
     public void RegisterModePickerHotkeys()
     {
         UnregisterModePickerHotkeys();
+        _modePickerActive = true;
+        Array.Clear(_lastChoiceTick);
+        _lastConfirmTick = 0;
+
+        // Seed initial key states so chords already held before opening never trigger falsely.
+        var comboMod = IsVkDown(VK_CONTROL) && !IsVkDown(VK_MENU) && !IsVkDown(VK_SHIFT);
+        for (int choice = 1; choice <= 4; choice++)
+        {
+            var topState = GetAsyncKeyState(VK_1 + (choice - 1));
+            var numState = GetAsyncKeyState(VK_NUMPAD1 + (choice - 1));
+            _prevChoiceDown[choice] = comboMod && (((topState & 0x8000) != 0) || ((numState & 0x8000) != 0));
+        }
+        var retState = GetAsyncKeyState(VK_RETURN);
+        _prevConfirmDown = comboMod && ((retState & 0x8000) != 0);
+
         Span<(int Id, uint Vk)> items =
         [
             (IdModeChoice1, VK_1),
             (IdModeChoice2, VK_2),
             (IdModeChoice3, VK_3),
-            (IdModeChoice4, VK_4)
+            (IdModeChoice4, VK_4),
+            (IdModeNum1, VK_NUMPAD1),
+            (IdModeNum2, VK_NUMPAD2),
+            (IdModeNum3, VK_NUMPAD3),
+            (IdModeNum4, VK_NUMPAD4),
+            (IdModeConfirm, VK_RETURN)
         ];
 
         foreach (var (id, vk) in items)
         {
-            if (!RegisterHotKey(_hwnd, id, MOD_CONTROL | MOD_NOREPEAT, vk))
-            {
-                // Fallback if Ctrl+<digit> is already bound by user/another app.
-                RegisterHotKey(_hwnd, id, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, vk);
-            }
+            RegisterHotKey(_hwnd, id, MOD_CONTROL | MOD_NOREPEAT, vk);
         }
+
+        // Fallback key-state polling while the Mode Picker OSD is open so Ctrl+1..4 / Ctrl+Enter
+        // always respond even when a game or another app claims Ctrl+1..4 or runs elevated.
+        _modePickerPollTimer.Start();
     }
 
     public void UnregisterModePickerHotkeys()
     {
+        _modePickerActive = false;
+        _modePickerPollTimer.Stop();
+        Array.Clear(_prevChoiceDown);
+        _prevConfirmDown = false;
+
         UnregisterHotKey(_hwnd, IdModeChoice1);
         UnregisterHotKey(_hwnd, IdModeChoice2);
         UnregisterHotKey(_hwnd, IdModeChoice3);
         UnregisterHotKey(_hwnd, IdModeChoice4);
+        UnregisterHotKey(_hwnd, IdModeNum1);
+        UnregisterHotKey(_hwnd, IdModeNum2);
+        UnregisterHotKey(_hwnd, IdModeNum3);
+        UnregisterHotKey(_hwnd, IdModeNum4);
+        UnregisterHotKey(_hwnd, IdModeConfirm);
     }
+
+    private void OnModePickerPollTick(object? sender, EventArgs e)
+    {
+        if (!_modePickerActive) return;
+
+        var ctrlDown = IsVkDown(VK_CONTROL);
+        var altDown = IsVkDown(VK_MENU);
+        var shiftDown = IsVkDown(VK_SHIFT);
+        var comboMod = ctrlDown && !altDown && !shiftDown;
+
+        for (int choice = 1; choice <= 4; choice++)
+        {
+            var isDown = comboMod && (IsVkDown(VK_1 + (choice - 1)) || IsVkDown(VK_NUMPAD1 + (choice - 1)));
+            var rising = isDown && !_prevChoiceDown[choice];
+            _prevChoiceDown[choice] = isDown;
+
+            if (rising)
+            {
+                EmitModeChoiceDebounced(choice);
+            }
+        }
+
+        var confirmDown = comboMod && IsVkDown(VK_RETURN);
+        var confirmRising = confirmDown && !_prevConfirmDown;
+        _prevConfirmDown = confirmDown;
+        if (confirmRising)
+        {
+            EmitModeConfirmDebounced();
+        }
+    }
+
+    private void EmitModeChoiceDebounced(int choice)
+    {
+        if (!_modePickerActive || choice is < 1 or > 4) return;
+        var now = Environment.TickCount64;
+        if (now - _lastChoiceTick[choice] < 160) return;
+        _lastChoiceTick[choice] = now;
+        _prevChoiceDown[choice] = true;
+        ModePickerChoicePressed?.Invoke(choice);
+    }
+
+    private void EmitModeConfirmDebounced()
+    {
+        if (!_modePickerActive) return;
+        var now = Environment.TickCount64;
+        if (now - _lastConfirmTick < 160) return;
+        _lastConfirmTick = now;
+        _prevConfirmDown = true;
+        ModePickerConfirmPressed?.Invoke();
+    }
+
+    private static bool IsVkDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 
     private void TryRegister(int id, string? combo)
     {
@@ -112,7 +221,18 @@ public sealed class GlobalHotkeyService : IDisposable
                 case IdModeChoice2:
                 case IdModeChoice3:
                 case IdModeChoice4:
-                    ModePickerChoicePressed?.Invoke(wParam.ToInt32() - 9100);
+                    EmitModeChoiceDebounced(wParam.ToInt32() - 9100);
+                    handled = true;
+                    break;
+                case IdModeNum1:
+                case IdModeNum2:
+                case IdModeNum3:
+                case IdModeNum4:
+                    EmitModeChoiceDebounced(wParam.ToInt32() - 9110);
+                    handled = true;
+                    break;
+                case IdModeConfirm:
+                    EmitModeConfirmDebounced();
                     handled = true;
                     break;
             }
@@ -167,4 +287,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 }

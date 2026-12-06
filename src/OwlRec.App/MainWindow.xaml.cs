@@ -43,6 +43,8 @@ public partial class MainWindow : Window
     private WindowState _restoreStateBeforeFullscreen = WindowState.Normal;
     private Rect _restoreBoundsBeforeFullscreen = Rect.Empty;
     private int _lastAppliedZoomPercent = 100;
+    private Task? _backendInitTask;
+    private bool _hotkeysInitialized;
 
     public MainWindow(AppPaths paths, bool startMinimized)
     {
@@ -88,6 +90,11 @@ public partial class MainWindow : Window
             ShowInTaskbar = false;
             WindowState = WindowState.Minimized;
             Hide();
+            _ = Dispatcher.BeginInvoke(async () =>
+            {
+                EnsureHotkeysInitialized();
+                await EnsureBackendInitializedAsync();
+            });
         }
 
         StateChanged += OnWindowStateChanged;
@@ -97,16 +104,87 @@ public partial class MainWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        var hwnd = new WindowInteropHelper(this).Handle;
+        EnsureHotkeysInitialized();
+    }
+
+    private void EnsureHotkeysInitialized()
+    {
+        if (_hotkeysInitialized) return;
+        _hotkeysInitialized = true;
+
+        var hwnd = new WindowInteropHelper(this).EnsureHandle();
+        if (hwnd == IntPtr.Zero)
+        {
+            _hotkeysInitialized = false;
+            return;
+        }
+
         _hwndSource = HwndSource.FromHwnd(hwnd);
         _hwndSource?.AddHook(WindowProcHook);
 
         _hotkeys = new GlobalHotkeyService(hwnd);
         _hotkeys.SaveReplayPressed += () => _ = _orchestrator.TriggerReplayOrBookmarkAsync();
         _hotkeys.ToggleRecordingPressed += () => _ = _orchestrator.ToggleManualRecordingAsync();
-        _hotkeys.ModePickerChoicePressed += choice => _ = _orchestrator.ApplyPendingGameModeChoiceAsync(choice);
+        _hotkeys.ModePickerChoicePressed += choice =>
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_modePickerWindow.SelectChoice(choice) && _orchestrator.CurrentSettings.EnableSoundFeedback)
+                {
+                    _soundService.PlayInfo(_orchestrator.CurrentSettings.SoundFeedbackVolume * 0.55);
+                }
+            });
+        };
+        _hotkeys.ModePickerConfirmPressed += () =>
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (!_modePickerWindow.IsVisible) return;
+                if (_modePickerWindow.SelectedChoice is int chosen)
+                {
+                    _ = _orchestrator.ApplyPendingGameModeChoiceAsync(chosen);
+                }
+                else
+                {
+                    if (_orchestrator.CurrentSettings.EnableSoundFeedback)
+                    {
+                        _soundService.PlayError(_orchestrator.CurrentSettings.SoundFeedbackVolume * 0.55);
+                    }
+                    _modePickerWindow.NudgeSelectionRequired();
+                }
+            });
+        };
         _hotkeys.ApplySettings(_orchestrator.CurrentSettings.Hotkeys);
         ApplyDwmWindowStyle();
+    }
+
+    private async Task EnsureBackendInitializedAsync()
+    {
+        if (_backendInitTask is not null)
+        {
+            await _backendInitTask;
+            return;
+        }
+
+        _backendInitTask = InitializeBackendCoreAsync();
+        try
+        {
+            await _backendInitTask;
+        }
+        catch
+        {
+            _backendInitTask = null;
+            throw;
+        }
+    }
+
+    private async Task InitializeBackendCoreAsync()
+    {
+        _mediaServer.Start();
+        await _orchestrator.InitializeAsync();
+        ApplySettingsSideEffects();
+        _ = AutoScanGameLibrariesIfNeededAsync();
+        _ = AutoCheckForUpdatesAsync();
     }
 
     private void ApplyDwmWindowStyle()
@@ -194,11 +272,8 @@ public partial class MainWindow : Window
     {
         try
         {
-            _mediaServer.Start();
-            await _orchestrator.InitializeAsync();
-            ApplySettingsSideEffects();
-            _ = AutoScanGameLibrariesIfNeededAsync();
-            _ = AutoCheckForUpdatesAsync();
+            EnsureHotkeysInitialized();
+            await EnsureBackendInitializedAsync();
 
             var env = await CoreWebView2Environment.CreateAsync(null, _paths.WebView2DataDir);
             await WebView.EnsureCoreWebView2Async(env);
@@ -475,6 +550,7 @@ public partial class MainWindow : Window
     {
         Dispatcher.BeginInvoke(() =>
         {
+            EnsureHotkeysInitialized();
             _hotkeys?.RegisterModePickerHotkeys();
             _modePickerWindow.ShowPrompt(prompt.GameName, prompt.SupportsAutoEvents, _orchestrator.CurrentSettings.Language);
         });
