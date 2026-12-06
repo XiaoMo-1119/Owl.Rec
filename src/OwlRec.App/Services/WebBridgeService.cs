@@ -20,6 +20,7 @@ public sealed class WebBridgeService
     private readonly Window _window;
     private readonly Action _applySettingsSideEffects;
     private readonly Action _requestAppExit;
+    private readonly Action<double>? _previewSound;
     private (string DownloadedPath, bool IsInstaller, bool IsPatch, string Version)? _pendingUpdate;
     private CoreWebView2? _webView;
 
@@ -30,7 +31,8 @@ public sealed class WebBridgeService
         GitHubUpdateService updateService,
         Window window,
         Action applySettingsSideEffects,
-        Action requestAppExit)
+        Action requestAppExit,
+        Action<double>? previewSound = null)
     {
         _orchestrator = orchestrator;
         _mediaServer = mediaServer;
@@ -39,6 +41,7 @@ public sealed class WebBridgeService
         _window = window;
         _applySettingsSideEffects = applySettingsSideEffects;
         _requestAppExit = requestAppExit;
+        _previewSound = previewSound;
 
         _orchestrator.StatusChanged += status =>
         {
@@ -67,7 +70,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.0.0";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.0.1";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -396,6 +399,15 @@ public sealed class WebBridgeService
             case "settings:reprobeEncoders":
                 return await _orchestrator.ReprobeEncodersAsync();
 
+            case "settings:previewSound":
+            {
+                var vol = p.ValueKind == JsonValueKind.Object && p.TryGetProperty("volume", out var v)
+                    ? v.GetDouble()
+                    : _orchestrator.CurrentSettings.SoundFeedbackVolume;
+                _previewSound?.Invoke(vol);
+                return new { ok = true };
+            }
+
             case "settings:downloadFfmpeg":
             {
                 var progress = new Progress<DownloadProgress>(dp => PushEvent("ffmpeg:downloadProgress", dp));
@@ -533,7 +545,10 @@ public sealed class WebBridgeService
                 var url = GetString(p, "url");
                 if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
                     uri.Scheme == Uri.UriSchemeHttps &&
-                    uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase))
+                    (uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
+                     uri.Host.Equals("www.github.com", StringComparison.OrdinalIgnoreCase) ||
+                     uri.Host.Equals("ko-fi.com", StringComparison.OrdinalIgnoreCase) ||
+                     uri.Host.Equals("www.ko-fi.com", StringComparison.OrdinalIgnoreCase)))
                 {
                     Process.Start(new ProcessStartInfo { FileName = uri.ToString(), UseShellExecute = true });
                 }

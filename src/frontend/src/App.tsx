@@ -27,7 +27,7 @@ import type {
 
 export function App() {
   const [tab, setTab] = useState<NavTab>('library');
-  const [appVersion, setAppVersion] = useState('2.0.0');
+  const [appVersion, setAppVersion] = useState('2.0.1');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [status, setStatus] = useState<RecorderStatusSnapshot | null>(null);
   const [mediaBaseUrl, setMediaBaseUrl] = useState('');
@@ -137,7 +137,7 @@ export function App() {
     void (async () => {
       const boot = await api.getBootstrap();
       if (!active) return;
-      setAppVersion(boot.appVersion || '2.0.0');
+      setAppVersion(boot.appVersion || '2.0.1');
       setSettings(boot.settings);
       setStatus(boot.status);
       setMediaBaseUrl(boot.mediaServerBaseUrl);

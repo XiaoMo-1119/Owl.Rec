@@ -270,7 +270,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             ToastRequested?.Invoke(new ToastNotificationEvent(
                 "已啟動待機錄影",
-                $"按 {_settings.Hotkeys.SaveReplay} 可儲存最近 {_settings.ReplayBufferSeconds} 秒重播",
+                $"按 {_settings.Hotkeys.SaveReplay} 儲存精彩重播（前 {_settings.ReplayBufferSeconds}s / 後 {_settings.ReplayPostSeconds}s）",
                 "info"));
             PublishStatus();
         }
@@ -297,7 +297,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
             else if (wasFullMatch)
             {
-                ToastRequested?.Invoke(new ToastNotificationEvent("錄影已停止", "沒有足夠分段可匯出", "info"));
+                ToastRequested?.Invoke(new ToastNotificationEvent(
+                    "錄影已停止",
+                    "未產出可匯出的錄影檔案（未進入對局或分段尚不足）",
+                    "info"));
             }
 
             PublishStatus();
@@ -357,7 +360,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 ct,
                 _currentGame?.ProcessId);
 
-            ToastRequested?.Invoke(new ToastNotificationEvent("開始螢幕錄影", gameName, "record"));
+            ToastRequested?.Invoke(new ToastNotificationEvent(
+                "開始螢幕錄影",
+                $"按 {_settings.Hotkeys.SaveReplay} 標記書籤 · 按 {_settings.Hotkeys.ToggleRecording} 停止並儲存",
+                "record"));
             PublishStatus();
         }
         finally
@@ -470,7 +476,18 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             _coalescer.PushEvent(new DetectedGameEvent(gameId, TimelineEventType.Bookmark, label, now, null, gameTimeSec));
         }
 
-        ToastRequested?.Invoke(new ToastNotificationEvent("已新增時間軸書籤", label, "bookmark"));
+        string bookmarkHint;
+        if (gameTimeSec.HasValue)
+        {
+            var ts = TimeSpan.FromSeconds(gameTimeSec.Value);
+            var formatted = ts.TotalHours >= 1 ? ts.ToString(@"hh\:mm\:ss") : ts.ToString(@"mm\:ss");
+            bookmarkHint = $"已於 {formatted} 標記「{label}」";
+        }
+        else
+        {
+            bookmarkHint = $"已於目前錄影時間軸標記「{label}」";
+        }
+        ToastRequested?.Invoke(new ToastNotificationEvent("已新增時間軸書籤", bookmarkHint, "bookmark"));
     }
 
     public void HandleExternalEvent(string gameId, TimelineEventType eventType, string label)
@@ -486,7 +503,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             _coalescer.PushEvent(new DetectedGameEvent(gameId, eventType, label, now));
         }
 
-        ToastRequested?.Invoke(new ToastNotificationEvent($"偵測到事件：{label}", gameId, "bookmark", IsAutoEvent: true));
+        var eventHint = _recorder.IsRunning
+            ? $"已標記於時間軸 · 來源：{gameId}"
+            : $"目前未在錄影中，未寫入時間軸 · 來源：{gameId}";
+        ToastRequested?.Invoke(new ToastNotificationEvent($"偵測到事件：{label}", eventHint, "bookmark", IsAutoEvent: true));
     }
 
     public async Task<ClipRecord> TrimExistingClipAsync(
@@ -1071,12 +1091,15 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 _currentGame = updatedGame;
             }
 
+            var isRiotDeferredFullMatch = chosenMode.Value == RecordingMode.FullMatch && UsesRiotMatchBuffer(savedProfile.GameId);
             var modeLabel = chosenMode.Value switch
             {
-                RecordingMode.ReplayBufferAndHighlights => "重播 + 事件精華",
-                RecordingMode.FullMatch => "整場對局錄影",
-                RecordingMode.ManualOnly => "僅手動錄影",
-                _ => "已停用"
+                RecordingMode.ReplayBufferAndHighlights => $"重播 + 事件精華 · 按 {_settings.Hotkeys.SaveReplay} 存重播",
+                RecordingMode.FullMatch => isRiotDeferredFullMatch
+                    ? $"整場對局錄影（開局前待機中 · 按 {_settings.Hotkeys.SaveReplay} 存重播）"
+                    : $"整場對局錄影 · 開錄後按 {_settings.Hotkeys.SaveReplay} 標記書籤",
+                RecordingMode.ManualOnly => $"僅手動錄影 · 按 {_settings.Hotkeys.SaveReplay} 存重播",
+                _ => "已停用自動錄影，可隨時於「遊戲錄製規則」變更"
             };
 
             ToastRequested?.Invoke(new ToastNotificationEvent(
@@ -1134,7 +1157,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             ToastRequested?.Invoke(new ToastNotificationEvent(
                 $"偵測到 {game.Profile.DisplayName}",
-                $"僅手動錄影已待機 (按 {_settings.Hotkeys.SaveReplay} 儲存重播)",
+                $"僅手動模式 · 按 {_settings.Hotkeys.SaveReplay} 存重播 · {_settings.Hotkeys.ToggleRecording} 螢幕錄影",
                 "info",
                 IsAutoEvent: true));
             return;
@@ -1178,8 +1201,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             ToastRequested?.Invoke(new ToastNotificationEvent(
                 $"偵測到 {game.Profile.DisplayName}",
                 launchMode == RecordingMode.FullMatch
-                    ? "已開始自動錄製對局"
-                    : $"重播與事件精華已啟用 (前 {_settings.ReplayBufferSeconds}s / 後 {_settings.ReplayPostSeconds}s)",
+                    ? $"整場自動錄影中 · 按 {_settings.Hotkeys.SaveReplay} 標記時間軸書籤"
+                    : $"自動偵測事件 · 按 {_settings.Hotkeys.SaveReplay} 存重播（前 {_settings.ReplayBufferSeconds}s / 後 {_settings.ReplayPostSeconds}s）",
                 "info",
                 IsAutoEvent: true));
         }
@@ -1299,9 +1322,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             }
 
+            var matchHint = string.IsNullOrWhiteSpace(info.TitleHint)
+                ? $"對局自動錄影中 · 按 {_settings.Hotkeys.SaveReplay} 標記時間軸書籤"
+                : $"{info.TitleHint} · 按 {_settings.Hotkeys.SaveReplay} 標記書籤";
             ToastRequested?.Invoke(new ToastNotificationEvent(
                 $"{info.GameName} 對局開始",
-                info.TitleHint ?? "自動錄影中",
+                matchHint,
                 "record",
                 IsAutoEvent: true));
             PublishStatus();

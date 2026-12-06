@@ -13,6 +13,8 @@ import {
   ChevronDown,
   ShieldCheck,
   Github,
+  Coffee,
+  Volume2,
 } from 'lucide-react';
 import { api, formatBytes } from '../api/bridge';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
@@ -138,10 +140,15 @@ export function SettingsPage({
   const [resetting, setResetting] = useState(false);
   const [changelogExpanded, setChangelogExpanded] = useState(false);
   const [trashDaysInput, setTrashDaysInput] = useState(() => String(settings.trashRetentionDays ?? 7));
+  const [soundVolDraft, setSoundVolDraft] = useState(() => Math.round((settings.soundFeedbackVolume ?? 0.8) * 100));
 
   useEffect(() => {
     setTrashDaysInput(String(settings.trashRetentionDays ?? 7));
   }, [settings.trashRetentionDays]);
+
+  useEffect(() => {
+    setSoundVolDraft(Math.round((settings.soundFeedbackVolume ?? 0.8) * 100));
+  }, [settings.soundFeedbackVolume]);
 
   const patch = (partial: Partial<AppSettings>) => {
     void onSaveSettings({ ...settings, ...partial });
@@ -353,18 +360,81 @@ export function SettingsPage({
                 />
               </label>
 
-              <label className="flex items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
-                <div className="min-w-0">
-                  <p className="font-semibold text-white">{t('settings.soundFeedback')}</p>
-                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.soundFeedbackDesc')}</p>
+              <div className="p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-3">
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-white">{t('settings.soundFeedback')}</p>
+                    <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.soundFeedbackDesc')}</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.enableSoundFeedback}
+                    onChange={(e) => patch({ enableSoundFeedback: e.target.checked })}
+                    className="w-4 h-4 accent-[#A6B0F2] shrink-0"
+                  />
+                </label>
+
+                <div
+                  className={`pt-2.5 border-t border-white/[0.07] space-y-1.5 transition-opacity ${
+                    settings.enableSoundFeedback ? 'opacity-100' : 'opacity-40 pointer-events-none'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <label
+                      htmlFor="sound-feedback-volume"
+                      className="inline-flex items-center gap-1.5 text-[#9B9C9E]"
+                    >
+                      <Volume2 className="w-3.5 h-3.5 text-[#A6B0F2]" />
+                      {t('settings.soundVolume')}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono-stats text-[#82DBF7] font-semibold">
+                        {soundVolDraft}%
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!settings.enableSoundFeedback}
+                        onClick={() => void api.previewSound(soundVolDraft / 100)}
+                        className="btn-press px-2 py-0.5 rounded bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.12] text-[10.5px] font-semibold text-white cursor-pointer"
+                      >
+                        {t('settings.soundTest')}
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    id="sound-feedback-volume"
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    disabled={!settings.enableSoundFeedback}
+                    value={soundVolDraft}
+                    onChange={(e) => setSoundVolDraft(Number(e.target.value))}
+                    onPointerUp={(e) => {
+                      const nextPct = Number(e.currentTarget.value);
+                      const nextVol = Math.max(0, Math.min(1, nextPct / 100));
+                      patch({ soundFeedbackVolume: nextVol });
+                      if (settings.enableSoundFeedback) {
+                        void api.previewSound(nextVol);
+                      }
+                    }}
+                    onKeyUp={(e) => {
+                      if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End' || e.key === 'PageUp' || e.key === 'PageDown') {
+                        const nextPct = Number(e.currentTarget.value);
+                        const nextVol = Math.max(0, Math.min(1, nextPct / 100));
+                        patch({ soundFeedbackVolume: nextVol });
+                      }
+                    }}
+                    onBlur={(e) => {
+                      const nextVol = Math.max(0, Math.min(1, Number(e.currentTarget.value) / 100));
+                      if (Math.abs(nextVol - (settings.soundFeedbackVolume ?? 0.8)) > 0.005) {
+                        patch({ soundFeedbackVolume: nextVol });
+                      }
+                    }}
+                    className="w-full accent-[#A6B0F2]"
+                  />
                 </div>
-                <input
-                  type="checkbox"
-                  checked={settings.enableSoundFeedback}
-                  onChange={(e) => patch({ enableSoundFeedback: e.target.checked })}
-                  className="w-4 h-4 accent-[#A6B0F2] shrink-0"
-                />
-              </label>
+              </div>
             </div>
           </section>
         </div>
@@ -669,14 +739,19 @@ export function SettingsPage({
               {(
                 [
                   ['saveReplay', t('settings.hotkeySave'), t('settings.hotkeySaveHint')],
-                  ['toggleRecording', t('settings.hotkeyToggle'), ''],
+                  ['toggleRecording', t('settings.hotkeyToggle'), t('settings.hotkeyToggleHint')],
                 ] as const
               ).map(([field, label, hint]) => {
                 const listening = recordingHotkeyField === field;
                 return (
-                  <div key={field} className="p-3 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
-                    <p className="text-white font-semibold">{label}</p>
-                    {hint && <p className="text-[10.5px] text-[#686B6E]">{hint}</p>}
+                  <div
+                    key={field}
+                    className="p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] flex flex-col justify-between gap-2.5"
+                  >
+                    <div className="space-y-1">
+                      <p className="text-white font-semibold">{label}</p>
+                      <p className="text-[11px] text-[#686B6E] leading-relaxed">{hint}</p>
+                    </div>
                     <button
                       data-hotkey-capture="true"
                       onClick={() => setRecordingHotkeyField(field)}
@@ -1103,6 +1178,16 @@ export function SettingsPage({
                 <Github className="w-4 h-4 text-[#A6B0F2]" />
                 {t('about.githubBtn')}
                 <ExternalLink className="w-3.5 h-3.5 text-[#82DBF7]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void api.openReleasePage('https://ko-fi.com/xiaomo1119')}
+                className="btn-press inline-flex items-center gap-2 px-4 py-2 rounded-md bg-[#FF5E5B]/16 hover:bg-[#FF5E5B]/26 border border-[#FF5E5B]/45 text-xs font-bold text-[#FFD5D4] cursor-pointer"
+              >
+                <Coffee className="w-4 h-4 text-[#FF8A88]" />
+                {t('about.kofiBtn')}
+                <ExternalLink className="w-3.5 h-3.5 text-[#FFD47D]" />
               </button>
 
               <button

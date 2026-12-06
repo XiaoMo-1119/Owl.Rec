@@ -275,6 +275,7 @@ public sealed class AppSettings
     public bool StartWithWindows { get; set; } = false;
     public bool StartMinimizedToTray { get; set; } = true;
     public bool EnableSoundFeedback { get; set; } = true;
+    public double SoundFeedbackVolume { get; set; } = 0.8;
     public bool EnableToastOverlay { get; set; } = true;
     public bool EnableManualToastOverlay { get; set; } = true;
     public bool EnableAutoToastOverlay { get; set; } = true;
@@ -294,6 +295,9 @@ public sealed class AppSettings
         ReplayBufferSeconds = Math.Clamp(ReplayBufferSeconds, 5, 300);
         ReplayPostSeconds = Math.Clamp(ReplayPostSeconds, 0, 300);
         TrashRetentionDays = Math.Clamp(TrashRetentionDays, 0, 30);
+        SoundFeedbackVolume = double.IsFinite(SoundFeedbackVolume)
+            ? Math.Clamp(SoundFeedbackVolume, 0.0, 1.0)
+            : 0.8;
         Fps = Fps switch
         {
             <= 30 => 30,

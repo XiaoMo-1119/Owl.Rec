@@ -27,17 +27,17 @@
             </Border.Effect>
         </Border>
 
-        <!-- Neon left-edge glow halo -->
-        <Border Width="16"
+        <!-- Neon left-edge glow halo tucked safely inside vertical arc -->
+        <Border Width="10"
                 HorizontalAlignment="Left"
                 VerticalAlignment="Stretch"
-                Margin="0,8,0,8"
-                CornerRadius="8"
+                Margin="1,14,0,14"
+                CornerRadius="5"
                 Background="#82DBF7"
-                Opacity="0.6"
+                Opacity="0.52"
                 IsHitTestVisible="False">
             <Border.Effect>
-                <BlurEffect Radius="14" />
+                <BlurEffect Radius="13" />
             </Border.Effect>
         </Border>
 
@@ -46,7 +46,6 @@
                 CornerRadius="14"
                 BorderThickness="1"
                 BorderBrush="#4DA6B0F2"
-                ClipToBounds="True"
                 RenderOptions.ClearTypeHint="Enabled">
             <Border.Background>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
@@ -56,7 +55,7 @@
                 </LinearGradientBrush>
             </Border.Background>
 
-            <Grid>
+            <Grid x:Name="CardContentGrid" SizeChanged="OnCardContentSizeChanged">
                 <!-- Subtle horizontal neon wash -->
                 <Border IsHitTestVisible="False" Opacity="0.16">
                     <Border.Background>
@@ -87,22 +86,18 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
 
-                            <Border Grid.Column="0"
-                                    Width="36"
-                                    Height="36"
-                                    CornerRadius="9"
-                                    Background="#1CFFFFFF"
-                                    BorderBrush="#2EFFFFFF"
-                                    BorderThickness="1"
-                                    Margin="0,0,11,0"
-                                    VerticalAlignment="Center">
-                                <Image Source="pack://application:,,,/Assets/owlrec-logo.png"
-                                       Width="22"
-                                       Height="22"
-                                       RenderOptions.BitmapScalingMode="HighQuality"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center" />
-                            </Border>
+                            <Image Grid.Column="0"
+                                   Source="pack://application:,,,/Assets/owlrec-logo.png"
+                                   Width="38"
+                                   Height="38"
+                                   Margin="0,0,12,0"
+                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center">
+                                <Image.Effect>
+                                    <DropShadowEffect BlurRadius="14" ShadowDepth="0" Opacity="0.72" Color="#82DBF7" />
+                                </Image.Effect>
+                            </Image>
 
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,2">

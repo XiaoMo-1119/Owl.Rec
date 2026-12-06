@@ -64,7 +64,8 @@ public partial class MainWindow : Window
             _updateService,
             this,
             ApplySettingsSideEffects,
-            ExitApplication);
+            ExitApplication,
+            vol => _soundService.PlaySaved(vol));
 
         _orchestrator.StatusChanged += OnStatusChanged;
         _orchestrator.ToastRequested += OnToastRequested;
@@ -449,10 +450,11 @@ public partial class MainWindow : Window
         var settings = _orchestrator.CurrentSettings;
         if (settings.EnableSoundFeedback)
         {
-            if (toast.AccentKind == "error") _soundService.PlayError();
-            else if (toast.AccentKind == "bookmark") _soundService.PlayBookmark();
-            else if (toast.AccentKind == "success") _soundService.PlaySaved();
-            else if (toast.AccentKind is "record" or "info") _soundService.PlayInfo();
+            var vol = settings.SoundFeedbackVolume;
+            if (toast.AccentKind == "error") _soundService.PlayError(vol);
+            else if (toast.AccentKind == "bookmark") _soundService.PlayBookmark(vol);
+            else if (toast.AccentKind == "success") _soundService.PlaySaved(vol);
+            else if (toast.AccentKind is "record" or "info") _soundService.PlayInfo(vol);
         }
 
         var showToast = toast.IsAutoEvent

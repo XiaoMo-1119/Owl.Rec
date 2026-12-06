@@ -133,6 +133,7 @@ export interface AppSettings {
   startWithWindows: boolean;
   startMinimizedToTray: boolean;
   enableSoundFeedback: boolean;
+  soundFeedbackVolume: number;
   enableToastOverlay: boolean;
   enableManualToastOverlay: boolean;
   enableAutoToastOverlay: boolean;

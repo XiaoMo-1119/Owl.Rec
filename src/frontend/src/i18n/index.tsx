@@ -6,7 +6,7 @@ const DICT = {
     // Navigation & Sidebar
     'nav.library': '影片庫',
     'nav.editor': '剪輯器',
-    'nav.games': '遊戲整合規則',
+    'nav.games': '遊戲錄製規則',
     'nav.section.setting': 'SETTING',
     'nav.general': '通用設定',
     'nav.recording': '錄影與音訊',
@@ -116,6 +116,8 @@ const DICT = {
     'settings.startMinDesc': '不彈出主視窗，直接於背景待命',
     'settings.soundFeedback': '提示音效',
     'settings.soundFeedbackDesc': '儲存重播、對局與事件標記時播放音效',
+    'settings.soundVolume': '提示音效音量',
+    'settings.soundTest': '試聽',
     'settings.toastOverlay': '角落通知 OSD',
     'settings.toastOverlayDesc': '遊戲內顯示無干擾儲存通知',
     'settings.manualToast': '手動操作通知 OSD',
@@ -164,6 +166,7 @@ const DICT = {
     'settings.hotkeySave': '儲存精彩重播 / 新增時間軸書籤',
     'settings.hotkeySaveHint': '重播 / 待機 / 僅手動模式為存重播；整場 / 螢幕錄影模式為標記書籤',
     'settings.hotkeyToggle': '開始 / 停止螢幕錄影',
+    'settings.hotkeyToggleHint': '隨時手動開始錄製目前設定畫面，再按一次停止並儲存影片',
     'settings.hotkeyBookmark': '新增時間軸書籤',
     'settings.hotkeyPrompt': '請按下按鍵組合...',
 
@@ -222,7 +225,7 @@ const DICT = {
     'settings.resetting': '重設中...',
 
     // Games Page
-    'games.title': '遊戲整合與自動錄製',
+    'games.title': '遊戲錄製規則',
     'games.subtitle': '純外部偵測與官方 API，無 DLL 注入，完整相容 Vanguard 與 EAC。',
     'games.scanSteam': '掃描遊戲',
     'games.addCustom': '新增遊戲 (.exe)',
@@ -272,6 +275,7 @@ const DICT = {
     'about.badgeLocal': '本機優先 · Local-First',
     'about.badgeAntiCheat': '零注入 · 防作弊安全',
     'about.githubBtn': '前往 GitHub 倉庫',
+    'about.kofiBtn': '請小墨喝杯咖啡 (Ko-fi)',
     'about.disclaimerBtn': '檢視免責聲明',
 
     'disclaimer.title': '免責聲明與使用條款',
@@ -390,7 +394,7 @@ const DICT = {
   'zh-CN': {
     'nav.library': '视频库',
     'nav.editor': '剪辑器',
-    'nav.games': '游戏整合规则',
+    'nav.games': '游戏录制规则',
     'nav.section.setting': 'SETTING',
     'nav.general': '通用设置',
     'nav.recording': '录制与音频',
@@ -496,6 +500,8 @@ const DICT = {
     'settings.startMinDesc': '不弹出主窗口，直接在后台待命',
     'settings.soundFeedback': '提示音效',
     'settings.soundFeedbackDesc': '保存回放、对局或事件标记时播放音效',
+    'settings.soundVolume': '提示音效音量',
+    'settings.soundTest': '试听',
     'settings.toastOverlay': '角落通知 OSD',
     'settings.toastOverlayDesc': '游戏内显示无干扰保存通知',
     'settings.manualToast': '手动操作通知 OSD',
@@ -543,6 +549,7 @@ const DICT = {
     'settings.hotkeySave': '保存精彩重播 / 添加时间轴书签',
     'settings.hotkeySaveHint': '重播 / 待机 / 仅手动模式为存重播；整场 / 屏幕录制模式为打书签',
     'settings.hotkeyToggle': '开始 / 停止屏幕录制',
+    'settings.hotkeyToggleHint': '随时手动开始录制当前设置画面，再按一次停止并保存视频',
     'settings.hotkeyBookmark': '添加时间轴书签',
     'settings.hotkeyPrompt': '请按下快捷键组合...',
 
@@ -597,7 +604,7 @@ const DICT = {
     'settings.resetConfirm': '确认恢复',
     'settings.resetting': '重置中...',
 
-    'games.title': '游戏整合与自动录制',
+    'games.title': '游戏录制规则',
     'games.subtitle': '纯外部检测与官方 API，无 DLL 注入，完整兼容 Vanguard 与 EAC。',
     'games.scanSteam': '扫描游戏',
     'games.addCustom': '添加游戏 (.exe)',
@@ -647,6 +654,7 @@ const DICT = {
     'about.badgeLocal': '本地优先 · Local-First',
     'about.badgeAntiCheat': '零注入 · 防作弊安全',
     'about.githubBtn': '前往 GitHub 仓库',
+    'about.kofiBtn': '请小墨喝杯咖啡 (Ko-fi)',
     'about.disclaimerBtn': '查看免责声明',
 
     'disclaimer.title': '免责声明与使用条款',
@@ -870,6 +878,8 @@ const DICT = {
     'settings.startMinDesc': 'Stay ready quietly in the background',
     'settings.soundFeedback': 'Audio feedback cues',
     'settings.soundFeedbackDesc': 'Play chime when saving clips or triggering events',
+    'settings.soundVolume': 'Cue Volume',
+    'settings.soundTest': 'Test',
     'settings.toastOverlay': 'Corner toast OSD',
     'settings.toastOverlayDesc': 'Show unobtrusive overlay toast on save',
     'settings.manualToast': 'Manual action toast OSD',
@@ -917,6 +927,7 @@ const DICT = {
     'settings.hotkeySave': 'Save Replay / Add Bookmark',
     'settings.hotkeySaveHint': 'Saves replay in Replay/Standby/Manual modes; marks bookmark in Full Match/Screen Rec',
     'settings.hotkeyToggle': 'Start / Stop Screen Recording',
+    'settings.hotkeyToggleHint': 'Manually record the configured capture source anytime; press again to stop and save',
     'settings.hotkeyBookmark': 'Add Timeline Bookmark',
     'settings.hotkeyPrompt': 'Press key combo...',
 
@@ -1021,6 +1032,7 @@ const DICT = {
     'about.badgeLocal': 'Local-First Privacy',
     'about.badgeAntiCheat': 'Zero Injection · Anti-Cheat Safe',
     'about.githubBtn': 'Open GitHub Repository',
+    'about.kofiBtn': 'Support on Ko-fi',
     'about.disclaimerBtn': 'View Disclaimer',
 
     'disclaimer.title': 'Disclaimer & Terms of Use',

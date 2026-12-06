@@ -43,6 +43,15 @@ public partial class ToastWindow : Window
         SetWindowLong(hwnd, GWL_EXSTYLE, exStyle | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
     }
 
+    private void OnCardContentSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Width <= 0 || e.NewSize.Height <= 0) return;
+        CardContentGrid.Clip = new RectangleGeometry(
+            new Rect(0, 0, e.NewSize.Width, e.NewSize.Height),
+            13,
+            13);
+    }
+
     public void ShowToast(string title, string subtitle, string accentKind, double topOffset = 0)
     {
         TitleText.Text = title;

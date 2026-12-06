@@ -22,6 +22,7 @@ public class SettingsAndAudioTests
         Assert.Equal(30, s.ReplayBufferSeconds);
         Assert.Equal(5, s.ReplayPostSeconds);
         Assert.Equal(7, s.TrashRetentionDays);
+        Assert.Equal(0.8, s.SoundFeedbackVolume);
         Assert.Equal(VideoCodec.H264, s.VideoCodec);
         Assert.Equal(100, s.UiZoomPercent);
         Assert.Equal(CloseWindowBehavior.Ask, s.CloseBehavior);
@@ -438,6 +439,18 @@ public class SettingsAndAudioTests
         Assert.Equal(5, s.ReplayBufferSeconds);
         Assert.Equal(300, s.ReplayPostSeconds);
         Assert.Equal(30, s.TrashRetentionDays);
+
+        s.SoundFeedbackVolume = 1.8;
+        s.Normalize();
+        Assert.Equal(1.0, s.SoundFeedbackVolume);
+
+        s.SoundFeedbackVolume = -0.3;
+        s.Normalize();
+        Assert.Equal(0.0, s.SoundFeedbackVolume);
+
+        s.SoundFeedbackVolume = double.NaN;
+        s.Normalize();
+        Assert.Equal(0.8, s.SoundFeedbackVolume);
         Assert.Equal(RecordingMode.ReplayBufferAndHighlights, s.GameProfiles.First(g => g.GameId == "lol").RecordingMode);
         Assert.Equal(RecordingMode.FullMatch, s.GameProfiles.First(g => g.GameId == "steam_730").RecordingMode);
         Assert.Equal(RecordingMode.FullMatch, s.GameProfiles.First(g => g.GameId == "generic").RecordingMode);
