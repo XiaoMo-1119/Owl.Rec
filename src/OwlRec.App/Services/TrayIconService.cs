@@ -18,9 +18,9 @@ public sealed class TrayIconService : IDisposable
 
     private string _language = "zh-TW";
     private string _lastStatusLabel = "Owl.Rec — 待命中";
-    private bool _lastIsRecording;
+    private RecorderState _lastState = RecorderState.Idle;
+    private RecordingMode _lastRecordingMode = RecordingMode.Disabled;
     private bool _lastIsManualRecording;
-    private int _lastReplaySeconds = 30;
 
     public event Action? OpenRequested;
     public event Action? SettingsRequested;
@@ -60,9 +60,9 @@ public sealed class TrayIconService : IDisposable
                     _menuWindow.UpdateState(
                         _language,
                         _lastStatusLabel,
-                        _lastIsRecording,
-                        _lastIsManualRecording,
-                        _lastReplaySeconds);
+                        _lastState,
+                        _lastRecordingMode,
+                        _lastIsManualRecording);
                     _menuWindow.ShowAtCursor();
                 });
             }
@@ -110,9 +110,9 @@ public sealed class TrayIconService : IDisposable
         };
 
         _lastStatusLabel = label;
-        _lastIsRecording = isRec;
+        _lastState = status.State;
+        _lastRecordingMode = status.RecordingMode;
         _lastIsManualRecording = status.IsManualRecording;
-        _lastReplaySeconds = replaySeconds;
         _notifyIcon.Text = label.Length > 63 ? label[..63] : label;
     }
 

@@ -129,7 +129,7 @@
                     <Button x:Name="SaveReplayBtn"
                             Style="{StaticResource TrayMenuItemStyle}"
                             Click="OnSaveReplayClick">
-                        <TextBlock x:Name="SaveReplayText" Text="儲存前 60 秒重播" Foreground="#FFD47D" />
+                        <TextBlock x:Name="SaveReplayText" Text="啟動待機錄影" Foreground="#FFD47D" />
                     </Button>
 
                     <Button x:Name="ToggleRecBtn"

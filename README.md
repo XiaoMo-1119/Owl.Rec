@@ -1,5 +1,7 @@
 # Owl.Rec
 
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/xiaomo1119)
+
 輕量、本機優先（Local-First）、防作弊安全（零 DLL 注入、零記憶體讀取）的 Windows 遊戲錄影、即時重播與精華合輯剪輯軟體，極簡暗黑電競風格介面。
 
 ## 核心特色

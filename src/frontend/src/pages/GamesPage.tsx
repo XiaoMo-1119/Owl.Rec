@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Trash2, FileSearch, Terminal, Radio, ScanSearch, Search, Check, Loader2, X, ChevronDown, HardDrive, ChevronsRight, ChevronsDown } from 'lucide-react';
+import { Plus, Trash2, FileSearch, Terminal, Radio, ScanSearch, Search, Check, Loader2, X, ChevronDown, HardDrive, ChevronsRight, ChevronsDown, RefreshCw } from 'lucide-react';
 import { api } from '../api/bridge';
 import { GameIcon } from '../components/GameIcon';
 import { SelectDropdown } from '../components/SelectDropdown';
@@ -60,6 +60,7 @@ export function GamesPage({
   const [discoveredGames, setDiscoveredGames] = useState<DiscoveredGame[]>([]);
   const [gameFilter, setGameFilter] = useState('');
   const [pickedGameIds, setPickedGameIds] = useState<Set<string>>(() => new Set());
+  const scanSeqRef = useRef(0);
 
   useEffect(() => {
     if (!scanMenuOpen) return;
@@ -129,27 +130,38 @@ export function GamesPage({
     });
   };
 
-  const runLibraryScan = async (platform: 'Steam' | 'Riot', drive: string) => {
+  const runLibraryScan = async (platform: 'Steam' | 'Riot', drive: string, refreshDrives = false) => {
+    const seq = ++scanSeqRef.current;
     setScanningLibrary(true);
     setPickedGameIds(new Set());
     try {
-      const found = await api.scanGameLibrary(platform, drive === 'ALL' ? undefined : [drive]);
+      let effectiveDrive = drive;
+      if (refreshDrives) {
+        const driveList = await api.getDrives();
+        if (seq !== scanSeqRef.current) return;
+        setDrives(driveList);
+        if (effectiveDrive !== 'ALL' && !driveList.some((d) => d.root.toLowerCase() === effectiveDrive.toLowerCase())) {
+          effectiveDrive = 'ALL';
+          setSelectedDrive('ALL');
+        }
+      }
+      const found = await api.scanGameLibrary(platform, effectiveDrive === 'ALL' ? undefined : [effectiveDrive]);
+      if (seq !== scanSeqRef.current) return;
       setDiscoveredGames(found);
     } finally {
-      setScanningLibrary(false);
+      if (seq === scanSeqRef.current) {
+        setScanningLibrary(false);
+      }
     }
   };
 
-  const handleOpenLibraryScan = async (platform: 'Steam' | 'Riot') => {
+  const handleOpenLibraryScan = (platform: 'Steam' | 'Riot') => {
     setScanMenuOpen(false);
     setScanPlatform(platform);
     setSelectedDrive('ALL');
     setGameFilter('');
     setScanModalOpen(true);
-
-    const driveList = await api.getDrives();
-    setDrives(driveList);
-    await runLibraryScan(platform, 'ALL');
+    void runLibraryScan(platform, 'ALL', true);
   };
 
   const handlePlatformSwitch = (nextPlatform: 'Steam' | 'Riot') => {
@@ -160,6 +172,11 @@ export function GamesPage({
   const handleDriveChange = (nextDrive: string) => {
     setSelectedDrive(nextDrive);
     void runLibraryScan(scanPlatform, nextDrive);
+  };
+
+  const handleRefreshLibraryScan = () => {
+    if (scanningLibrary) return;
+    void runLibraryScan(scanPlatform, selectedDrive, true);
   };
 
   const filteredDiscoveredGames = useMemo(() => {
@@ -827,6 +844,15 @@ export function GamesPage({
             </div>
 
             <div className="shrink-0 flex items-center justify-end gap-2 pt-2 border-t border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => void handleRefreshLibraryScan()}
+                disabled={scanningLibrary}
+                className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#38BDF8]/18 hover:bg-[#38BDF8]/28 border border-[#38BDF8]/50 text-[#7DD3FC] text-xs font-semibold disabled:opacity-45 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${scanningLibrary ? 'animate-spin' : ''}`} />
+                {t('steam.refresh')}
+              </button>
               <button
                 onClick={() => setScanModalOpen(false)}
                 className="btn-press px-3 py-1.5 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-xs text-[#CDCECF] cursor-pointer"

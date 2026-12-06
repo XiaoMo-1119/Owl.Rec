@@ -81,8 +81,22 @@ public partial class MainWindow : Window
             RestoreFromTray();
             _bridge.PushEvent("nav:openTab", new { tab = "settings-general" });
         });
-        _trayService.SaveReplayRequested += () => _ = _orchestrator.TriggerReplayOrBookmarkAsync();
-        _trayService.ToggleRecordingRequested += () => _ = _orchestrator.ToggleManualRecordingAsync();
+        _trayService.SaveReplayRequested += () =>
+        {
+            var snap = _orchestrator.GetStatusSnapshot();
+            if (snap.State is RecorderState.Idle or RecorderState.Error)
+                _ = _orchestrator.StartManualBufferAsync();
+            else
+                _ = _orchestrator.TriggerReplayOrBookmarkAsync();
+        };
+        _trayService.ToggleRecordingRequested += () =>
+        {
+            var snap = _orchestrator.GetStatusSnapshot();
+            if (snap.State is RecorderState.Buffering or RecorderState.RecordingMatch && !snap.IsManualRecording)
+                _ = _orchestrator.StopRecorderAsync();
+            else
+                _ = _orchestrator.ToggleManualRecordingAsync();
+        };
         _trayService.ExitRequested += () => Dispatcher.BeginInvoke(ExitApplication);
 
         if (startMinimized)

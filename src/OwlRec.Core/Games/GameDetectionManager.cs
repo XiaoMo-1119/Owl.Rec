@@ -34,7 +34,11 @@ public sealed class GameDetectionManager : IAsyncDisposable
         "gamebar", "gamebarftserver", "xboxgamebar", "nvidia overlay",
         "nvdisplay.container", "radeonsoftware", "overwolf", "rtss",
         "mstsc", "msrdc", "anydesk", "teamviewer", "powerpnt",
-        "photos", "microsoft.photos", "video.ui", "potplayermini64", "potplayer", "mpc-hc64", "kodi"
+        "photos", "microsoft.photos", "video.ui", "potplayermini64", "potplayer", "mpc-hc64", "kodi",
+        // Drawing, creative & editing software
+        "krita", "clipstudiopaint", "photoshop", "gimp-2.10", "gimp-2.99", "inkscape",
+        "paintdotnet", "sai", "sai2", "medibangpaintpro", "blender", "aseprite",
+        "resolve", "figma"
     };
 
     private readonly MonitorLocator _monitorLocator;
@@ -260,16 +264,20 @@ public sealed class GameDetectionManager : IAsyncDisposable
     public static bool IsExcludedGenericFullscreenProcess(string? processName, string? executablePath)
     {
         if (string.IsNullOrWhiteSpace(processName)) return true;
-        var cleanName = Path.GetFileNameWithoutExtension(processName.Trim());
+        var trimmed = processName.Trim();
+        var cleanName = trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? trimmed[..^4] : trimmed;
         if (ExcludedFullscreenProcesses.Contains(cleanName)) return true;
 
         if (!string.IsNullOrWhiteSpace(executablePath))
         {
             var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-            if (!string.IsNullOrWhiteSpace(winDir) &&
-                executablePath.StartsWith(winDir, StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(winDir))
             {
-                return true;
+                var winPrefix = winDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                if (executablePath.StartsWith(winPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
             }
         }
 

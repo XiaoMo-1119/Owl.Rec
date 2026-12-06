@@ -65,9 +65,12 @@ public sealed class FfmpegArgumentsTests : IDisposable
             Audio = new AudioSettings { TrackMode = AudioTrackMode.SingleMixed }
         };
 
-        // Test fallback video-filter + C#-mixed single audio pipe output flags against real FFmpeg 9.1
+        // Probe encoders on this host/CI runner so headless VMs without NVIDIA GPUs use libx264 cleanly
+        var available = await new EncoderProber().ProbeAvailableEncodersAsync(loc.FfmpegPath);
+        var encoder = EncoderProber.ResolveEncoder(EncoderPreference.Auto, VideoCodec.H264, available);
+
         var generated = UnifiedSegmentRecorder.BuildFfmpegArguments(
-            settings, "h264_nvenc", 0, 1920, 1080, null,
+            settings, encoder, 0, 1920, 1080, null,
             useZeroCopyGpu: false, useGdigrabFallback: false,
             "PIPE_MIX", null, _tempDir);
 

@@ -28,7 +28,7 @@ public class SettingsAndAudioTests
         Assert.Equal(CloseWindowBehavior.Ask, s.CloseBehavior);
         Assert.False(s.Audio.CaptureGameAudioOnly);
         Assert.Equal("XiaoMo-1119/Owl.Rec", s.GitHubRepo);
-        Assert.Equal(7, s.SettingsSchemaVersion);
+        Assert.Equal(8, s.SettingsSchemaVersion);
         Assert.Equal("rows", s.LibraryViewMode);
         Assert.False(s.DisclaimerAccepted);
         Assert.True(s.EnableManualToastOverlay);
@@ -68,7 +68,7 @@ public class SettingsAndAudioTests
         Assert.Equal("Ctrl+F4", s.Hotkeys.ToggleRecording);
         Assert.Equal("F9", s.Hotkeys.AddBookmark);
         Assert.Equal(AppSettings.GetDefaultOutputDirectory(), s.OutputDirectory);
-        Assert.Equal(7, s.SettingsSchemaVersion);
+        Assert.Equal(8, s.SettingsSchemaVersion);
     }
 
     [Fact]
@@ -96,7 +96,7 @@ public class SettingsAndAudioTests
         Assert.Equal("F10", s.Hotkeys.SaveReplay);
         Assert.Equal("F11", s.Hotkeys.ToggleRecording);
         Assert.Equal("F12", s.Hotkeys.AddBookmark);
-        Assert.Equal(7, s.SettingsSchemaVersion);
+        Assert.Equal(8, s.SettingsSchemaVersion);
 
         var lowZoom = new AppSettings { UiZoomPercent = 20 };
         lowZoom.Normalize();
@@ -490,5 +490,34 @@ public class SettingsAndAudioTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(root, recursive: true); } catch { }
         }
+    }
+
+    [Fact]
+    public void CreativeAppsLikeKrita_AreExcludedByFiltersAndCleanedInV8Migration()
+    {
+        Assert.True(SteamAppFilter.IsNonGameApp("280680", "Krita", "krita"));
+        Assert.True(SteamAppFilter.IsExcludedProfile("steam_280680", "Krita"));
+        Assert.True(GameDetectionManager.IsExcludedGenericFullscreenProcess("krita", @"C:\Program Files\Krita (x64)\bin\krita.exe"));
+        Assert.True(GameDetectionManager.IsExcludedGenericFullscreenProcess("gimp-2.10.exe", @"C:\Program Files\GIMP 2\bin\gimp-2.10.exe"));
+        Assert.False(GameDetectionManager.IsExcludedGenericFullscreenProcess("mygame", @"C:\WindowsGames\SteamLibrary\mygame.exe"));
+
+        var settings = new AppSettings
+        {
+            SettingsSchemaVersion = 7,
+            GameProfiles =
+            [
+                new GameProfile { GameId = "auto_krita", DisplayName = "krita", ProcessNames = ["krita"] },
+                new GameProfile { GameId = "steam_280680", DisplayName = "Krita", ProcessNames = ["krita"] },
+                new GameProfile { GameId = "custom_krita_manual", DisplayName = "Krita Manual", ProcessNames = ["krita"] },
+                new GameProfile { GameId = "steam_1245620", DisplayName = "ELDEN RING", ProcessNames = ["eldenring"] },
+            ]
+        };
+
+        settings.Normalize();
+
+        Assert.Equal(8, settings.SettingsSchemaVersion);
+        Assert.DoesNotContain(settings.GameProfiles, g => g.GameId is "auto_krita" or "steam_280680");
+        Assert.Contains(settings.GameProfiles, g => g.GameId == "custom_krita_manual");
+        Assert.Contains(settings.GameProfiles, g => g.GameId == "steam_1245620");
     }
 }

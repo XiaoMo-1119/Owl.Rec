@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Scissors } from 'lucide-react';
 import { formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
@@ -46,7 +46,16 @@ export function EventTimeline({
   const trackRef = useRef<HTMLDivElement>(null);
   const [hoveredEvent, setHoveredEvent] = useState<TimelineEvent | null>(null);
   const [instantTooltip, setInstantTooltip] = useState(false);
+  const [isScrubbing, setIsScrubbing] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
+  const scrubCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      scrubCleanupRef.current?.();
+      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   const safeVideoDuration = Math.max(1, duration);
 
@@ -138,6 +147,68 @@ export function EventTimeline({
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+  };
+
+  const startScrubPlayhead = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    scrubCleanupRef.current?.();
+
+    const seekAtClientX = (clientX: number) => {
+      const tPos = clientXToTimeline(clientX);
+      onSeek(timelineToVideoTime(tPos));
+    };
+
+    seekAtClientX(e.clientX);
+    setIsScrubbing(true);
+
+    const prevCursor = document.body.style.cursor;
+    const prevSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'ew-resize';
+    document.body.style.userSelect = 'none';
+
+    let rafId: number | null = null;
+    let latestX = e.clientX;
+
+    const onMove = (ev: MouseEvent) => {
+      if ((ev.buttons & 1) === 0) {
+        cleanup();
+        return;
+      }
+      latestX = ev.clientX;
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          seekAtClientX(latestX);
+        });
+      }
+    };
+
+    const cleanup = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', cleanup);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevSelect;
+      setIsScrubbing(false);
+      scrubCleanupRef.current = null;
+    };
+
+    const onUp = (ev: MouseEvent) => {
+      seekAtClientX(ev.clientX);
+      cleanup();
+    };
+
+    scrubCleanupRef.current = cleanup;
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', cleanup);
   };
 
   const handleMarkerEnter = (ev: TimelineEvent) => {
@@ -256,10 +327,7 @@ export function EventTimeline({
       <div className="pt-2">
         <div
           ref={trackRef}
-          onClick={(e) => {
-            const tSec = clientXToTimeline(e.clientX);
-            onSeek(timelineToVideoTime(tSec));
-          }}
+          onMouseDown={startScrubPlayhead}
           className="relative h-[38px] rounded bg-[#0A0C0F] border border-white/[0.08] cursor-pointer overflow-visible"
         >
           {/* Recorded Highlight Blocks (brighter raised region inside dark match timeline) */}
@@ -293,13 +361,13 @@ export function EventTimeline({
               <div
                 onMouseDown={startDragHandle('start')}
                 style={{ left: `${trimStartPct}%` }}
-                className="absolute top-0 bottom-0 -translate-x-1/2 w-2 bg-[#FFD47D]/95 hover:bg-[#FFD47D] rounded-l cursor-ew-resize z-20"
+                className="absolute top-0 bottom-0 -translate-x-1/2 w-2 bg-[#FFD47D]/95 hover:bg-[#FFD47D] rounded-l cursor-ew-resize z-30"
                 title={t('clip.dragTrimStart')}
               />
               <div
                 onMouseDown={startDragHandle('end')}
                 style={{ left: `${trimEndPct}%` }}
-                className="absolute top-0 bottom-0 -translate-x-1/2 w-2 bg-[#FFD47D]/95 hover:bg-[#FFD47D] rounded-r cursor-ew-resize z-20"
+                className="absolute top-0 bottom-0 -translate-x-1/2 w-2 bg-[#FFD47D]/95 hover:bg-[#FFD47D] rounded-r cursor-ew-resize z-30"
                 title={t('clip.dragTrimEnd')}
               />
             </>
@@ -313,6 +381,7 @@ export function EventTimeline({
             return (
               <button
                 key={ev.id}
+                onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
                   onSeek(Math.max(0, ev.offsetSeconds - 3));
@@ -320,7 +389,7 @@ export function EventTimeline({
                 onMouseEnter={() => handleMarkerEnter(ev)}
                 onMouseLeave={handleMarkerLeave}
                 style={{ left: `${leftPct}%`, color: visual.color }}
-                className="btn-press group/ev absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-5 rounded flex items-center justify-center bg-[#131619]/90 hover:bg-[#1E232B] border border-white/[0.12] shadow cursor-pointer z-20"
+                className="btn-press group/ev absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-5 rounded flex items-center justify-center bg-[#131619]/90 hover:bg-[#1E232B] border border-white/[0.12] shadow cursor-pointer z-25"
               >
                 <EventIcon eventType={ev.eventType} label={ev.label} size={12} />
               </button>
@@ -331,7 +400,7 @@ export function EventTimeline({
           {hoveredEvent && tooltipPlacementStyle && (
             <div
               style={tooltipPlacementStyle}
-              className={`dpm-glass-popover absolute bottom-full mb-1.5 px-2.5 py-1 rounded text-[11px] font-semibold text-white whitespace-nowrap pointer-events-none z-30 flex items-center gap-1.5 max-w-[280px] ${
+              className={`dpm-glass-popover absolute bottom-full mb-1.5 px-2.5 py-1 rounded text-[11px] font-semibold text-white whitespace-nowrap pointer-events-none z-35 flex items-center gap-1.5 max-w-[280px] ${
                 instantTooltip ? 'duration-0' : 'transition-opacity duration-100'
               }`}
             >
@@ -345,12 +414,17 @@ export function EventTimeline({
             </div>
           )}
 
-          {/* Crimson Playhead Needle + Bottom Marker */}
+          {/* Crimson Playhead Needle (non-blocking) + Bottom Draggable Grab Tab */}
           <div
             style={{ left: `${curPct}%` }}
-            className="absolute top-0 bottom-0 -translate-x-1/2 w-[2px] bg-[#E51E52] pointer-events-none z-30"
+            className="absolute top-0 bottom-0 -translate-x-1/2 w-[2px] bg-[#E51E52] pointer-events-none z-15"
           >
-            <div className="w-2.5 h-2.5 -ml-[4px] bg-[#E51E52] rounded-t-[2px] absolute -bottom-1 shadow-[0_0_8px_rgba(229,30,82,0.8)]" />
+            <div
+              onMouseDown={startScrubPlayhead}
+              className={`pointer-events-auto cursor-ew-resize w-3.5 h-3.5 -ml-[6px] rounded-t-[3px] bg-[#E51E52] absolute -bottom-1.5 shadow-[0_0_8px_rgba(229,30,82,0.85)] transition-transform duration-100 ${
+                isScrubbing ? 'scale-125' : 'hover:scale-115'
+              }`}
+            />
           </div>
         </div>
 

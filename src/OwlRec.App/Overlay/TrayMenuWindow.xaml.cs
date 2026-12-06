@@ -30,14 +30,18 @@ public partial class TrayMenuWindow : Window
     public void UpdateState(
         string language,
         string statusLabel,
-        bool isRecording,
-        bool isManualRecording,
-        int replaySeconds)
+        OwlRec.Core.Models.RecorderState state,
+        OwlRec.Core.Models.RecordingMode recordingMode,
+        bool isManualRecording)
     {
+        var isRecording = state is OwlRec.Core.Models.RecorderState.Buffering or OwlRec.Core.Models.RecorderState.RecordingMatch;
+        var isFullMatchOrScreen = isManualRecording || (state == OwlRec.Core.Models.RecorderState.RecordingMatch && recordingMode == OwlRec.Core.Models.RecordingMode.FullMatch);
         StatusText.Text = statusLabel;
         StatusDot.Fill = new SolidColorBrush(
-            isRecording
+            state == OwlRec.Core.Models.RecorderState.RecordingMatch
                 ? System.Windows.Media.Color.FromRgb(240, 58, 56)
+                : state == OwlRec.Core.Models.RecorderState.Buffering
+                ? System.Windows.Media.Color.FromRgb(74, 201, 126)
                 : System.Windows.Media.Color.FromRgb(104, 107, 110));
 
         OpenText.Text = language switch
@@ -54,15 +58,21 @@ public partial class TrayMenuWindow : Window
         };
         SaveReplayText.Text = language switch
         {
-            "zh-CN" => $"保存前 {replaySeconds} 秒回放",
-            "en" => $"Save Last {replaySeconds}s Replay",
-            _ => $"儲存前 {replaySeconds} 秒重播"
+            "zh-CN" => !isRecording
+                ? "启动待机录制"
+                : isFullMatchOrScreen ? "新增时间轴书签" : "保存精彩回放",
+            "en" => !isRecording
+                ? "Start Standby Recording"
+                : isFullMatchOrScreen ? "Add Bookmark" : "Save Replay",
+            _ => !isRecording
+                ? "啟動待機錄影"
+                : isFullMatchOrScreen ? "新增時間軸書籤" : "儲存精彩重播"
         };
         ToggleRecText.Text = language switch
         {
-            "zh-CN" => isManualRecording ? "停止屏幕录制" : "开始屏幕录制",
-            "en" => isManualRecording ? "Stop Recording" : "Start Screen Recording",
-            _ => isManualRecording ? "停止目前錄影" : "開始螢幕錄影"
+            "zh-CN" => isManualRecording ? "停止屏幕录制" : isRecording ? "停止当前录制" : "开始屏幕录制",
+            "en" => isManualRecording ? "Stop Screen Recording" : isRecording ? "Stop Recording" : "Start Screen Recording",
+            _ => isManualRecording ? "停止螢幕錄影" : isRecording ? "停止目前錄影" : "開始螢幕錄影"
         };
         ExitText.Text = language switch
         {

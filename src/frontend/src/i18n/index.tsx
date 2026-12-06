@@ -398,6 +398,7 @@ const DICT = {
     'steam.unselectAll': '取消全選',
     'steam.added': '已加入',
     'steam.addSelected': '加入已選 ({n})',
+    'steam.refresh': '重新掃描',
   },
   'zh-CN': {
     'nav.library': '视频库',
@@ -784,6 +785,7 @@ const DICT = {
     'steam.unselectAll': '取消全选',
     'steam.added': '已添加',
     'steam.addSelected': '添加已选 ({n})',
+    'steam.refresh': '重新扫描',
   },
   en: {
     'nav.library': 'Library',
@@ -1170,6 +1172,7 @@ const DICT = {
     'steam.unselectAll': 'Deselect All',
     'steam.added': 'Added',
     'steam.addSelected': 'Add Selected ({n})',
+    'steam.refresh': 'Refresh',
   },
 } as const;
 

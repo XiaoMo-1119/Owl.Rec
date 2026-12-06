@@ -37,6 +37,7 @@ public static class SteamAppFilter
         "2348590", // Proton 8.0
         "2805730", // Proton 9.0
         "733580",  // SteamVR Media Player
+        "280680",  // Krita (painting / illustration)
     };
 
     private static readonly HashSet<string> ExcludedAppTypes = new(StringComparer.OrdinalIgnoreCase)
@@ -59,7 +60,9 @@ public static class SteamAppFilter
         "artbook", "mod tools", "sdk", "driver booster", "wallpaper engine", "blender",
         "lossless scaling", "obs studio", "3dmark", "pcmark", "crosshair x", "soundpad", "aseprite",
         "borderless gaming", "ovr toolkit", "sharex", "vtube studio", "cpu-z", "benchmark",
-        "authoring tools", "creation kit", "live2d", "facerig", "animaze"
+        "authoring tools", "creation kit", "live2d", "facerig", "animaze",
+        "krita", "clip studio", "photoshop", "inkscape", "paint.net", "medibang",
+        "davinci resolve", "figma"
     ];
 
     public static bool IsExcludedProfile(string? gameId, string? displayName)

@@ -136,7 +136,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public RecorderStatusSnapshot GetStatusSnapshot()
     {
         var state = _recorder.IsRunning
-            ? (_isManualRecording || _currentGame?.Profile.RecordingMode == RecordingMode.FullMatch
+            ? (!_isStandbyMode && (_isManualRecording || _currentGame?.Profile.RecordingMode == RecordingMode.FullMatch)
                 ? RecorderState.RecordingMatch
                 : RecorderState.Buffering)
             : (_lastError is not null ? RecorderState.Error : RecorderState.Idle);
@@ -151,12 +151,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             ? _recorder.ActiveEncoder
             : resolvedIdleEncoder;
 
-        var mode = _currentGame?.Profile.RecordingMode ??
-                   (_isManualRecording
-                       ? RecordingMode.FullMatch
-                       : _isStandbyMode
-                           ? RecordingMode.ManualOnly
-                           : RecordingMode.ReplayBufferAndHighlights);
+        var mode = _isStandbyMode
+            ? RecordingMode.ManualOnly
+            : (_currentGame?.Profile.RecordingMode ??
+               (_isManualRecording ? RecordingMode.FullMatch : RecordingMode.ReplayBufferAndHighlights));
 
         return new RecorderStatusSnapshot
         {

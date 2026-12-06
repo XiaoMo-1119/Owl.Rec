@@ -438,6 +438,17 @@ public sealed class AppSettings
             SettingsSchemaVersion = 7;
         }
 
+        if (SettingsSchemaVersion < 8)
+        {
+            // Remove previously auto-scanned/auto-detected creative tools like Krita while preserving manual custom_* entries.
+            GameProfiles.RemoveAll(g =>
+                (g.GameId.StartsWith("steam_", StringComparison.OrdinalIgnoreCase) ||
+                 g.GameId.StartsWith("auto_", StringComparison.OrdinalIgnoreCase)) &&
+                (SteamAppFilter.IsExcludedProfile(g.GameId, g.DisplayName) ||
+                 GameDetectionManager.IsExcludedGenericFullscreenProcess(g.ProcessNames.FirstOrDefault() ?? g.DisplayName, g.ExecutablePath)));
+            SettingsSchemaVersion = 8;
+        }
+
         EnableToastOverlay = EnableManualToastOverlay || EnableAutoToastOverlay;
 
         // Migrate default install Videos folder from old Programs\OWLREC\Videos to Programs\Owl.Rec\Videos
