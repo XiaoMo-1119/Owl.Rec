@@ -230,6 +230,16 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     {
         _settings = _settingsStore.Save(updated);
         _recorder.UpdateLiveSettings(_settings);
+        if (_currentGame is not null)
+        {
+            var refreshedProfile = _settings.GameProfiles.FirstOrDefault(p =>
+                string.Equals(p.GameId, _currentGame.Profile.GameId, StringComparison.OrdinalIgnoreCase));
+            if (refreshedProfile is not null)
+            {
+                _coalescer.PreRollSeconds = refreshedProfile.PreRollSeconds;
+                _coalescer.PostRollSeconds = refreshedProfile.PostRollSeconds;
+            }
+        }
         _ffmpegLocation = _ffmpegProvisioner.Resolve(_settings.CustomFfmpegPath);
         if (_ffmpegLocation.IsReady && _availableEncoders.Count == 0)
         {
@@ -1060,34 +1070,41 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         var incoming = game.Profile;
         var comparer = StringComparer.OrdinalIgnoreCase;
 
-        var canonicalRiot = GameProfile.TryResolveCanonicalRiotGame(game.ProcessName, game.ExecutablePath)
-            ?? incoming.ProcessNames.Select(pn => GameProfile.TryResolveCanonicalRiotGame(pn, null)).FirstOrDefault(r => r is not null);
-        if (canonicalRiot is { } canon)
+        var canonicalGame = GameProfile.TryResolveCanonicalGame(game.ProcessName, game.ExecutablePath)
+            ?? incoming.ProcessNames.Select(pn => GameProfile.TryResolveCanonicalGame(pn, null)).FirstOrDefault(r => r is not null);
+        if (canonicalGame is { } canon)
         {
-            var existingRiot = _settings.GameProfiles.FirstOrDefault(p => comparer.Equals(p.GameId, canon.GameId))
+            var existingCanon = _settings.GameProfiles.FirstOrDefault(p => comparer.Equals(p.GameId, canon.GameId))
                 ?? _settings.GameProfiles.FirstOrDefault(p =>
                     !comparer.Equals(p.GameId, "generic") &&
-                    (p.ProcessNames.Any(pn => comparer.Equals(Path.GetFileNameWithoutExtension(pn), canon.CanonicalProcess)) ||
+                    (p.ProcessNames.Any(pn => canon.CanonicalProcesses.Contains(Path.GetFileNameWithoutExtension(pn), comparer)) ||
                      (!string.IsNullOrWhiteSpace(game.ExecutablePath) &&
                       !string.IsNullOrWhiteSpace(p.ExecutablePath) &&
                       comparer.Equals(p.ExecutablePath, game.ExecutablePath))));
-            if (existingRiot is not null)
+            if (existingCanon is not null)
             {
-                if (!comparer.Equals(existingRiot.GameId, canon.GameId) ||
-                    !existingRiot.ProcessNames.Any(pn => comparer.Equals(Path.GetFileNameWithoutExtension(pn), canon.CanonicalProcess)))
+                var mergedProcs = existingCanon.ProcessNames
+                    .Select(Path.GetFileNameWithoutExtension)
+                    .Where(pn => !string.IsNullOrWhiteSpace(pn))
+                    .Select(pn => pn!)
+                    .Concat(canon.CanonicalProcesses)
+                    .Distinct(comparer)
+                    .ToList();
+                if (!comparer.Equals(existingCanon.GameId, canon.GameId) ||
+                    mergedProcs.Count != existingCanon.ProcessNames.Count)
                 {
-                    existingRiot.GameId = canon.GameId;
-                    existingRiot.ProcessNames = [canon.CanonicalProcess];
+                    existingCanon.GameId = canon.GameId;
+                    existingCanon.ProcessNames = mergedProcs;
                     addedNewProfile = true;
                 }
-                return existingRiot;
+                return existingCanon;
             }
 
-            var createdRiot = new GameProfile
+            var createdCanon = new GameProfile
             {
                 GameId = canon.GameId,
                 DisplayName = canon.DisplayName,
-                ProcessNames = [canon.CanonicalProcess],
+                ProcessNames = [.. canon.CanonicalProcesses],
                 RecordingMode = RecordingMode.ReplayBufferAndHighlights,
                 IsBuiltIn = false,
                 ModeConfirmed = false,
@@ -1096,9 +1113,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 PostRollSeconds = 8,
                 ExecutablePath = game.ExecutablePath
             };
-            _settings.GameProfiles.Add(createdRiot);
+            _settings.GameProfiles.Add(createdCanon);
             addedNewProfile = true;
-            return createdRiot;
+            return createdCanon;
         }
 
         if (!comparer.Equals(incoming.GameId, "generic"))
@@ -1539,14 +1556,21 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (!IsCurrentGame(result.GameId)) return;
             if (IsContinuousOcrSessionGame(result.GameId))
             {
-                if (_currentGame?.Profile.RecordingMode == RecordingMode.FullMatch && _recorder.IsRunning)
+                if (_recorder.IsRunning)
                 {
                     _recorder.RecordTimelineEvent(
                         TimelineEventType.MissionEnd,
                         result.TitleHint ?? "對局結束",
                         result.TimestampUtc,
                         result.GameTimeSeconds);
-                    return;
+
+                    // Keep continuous OCR sessions (Apex / OW2) running so any victory/defeat
+                    // highlight finishes its full configured PostRollSeconds instead of truncating.
+                    if (_currentGame?.Profile.RecordingMode == RecordingMode.FullMatch ||
+                        _currentGame?.Profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights)
+                    {
+                        return;
+                    }
                 }
 
                 await FinalizeMatchAsync(result, keepBufferRunning: true);
@@ -1653,6 +1677,15 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             {
                 _coalescer.PushEvent(ev with { GameTimeSeconds = effectiveGameTime });
                 await DrainCompletedHighlightsAsync();
+            }
+
+            try
+            {
+                ToastRequested?.Invoke(BuildImmediateEventToast(ev, profile));
+            }
+            catch
+            {
+                // Isolate notification UI failures so auto-highlight capture is never disrupted.
             }
         }
         catch (Exception ex)
@@ -1883,7 +1916,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 Events = session.AllEvents.ToList()
             };
 
-            await PersistAndNotifyClipAsync(clip, $"已新增對局精華：{summaryLabel}", ct, isAutoEvent: isAutoEvent);
+            await PersistAndNotifyClipAsync(clip, $"已新增對局精華：{summaryLabel}", ct, isAutoEvent: isAutoEvent, emitToast: !isAutoEvent);
             return clip;
         }
         else
@@ -1903,16 +1936,39 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (updated is not null)
             {
                 ClipUpdated?.Invoke(updated);
-                ToastRequested?.Invoke(new ToastNotificationEvent(
-                    $"已合併至同場時間軸 ({session.Chapters.Count})",
-                    summaryLabel,
-                    "success",
-                    IsAutoEvent: isAutoEvent,
-                    Category: isAutoEvent ? ToastCategory.AutoEvent : ToastCategory.Manual));
+                if (!isAutoEvent)
+                {
+                    ToastRequested?.Invoke(new ToastNotificationEvent(
+                        $"已合併至同場時間軸 ({session.Chapters.Count})",
+                        summaryLabel,
+                        "success",
+                        IsAutoEvent: false,
+                        Category: ToastCategory.Manual));
+                }
                 PublishStatus();
             }
             return updated;
         }
+    }
+
+    private static ToastNotificationEvent BuildImmediateEventToast(DetectedGameEvent ev, GameProfile profile)
+    {
+        var accent = ev.EventType switch
+        {
+            TimelineEventType.Kill or TimelineEventType.Multikill => "success",
+            TimelineEventType.Death => "error",
+            TimelineEventType.Objective or TimelineEventType.Bookmark => "bookmark",
+            _ => "info"
+        };
+        var subtitle = profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights
+            ? $"{profile.DisplayName} · 已觸發事件（前 {profile.PreRollSeconds}s / 後 {profile.PostRollSeconds}s）"
+            : $"{profile.DisplayName} · 已標記時間軸事件";
+        return new ToastNotificationEvent(
+            ev.Label,
+            subtitle,
+            accent,
+            IsAutoEvent: true,
+            Category: ToastCategory.AutoEvent);
     }
 
     private static string SanitizeFileName(string name)
@@ -1922,7 +1978,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         return string.IsNullOrWhiteSpace(cleaned) ? "Clip" : cleaned;
     }
 
-    private async Task PersistAndNotifyClipAsync(ClipRecord clip, string toastTitle, CancellationToken ct, bool isAutoEvent = false)
+    private async Task PersistAndNotifyClipAsync(ClipRecord clip, string toastTitle, CancellationToken ct, bool isAutoEvent = false, bool emitToast = true)
     {
         await _clipRepo.InsertClipAsync(clip, ct);
 
@@ -1936,8 +1992,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
 
         ClipCreated?.Invoke(clip);
-        var category = isAutoEvent ? ToastCategory.AutoEvent : ToastCategory.Manual;
-        ToastRequested?.Invoke(new ToastNotificationEvent(toastTitle, clip.Title, "success", IsAutoEvent: isAutoEvent, Category: category));
+        if (emitToast)
+        {
+            var category = isAutoEvent ? ToastCategory.AutoEvent : ToastCategory.Manual;
+            ToastRequested?.Invoke(new ToastNotificationEvent(toastTitle, clip.Title, "success", IsAutoEvent: isAutoEvent, Category: category));
+        }
         PublishStatus();
     }
 

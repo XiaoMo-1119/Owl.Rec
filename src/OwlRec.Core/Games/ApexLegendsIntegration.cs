@@ -15,12 +15,16 @@ public sealed class ApexEventParser
     internal const string Name = "Apex Legends";
     private const RegexOptions HudOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
+    private static readonly Regex PreMatchChampionBanner = new(
+        @"\bTHIS\s+IS\s+YOUR\s+CHAMPION\b|\bCHAMPION\s+SQUAD\b|目前冠[軍军]|冠[軍军]小[隊队]|捍[衛卫]者小[隊队]",
+        HudOptions);
+
     private static readonly Regex ChampionBanner = new(
-        @"\bYOU\s+ARE\s+THE\s+APEX\s+CHAMPIONS?\b|\bAPEX\s+CHAMPIONS?\b|你是\s*APEX\s*冠[軍军]|APEX\s*冠[軍军]",
+        @"\bYOU\s+ARE\s+THE\s+APEX\s+CHAMPIONS?\b|\bAPEX\s+CHAMPIONS?\b|你是\s*(?:APEX\s*)?冠[軍军]|APEX\s*冠[軍军]|[獲获]得冠[軍军]|成为冠[軍军]",
         HudOptions);
 
     private static readonly Regex SquadEliminatedSelf = new(
-        @"\bSQUAD\s+ELIMINATED\b|\bYOU\s+WERE\s+ELIMINATED\b|小[隊队]已被淘汰|你已被淘汰|已被淘汰",
+        @"\bSQUAD\s+ELIMINATED\b|\bYOU\s+WERE\s+ELIMINATED\b|小[隊队]已被淘汰|小[隊队]已淘汰|你已被淘汰|已被淘汰",
         HudOptions);
 
     private static readonly Regex KnockedSelf = new(
@@ -28,19 +32,19 @@ public sealed class ApexEventParser
         HudOptions);
 
     private static readonly Regex SquadWipedEnemy = new(
-        @"\bSQUAD\s+WIPED\b|小[隊队]全[滅灭]",
+        @"\bSQUAD\s+WIPED\b|小[隊队]全[滅灭]|全[滅灭]小[隊队]|消[滅灭]小[隊队]",
         HudOptions);
 
     private static readonly Regex KillLeader = new(
-        @"\bKILL\s+LEADER\b|[擊击][殺杀]王",
+        @"\b(?:NEW\s+)?KILL\s+LEADER\b|新(?:的)?[擊击][殺杀]王|[擊击][殺杀]王",
         HudOptions);
 
     private static readonly Regex EliminatedEnemy = new(
-        @"\bELIMINATED\b|淘汰|[擊击][殺杀]",
+        @"\bELIMINATED\b|已?淘汰|已?[擊击][殺杀]|已?消[滅灭]",
         HudOptions);
 
     private static readonly Regex KnockedEnemy = new(
-        @"\bKNOCKED\s+DOWN\b|[擊击]倒",
+        @"\bKNOCKED\s+DOWN\b|已?[擊击]倒",
         HudOptions);
 
     private static readonly Regex Assisted = new(
@@ -215,6 +219,18 @@ public sealed class ApexEventParser
         var events = new List<DetectedGameEvent>();
         MatchInfo? started = null;
         MatchResultInfo? ended = null;
+
+        // Strip only lines containing pre-match champion intro banners so they never trigger Victory
+        // without discarding other valid combat/result lines in the same crop.
+        var filteredLines = text
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Where(line => !PreMatchChampionBanner.IsMatch(line))
+            .ToArray();
+        if (filteredLines.Length == 0)
+        {
+            return new ApexParsedFrame(null, [], null);
+        }
+        text = string.Join('\n', filteredLines);
 
         // Strict precedence: win/loss & self-elimination banners checked BEFORE enemy kill tokens.
         if (ChampionBanner.IsMatch(text))
@@ -411,13 +427,15 @@ public sealed class ApexLegendsIntegration : IGameIntegration
 {
     private static readonly IReadOnlyList<NormalizedRect> HudRegions =
     [
-        new NormalizedRect(0.25, 0.08, 0.50, 0.26), // Upper center banner (Squad Eliminated / Champion)
-        new NormalizedRect(0.28, 0.54, 0.44, 0.24)  // Lower center banner (Knocked Down / Eliminated / Squad Wiped)
+        new NormalizedRect(0.18, 0.12, 0.64, 0.36), // Center-upper/mid banner (Champion / Squad Eliminated / Kill Leader)
+        new NormalizedRect(0.22, 0.52, 0.56, 0.30)  // Center-lower combat feed (Knocked Down / Eliminated / Squad Wiped / Assist)
     ];
 
+    private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly RiotMonitoringTask _monitor = new();
     private readonly ScreenHudOcrScanner _ocr = new(regionCount: 2);
     private ApexEventParser _parser = new();
+    private bool _disposed;
 
     public string GameId => ApexEventParser.Id;
     public event Action<MatchInfo>? MatchStarted;
@@ -426,15 +444,45 @@ public sealed class ApexLegendsIntegration : IGameIntegration
 
     public async Task StartMonitoringAsync(int processId, CancellationToken ct = default)
     {
-        await StopMonitoringAsync();
-        _parser = new ApexEventParser();
-        _ocr.Reset();
-        _monitor.Start(token => MonitorAsync(processId, token), ct);
+        await _lifecycleGate.WaitAsync(ct);
+        try
+        {
+            if (_disposed) return;
+            await StopMonitoringCoreAsync();
+            _parser = new ApexEventParser();
+            _ocr.Reset();
+            _monitor.Start(token => MonitorAsync(processId, token), ct);
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
     }
 
     public async Task StopMonitoringAsync()
     {
-        await _monitor.StopAsync();
+        await _lifecycleGate.WaitAsync();
+        try
+        {
+            await StopMonitoringCoreAsync();
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    private async Task StopMonitoringCoreAsync()
+    {
+        try
+        {
+            await _monitor.StopAsync();
+        }
+        finally
+        {
+            _ocr.ReleaseCaptureResources();
+        }
+
         if (_parser.EndMatch(DateTimeOffset.UtcNow, completed: false) is { } end)
         {
             MatchEnded?.Invoke(end);
@@ -474,7 +522,7 @@ public sealed class ApexLegendsIntegration : IGameIntegration
 
             try
             {
-                await Task.Delay(1200, ct);
+                await Task.Delay(500, ct);
             }
             catch (OperationCanceledException)
             {
@@ -521,10 +569,26 @@ public sealed class ApexLegendsIntegration : IGameIntegration
         catch (UnauthorizedAccessException) { return null; }
     }
 
-    public ValueTask DisposeAsync() => StopMonitoringAsync().AsValueTask();
-}
-
-internal static class TaskExtensions
-{
-    public static ValueTask AsValueTask(this Task task) => new(task);
+    public async ValueTask DisposeAsync()
+    {
+        await _lifecycleGate.WaitAsync();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            try
+            {
+                await StopMonitoringCoreAsync();
+            }
+            finally
+            {
+                _ocr.Dispose();
+            }
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+            _lifecycleGate.Dispose();
+        }
+    }
 }

@@ -1,5 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DXGI;
 using Windows.Globalization;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
@@ -10,16 +13,18 @@ namespace OwlRec.Core.Games;
 public readonly record struct NormalizedRect(double X, double Y, double Width, double Height);
 
 /// <summary>
-/// Captures small foreground HUD regions via Win32 GDI BitBlt and recognizes
-/// text with Windows native OCR. Performs zero memory reading or DLL injection.
+/// Captures small foreground HUD regions via Win32 GDI BitBlt (with DXGI Desktop Duplication
+/// fallback for exclusive-fullscreen / MPO surfaces) and recognizes text with Windows native OCR.
+/// Performs zero memory reading or DLL injection.
 /// </summary>
-internal sealed class ScreenHudOcrScanner
+internal sealed class ScreenHudOcrScanner : IDisposable
 {
     private const uint SRCCOPY = 0x00CC0020;
     private const uint BI_RGB = 0;
     private const uint DIB_RGB_COLORS = 0;
 
     private readonly ulong[] _lastRegionHashes;
+    private readonly DxgiMonitorGrabber _dxgi = new();
     private bool _enginesInitialized;
     private OcrEngine? _primaryEngine;
     private OcrEngine? _englishEngine;
@@ -31,6 +36,12 @@ internal sealed class ScreenHudOcrScanner
 
     public void Reset() => Array.Clear(_lastRegionHashes);
 
+    public void ReleaseCaptureResources()
+    {
+        Array.Clear(_lastRegionHashes);
+        _dxgi.Dispose();
+    }
+
     public async Task<IReadOnlyList<string>> ScanProcessRegionsAsync(
         int processId,
         IReadOnlyList<NormalizedRect> regions,
@@ -41,7 +52,7 @@ internal sealed class ScreenHudOcrScanner
         EnsureEngines();
         if (_primaryEngine is null && _englishEngine is null) return [];
 
-        if (!TryGetForegroundClientRect(processId, out var clientRect))
+        if (!TryGetForegroundClientRect(processId, out var fgHwnd, out var clientRect))
         {
             return [];
         }
@@ -55,10 +66,25 @@ internal sealed class ScreenHudOcrScanner
 
         var texts = new List<string>(regions.Count);
         var count = Math.Min(regions.Count, _lastRegionHashes.Length);
+        var acquiredDxgiForFrame = false;
 
         for (var i = 0; i < count; i++)
         {
             ct.ThrowIfCancellationRequested();
+
+            // Re-validate foreground ownership before each ROI capture so Alt-Tab during an async OCR await
+            // can never capture and parse a non-game desktop window.
+            if (!TryGetForegroundClientRect(processId, out var currentFg, out clientRect) || currentFg != fgHwnd)
+            {
+                return [];
+            }
+
+            clientWidth = clientRect.Right - clientRect.Left;
+            clientHeight = clientRect.Bottom - clientRect.Top;
+            if (clientWidth < 320 || clientHeight < 200)
+            {
+                return [];
+            }
 
             var region = regions[i];
             var x = clientRect.Left + (int)Math.Round(region.X * clientWidth);
@@ -66,18 +92,39 @@ internal sealed class ScreenHudOcrScanner
             var w = Math.Clamp((int)Math.Round(region.Width * clientWidth), 32, 1920);
             var h = Math.Clamp((int)Math.Round(region.Height * clientHeight), 24, 1080);
 
-            if (!TryCaptureRegionBgra(x, y, w, h, out var bgra))
+            var captured = TryCaptureRegionBgra(x, y, w, h, out var bgra);
+            ulong activeHash = 0;
+            var nonUniform = captured && TryComputeHashIfNonUniform(bgra, w, h, out activeHash);
+
+            if (!nonUniform)
+            {
+                if (!acquiredDxgiForFrame)
+                {
+                    acquiredDxgiForFrame = _dxgi.TryAcquireDesktopForWindow(fgHwnd);
+                }
+
+                if (acquiredDxgiForFrame &&
+                    _dxgi.TryCopyScreenRegionBgra(x, y, w, h, out var dxgiBgra) &&
+                    TryComputeHashIfNonUniform(dxgiBgra, w, h, out activeHash))
+                {
+                    bgra = dxgiBgra;
+                    nonUniform = true;
+                }
+            }
+
+            // Re-verify foreground ownership right after capture to discard frames torn by an Alt-Tab.
+            if (!TryGetForegroundClientRect(processId, out var postFg, out _) || postFg != fgHwnd)
+            {
+                return [];
+            }
+
+            if (!nonUniform || _lastRegionHashes[i] == activeHash)
             {
                 continue;
             }
 
-            if (!TryComputeHashIfNonUniform(bgra, w, h, out var hash) || _lastRegionHashes[i] == hash)
-            {
-                continue;
-            }
-
-            _lastRegionHashes[i] = hash;
-            var recognized = await RecognizeBgraAsync(bgra, w, h, ct);
+            _lastRegionHashes[i] = activeHash;
+            var recognized = await RecognizeWithEnhancementAsync(bgra, w, h, ct);
             if (!string.IsNullOrWhiteSpace(recognized))
             {
                 texts.Add(recognized);
@@ -86,6 +133,9 @@ internal sealed class ScreenHudOcrScanner
 
         return texts;
     }
+
+    private static ulong TryGetLastHashSafe(byte[] bgra, int w, int h) =>
+        TryComputeHashIfNonUniform(bgra, w, h, out var hash) ? hash : 0;
 
     private void EnsureEngines()
     {
@@ -135,6 +185,34 @@ internal sealed class ScreenHudOcrScanner
         }
     }
 
+    private async Task<string> RecognizeWithEnhancementAsync(byte[] bgra, int width, int height, CancellationToken ct)
+    {
+        var ocrBgra = bgra;
+        var ocrW = width;
+        var ocrH = height;
+
+        // 2x upscale smaller HUD crops so 16-22px game fonts meet Windows OCR minimum height cleanly.
+        if (width < 1100 || height < 360)
+        {
+            ocrW = width * 2;
+            ocrH = height * 2;
+            ocrBgra = Upscale2xBgra(bgra, width, height);
+        }
+
+        var text = await RecognizeBgraAsync(ocrBgra, ocrW, ocrH, ct);
+        if (CountNonWhitespace(text) >= 2)
+        {
+            return text;
+        }
+
+        // Fallback high-contrast pass for translucent bright/gold/red HUD text over complex scenes.
+        var contrastBgra = BuildHighContrastHudBgra(ocrBgra);
+        var contrastText = await RecognizeBgraAsync(contrastBgra, ocrW, ocrH, ct);
+        if (string.IsNullOrWhiteSpace(contrastText)) return text;
+        if (string.IsNullOrWhiteSpace(text)) return contrastText;
+        return $"{text}\n{contrastText}";
+    }
+
     private async Task<string> RecognizeBgraAsync(byte[] bgra, int width, int height, CancellationToken ct)
     {
         try
@@ -182,6 +260,68 @@ internal sealed class ScreenHudOcrScanner
         }
     }
 
+    private static byte[] Upscale2xBgra(byte[] src, int srcW, int srcH)
+    {
+        var dstW = srcW * 2;
+        var dstH = srcH * 2;
+        var dst = new byte[dstW * dstH * 4];
+        var srcStride = srcW * 4;
+        var dstStride = dstW * 4;
+
+        for (var y = 0; y < srcH; y++)
+        {
+            var srcRow = y * srcStride;
+            var dstRow0 = y * 2 * dstStride;
+            var dstRow1 = dstRow0 + dstStride;
+            for (var x = 0; x < srcW; x++)
+            {
+                var sIdx = srcRow + x * 4;
+                var b = src[sIdx];
+                var g = src[sIdx + 1];
+                var r = src[sIdx + 2];
+                var a = src[sIdx + 3];
+
+                var d0 = dstRow0 + x * 8;
+                var d1 = dstRow1 + x * 8;
+                dst[d0] = b; dst[d0 + 1] = g; dst[d0 + 2] = r; dst[d0 + 3] = a;
+                dst[d0 + 4] = b; dst[d0 + 5] = g; dst[d0 + 6] = r; dst[d0 + 7] = a;
+                dst[d1] = b; dst[d1 + 1] = g; dst[d1 + 2] = r; dst[d1 + 3] = a;
+                dst[d1 + 4] = b; dst[d1 + 5] = g; dst[d1 + 6] = r; dst[d1 + 7] = a;
+            }
+        }
+
+        return dst;
+    }
+
+    private static byte[] BuildHighContrastHudBgra(byte[] src)
+    {
+        var dst = new byte[src.Length];
+        for (var i = 0; i < src.Length; i += 4)
+        {
+            var b = src[i];
+            var g = src[i + 1];
+            var r = src[i + 2];
+            var luma = (r * 77 + g * 150 + b * 29) >> 8;
+            var isBrightText = luma >= 180 || (r >= 185 && r - Math.Min(g, b) >= 65);
+            byte v = isBrightText ? (byte)0 : (byte)255;
+            dst[i] = v;
+            dst[i + 1] = v;
+            dst[i + 2] = v;
+            dst[i + 3] = 255;
+        }
+        return dst;
+    }
+
+    private static int CountNonWhitespace(string text)
+    {
+        var count = 0;
+        foreach (var ch in text)
+        {
+            if (!char.IsWhiteSpace(ch)) count++;
+        }
+        return count;
+    }
+
     private static bool HasStrongAsciiWords(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return false;
@@ -219,34 +359,32 @@ internal sealed class ScreenHudOcrScanner
                 if (luma < minLuma) minLuma = luma;
                 if (luma > maxLuma) maxLuma = luma;
 
-                // Quantize slightly so subtle film-grain jitter doesn't re-trigger OCR.
                 var q = (uint)(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
                 hash ^= q;
                 hash *= 1099511628211UL;
             }
         }
 
-        // Skip uniform / black frames (e.g. exclusive fullscreen or empty screen regions).
         return maxLuma - minLuma >= 18;
     }
 
-    private static bool TryGetForegroundClientRect(int processId, out RECT screenRect)
+    private static bool TryGetForegroundClientRect(int processId, out IntPtr fgHwnd, out RECT screenRect)
     {
         screenRect = default;
-        var fg = GetForegroundWindow();
-        if (fg == IntPtr.Zero || IsIconic(fg)) return false;
+        fgHwnd = GetForegroundWindow();
+        if (fgHwnd == IntPtr.Zero || IsIconic(fgHwnd)) return false;
 
-        _ = GetWindowThreadProcessId(fg, out var fgPid);
+        _ = GetWindowThreadProcessId(fgHwnd, out var fgPid);
         if ((int)fgPid != processId) return false;
 
-        if (!GetClientRect(fg, out var client) || client.Right <= client.Left || client.Bottom <= client.Top)
+        if (!GetClientRect(fgHwnd, out var client) || client.Right <= client.Left || client.Bottom <= client.Top)
         {
             return false;
         }
 
         var topLeft = new POINT { X = client.Left, Y = client.Top };
         var bottomRight = new POINT { X = client.Right, Y = client.Bottom };
-        if (!ClientToScreen(fg, ref topLeft) || !ClientToScreen(fg, ref bottomRight))
+        if (!ClientToScreen(fgHwnd, ref topLeft) || !ClientToScreen(fgHwnd, ref bottomRight))
         {
             return false;
         }
@@ -283,7 +421,7 @@ internal sealed class ScreenHudOcrScanner
                 {
                     biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
                     biWidth = width,
-                    biHeight = -height, // Top-down DIB
+                    biHeight = -height,
                     biPlanes = 1,
                     biBitCount = 32,
                     biCompression = BI_RGB
@@ -313,6 +451,239 @@ internal sealed class ScreenHudOcrScanner
         }
     }
 
+    public void Dispose() => _dxgi.Dispose();
+
+    private sealed class DxgiMonitorGrabber : IDisposable
+    {
+        private const int DXGI_ERROR_ACCESS_LOST = unchecked((int)0x887A0026);
+        private const int DXGI_ERROR_WAIT_TIMEOUT = unchecked((int)0x887A0027);
+        private const uint MONITOR_DEFAULTTONEAREST = 2;
+
+        private ID3D11Device? _device;
+        private ID3D11DeviceContext? _context;
+        private IDXGIOutputDuplication? _duplication;
+        private ID3D11Texture2D? _stagingTexture;
+        private RECT _monitorBounds;
+        private int _width;
+        private int _height;
+        private bool _hasValidFrame;
+
+        public bool TryAcquireDesktopForWindow(IntPtr hwnd)
+        {
+            try
+            {
+                var hMonitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                if (hMonitor == IntPtr.Zero) return false;
+
+                var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (!GetMonitorInfo(hMonitor, ref info)) return false;
+
+                var targetBounds = info.rcMonitor;
+                if (_duplication is null ||
+                    targetBounds.Left != _monitorBounds.Left ||
+                    targetBounds.Top != _monitorBounds.Top ||
+                    targetBounds.Right != _monitorBounds.Right ||
+                    targetBounds.Bottom != _monitorBounds.Bottom)
+                {
+                    if (!InitializeForMonitor(targetBounds))
+                    {
+                        return false;
+                    }
+                }
+
+                if (_duplication is null || _device is null || _context is null || _stagingTexture is null)
+                {
+                    return false;
+                }
+
+                IDXGIResource? resource = null;
+                var hr = _duplication.AcquireNextFrame(25, out _, out resource);
+                if (hr.Success && resource is not null)
+                {
+                    try
+                    {
+                        using var desktopTex = resource.QueryInterface<ID3D11Texture2D>();
+                        var desc = desktopTex.Description;
+                        if (desc.Format == Format.B8G8R8A8_UNorm)
+                        {
+                            if (_stagingTexture is null || desc.Width != (uint)_width || desc.Height != (uint)_height)
+                            {
+                                _stagingTexture?.Dispose();
+                                _width = (int)desc.Width;
+                                _height = (int)desc.Height;
+                                _stagingTexture = _device.CreateTexture2D(new Texture2DDescription
+                                {
+                                    Width = desc.Width,
+                                    Height = desc.Height,
+                                    MipLevels = 1,
+                                    ArraySize = 1,
+                                    Format = Format.B8G8R8A8_UNorm,
+                                    SampleDescription = new SampleDescription(1, 0),
+                                    Usage = ResourceUsage.Staging,
+                                    BindFlags = BindFlags.None,
+                                    CPUAccessFlags = CpuAccessFlags.Read
+                                });
+                            }
+                            _context.CopyResource(_stagingTexture, desktopTex);
+                            _hasValidFrame = true;
+                        }
+                    }
+                    finally
+                    {
+                        resource.Dispose();
+                        try { _duplication.ReleaseFrame(); } catch { }
+                    }
+                    return _hasValidFrame;
+                }
+
+                if (hr.Code == DXGI_ERROR_WAIT_TIMEOUT)
+                {
+                    return _hasValidFrame;
+                }
+
+                if (hr.Code == DXGI_ERROR_ACCESS_LOST)
+                {
+                    Dispose();
+                }
+
+                return false;
+            }
+            catch
+            {
+                Dispose();
+                return false;
+            }
+        }
+
+        public unsafe bool TryCopyScreenRegionBgra(int screenX, int screenY, int width, int height, out byte[] bgra)
+        {
+            bgra = [];
+            if (!_hasValidFrame || _context is null || _stagingTexture is null) return false;
+
+            var relX = Math.Clamp(screenX - _monitorBounds.Left, 0, Math.Max(0, _width - 1));
+            var relY = Math.Clamp(screenY - _monitorBounds.Top, 0, Math.Max(0, _height - 1));
+            var copyW = Math.Min(width, _width - relX);
+            var copyH = Math.Min(height, _height - relY);
+            if (copyW < 16 || copyH < 16 || copyW != width || copyH != height)
+            {
+                // Clamp back inside monitor dimensions cleanly when width/height slightly overhang.
+                if (copyW < 16 || copyH < 16) return false;
+            }
+
+            try
+            {
+                var mapped = _context.Map(_stagingTexture, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+                try
+                {
+                    bgra = new byte[width * height * 4];
+                    var srcBase = (byte*)mapped.DataPointer;
+                    var rowCopyBytes = copyW * 4;
+                    var dstStride = width * 4;
+                    for (var y = 0; y < copyH; y++)
+                    {
+                        var srcPtr = srcBase + (long)(relY + y) * mapped.RowPitch + relX * 4;
+                        Marshal.Copy((IntPtr)srcPtr, bgra, y * dstStride, rowCopyBytes);
+                    }
+                    return true;
+                }
+                finally
+                {
+                    _context.Unmap(_stagingTexture, 0);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool InitializeForMonitor(RECT targetBounds)
+        {
+            Dispose();
+            try
+            {
+                using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
+                for (uint a = 0; factory.EnumAdapters1(a, out var adapter).Success; a++)
+                {
+                    using (adapter)
+                    {
+                        for (uint o = 0; adapter.EnumOutputs(o, out var output).Success; o++)
+                        {
+                            using (output)
+                            {
+                                var outDesc = output.Description;
+                                var coords = outDesc.DesktopCoordinates;
+                                if (coords.Left == targetBounds.Left &&
+                                    coords.Top == targetBounds.Top &&
+                                    coords.Right == targetBounds.Right &&
+                                    coords.Bottom == targetBounds.Bottom)
+                                {
+                                    // Skip DXGI duplication on non-identity rotated displays so CopyResource / ROI coords never mismatch.
+                                    if (outDesc.Rotation != ModeRotation.Identity && outDesc.Rotation != ModeRotation.Unspecified)
+                                    {
+                                        return false;
+                                    }
+
+                                    D3D11.D3D11CreateDevice(
+                                        adapter,
+                                        DriverType.Unknown,
+                                        DeviceCreationFlags.BgraSupport,
+                                        [FeatureLevel.Level_11_0],
+                                        out _device,
+                                        out _,
+                                        out _context);
+                                    if (_device is null || _context is null)
+                                    {
+                                        Dispose();
+                                        return false;
+                                    }
+
+                                    using var output1 = output.QueryInterface<IDXGIOutput1>();
+                                    _duplication = output1.DuplicateOutput(_device);
+                                    _monitorBounds = targetBounds;
+                                    _width = targetBounds.Right - targetBounds.Left;
+                                    _height = targetBounds.Bottom - targetBounds.Top;
+                                    _stagingTexture = _device.CreateTexture2D(new Texture2DDescription
+                                    {
+                                        Width = (uint)_width,
+                                        Height = (uint)_height,
+                                        MipLevels = 1,
+                                        ArraySize = 1,
+                                        Format = Format.B8G8R8A8_UNorm,
+                                        SampleDescription = new SampleDescription(1, 0),
+                                        Usage = ResourceUsage.Staging,
+                                        BindFlags = BindFlags.None,
+                                        CPUAccessFlags = CpuAccessFlags.Read
+                                    });
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                Dispose();
+            }
+
+            return false;
+        }
+
+        public void Dispose()
+        {
+            _hasValidFrame = false;
+            _duplication?.Dispose();
+            _duplication = null;
+            _stagingTexture?.Dispose();
+            _stagingTexture = null;
+            _context?.Dispose();
+            _context = null;
+            _device?.Dispose();
+            _device = null;
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT
     {
@@ -327,6 +698,15 @@ internal sealed class ScreenHudOcrScanner
     {
         public int X;
         public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -366,6 +746,12 @@ internal sealed class ScreenHudOcrScanner
 
     [DllImport("user32.dll")]
     private static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetDC(IntPtr hWnd);

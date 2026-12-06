@@ -244,9 +244,11 @@ public sealed class Overwatch2Integration : IGameIntegration
         new NormalizedRect(0.26, 0.56, 0.48, 0.26)  // Lower-center elimination & save banners
     ];
 
+    private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly RiotMonitoringTask _monitor = new();
     private readonly ScreenHudOcrScanner _ocr = new(regionCount: 2);
     private Overwatch2EventParser _parser = new();
+    private bool _disposed;
 
     public string GameId => Overwatch2EventParser.Id;
     public event Action<MatchInfo>? MatchStarted;
@@ -255,15 +257,45 @@ public sealed class Overwatch2Integration : IGameIntegration
 
     public async Task StartMonitoringAsync(int processId, CancellationToken ct = default)
     {
-        await StopMonitoringAsync();
-        _parser = new Overwatch2EventParser();
-        _ocr.Reset();
-        _monitor.Start(token => MonitorAsync(processId, token), ct);
+        await _lifecycleGate.WaitAsync(ct);
+        try
+        {
+            if (_disposed) return;
+            await StopMonitoringCoreAsync();
+            _parser = new Overwatch2EventParser();
+            _ocr.Reset();
+            _monitor.Start(token => MonitorAsync(processId, token), ct);
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
     }
 
     public async Task StopMonitoringAsync()
     {
-        await _monitor.StopAsync();
+        await _lifecycleGate.WaitAsync();
+        try
+        {
+            await StopMonitoringCoreAsync();
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    private async Task StopMonitoringCoreAsync()
+    {
+        try
+        {
+            await _monitor.StopAsync();
+        }
+        finally
+        {
+            _ocr.ReleaseCaptureResources();
+        }
+
         if (_parser.EndMatch(DateTimeOffset.UtcNow, completed: false) is { } end)
         {
             MatchEnded?.Invoke(end);
@@ -303,7 +335,7 @@ public sealed class Overwatch2Integration : IGameIntegration
 
             try
             {
-                await Task.Delay(1200, ct);
+                await Task.Delay(500, ct);
             }
             catch (OperationCanceledException)
             {
@@ -346,5 +378,26 @@ public sealed class Overwatch2Integration : IGameIntegration
         catch (UnauthorizedAccessException) { return null; }
     }
 
-    public async ValueTask DisposeAsync() => await StopMonitoringAsync();
+    public async ValueTask DisposeAsync()
+    {
+        await _lifecycleGate.WaitAsync();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            try
+            {
+                await StopMonitoringCoreAsync();
+            }
+            finally
+            {
+                _ocr.Dispose();
+            }
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+            _lifecycleGate.Dispose();
+        }
+    }
 }

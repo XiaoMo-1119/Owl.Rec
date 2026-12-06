@@ -148,6 +148,7 @@ public sealed class ClipRecord
     public long FileSizeBytes { get; set; }
     public ClipType ClipType { get; set; } = ClipType.ManualReplay;
     public bool IsFavorite { get; set; }
+    public bool FileMissing { get; set; }
     public DateTimeOffset? DeletedAtUtc { get; set; }
     public ClipMetadata? Metadata { get; set; }
     public List<TimelineEvent> Events { get; set; } = [];
@@ -615,6 +616,8 @@ public sealed class AppSettings
         }
         foreach (var profile in GameProfiles)
         {
+            profile.PreRollSeconds = Math.Clamp(profile.PreRollSeconds, 5, 180);
+            profile.PostRollSeconds = Math.Clamp(profile.PostRollSeconds, 3, 180);
             if (string.Equals(profile.GameId, "generic", StringComparison.OrdinalIgnoreCase))
             {
                 profile.ModeConfirmed = true;

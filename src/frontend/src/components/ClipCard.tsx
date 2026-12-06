@@ -1,4 +1,4 @@
-import { Star, Trash2, Copy, Play, Film, Check, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Star, Trash2, Copy, Play, Film, Check, RotateCcw } from 'lucide-react';
 import { formatBytes, formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { ClipRecord, TimelineEvent } from '../types/models';
@@ -126,7 +126,7 @@ export function ClipCard({
           <img
             src={thumbUrl}
             alt={clip.title}
-            className="clip-thumb-img w-full h-full object-cover"
+            className={`clip-thumb-img w-full h-full object-cover ${clip.fileMissing ? 'opacity-40 grayscale' : ''}`}
             loading="lazy"
           />
         ) : (
@@ -137,7 +137,16 @@ export function ClipCard({
 
         <div className="absolute inset-0 bg-gradient-to-t from-[#060708]/90 via-transparent to-[#060708]/25" />
 
-        {!selectionMode && (
+        {clip.fileMissing && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#180B0D]/90 border border-[#F03A38]/55 text-[11px] font-bold text-[#FCA5A5] shadow-lg">
+              <AlertTriangle className="w-3.5 h-3.5 text-[#F03A38]" />
+              {t('clip.fileMissingBadge')}
+            </span>
+          </div>
+        )}
+
+        {!selectionMode && !clip.fileMissing && (
           <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150">
             <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#6366F1] via-[#7C6BF6] to-[#8B5CF6] border border-white/40 text-white flex items-center justify-center shadow-[0_6px_18px_rgba(99,102,241,0.55)]">
               <Play className="w-4 h-4 fill-white stroke-white ml-0.5" strokeWidth={1.5} />

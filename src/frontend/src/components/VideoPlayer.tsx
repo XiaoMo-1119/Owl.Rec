@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Maximize2,
   Minimize2,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   RotateCw,
+  Trash2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -17,8 +20,13 @@ interface VideoPlayerProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   duration: number;
   currentTime: number;
+  fileMissing?: boolean;
+  filePath?: string;
   onLoadedMetadata: (durationSec: number) => void;
   onTimeUpdate: (timeSec: number) => void;
+  onRetryLoad?: () => void;
+  onMediaError?: () => void;
+  onRemoveMissing?: () => void;
 }
 
 const SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4];
@@ -28,13 +36,19 @@ export function VideoPlayer({
   videoRef,
   duration,
   currentTime,
+  fileMissing = false,
+  filePath,
   onLoadedMetadata,
   onTimeUpdate,
+  onRetryLoad,
+  onMediaError,
+  onRemoveMissing,
 }: VideoPlayerProps) {
   const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const progressRef = useRef<HTMLDivElement>(null);
   const hideTimerRef = useRef<number | null>(null);
+  const autoVerifiedSrcRef = useRef<string | null>(null);
 
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -43,6 +57,14 @@ export function VideoPlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [speedOpen, setSpeedOpen] = useState(false);
+  const [mediaError, setMediaError] = useState(false);
+
+  useEffect(() => {
+    setMediaError(false);
+    autoVerifiedSrcRef.current = null;
+  }, [src, fileMissing]);
+
+  const showMissingOverlay = fileMissing || mediaError;
 
   const safeDuration = Math.max(0.1, duration);
   const pct = Math.min(100, Math.max(0, (currentTime / safeDuration) * 100));
@@ -155,13 +177,23 @@ export function VideoPlayer({
     >
       <video
         ref={videoRef}
-        src={src}
+        src={fileMissing ? undefined : src}
         onClick={togglePlay}
         onDoubleClick={() => void toggleFullscreen()}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
+        onError={() => {
+          setPlaying(false);
+          setMediaError(true);
+          if (!fileMissing && autoVerifiedSrcRef.current !== src) {
+            autoVerifiedSrcRef.current = src;
+            onMediaError?.();
+          }
+        }}
+        onLoadedData={() => setMediaError(false)}
         onLoadedMetadata={(e) => {
+          setMediaError(false);
           const d = e.currentTarget.duration;
           if (Number.isFinite(d) && d > 0) onLoadedMetadata(d);
         }}
@@ -169,8 +201,56 @@ export function VideoPlayer({
         className={`w-full h-full object-contain cursor-pointer ${isFullscreen ? 'max-h-screen' : 'max-h-[560px]'}`}
       />
 
+      {showMissingOverlay && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute inset-0 bg-[#06080F]/92 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center z-20"
+        >
+          <div className="max-w-md w-full rounded-xl dpm-glass-modal neon-edge-bottom neon-edge-bottom--loss p-5 space-y-3">
+            <div className="w-11 h-11 mx-auto rounded-full bg-[#F03A38]/15 border border-[#F03A38]/45 flex items-center justify-center text-[#F03A38]">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-white">
+                {fileMissing ? t('clip.fileMissingTitle') : t('clip.playbackErrorTitle')}
+              </h3>
+              <p className="text-xs text-[#CDCECF] leading-relaxed">
+                {fileMissing ? t('clip.fileMissingDesc') : t('clip.playbackErrorDesc')}
+              </p>
+            </div>
+            {filePath && (
+              <p className="px-2.5 py-1.5 rounded bg-[#0A0D16] border border-white/[0.08] font-mono-stats text-[10.5px] text-[#9B9C9E] break-all">
+                {filePath}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              {onRetryLoad && (
+                <button
+                  type="button"
+                  onClick={onRetryLoad}
+                  className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.14] text-xs font-semibold text-white cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-[#82DBF7]" />
+                  {t('clip.retryLoad')}
+                </button>
+              )}
+              {fileMissing && onRemoveMissing && (
+                <button
+                  type="button"
+                  onClick={onRemoveMissing}
+                  className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#F03A38]/18 hover:bg-[#F03A38]/30 border border-[#F03A38]/45 text-xs font-semibold text-[#FCA5A5] hover:text-white cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {t('clip.removeMissing')}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Center Play Overlay when Paused (Crisp blue-violet button without blur smear) */}
-      {!playing && (
+      {!playing && !showMissingOverlay && (
         <button
           onClick={togglePlay}
           className="absolute w-14 h-14 rounded-full bg-gradient-to-br from-[#6366F1] via-[#7C6BF6] to-[#8B5CF6] border border-white/40 flex items-center justify-center text-white shadow-[0_10px_30px_rgba(99,102,241,0.55)] hover:brightness-110 active:brightness-95 transition-[filter,box-shadow] duration-150 cursor-pointer"

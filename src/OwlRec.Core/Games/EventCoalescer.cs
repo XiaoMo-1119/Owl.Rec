@@ -70,7 +70,11 @@ public sealed class EventCoalescer
             }
             else if (now <= _pending.EndUtc)
             {
-                var maxEnd = _pending.StartUtc.AddSeconds(MaxWindowSeconds);
+                var configuredWindow = PreRollSeconds + PostRollSeconds;
+                var effectiveMaxWindow = configuredWindow > MaxWindowSeconds
+                    ? configuredWindow + Math.Max(60, PostRollSeconds)
+                    : MaxWindowSeconds;
+                var maxEnd = _pending.StartUtc.AddSeconds(effectiveMaxWindow);
                 var extended = now.AddSeconds(PostRollSeconds);
                 _pending.EndUtc = extended < maxEnd ? extended : maxEnd;
 
@@ -79,7 +83,7 @@ public sealed class EventCoalescer
                     var gEnd = gameEvent.GameTimeSeconds.Value + PostRollSeconds;
                     if (_pending.GameStartSeconds.HasValue)
                     {
-                        var maxGEnd = _pending.GameStartSeconds.Value + MaxWindowSeconds;
+                        var maxGEnd = _pending.GameStartSeconds.Value + effectiveMaxWindow;
                         _pending.GameEndSeconds = Math.Min(maxGEnd, Math.Max(_pending.GameEndSeconds ?? 0, gEnd));
                     }
                     else

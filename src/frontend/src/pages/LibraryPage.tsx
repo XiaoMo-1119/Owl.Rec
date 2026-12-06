@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   Check,
   CheckSquare,
   ChevronDown,
@@ -189,7 +190,7 @@ function MatchRow({
             <img
               src={thumbUrl}
               alt={clip.title}
-              className="clip-thumb-img w-full h-full object-cover"
+              className={`clip-thumb-img w-full h-full object-cover ${clip.fileMissing ? 'opacity-35 grayscale' : ''}`}
               loading="lazy"
             />
           ) : (
@@ -200,7 +201,7 @@ function MatchRow({
           <span className="absolute bottom-1 right-1 px-1 py-px rounded bg-[#060708]/90 text-[10px] font-mono-stats text-white">
             {formatDuration(clip.durationSeconds)}
           </span>
-          {!selectionMode && (
+          {!selectionMode && !clip.fileMissing && (
             <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
               <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#6366F1] via-[#7C6BF6] to-[#8B5CF6] border border-white/40 text-white flex items-center justify-center shadow-[0_4px_14px_rgba(99,102,241,0.55)]">
                 <Play className="w-3.5 h-3.5 fill-white stroke-white ml-0.5" strokeWidth={1.5} />
@@ -223,6 +224,12 @@ function MatchRow({
           <div className="flex items-center gap-2">
             <span className="text-[13px] font-bold text-white truncate">{clip.title}</span>
             {clip.isFavorite && <Star className="w-3.5 h-3.5 text-[#FFD47D] fill-current shrink-0" />}
+            {clip.fileMissing && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-px rounded bg-[#F03A38]/20 border border-[#F03A38]/45 text-[10px] font-semibold text-[#FCA5A5] shrink-0">
+                <AlertTriangle className="w-3 h-3 text-[#F03A38]" />
+                {t('clip.fileMissingBadge')}
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             <span className="inline-flex items-center gap-1 text-[#CDCECF] font-medium">

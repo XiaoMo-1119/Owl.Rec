@@ -614,11 +614,20 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     private async Task MonitorSegmentsLoopAsync(CancellationToken ct, List<string> stderrLines)
     {
         var seenIndices = new HashSet<long>();
+        var retentionFloorSeconds = 60;
 
         while (!ct.IsCancellationRequested)
         {
-            var retentionSeconds = Math.Max((_settings?.ReplayBufferSeconds ?? 30) + (_settings?.ReplayPostSeconds ?? 5) + 25, 60);
-            var retention = TimeSpan.FromSeconds(retentionSeconds);
+            var profile = _settings?.GameProfiles.FirstOrDefault(p =>
+                string.Equals(p.GameId, _currentGameId, StringComparison.OrdinalIgnoreCase));
+            var maxPreRoll = Math.Max(_settings?.ReplayBufferSeconds ?? 30, profile?.PreRollSeconds ?? 30);
+            var maxPostRoll = Math.Max(_settings?.ReplayPostSeconds ?? 5, profile?.PostRollSeconds ?? 8);
+            var computedRetentionSeconds = Math.Max(maxPreRoll + maxPostRoll + 25, 60);
+            if (computedRetentionSeconds > retentionFloorSeconds)
+            {
+                retentionFloorSeconds = computedRetentionSeconds;
+            }
+            var retention = TimeSpan.FromSeconds(retentionFloorSeconds);
             try
             {
                 if (_ffmpegProcess is { HasExited: true } && !ct.IsCancellationRequested)

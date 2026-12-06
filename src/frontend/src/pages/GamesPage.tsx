@@ -699,35 +699,39 @@ export function GamesPage({
                   </div>
 
                   {profile.recordingMode === 'ReplayBufferAndHighlights' && (
-                    <div className="flex items-center gap-6 text-xs text-[#CDCECF]">
-                      <label className="flex items-center gap-2">
-                        {t('games.preRoll')}
-                        <span className="font-mono-stats text-[#FFD47D]">{profile.preRollSeconds}s</span>
+                    <div className="flex flex-wrap items-center gap-6 text-xs text-[#CDCECF]">
+                      <label className="flex items-center gap-2 shrink-0">
+                        <span className="shrink-0">{t('games.preRoll')}</span>
+                        <span className="inline-block w-11 text-right font-mono-stats tabular-nums text-[#FFD47D] shrink-0">
+                          {profile.preRollSeconds}s
+                        </span>
                         <input
                           type="range"
                           min={5}
-                          max={45}
+                          max={180}
                           value={profile.preRollSeconds}
                           onChange={(e) => {
                             const val = Number(e.target.value);
                             updateProfile(profile.gameId, (p) => ({ ...p, preRollSeconds: val }));
                           }}
-                          className="w-28 accent-[#A6B0F2]"
+                          className="w-28 shrink-0 accent-[#A6B0F2]"
                         />
                       </label>
-                      <label className="flex items-center gap-2">
-                        {t('games.postRoll')}
-                        <span className="font-mono-stats text-[#FFD47D]">{profile.postRollSeconds}s</span>
+                      <label className="flex items-center gap-2 shrink-0">
+                        <span className="shrink-0">{t('games.postRoll')}</span>
+                        <span className="inline-block w-11 text-right font-mono-stats tabular-nums text-[#FFD47D] shrink-0">
+                          {profile.postRollSeconds}s
+                        </span>
                         <input
                           type="range"
                           min={3}
-                          max={30}
+                          max={180}
                           value={profile.postRollSeconds}
                           onChange={(e) => {
                             const val = Number(e.target.value);
                             updateProfile(profile.gameId, (p) => ({ ...p, postRollSeconds: val }));
                           }}
-                          className="w-28 accent-[#A6B0F2]"
+                          className="w-28 shrink-0 accent-[#A6B0F2]"
                         />
                       </label>
                     </div>

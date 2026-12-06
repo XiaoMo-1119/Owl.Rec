@@ -225,4 +225,79 @@ public class LorApexOverwatchIntegrationTests
         Assert.Equal("符文大地傳說 (LoR)", lor.DisplayName);
         Assert.Equal(RecordingMode.ReplayBufferAndHighlights, lor.RecordingMode);
     }
+
+    [Fact]
+    public void ApexEventParser_HandlesTraditionalChineseHudAndSkipsPreMatchChampionBanner()
+    {
+        var parser = new ApexEventParser();
+        var t0 = DateTimeOffset.Parse("2026-12-06T02:00:00Z");
+
+        // Pre-match champion introduction banner must NEVER trigger win/champion or kill events
+        var preMatchEn = parser.ParseHudText("THIS IS YOUR CHAMPION", t0);
+        Assert.Empty(preMatchEn.NewEvents);
+        Assert.Null(preMatchEn.MatchEnded);
+
+        var preMatchTw = parser.ParseHudText("目前冠軍小隊 捍衛者小隊", t0.AddSeconds(5));
+        Assert.Empty(preMatchTw.NewEvents);
+        Assert.Null(preMatchTw.MatchEnded);
+
+        // Multi-line crop containing both intro banner line and valid combat line strips only intro line
+        var mixedBannerAndKnock = parser.ParseHudText("CHAMPION SQUAD\n已擊倒 WRAITH_02", t0.AddSeconds(10));
+        Assert.Contains(mixedBannerAndKnock.NewEvents, e => e.EventType == TimelineEventType.Kill);
+
+        // Traditional Chinese knockdown / elimination / kill leader / victory / squad wiped
+        var knocked = parser.ParseHudText("已擊倒 OCTANE_01", t0.AddSeconds(20));
+        Assert.Contains(knocked.NewEvents, e => e.EventType == TimelineEventType.Kill);
+
+        var elim = parser.ParseHudText("已淘汰 OCTANE_01", t0.AddSeconds(28));
+        Assert.Contains(elim.NewEvents, e => e.EventType == TimelineEventType.Kill);
+
+        var leader = parser.ParseHudText("成為新擊殺王 NEW KILL LEADER", t0.AddSeconds(40));
+        Assert.Contains(leader.NewEvents, e => e.EventType == TimelineEventType.Objective);
+
+        var champion = parser.ParseHudText("你是冠軍 YOU ARE THE CHAMPION", t0.AddSeconds(120));
+        Assert.Contains(champion.NewEvents, e => e.EventType == TimelineEventType.Objective && e.Label == "APEX 冠軍");
+        Assert.Equal("Win", champion.MatchEnded?.Metadata?.Result);
+    }
+
+    [Fact]
+    public async Task Orchestrator_ResolveOrRegisterProfile_MapsApexOw2LorCanonically()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"owlrec_canon_{Guid.NewGuid():N}");
+        try
+        {
+            await using var orchestrator = new OwlRec.Core.Services.OwlRecOrchestrator(new OwlRec.Core.Storage.AppPaths(root));
+
+            var apexIncoming = new GameProfile { GameId = "auto_r5apex_dx12", DisplayName = "r5apex_dx12", ProcessNames = ["r5apex_dx12"] };
+            var apexResolved = orchestrator.ResolveOrRegisterProfile(
+                new ActiveGameProcess(apexIncoming, 1001, "r5apex_dx12", new IntPtr(1), @"D:\Games\Apex Legends\r5apex_dx12.exe"),
+                out var apexAdded);
+            Assert.True(apexAdded);
+            Assert.Equal("apex_legends", apexResolved.GameId);
+            Assert.Contains("r5apex", apexResolved.ProcessNames);
+            Assert.Contains("r5apex_dx12", apexResolved.ProcessNames);
+            Assert.True(GameProfile.SupportsAutoEvents(apexResolved));
+
+            var ow2Incoming = new GameProfile { GameId = "auto_overwatch", DisplayName = "Overwatch", ProcessNames = ["Overwatch"] };
+            var ow2Resolved = orchestrator.ResolveOrRegisterProfile(
+                new ActiveGameProcess(ow2Incoming, 1002, "Overwatch", new IntPtr(2), @"D:\Games\Overwatch\_retail_\Overwatch.exe"),
+                out var ow2Added);
+            Assert.True(ow2Added);
+            Assert.Equal("overwatch2", ow2Resolved.GameId);
+            Assert.True(GameProfile.SupportsAutoEvents(ow2Resolved));
+
+            var lorIncoming = new GameProfile { GameId = "auto_lor", DisplayName = "LoR", ProcessNames = ["LoR"] };
+            var lorResolved = orchestrator.ResolveOrRegisterProfile(
+                new ActiveGameProcess(lorIncoming, 1003, "LoR", new IntPtr(3), @"D:\Riot Games\LoR\live\Game\LoR.exe"),
+                out var lorAdded);
+            Assert.True(lorAdded);
+            Assert.Equal("riot_lor", lorResolved.GameId);
+            Assert.True(GameProfile.SupportsAutoEvents(lorResolved));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
 }

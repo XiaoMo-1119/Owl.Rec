@@ -69,6 +69,7 @@ export interface ClipRecord {
   fileSizeBytes: number;
   clipType: ClipType;
   isFavorite: boolean;
+  fileMissing?: boolean;
   deletedAtUtc?: string | null;
   metadata?: ClipMetadata | null;
   events: TimelineEvent[];

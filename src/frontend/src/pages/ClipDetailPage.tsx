@@ -43,6 +43,9 @@ export function ClipDetailPage({
 }: ClipDetailPageProps) {
   const { t, language } = useI18n();
   const videoRef = useRef<HTMLVideoElement>(null);
+  const mountedRef = useRef(true);
+  const activeClipIdRef = useRef(clip.id);
+  const retrySeqRef = useRef(0);
   const [duration, setDuration] = useState(Math.max(1, clip.durationSeconds));
   const [currentTime, setCurrentTime] = useState(0);
   const [trimEnabled, setTrimEnabled] = useState(false);
@@ -58,8 +61,18 @@ export function ClipDetailPage({
   const [exportedClip, setExportedClip] = useState<ClipRecord | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [confirmFavDeleteOpen, setConfirmFavDeleteOpen] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeClipIdRef.current = clip.id;
+    retrySeqRef.current += 1;
     setTitleDraft(clip.title);
     const dur = Math.max(1, clip.durationSeconds);
     setDuration(dur);
@@ -184,9 +197,33 @@ export function ClipDetailPage({
     void performDelete();
   };
 
+  const refreshClipStatus = async (bumpRetry: boolean) => {
+    const requestedId = clip.id;
+    const reqSeq = ++retrySeqRef.current;
+    try {
+      const fresh = await api.getClip(requestedId);
+      if (!mountedRef.current || activeClipIdRef.current !== requestedId || retrySeqRef.current !== reqSeq) {
+        return;
+      }
+      if (fresh) {
+        onClipUpdated(fresh);
+      }
+      if (bumpRetry) {
+        setRetryTick((n) => n + 1);
+      }
+    } catch {
+      if (bumpRetry && mountedRef.current && activeClipIdRef.current === requestedId && retrySeqRef.current === reqSeq) {
+        setRetryTick((n) => n + 1);
+      }
+    }
+  };
+
+  const handleRetryLoad = () => refreshClipStatus(true);
+  const handleMediaErrorVerify = () => refreshClipStatus(false);
+
   const chapters = clip.metadata?.chapters ?? [];
   const champIconUrl = useChampionIconUrl(clip.metadata?.championId, clip.metadata?.championName);
-  const videoSrc = `${mediaServerBaseUrl}/media/${clip.id}?v=${encodeURIComponent(clip.filePath)}_${Math.round(clip.fileSizeBytes)}`;
+  const videoSrc = `${mediaServerBaseUrl}/media/${clip.id}?v=${encodeURIComponent(clip.filePath)}_${Math.round(clip.fileSizeBytes)}_${retryTick}`;
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
@@ -277,11 +314,16 @@ export function ClipDetailPage({
             videoRef={videoRef}
             duration={duration}
             currentTime={currentTime}
+            fileMissing={clip.fileMissing}
+            filePath={clip.filePath}
             onLoadedMetadata={(d) => {
               setDuration(d);
               setTrimEnd(d);
             }}
             onTimeUpdate={setCurrentTime}
+            onRetryLoad={() => void handleRetryLoad()}
+            onMediaError={() => void handleMediaErrorVerify()}
+            onRemoveMissing={handleDelete}
           />
 
           <EventTimeline
@@ -299,7 +341,7 @@ export function ClipDetailPage({
               setTrimEnd(e);
             }}
             onToggleTrim={handleToggleTrim}
-            onSaveTrim={() => void handleTrim(true)}
+            onSaveTrim={clip.fileMissing ? undefined : () => void handleTrim(true)}
           />
 
           <div className="flex items-center gap-4 text-[11px] text-[#9B9C9E]">
@@ -318,7 +360,8 @@ export function ClipDetailPage({
             <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.exportSection')}</h4>
             <button
               onClick={() => handleCopyFile(clip.id)}
-              className="btn-press dpm-gold-cta w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-bold cursor-pointer"
+              disabled={Boolean(clip.fileMissing)}
+              className="btn-press dpm-gold-cta w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Copy className="w-3.5 h-3.5" />
               {t('clip.copyDiscord')}
@@ -327,14 +370,16 @@ export function ClipDetailPage({
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 onClick={() => handleDiscordExport(10)}
-                className="btn-press dpm-glass flex items-center justify-center gap-1.5 py-2 px-2 rounded-md hover:bg-white/[0.08] text-xs font-semibold text-white cursor-pointer"
+                disabled={Boolean(clip.fileMissing)}
+                className="btn-press dpm-glass flex items-center justify-center gap-1.5 py-2 px-2 rounded-md hover:bg-white/[0.08] text-xs font-semibold text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Send className="w-3.5 h-3.5 text-[#82DBF7]" />
                 {t('clip.discordLimit', { mb: 10 })}
               </button>
               <button
                 onClick={() => handleDiscordExport(25)}
-                className="btn-press dpm-glass flex items-center justify-center gap-1.5 py-2 px-2 rounded-md hover:bg-white/[0.08] text-xs font-semibold text-white cursor-pointer"
+                disabled={Boolean(clip.fileMissing)}
+                className="btn-press dpm-glass flex items-center justify-center gap-1.5 py-2 px-2 rounded-md hover:bg-white/[0.08] text-xs font-semibold text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Send className="w-3.5 h-3.5 text-[#A6B0F2]" />
                 {t('clip.discordLimit', { mb: 25 })}
@@ -342,6 +387,7 @@ export function ClipDetailPage({
             </div>
 
             <button
+              disabled={Boolean(clip.fileMissing)}
               onClick={() => {
                 if (!trimEnabled) {
                   setTrimEnabled(true);
@@ -350,7 +396,7 @@ export function ClipDetailPage({
                 }
                 void handleTrim(true);
               }}
-              className={`btn-press w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-xs font-bold cursor-pointer border transition-all ${
+              className={`btn-press w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-xs font-bold cursor-pointer border transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
                 trimEnabled
                   ? 'bg-gradient-to-r from-[#4AC97E]/30 via-[#38BDF8]/24 to-[#4AC97E]/30 hover:from-[#4AC97E]/42 hover:to-[#4AC97E]/42 border-[#4AC97E]/80 text-white shadow-[0_0_20px_rgba(74,201,126,0.48),inset_0_1px_0_rgba(255,255,255,0.2)]'
                   : 'bg-gradient-to-r from-[#4AC97E]/18 via-[#38BDF8]/14 to-[#4AC97E]/18 hover:from-[#4AC97E]/28 hover:to-[#4AC97E]/28 border-[#4AC97E]/55 text-[#A7F3D0] hover:text-white shadow-[0_0_16px_rgba(74,201,126,0.28)]'

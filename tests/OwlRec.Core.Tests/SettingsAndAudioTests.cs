@@ -850,4 +850,32 @@ public class SettingsAndAudioTests
         Assert.Equal(30, Assert.Single(settings.GameProfiles, g => g.GameId == "lol").PreRollSeconds);
         Assert.Equal(25, Assert.Single(settings.GameProfiles, g => g.GameId == "tft").PreRollSeconds);
     }
+
+    [Fact]
+    public void PreRollAndPostRoll_ClampBetweenMinAnd180Seconds()
+    {
+        var settings = new AppSettings
+        {
+            GameProfiles =
+            [
+                new GameProfile { GameId = "low", DisplayName = "Low", PreRollSeconds = 1, PostRollSeconds = 1 },
+                new GameProfile { GameId = "max", DisplayName = "Max", PreRollSeconds = 180, PostRollSeconds = 180 },
+                new GameProfile { GameId = "over", DisplayName = "Over", PreRollSeconds = 500, PostRollSeconds = 500 }
+            ]
+        };
+
+        settings.Normalize();
+
+        var low = Assert.Single(settings.GameProfiles, g => g.GameId == "low");
+        Assert.Equal(5, low.PreRollSeconds);
+        Assert.Equal(3, low.PostRollSeconds);
+
+        var max = Assert.Single(settings.GameProfiles, g => g.GameId == "max");
+        Assert.Equal(180, max.PreRollSeconds);
+        Assert.Equal(180, max.PostRollSeconds);
+
+        var over = Assert.Single(settings.GameProfiles, g => g.GameId == "over");
+        Assert.Equal(180, over.PreRollSeconds);
+        Assert.Equal(180, over.PostRollSeconds);
+    }
 }

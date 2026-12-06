@@ -37,7 +37,8 @@ public static class GameLibraryScanner
         "unins", "setup", "vcredist", "dxsetup", "dotnet", "crash",
         "unitycrashhandler", "easyanticheat", "battleye", "installscript",
         "vc_redist", "ndp", "directx", "ue4prereq", "ueprereq", "prereq",
-        "riotclient"
+        "riotclient",
+        "start_protected_game"
     ];
 
     public static List<DriveOption> GetAvailableDrives()

@@ -62,6 +62,12 @@ public sealed class WebBridgeService
         _orchestrator.SettingsUpdated += settings => PushEvent("settings:updated", settings);
     }
 
+    private static ClipRecord PopulateFileMissing(ClipRecord clip)
+    {
+        clip.FileMissing = string.IsNullOrWhiteSpace(clip.FilePath) || !File.Exists(clip.FilePath);
+        return clip;
+    }
+
     public static string GetAppVersion()
     {
         var asm = Assembly.GetEntryAssembly() ?? Assembly.GetExecutingAssembly();
@@ -73,7 +79,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.5.0";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.5.1";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -169,6 +175,7 @@ public sealed class WebBridgeService
                     ? JsonSerializer.Deserialize<ClipQueryFilter>(p.GetRawText(), OwlJsonOptions.Default)
                     : null;
                 var clips = await _orchestrator.Repository.GetClipsAsync(filter);
+                foreach (var c in clips) PopulateFileMissing(c);
                 var usedBytes = await _orchestrator.Repository.GetTotalStorageBytesAsync();
                 return new { clips, usedStorageBytes = usedBytes };
             }
@@ -176,7 +183,8 @@ public sealed class WebBridgeService
             case "clips:get":
             {
                 var clipId = GetString(p, "clipId");
-                return await _orchestrator.Repository.GetClipByIdAsync(clipId);
+                var clip = await _orchestrator.Repository.GetClipByIdAsync(clipId);
+                return clip is not null ? PopulateFileMissing(clip) : null;
             }
 
             case "clips:rename":
@@ -184,7 +192,8 @@ public sealed class WebBridgeService
                 var clipId = GetString(p, "clipId");
                 var title = GetString(p, "title");
                 await _orchestrator.Repository.UpdateClipTitleAsync(clipId, title);
-                return await _orchestrator.Repository.GetClipByIdAsync(clipId);
+                var clip = await _orchestrator.Repository.GetClipByIdAsync(clipId);
+                return clip is not null ? PopulateFileMissing(clip) : null;
             }
 
             case "clips:toggleFavorite":

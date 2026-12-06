@@ -61,4 +61,33 @@ public sealed class EventCoalescerTests
         Assert.NotNull(completed);
         Assert.Equal(30, (completed.EndUtc - completed.StartUtc).TotalSeconds, 1);
     }
+
+    [Fact]
+    public void AllowsUpTo180SecondsPreAndPostRollWithoutTruncatingToDefaultMaxWindow()
+    {
+        var coalescer = new EventCoalescer
+        {
+            PreRollSeconds = 180,
+            PostRollSeconds = 180
+        };
+
+        CoalescedHighlightWindow? completed = null;
+        coalescer.WindowCompleted += w => completed = w;
+
+        var t0 = DateTimeOffset.Parse("2026-12-06T03:00:00Z");
+        coalescer.PushEvent(new DetectedGameEvent("apex_legends", TimelineEventType.Kill, "擊殺敵人", t0));
+
+        // Second event 170s later must still receive its full 180s post-roll
+        coalescer.PushEvent(new DetectedGameEvent("apex_legends", TimelineEventType.Kill, "擊殺第二名敵人", t0.AddSeconds(170)));
+
+        // Still open right before second event's 180s post-roll expires (t0 + 170 + 180 = t0 + 350)
+        coalescer.Tick(t0.AddSeconds(349));
+        Assert.Null(completed);
+
+        // Completes cleanly at t0 + 351 with Start=t0-180, End=t0+350 (530s total)
+        coalescer.Tick(t0.AddSeconds(351));
+        Assert.NotNull(completed);
+        Assert.Equal(t0.AddSeconds(350), completed!.EndUtc);
+        Assert.Equal(530, (completed.EndUtc - completed.StartUtc).TotalSeconds, 1);
+    }
 }
