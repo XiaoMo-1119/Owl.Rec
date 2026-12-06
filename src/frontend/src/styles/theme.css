@@ -259,6 +259,18 @@
   .clip-thumb-img {
     transition: transform 220ms var(--ease-out);
   }
+
+  .mode-card-unsupported {
+    background-color: rgba(6, 8, 14, 0.62);
+    background-image: repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.026) 0px,
+      rgba(255, 255, 255, 0.026) 4px,
+      transparent 4px,
+      transparent 10px
+    );
+    border-style: dashed;
+  }
 }
 
 @keyframes modalEnter {

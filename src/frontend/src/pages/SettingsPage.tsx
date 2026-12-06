@@ -799,55 +799,110 @@ export function SettingsPage({
                     />
                   </label>
 
-                  <label
-                    className={`flex items-center justify-between px-2.5 py-2 rounded bg-white/[0.03] border border-white/[0.08] ${
-                      settings.audio.captureSystemAudio ? 'cursor-pointer hover:border-white/[0.16]' : 'opacity-50 cursor-not-allowed'
-                    }`}
-                  >
-                    <div className="pr-2">
-                      <span className="text-[#E8E8E8] font-medium">{t('settings.gameAudioOnly')}</span>
-                      <p className="text-[10px] text-[#686B6E]">{t('settings.gameAudioOnlyDesc')}</p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      disabled={!settings.audio.captureSystemAudio}
-                      checked={settings.audio.captureGameAudioOnly}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        patchAudio((audio) => ({
-                          ...audio,
-                          captureGameAudioOnly: checked,
-                          captureGameAndDiscordAudio: checked ? false : audio.captureGameAndDiscordAudio,
-                        }));
-                      }}
-                      className="accent-[#82DBF7] shrink-0"
-                    />
-                  </label>
+                  {(() => {
+                    const sysEnabled = settings.audio.captureSystemAudio;
+                    const gameOnlyOn = Boolean(settings.audio.captureGameAudioOnly);
+                    const gameDiscordOn = Boolean(settings.audio.captureGameAndDiscordAudio);
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={gameOnlyOn}
+                          disabled={!sysEnabled}
+                          onClick={() => {
+                            const nextChecked = !gameOnlyOn;
+                            patchAudio((audio) => ({
+                              ...audio,
+                              captureGameAudioOnly: nextChecked,
+                              captureGameAndDiscordAudio: nextChecked ? false : audio.captureGameAndDiscordAudio,
+                            }));
+                          }}
+                          className={`group w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#82DBF7]/60 ${
+                            !sysEnabled
+                              ? 'mode-card-unsupported border-white/[0.07] opacity-50 cursor-not-allowed'
+                              : gameOnlyOn
+                              ? 'btn-press bg-[#0F1B2B]/90 border-[#82DBF7]/70 shadow-[0_0_18px_rgba(130,219,247,0.24),inset_0_1px_0_rgba(130,219,247,0.26)] cursor-pointer'
+                              : 'btn-press bg-[#080B14]/85 border-white/[0.08] hover:border-white/[0.18] hover:bg-[#0D1220]/90 cursor-pointer'
+                          }`}
+                        >
+                          <div className="pr-2 min-w-0">
+                            <span
+                              className={`block text-xs ${
+                                gameOnlyOn && sysEnabled
+                                  ? 'text-white font-semibold'
+                                  : 'text-[#8E929E] group-hover:text-[#D4D6DC] font-medium'
+                              }`}
+                            >
+                              {t('settings.gameAudioOnly')}
+                            </span>
+                            <p
+                              className={`text-[10.5px] mt-0.5 text-pretty ${
+                                gameOnlyOn && sysEnabled ? 'text-[#B7D7E6]' : 'text-[#565A66]'
+                              }`}
+                            >
+                              {t('settings.gameAudioOnlyDesc')}
+                            </p>
+                          </div>
+                          <span
+                            className={`size-2.5 rounded-full shrink-0 transition-opacity duration-150 ${
+                              gameOnlyOn && sysEnabled
+                                ? 'bg-[#82DBF7] shadow-[0_0_10px_rgba(130,219,247,0.95)] ring-4 ring-[#82DBF7]/20'
+                                : 'bg-white/[0.1] border border-white/[0.12]'
+                            }`}
+                          />
+                        </button>
 
-                  <label
-                    className={`flex items-center justify-between px-2.5 py-2 rounded bg-white/[0.03] border border-white/[0.08] ${
-                      settings.audio.captureSystemAudio ? 'cursor-pointer hover:border-white/[0.16]' : 'opacity-50 cursor-not-allowed'
-                    }`}
-                  >
-                    <div className="pr-2">
-                      <span className="text-[#E8E8E8] font-medium">{t('settings.gameDiscordAudio')}</span>
-                      <p className="text-[10px] text-[#686B6E]">{t('settings.gameDiscordAudioDesc')}</p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      disabled={!settings.audio.captureSystemAudio}
-                      checked={Boolean(settings.audio.captureGameAndDiscordAudio)}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        patchAudio((audio) => ({
-                          ...audio,
-                          captureGameAndDiscordAudio: checked,
-                          captureGameAudioOnly: checked ? false : audio.captureGameAudioOnly,
-                        }));
-                      }}
-                      className="accent-[#A6B0F2] shrink-0"
-                    />
-                  </label>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={gameDiscordOn}
+                          disabled={!sysEnabled}
+                          onClick={() => {
+                            const nextChecked = !gameDiscordOn;
+                            patchAudio((audio) => ({
+                              ...audio,
+                              captureGameAndDiscordAudio: nextChecked,
+                              captureGameAudioOnly: nextChecked ? false : audio.captureGameAudioOnly,
+                            }));
+                          }}
+                          className={`group w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#82DBF7]/60 ${
+                            !sysEnabled
+                              ? 'mode-card-unsupported border-white/[0.07] opacity-50 cursor-not-allowed'
+                              : gameDiscordOn
+                              ? 'btn-press bg-[#14172E]/90 border-[#A6B0F2]/70 shadow-[0_0_18px_rgba(166,176,242,0.26),inset_0_1px_0_rgba(166,176,242,0.26)] cursor-pointer'
+                              : 'btn-press bg-[#080B14]/85 border-white/[0.08] hover:border-white/[0.18] hover:bg-[#0D1220]/90 cursor-pointer'
+                          }`}
+                        >
+                          <div className="pr-2 min-w-0">
+                            <span
+                              className={`block text-xs ${
+                                gameDiscordOn && sysEnabled
+                                  ? 'text-white font-semibold'
+                                  : 'text-[#8E929E] group-hover:text-[#D4D6DC] font-medium'
+                              }`}
+                            >
+                              {t('settings.gameDiscordAudio')}
+                            </span>
+                            <p
+                              className={`text-[10.5px] mt-0.5 text-pretty ${
+                                gameDiscordOn && sysEnabled ? 'text-[#C8CEF2]' : 'text-[#565A66]'
+                              }`}
+                            >
+                              {t('settings.gameDiscordAudioDesc')}
+                            </p>
+                          </div>
+                          <span
+                            className={`size-2.5 rounded-full shrink-0 transition-opacity duration-150 ${
+                              gameDiscordOn && sysEnabled
+                                ? 'bg-[#A6B0F2] shadow-[0_0_10px_rgba(166,176,242,0.95)] ring-4 ring-[#A6B0F2]/20'
+                                : 'bg-white/[0.1] border border-white/[0.12]'
+                            }`}
+                          />
+                        </button>
+                      </>
+                    );
+                  })()}
 
                   <SelectDropdown
                     value={settings.audio.systemDeviceId}

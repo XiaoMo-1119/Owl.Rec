@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Trash2, FileSearch, Terminal, Radio, ScanSearch, Search, Check, Loader2, X, ChevronDown, HardDrive, ChevronsRight, ChevronsDown, RefreshCw, ArrowUp } from 'lucide-react';
+import { Plus, Trash2, FileSearch, Terminal, Radio, ScanSearch, Search, Check, Loader2, X, ChevronDown, HardDrive, ChevronsRight, ChevronsDown, RefreshCw, ArrowUp, Sparkles, Clapperboard, Gamepad2, Keyboard, Ban, Lock } from 'lucide-react';
 import { api } from '../api/bridge';
 import { EditableNumberValue } from '../components/EditableNumberValue';
 import { GameIcon } from '../components/GameIcon';
@@ -24,6 +24,58 @@ interface GamesPageProps {
   darktideActiveLog?: string | null;
   onSaveSettings: (next: AppSettings | ((prev: AppSettings) => AppSettings)) => Promise<void>;
 }
+
+const MODE_VISUALS: Record<
+  RecordingMode,
+  {
+    icon: typeof Sparkles;
+    activeCard: string;
+    activeIcon: string;
+    activeDot: string;
+    activeDesc: string;
+  }
+> = {
+  ReplayBufferAndHighlights: {
+    icon: Sparkles,
+    activeCard:
+      'bg-[#FFD47D]/[0.11] border-[#FFD47D]/65 text-white shadow-[0_0_18px_rgba(255,212,125,0.2),inset_0_1px_0_rgba(255,212,125,0.28)]',
+    activeIcon: 'text-[#FFD47D]',
+    activeDot: 'bg-[#FFD47D] shadow-[0_0_8px_rgba(255,212,125,0.9)]',
+    activeDesc: 'text-[#ECE2C8]/90',
+  },
+  FullMatch: {
+    icon: Clapperboard,
+    activeCard:
+      'bg-[#82DBF7]/[0.11] border-[#82DBF7]/65 text-white shadow-[0_0_18px_rgba(130,219,247,0.2),inset_0_1px_0_rgba(130,219,247,0.28)]',
+    activeIcon: 'text-[#82DBF7]',
+    activeDot: 'bg-[#82DBF7] shadow-[0_0_8px_rgba(130,219,247,0.9)]',
+    activeDesc: 'text-[#D0ECF6]/90',
+  },
+  FullGame: {
+    icon: Gamepad2,
+    activeCard:
+      'bg-[#A6B0F2]/[0.14] border-[#A6B0F2]/70 text-white shadow-[0_0_18px_rgba(166,176,242,0.22),inset_0_1px_0_rgba(166,176,242,0.28)]',
+    activeIcon: 'text-[#A6B0F2]',
+    activeDot: 'bg-[#A6B0F2] shadow-[0_0_8px_rgba(166,176,242,0.9)]',
+    activeDesc: 'text-[#DDE1FA]/90',
+  },
+  ManualOnly: {
+    icon: Keyboard,
+    activeCard:
+      'bg-[#4AC97E]/[0.11] border-[#4AC97E]/65 text-white shadow-[0_0_18px_rgba(74,201,126,0.2),inset_0_1px_0_rgba(74,201,126,0.28)]',
+    activeIcon: 'text-[#4AC97E]',
+    activeDot: 'bg-[#4AC97E] shadow-[0_0_8px_rgba(74,201,126,0.9)]',
+    activeDesc: 'text-[#CEEEDB]/90',
+  },
+  Disabled: {
+    icon: Ban,
+    activeCard:
+      'bg-[#F03A38]/[0.11] border-[#F03A38]/55 text-[#FEE2E2] shadow-[0_0_16px_rgba(240,58,56,0.18),inset_0_1px_0_rgba(240,58,56,0.24)]',
+    activeIcon: 'text-[#F87171]',
+    activeDot: 'bg-[#F03A38] shadow-[0_0_8px_rgba(240,58,56,0.85)]',
+    activeDesc: 'text-[#FCA5A5]/80',
+  },
+};
 
 export function GamesPage({
   settings,
@@ -560,10 +612,10 @@ export function GamesPage({
             gid === 'tft'
               ? [
                   ['recordKills', t('games.tft.kills')],
+                  ['recordDeaths', t('games.tft.deaths')],
                   ['recordMultikills', t('games.tft.multikills')],
                   ['recordObjectives', t('games.tft.objectives')],
                   ['recordAssists', t('games.tft.assists')],
-                  ['recordDeaths', t('games.tft.deaths')],
                 ]
               : gid === 'riot_valorant'
               ? [
@@ -712,6 +764,8 @@ export function GamesPage({
                     (opt.value === 'ReplayBufferAndHighlights' && !hasRichEvents) ||
                     (opt.value === 'FullMatch' && !hasMatchBoundaries);
                   const active = profile.recordingMode === opt.value && !unsupported;
+                  const visual = MODE_VISUALS[opt.value];
+                  const ModeIcon = unsupported ? Lock : visual.icon;
                   const unsupportedTip =
                     opt.value === 'ReplayBufferAndHighlights'
                       ? t('games.mode.highlightsUnsupported')
@@ -721,6 +775,7 @@ export function GamesPage({
                       key={opt.value}
                       type="button"
                       disabled={unsupported}
+                      aria-pressed={active}
                       title={unsupported ? unsupportedTip : undefined}
                       onClick={() =>
                         updateProfile(profile.gameId, (p) => ({
@@ -729,16 +784,44 @@ export function GamesPage({
                           modeConfirmed: true,
                         }))
                       }
-                      className={`btn-press p-2.5 rounded-md border text-left ${
+                      className={`group p-2.5 rounded-lg border text-left flex flex-col justify-between gap-1.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#82DBF7]/60 ${
                         unsupported
-                          ? 'bg-[#0D0F10]/35 border-white/[0.04] text-[#686B6E] opacity-45 cursor-not-allowed'
+                          ? 'mode-card-unsupported border-white/[0.08] text-[#555863] cursor-not-allowed select-none'
                           : active
-                          ? 'bg-[#A6B0F2]/12 border-[#A6B0F2]/50 text-white cursor-pointer'
-                          : 'bg-[#0D0F10]/70 border-white/[0.08] text-[#9B9C9E] hover:border-white/[0.16] cursor-pointer'
+                          ? `btn-press ${visual.activeCard} cursor-pointer`
+                          : 'btn-press bg-[#0A0D16]/75 border-white/[0.09] text-[#A9ABB3] hover:bg-[#121728]/85 hover:border-white/[0.2] hover:text-white cursor-pointer'
                       }`}
                     >
-                      <p className="text-xs font-semibold">{opt.label}</p>
-                      <p className="text-[11px] text-[#686B6E] mt-0.5">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <ModeIcon
+                            className={`size-3.5 shrink-0 ${
+                              unsupported
+                                ? 'text-[#555863]'
+                                : active
+                                ? visual.activeIcon
+                                : 'text-[#686B6E] group-hover:text-[#CDCECF]'
+                            }`}
+                          />
+                          <span className="text-xs font-semibold truncate">{opt.label}</span>
+                        </span>
+                        {unsupported ? (
+                          <span className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[10px] font-medium text-[#686B6E] shrink-0">
+                            {t('games.mode.unsupportedBadge')}
+                          </span>
+                        ) : (
+                          active && <span className={`size-2 rounded-full shrink-0 ${visual.activeDot}`} />
+                        )}
+                      </div>
+                      <p
+                        className={`text-[11px] leading-snug text-pretty ${
+                          unsupported
+                            ? 'text-[#464954]'
+                            : active
+                            ? visual.activeDesc
+                            : 'text-[#686B6E] group-hover:text-[#9B9C9E]'
+                        }`}
+                      >
                         {unsupported ? unsupportedTip : opt.desc}
                       </p>
                     </button>
@@ -748,25 +831,40 @@ export function GamesPage({
 
               {hasRichEvents && profile.recordingMode !== 'Disabled' && (
                 <div className="pt-3 border-t border-white/[0.07] space-y-3">
-                  <div className="flex flex-wrap items-center gap-4 text-xs">
-                    <span className="text-[#9B9C9E]">{t('games.triggerEvents')}</span>
-                    {eventItems.map(([key, label]) => (
-                      <label key={key} className="flex items-center gap-1.5 text-[#E8E8E8] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={profile.eventFilter[key]}
-                          onChange={(e) => {
-                            const checked = e.target.checked;
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="text-[#9B9C9E] mr-1">{t('games.triggerEvents')}</span>
+                    {eventItems.map(([key, label]) => {
+                      const enabled = Boolean(profile.eventFilter[key]);
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          role="switch"
+                          aria-checked={enabled}
+                          onClick={() => {
+                            const nextChecked = !enabled;
                             updateProfile(profile.gameId, (p) => ({
                               ...p,
-                              eventFilter: { ...p.eventFilter, [key]: checked },
+                              eventFilter: { ...p.eventFilter, [key]: nextChecked },
                             }));
                           }}
-                          className="accent-[#A6B0F2]"
-                        />
-                        {label}
-                      </label>
-                    ))}
+                          className={`btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-medium cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#82DBF7]/60 ${
+                            enabled
+                              ? 'bg-[#A6B0F2]/[0.16] border-[#A6B0F2]/65 text-white shadow-[0_0_14px_rgba(166,176,242,0.28),inset_0_1px_0_rgba(255,255,255,0.16)]'
+                              : 'bg-[#0A0D16]/65 border-white/[0.07] text-[#686B6E] hover:border-white/[0.16] hover:text-[#B8BAC0]'
+                          }`}
+                        >
+                          <span
+                            className={`size-1.5 rounded-full shrink-0 transition-opacity duration-150 ${
+                              enabled
+                                ? 'bg-[#82DBF7] shadow-[0_0_8px_rgba(130,219,247,0.95)]'
+                                : 'bg-white/[0.14]'
+                            }`}
+                          />
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
 
                   {profile.recordingMode === 'ReplayBufferAndHighlights' && (
