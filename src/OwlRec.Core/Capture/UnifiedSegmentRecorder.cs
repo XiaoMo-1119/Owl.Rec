@@ -166,9 +166,13 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             monitorIndex = 0;
         }
 
-        var (targetW, targetH) = ResolveTargetDimensions(
-            settings.Resolution,
-            monitors.Count > monitorIndex ? monitors[monitorIndex] : new MonitorInfo(0, "Default", 1920, 1080, true));
+        var monitor = monitors.Count > monitorIndex ? monitors[monitorIndex] : new MonitorInfo(0, "Default", 1920, 1080, true);
+        var (targetW, targetH) = ResolveTargetDimensions(settings.Resolution, monitor);
+        if (settings.Resolution == VideoResolutionPreset.P2160 &&
+            (targetW != monitor.Width || targetH != monitor.Height))
+        {
+            useZeroCopyGpu = false;
+        }
 
         var args = BuildFfmpegArguments(
             settings,
@@ -435,10 +439,37 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         return (partOutputPath, duration, events);
     }
 
+    internal async Task<bool> BeginBufferedMatchAsync(string gameId, DateTimeOffset startUtc)
+    {
+        await _lifecycleGate.WaitAsync();
+        try
+        {
+            if (!IsRunning || _currentMode != RecordingMode.ReplayBufferAndHighlights ||
+                !string.Equals(_currentGameId, gameId, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            _fullMatchPin = _ringBuffer.PinFrom(startUtc);
+            _fullMatchStartUtc = startUtc;
+            _currentMode = RecordingMode.FullMatch;
+            return true;
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
     public async Task<ClipRecord?> StopAndFinalizeMatchAsync(
         string? overrideTitle = null,
         ClipMetadata? matchMetadata = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        await FinalizeMatchAsync(overrideTitle, matchMetadata, null, keepBufferRunning: false, ct);
+
+    internal async Task<ClipRecord?> FinalizeMatchAsync(
+        string? overrideTitle, ClipMetadata? matchMetadata, DateTimeOffset? matchEndUtc,
+        bool keepBufferRunning, CancellationToken ct = default)
     {
         await _lifecycleGate.WaitAsync(ct);
         try
@@ -448,12 +479,12 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             var gameId = _currentGameId;
             var gameName = _currentGameName;
 
-            await StopFfmpegGracefullyAsync();
+            if (!keepBufferRunning) await StopFfmpegGracefullyAsync();
 
             ClipRecord? savedMatch = null;
             if (wasFullMatch && _settings is not null)
             {
-                var endUtc = DateTimeOffset.UtcNow;
+                var endUtc = matchEndUtc ?? DateTimeOffset.UtcNow;
                 var title = string.IsNullOrWhiteSpace(overrideTitle)
                     ? $"{gameName} 完整對局 {DateTimeOffset.Now:MM/dd HH:mm}"
                     : overrideTitle;
@@ -470,16 +501,22 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
                     ct);
             }
 
-            _fullMatchPin?.Dispose();
-            _fullMatchPin = null;
-            _fullMatchStartUtc = null;
-
-            await CleanupBufferFilesAsync();
             return savedMatch;
         }
         finally
         {
-            _lifecycleGate.Release();
+            _fullMatchPin?.Dispose();
+            _fullMatchPin = null;
+            _fullMatchStartUtc = null;
+            _currentMode = RecordingMode.ReplayBufferAndHighlights;
+            try
+            {
+                if (!keepBufferRunning) await CleanupBufferFilesAsync();
+            }
+            finally
+            {
+                _lifecycleGate.Release();
+            }
         }
     }
 
@@ -626,7 +663,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         }
     }
 
-    private static (int Width, int Height) ResolveTargetDimensions(VideoResolutionPreset preset, MonitorInfo mon)
+    internal static (int Width, int Height) ResolveTargetDimensions(VideoResolutionPreset preset, MonitorInfo mon)
     {
         var srcW = Math.Max(640, mon.Width);
         var srcH = Math.Max(360, mon.Height);
@@ -636,6 +673,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             VideoResolutionPreset.P720 => 720,
             VideoResolutionPreset.P1080 => 1080,
             VideoResolutionPreset.P1440 => 1440,
+            VideoResolutionPreset.P2160 => 2160,
             _ => srcH
         };
 

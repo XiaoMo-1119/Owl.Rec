@@ -26,52 +26,85 @@ function New-MinimalistOwlBitmap([int]$size) {
     $strokeBoost = if ($size -le 24) { 1.24 } elseif ($size -le 48) { 1.1 } else { 1.0 }
     $whiteBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::White)
     $clearBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::Transparent)
+    $clearPen = [System.Drawing.Pen]::new([System.Drawing.Color]::Transparent, [float](3.6 * $strokeBoost * $s))
+    $clearPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $clearPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
 
-    # 1. Circular minimalist owl head silhouette + subtle symmetrical ear tufts
-    $headRect = [System.Drawing.RectangleF]::new([float](10 * $s), [float](14 * $s), [float](80 * $s), [float](80 * $s))
-    $g.FillEllipse($whiteBrush, $headRect)
+    # 1. Unmistakable Minimalist White Owl Silhouette:
+    #    V-arched feathered owl brow tufts + compact round owl head + folded side wings + rounded tail
+    $body = [System.Drawing.Drawing2D.GraphicsPath]::new()
+    $body.StartFigure()
+    $body.AddCurve([System.Drawing.PointF[]]@(
+        (Pt 15 16),
+        (Pt 27 20),
+        (Pt 39 23),
+        (Pt 50 27),
+        (Pt 61 23),
+        (Pt 73 20),
+        (Pt 85 16)
+    ), 0.35)
+    # Continuous smooth folded owl wings down both sides into rounded tail at bottom center
+    $body.AddCurve([System.Drawing.PointF[]]@(
+        (Pt 85 16),
+        (Pt 81 30),
+        (Pt 87 52),
+        (Pt 83 76),
+        (Pt 67 89),
+        (Pt 50 94),
+        (Pt 33 89),
+        (Pt 17 76),
+        (Pt 13 52),
+        (Pt 19 30),
+        (Pt 15 16)
+    ), 0.4)
+    $body.CloseFigure()
+    $g.FillPath($whiteBrush, $body)
+    $body.Dispose()
 
-    # Compact rounded-edge owl ear tufts seamlessly anchored into upper-left / upper-right of the circle
-    $leftEar = [System.Drawing.Drawing2D.GraphicsPath]::new()
-    $leftEar.AddPolygon([System.Drawing.PointF[]]@(
-        (Pt 16 14),
-        (Pt 36 20),
-        (Pt 15 36)
-    ))
-    $g.FillPath($whiteBrush, $leftEar)
-    $leftEar.Dispose()
-
-    $rightEar = [System.Drawing.Drawing2D.GraphicsPath]::new()
-    $rightEar.AddPolygon([System.Drawing.PointF[]]@(
-        (Pt 84 14),
-        (Pt 64 20),
-        (Pt 85 36)
-    ))
-    $g.FillPath($whiteBrush, $rightEar)
-    $rightEar.Dispose()
-
-    # 2. Carve two large circular owl eye discs (clean negative space for maximum legibility at 16px-256px)
+    # 2. Classic Owl Facial Mask (two big touching owl spectacle discs) + hooked beak + wing contours
     $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
-    $eyeR = 13.4
-    $g.FillEllipse($clearBrush, [float]((33.5 - $eyeR) * $s), [float]((50.5 - $eyeR) * $s), [float](2 * $eyeR * $s), [float](2 * $eyeR * $s))
-    $g.FillEllipse($clearBrush, [float]((66.5 - $eyeR) * $s), [float]((50.5 - $eyeR) * $s), [float](2 * $eyeR * $s), [float](2 * $eyeR * $s))
 
-    # Minimalist inverted-triangle owl beak cutout centered cleanly below the brow bridge
+    $eyeR = 13.8
+    $g.FillEllipse($clearBrush, [float]((34 - $eyeR) * $s), [float]((43 - $eyeR) * $s), [float](2 * $eyeR * $s), [float](2 * $eyeR * $s))
+    $g.FillEllipse($clearBrush, [float]((66 - $eyeR) * $s), [float]((43 - $eyeR) * $s), [float](2 * $eyeR * $s), [float](2 * $eyeR * $s))
+
+    # Crisp hooked diamond owl beak sitting right between the lower inner curves of the spectacles
     $beak = [System.Drawing.Drawing2D.GraphicsPath]::new()
     $beak.AddPolygon([System.Drawing.PointF[]]@(
-        (Pt 43.5 63),
-        (Pt 56.5 63),
-        (Pt 50 76.5)
+        (Pt 50 47),
+        (Pt 56 54.5),
+        (Pt 50 67),
+        (Pt 44 54.5)
     ))
     $g.FillPath($clearBrush, $beak)
     $beak.Dispose()
 
-    # 3. Restore SourceOver for crisp circular white pupils centered inside each eye cavity
+    # Clean folded owl wing separation arcs starting near temples and tapering toward lower chest
+    $leftWingSlit = [System.Drawing.Drawing2D.GraphicsPath]::new()
+    $leftWingSlit.AddCurve([System.Drawing.PointF[]]@(
+        (Pt 14 48),
+        (Pt 27 61),
+        (Pt 35 84)
+    ), 0.45)
+    $g.DrawPath($clearPen, $leftWingSlit)
+    $leftWingSlit.Dispose()
+
+    $rightWingSlit = [System.Drawing.Drawing2D.GraphicsPath]::new()
+    $rightWingSlit.AddCurve([System.Drawing.PointF[]]@(
+        (Pt 86 48),
+        (Pt 73 61),
+        (Pt 65 84)
+    ), 0.45)
+    $g.DrawPath($clearPen, $rightWingSlit)
+    $rightWingSlit.Dispose()
+
+    # 3. Restore SourceOver for focused owl pupils centered inside the eye spectacles
     $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceOver
     $pupilR = 5.4 * $strokeBoost
-    $g.FillEllipse($whiteBrush, [float]((34.5 - $pupilR) * $s), [float]((50.5 - $pupilR) * $s), [float](2 * $pupilR * $s), [float](2 * $pupilR * $s))
-    $g.FillEllipse($whiteBrush, [float]((65.5 - $pupilR) * $s), [float]((50.5 - $pupilR) * $s), [float](2 * $pupilR * $s), [float](2 * $pupilR * $s))
+    $g.FillEllipse($whiteBrush, [float]((34.8 - $pupilR) * $s), [float]((43.2 - $pupilR) * $s), [float](2 * $pupilR * $s), [float](2 * $pupilR * $s))
+    $g.FillEllipse($whiteBrush, [float]((65.2 - $pupilR) * $s), [float]((43.2 - $pupilR) * $s), [float](2 * $pupilR * $s), [float](2 * $pupilR * $s))
 
+    $clearPen.Dispose()
     $clearBrush.Dispose()
     $whiteBrush.Dispose()
     $g.Dispose()

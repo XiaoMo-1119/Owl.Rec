@@ -1,7 +1,7 @@
 export type RecordingMode = 'Disabled' | 'ReplayBufferAndHighlights' | 'FullMatch';
 export type CaptureSourceMode = 'AutoGameMonitorDxgi' | 'SpecificMonitorDxgi' | 'GameWindowWgc';
 export type AudioTrackMode = 'SingleMixed' | 'DualTrack';
-export type VideoResolutionPreset = 'P720' | 'P1080' | 'P1440' | 'Native';
+export type VideoResolutionPreset = 'P720' | 'P1080' | 'P1440' | 'P2160' | 'Native';
 export type EncoderPreference = 'Auto' | 'Nvenc' | 'Amf' | 'Qsv' | 'X264';
 export type ClipType = 'ManualReplay' | 'AutoHighlight' | 'FullMatch' | 'TrimmedExport';
 export type TimelineEventType =

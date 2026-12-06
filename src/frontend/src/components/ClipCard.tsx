@@ -1,5 +1,6 @@
 import { Star, Trash2, Copy, Play, Film, Check } from 'lucide-react';
 import { formatBytes, formatDuration } from '../api/bridge';
+import { useI18n } from '../i18n';
 import type { ClipRecord, TimelineEvent } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
 import { EventIcon, getEventVisual } from './EventIcon';
@@ -40,6 +41,7 @@ export function ClipCard({
   onCopyFile,
   onDelete,
 }: ClipCardProps) {
+  const { t, language } = useI18n();
   const result = clip.metadata?.result;
   const isWin = result === 'Win';
   const isLose = result === 'Lose';
@@ -50,17 +52,18 @@ export function ClipCard({
 
   const typeLabel =
     clip.clipType === 'FullMatch'
-      ? '完整對局'
+      ? t('library.tab.fullMatch')
       : clip.clipType === 'AutoHighlight'
       ? chapterCount > 1
-        ? `對局精華 · ${chapterCount} 段`
-        : '自動精華'
+        ? t('clip.chapterParts', { n: chapterCount })
+        : t('library.tab.highlights')
       : clip.clipType === 'TrimmedExport'
-      ? '剪輯匯出'
-      : '即時重播';
+      ? t('library.tab.trimmedExport')
+      : t('library.tab.replay');
 
   const thumbUrl = clip.thumbnailPath ? `${mediaServerBaseUrl}/thumb/${clip.id}` : '';
-  const dateStr = new Date(clip.createdAtUtc).toLocaleString('zh-TW', {
+  const locale = language === 'en' ? 'en-US' : language === 'zh-CN' ? 'zh-CN' : 'zh-TW';
+  const dateStr = new Date(clip.createdAtUtc).toLocaleString(locale, {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -163,7 +166,7 @@ export function ClipCard({
                   ? 'bg-[#FFD47D]/20 border-[#FFD47D]/50 text-[#FFD47D]'
                   : 'bg-[#060708]/75 border-white/10 text-[#9B9C9E] opacity-0 group-hover:opacity-100 hover:text-[#FFD47D]'
               }`}
-              title={clip.isFavorite ? '取消收藏' : '加入收藏'}
+              title={clip.isFavorite ? t('clip.unfavorite') : t('clip.addFavorite')}
             >
               <Star className={`w-3.5 h-3.5 ${clip.isFavorite ? 'fill-current' : ''}`} />
             </button>
@@ -250,7 +253,7 @@ export function ClipCard({
                   onCopyFile(clip);
                 }}
                 className="btn-press p-1 rounded hover:bg-white/[0.08] text-[#9B9C9E] hover:text-white cursor-pointer"
-                title="複製影片檔案（直接貼上 Discord）"
+                title={t('clip.copyDiscord')}
               >
                 <Copy className="w-3.5 h-3.5" />
               </button>
@@ -260,7 +263,7 @@ export function ClipCard({
                   onDelete(clip);
                 }}
                 className="btn-press p-1 rounded hover:bg-[#F03A38]/15 text-[#9B9C9E] hover:text-[#F03A38] cursor-pointer"
-                title="刪除影片"
+                title={t('clip.delete')}
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>

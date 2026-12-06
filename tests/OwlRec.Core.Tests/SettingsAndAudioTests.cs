@@ -23,7 +23,7 @@ public class SettingsAndAudioTests
         Assert.Equal(CloseWindowBehavior.Ask, s.CloseBehavior);
         Assert.False(s.Audio.CaptureGameAudioOnly);
         Assert.Equal("Kaice1119/OWLREC", s.GitHubRepo);
-        Assert.Equal(4, s.SettingsSchemaVersion);
+        Assert.Equal(5, s.SettingsSchemaVersion);
         Assert.EndsWith("Videos", s.OutputDirectory);
         Assert.DoesNotContain(s.GameProfiles, g => g.GameId == "lol");
         Assert.DoesNotContain(s.GameProfiles, g => g.GameId == "darktide");
@@ -58,7 +58,7 @@ public class SettingsAndAudioTests
         Assert.Equal("Ctrl+F4", s.Hotkeys.ToggleRecording);
         Assert.Equal("F9", s.Hotkeys.AddBookmark);
         Assert.Equal(AppSettings.GetDefaultOutputDirectory(), s.OutputDirectory);
-        Assert.Equal(4, s.SettingsSchemaVersion);
+        Assert.Equal(5, s.SettingsSchemaVersion);
     }
 
     [Fact]
@@ -86,7 +86,7 @@ public class SettingsAndAudioTests
         Assert.Equal("F10", s.Hotkeys.SaveReplay);
         Assert.Equal("F11", s.Hotkeys.ToggleRecording);
         Assert.Equal("F12", s.Hotkeys.AddBookmark);
-        Assert.Equal(4, s.SettingsSchemaVersion);
+        Assert.Equal(5, s.SettingsSchemaVersion);
 
         var lowZoom = new AppSettings { UiZoomPercent = 20 };
         lowZoom.Normalize();
@@ -118,6 +118,45 @@ public class SettingsAndAudioTests
         };
         scannedLol.Normalize();
         Assert.Contains(scannedLol.GameProfiles, g => g.GameId == "lol");
+    }
+
+    [Fact]
+    public void Normalize_V5MigratesRiotProfilesAndPreservesGeneric()
+    {
+        var settings = new AppSettings
+        {
+            SettingsSchemaVersion = 4,
+            GameProfiles =
+            [
+                new GameProfile { GameId = "riot_live", DisplayName = "Live" },
+                new GameProfile { GameId = "riot_riot_client", DisplayName = "Riot Client" },
+                new GameProfile { GameId = "riot_teamfight_tactics", DisplayName = "TFT" },
+                new GameProfile { GameId = "other-tft", DisplayName = "TFT Process", ProcessNames = ["TFTClient-Win64-Shipping.exe"] },
+                new GameProfile { GameId = "generic", DisplayName = "通用遊戲", IsBuiltIn = true }
+            ]
+        };
+
+        settings.Normalize();
+
+        Assert.DoesNotContain(settings.GameProfiles, g => g.GameId is "riot_live" or "riot_riot_client");
+        var tft = Assert.Single(settings.GameProfiles, g => g.GameId == "tft");
+        Assert.Equal("聯盟戰棋", tft.DisplayName);
+        Assert.Equal(1, settings.GameProfiles.Count(g => g.ProcessNames?.Contains("TFTClient-Win64-Shipping") == true));
+        Assert.Contains(settings.GameProfiles, g => g.GameId == "generic");
+    }
+
+    [Fact]
+    public void P2160_ResolvesAndBuildsFfmpegArgumentsAtSourceDimensions()
+    {
+        var dimensions = UnifiedSegmentRecorder.ResolveTargetDimensions(VideoResolutionPreset.P2160, new MonitorInfo(0, "test", 3840, 2160, true));
+        Assert.Equal((3840, 2160), dimensions);
+
+        var settings = new AppSettings { Resolution = VideoResolutionPreset.P2160 };
+        var args = UnifiedSegmentRecorder.BuildFfmpegArguments(
+            settings, "libx264", 0, dimensions.Width, dimensions.Height, null,
+            useZeroCopyGpu: false, useGdigrabFallback: false,
+            "PIPE_VIDEO", null, Path.GetTempPath());
+        Assert.Contains("scale=3840:2160", args);
     }
 
     [Fact]

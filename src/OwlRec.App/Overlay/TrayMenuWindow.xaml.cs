@@ -8,6 +8,9 @@ namespace OwlRec.App.Overlay;
 
 public partial class TrayMenuWindow : Window
 {
+    private const uint MonitorDefaultToNearest = 2;
+    private const uint MoveWindowOnly = 0x0001 | 0x0004 | 0x0010; // NOSIZE | NOZORDER | NOACTIVATE
+
     public event Action? OpenRequested;
     public event Action? SettingsRequested;
     public event Action? SaveReplayRequested;
@@ -71,29 +74,36 @@ public partial class TrayMenuWindow : Window
 
     public void ShowAtCursor()
     {
-        UpdateLayout();
         if (!GetCursorPos(out var pt)) return;
 
-        var src = PresentationSource.FromVisual(this);
-        var scaleX = src?.CompositionTarget?.TransformFromDevice.M11 ?? 1.0;
-        var scaleY = src?.CompositionTarget?.TransformFromDevice.M22 ?? 1.0;
+        var monitor = MonitorFromPoint(pt, MonitorDefaultToNearest);
+        var info = new MONITORINFO { Size = Marshal.SizeOf<MONITORINFO>() };
+        if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info)) return;
 
-        var cursorX = pt.X * scaleX;
-        var cursorY = pt.Y * scaleY;
+        var hwnd = new WindowInteropHelper(this).EnsureHandle();
+        var work = info.Work;
+        // Move the hidden HWND first so WPF uses the cursor monitor's DPI for measurement.
+        SetWindowPos(hwnd, IntPtr.Zero, work.Left, work.Top, 0, 0, MoveWindowOnly);
+        var fromDevice = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+        var cursor = fromDevice.Transform(new System.Windows.Point(pt.X - work.Left, pt.Y - work.Top));
+        var workSize = fromDevice.Transform(new Vector(work.Right - work.Left, work.Bottom - work.Top));
 
-        var menuW = ActualWidth > 0 ? ActualWidth : Width;
-        var menuH = ActualHeight > 0 ? ActualHeight : 235;
-        var work = SystemParameters.WorkArea;
-
-        var left = Math.Clamp(cursorX - menuW + 24, work.Left + 6, work.Right - menuW - 6);
-        var top = cursorY - menuH - 4;
-        if (top < work.Top + 6)
+        var content = (FrameworkElement)Content;
+        content.Measure(new System.Windows.Size(Width, double.PositiveInfinity));
+        var menuHeight = content.DesiredSize.Height;
+        var left = Math.Clamp(cursor.X - Width + 24, 6, Math.Max(6, workSize.X - Width - 6));
+        var maxTop = Math.Max(6, workSize.Y - menuHeight - 6);
+        var top = cursor.Y - menuHeight - 4;
+        if (top < 6)
         {
-            top = Math.Min(cursorY + 6, work.Bottom - menuH - 6);
+            top = cursor.Y + 6;
         }
+        top = Math.Clamp(top, 6, maxTop);
 
-        Left = left;
-        Top = top;
+        var toDevice = fromDevice;
+        toDevice.Invert();
+        var position = toDevice.Transform(new System.Windows.Point(left, top));
+        SetWindowPos(hwnd, IntPtr.Zero, work.Left + (int)Math.Round(position.X), work.Top + (int)Math.Round(position.Y), 0, 0, MoveWindowOnly);
         Show();
         Activate();
         Focus();
@@ -141,6 +151,30 @@ public partial class TrayMenuWindow : Window
         public int Y;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int Size;
+        public RECT Monitor;
+        public RECT Work;
+        public uint Flags;
+    }
+
     [DllImport("user32.dll")]
     private static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(POINT point, uint flags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
 }

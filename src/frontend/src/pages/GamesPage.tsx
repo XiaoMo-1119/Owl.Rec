@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Plus, Trash2, FileSearch, Terminal, Radio, ScanSearch, Search, Check, Loader2, X, ChevronDown, HardDrive } from 'lucide-react';
 import { api } from '../api/bridge';
 import { GameIcon } from '../components/GameIcon';
@@ -23,12 +24,6 @@ interface GamesPageProps {
   onSaveSettings: (next: AppSettings) => Promise<void>;
 }
 
-const MODE_OPTIONS: { value: RecordingMode; label: string; desc: string }[] = [
-  { value: 'ReplayBufferAndHighlights', label: '緩衝 + 同場精華時間軸', desc: '將該場所有擊殺/書籤自動串接在同一條時間軸' },
-  { value: 'FullMatch', label: '整場對局錄影', desc: '從開局錄至結算並標記事件點' },
-  { value: 'Disabled', label: '停用', desc: '不自動開啟錄影' },
-];
-
 export function GamesPage({
   settings,
   status,
@@ -40,7 +35,15 @@ export function GamesPage({
   const { t } = useI18n();
   const [testLogs, setTestLogs] = useState<{ file: string; entries: DarktideDiagnosticEntry[] } | null>(null);
 
+  const modeOptions: { value: RecordingMode; label: string; desc: string }[] = [
+    { value: 'ReplayBufferAndHighlights', label: t('games.mode.highlights'), desc: t('games.mode.highlightsDesc') },
+    { value: 'FullMatch', label: t('games.mode.fullMatch'), desc: t('games.mode.fullMatchDesc') },
+    { value: 'Disabled', label: t('games.mode.disabled'), desc: t('games.mode.disabledDesc') },
+  ];
+
   const [scanMenuOpen, setScanMenuOpen] = useState(false);
+  const [scanMenuPos, setScanMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const scanBtnRef = useRef<HTMLButtonElement>(null);
   const scanMenuRef = useRef<HTMLDivElement>(null);
 
   const [scanModalOpen, setScanModalOpen] = useState(false);
@@ -53,14 +56,34 @@ export function GamesPage({
   const [pickedGameIds, setPickedGameIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
+    if (!scanMenuOpen) return;
     const onOutsideClick = (e: MouseEvent) => {
-      if (scanMenuRef.current && !scanMenuRef.current.contains(e.target as Node)) {
-        setScanMenuOpen(false);
+      const target = e.target as Node;
+      if (scanBtnRef.current?.contains(target) || scanMenuRef.current?.contains(target)) {
+        return;
       }
+      setScanMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setScanMenuOpen(false);
+    };
+    const onScrollOrResize = (e: Event) => {
+      if (e.target instanceof Node && scanMenuRef.current?.contains(e.target)) {
+        return;
+      }
+      setScanMenuOpen(false);
     };
     window.addEventListener('mousedown', onOutsideClick);
-    return () => window.removeEventListener('mousedown', onOutsideClick);
-  }, []);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('resize', onScrollOrResize);
+    return () => {
+      window.removeEventListener('mousedown', onOutsideClick);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
+  }, [scanMenuOpen]);
 
   const updateProfile = (gameId: string, updater: (p: GameProfile) => GameProfile) => {
     const nextProfiles = settings.gameProfiles.map((p) => (p.gameId === gameId ? updater(p) : p));
@@ -175,10 +198,12 @@ export function GamesPage({
 
     const addedProfiles: GameProfile[] = toAdd.map((g) => {
       const isLol = g.gameId === 'lol';
+      const isTft = g.gameId === 'tft';
+      const isVal = g.gameId === 'riot_valorant';
       const isDarktide = g.gameId === 'darktide';
       return {
         gameId: g.gameId,
-        displayName: isLol ? '英雄聯盟' : g.name,
+        displayName: isLol ? '英雄聯盟' : isTft ? '聯盟戰棋' : isVal ? '特戰英豪 (VALORANT)' : g.name,
         processNames: [g.processName],
         recordingMode: isDarktide ? 'FullMatch' : 'ReplayBufferAndHighlights',
         isBuiltIn: false,
@@ -225,9 +250,17 @@ export function GamesPage({
         </div>
 
         <div className="flex items-center gap-2">
-          <div ref={scanMenuRef} className="relative">
+          <div className="relative">
             <button
-              onClick={() => setScanMenuOpen((o) => !o)}
+              ref={scanBtnRef}
+              onClick={() => {
+                if (!scanMenuOpen && scanBtnRef.current) {
+                  const rect = scanBtnRef.current.getBoundingClientRect();
+                  const left = Math.max(8, Math.min(rect.right - 176, window.innerWidth - 184));
+                  setScanMenuPos({ top: rect.bottom + 6, left });
+                }
+                setScanMenuOpen((o) => !o);
+              }}
               className="btn-press flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-[#82DBF7]/35 text-[#82DBF7] text-xs font-semibold cursor-pointer"
             >
               <ScanSearch className="w-3.5 h-3.5" />
@@ -235,27 +268,36 @@ export function GamesPage({
               <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${scanMenuOpen ? 'rotate-180' : ''}`} />
             </button>
 
-            {scanMenuOpen && (
-              <div
-                style={{ transformOrigin: 'top right' }}
-                className="modal-enter dpm-glass-popover absolute right-0 mt-1.5 w-44 rounded-md py-1 z-40"
-              >
-                <button
-                  onClick={() => void handleOpenLibraryScan('Steam')}
-                  className="w-full px-3 py-2 text-left text-xs text-[#E8E8E8] hover:bg-white/[0.08] hover:text-white flex items-center justify-between cursor-pointer"
+            {scanMenuOpen &&
+              createPortal(
+                <div
+                  ref={scanMenuRef}
+                  style={{
+                    position: 'fixed',
+                    top: scanMenuPos.top,
+                    left: scanMenuPos.left,
+                    zIndex: 9999,
+                    transformOrigin: 'top right',
+                  }}
+                  className="modal-enter dpm-glass-popover w-44 rounded-md py-1"
                 >
-                  <span className="font-semibold">Steam</span>
-                  <span className="text-[10px] font-mono-stats text-[#82DBF7]">SteamLibrary</span>
-                </button>
-                <button
-                  onClick={() => void handleOpenLibraryScan('Riot')}
-                  className="w-full px-3 py-2 text-left text-xs text-[#E8E8E8] hover:bg-white/[0.08] hover:text-white flex items-center justify-between cursor-pointer"
-                >
-                  <span className="font-semibold">Riot</span>
-                  <span className="text-[10px] font-mono-stats text-[#FFD47D]">LoL / VALORANT</span>
-                </button>
-              </div>
-            )}
+                  <button
+                    onClick={() => void handleOpenLibraryScan('Steam')}
+                    className="w-full px-3 py-2 text-left text-xs text-[#E8E8E8] hover:bg-white/[0.08] hover:text-white flex items-center justify-between cursor-pointer"
+                  >
+                    <span className="font-semibold">Steam</span>
+                    <span className="text-[10px] font-mono-stats text-[#82DBF7]">SteamLibrary</span>
+                  </button>
+                  <button
+                    onClick={() => void handleOpenLibraryScan('Riot')}
+                    className="w-full px-3 py-2 text-left text-xs text-[#E8E8E8] hover:bg-white/[0.08] hover:text-white flex items-center justify-between cursor-pointer"
+                  >
+                    <span className="font-semibold">Riot</span>
+                    <span className="text-[10px] font-mono-stats text-[#FFD47D]">LoL / TFT / VAL</span>
+                  </button>
+                </div>,
+                document.body
+              )}
           </div>
 
           <button
@@ -283,12 +325,38 @@ export function GamesPage({
 
       <div className="space-y-3">
         {settings.gameProfiles.map((profile) => {
+          const gid = profile.gameId.toLowerCase();
+          const hasRichEvents = gid === 'lol' || gid === 'tft' || gid === 'riot_valorant';
           const neonEdge =
-            profile.gameId === 'lol'
+            gid === 'lol' || gid === 'tft'
               ? 'neon-edge-left--gold'
-              : profile.gameId === 'darktide'
+              : gid === 'riot_valorant'
+              ? 'neon-edge-left--loss'
+              : gid === 'darktide'
               ? 'neon-edge-left--cyan'
               : 'neon-edge-left--purple';
+          const eventItems: readonly (readonly [keyof GameProfile['eventFilter'], string])[] =
+            gid === 'tft'
+              ? [
+                  ['recordKills', t('games.tft.kills')],
+                  ['recordMultikills', t('games.tft.multikills')],
+                  ['recordObjectives', t('games.tft.objectives')],
+                  ['recordDeaths', t('games.tft.deaths')],
+                ]
+              : gid === 'riot_valorant'
+              ? [
+                  ['recordKills', t('games.val.kills')],
+                  ['recordMultikills', t('games.val.multikills')],
+                  ['recordObjectives', t('games.val.objectives')],
+                  ['recordDeaths', t('games.val.deaths')],
+                ]
+              : [
+                  ['recordKills', t('games.evt.kills')],
+                  ['recordMultikills', t('games.evt.multikills')],
+                  ['recordObjectives', t('games.evt.objectives')],
+                  ['recordDeaths', t('games.evt.deaths')],
+                  ['recordAssists', t('games.evt.assists')],
+                ];
           return (
             <div
               key={profile.gameId}
@@ -298,18 +366,28 @@ export function GamesPage({
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <GameIcon gameId={profile.gameId} size={18} />
                   <h2 className="text-sm font-bold text-white">{profile.displayName}</h2>
-                  {profile.gameId === 'lol' && (
+                  {gid === 'lol' && (
                     <span className="px-1.5 py-0.5 rounded bg-[#4AC97E]/15 text-[#4AC97E] border border-[#4AC97E]/30 text-[10px] font-mono-stats font-semibold">
                       Live Client API :2999
                     </span>
                   )}
-                  {profile.gameId === 'darktide' && (
+                  {gid === 'tft' && (
+                    <span className="px-1.5 py-0.5 rounded bg-[#FFD47D]/15 text-[#FFD47D] border border-[#FFD47D]/30 text-[10px] font-mono-stats font-semibold">
+                      Live Client :2999 + Logs
+                    </span>
+                  )}
+                  {gid === 'riot_valorant' && (
+                    <span className="px-1.5 py-0.5 rounded bg-[#F03A38]/15 text-[#FCA5A5] border border-[#F03A38]/30 text-[10px] font-mono-stats font-semibold">
+                      Riot Lockfile + Presence
+                    </span>
+                  )}
+                  {gid === 'darktide' && (
                     <span className="px-1.5 py-0.5 rounded bg-[#82DBF7]/15 text-[#82DBF7] border border-[#82DBF7]/30 text-[10px] font-mono-stats font-semibold">
                       console_logs
                     </span>
                   )}
                   <span className="text-[11px] font-mono-stats text-[#686B6E]">
-                    {profile.processNames.length > 0 ? profile.processNames.join(', ') : 'Fullscreen Auto'}
+                    {profile.processNames.length > 0 ? profile.processNames.join(', ') : t('games.fullscreenAuto')}
                   </span>
                 </div>
 
@@ -324,7 +402,7 @@ export function GamesPage({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                {MODE_OPTIONS.map((opt) => {
+                {modeOptions.map((opt) => {
                   const active = profile.recordingMode === opt.value;
                   return (
                     <button
@@ -343,19 +421,11 @@ export function GamesPage({
                 })}
               </div>
 
-              {profile.gameId === 'lol' && profile.recordingMode !== 'Disabled' && (
+              {hasRichEvents && profile.recordingMode !== 'Disabled' && (
                 <div className="pt-3 border-t border-white/[0.07] space-y-3">
                   <div className="flex flex-wrap items-center gap-4 text-xs">
-                    <span className="text-[#9B9C9E]">觸發事件：</span>
-                    {(
-                      [
-                        ['recordKills', '擊殺'],
-                        ['recordMultikills', '多殺 (雙殺~五殺)'],
-                        ['recordObjectives', '飛龍 / 巴龍 / 預示者'],
-                        ['recordDeaths', '陣亡'],
-                        ['recordAssists', '助攻'],
-                      ] as const
-                    ).map(([key, label]) => (
+                    <span className="text-[#9B9C9E]">{t('games.triggerEvents')}</span>
+                    {eventItems.map(([key, label]) => (
                       <label key={key} className="flex items-center gap-1.5 text-[#E8E8E8] cursor-pointer">
                         <input
                           type="checkbox"
@@ -376,7 +446,7 @@ export function GamesPage({
                   {profile.recordingMode === 'ReplayBufferAndHighlights' && (
                     <div className="flex items-center gap-6 text-xs text-[#CDCECF]">
                       <label className="flex items-center gap-2">
-                        前導秒數
+                        {t('games.preRoll')}
                         <span className="font-mono-stats text-[#FFD47D]">{profile.preRollSeconds}s</span>
                         <input
                           type="range"
@@ -390,7 +460,7 @@ export function GamesPage({
                         />
                       </label>
                       <label className="flex items-center gap-2">
-                        延伸秒數
+                        {t('games.postRoll')}
                         <span className="font-mono-stats text-[#FFD47D]">{profile.postRollSeconds}s</span>
                         <input
                           type="range"
@@ -408,7 +478,7 @@ export function GamesPage({
                 </div>
               )}
 
-              {profile.gameId === 'darktide' && (
+              {gid === 'darktide' && (
                 <div className="pt-3 border-t border-white/[0.07] space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="space-y-0.5">
@@ -417,7 +487,9 @@ export function GamesPage({
                         <span className="font-mono-stats text-[#9B9C9E]">{darktideLogsDir}</span>
                       </p>
                       {darktideActiveLog && (
-                        <p className="text-[11px] font-mono-stats text-[#4AC97E]">監看中：{darktideActiveLog}</p>
+                        <p className="text-[11px] font-mono-stats text-[#4AC97E]">
+                          {t('games.darktide.watching', { file: darktideActiveLog })}
+                        </p>
                       )}
                     </div>
                     <button
@@ -425,7 +497,7 @@ export function GamesPage({
                       className="btn-press flex items-center gap-1.5 px-2.5 py-1 rounded bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-xs text-white cursor-pointer"
                     >
                       <FileSearch className="w-3.5 h-3.5" />
-                      測試 Log 解析
+                      {t('games.darktide.testLog')}
                     </button>
                   </div>
 
@@ -452,7 +524,7 @@ export function GamesPage({
         <div className="space-y-0.5">
           <p className="text-xs font-semibold text-[#E8E8E8] flex items-center gap-1.5">
             <Radio className="w-3.5 h-3.5 text-[#A6B0F2]" />
-            本地事件 Webhook (自訂整合)
+            {t('games.webhook.title')}
           </p>
           <p className="text-[11px] font-mono-stats text-[#9B9C9E]">
             POST http://127.0.0.1:{status.webhookPort}/api/events/external

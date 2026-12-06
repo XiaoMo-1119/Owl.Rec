@@ -66,7 +66,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.3.0";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.4.0";
     }
 
     public void Attach(CoreWebView2 webView)

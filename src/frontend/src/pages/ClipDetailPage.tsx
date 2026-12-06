@@ -16,6 +16,7 @@ import { EventTimeline } from '../components/EventTimeline';
 import { ExportModal } from '../components/ExportModal';
 import { GameIcon } from '../components/GameIcon';
 import { VideoPlayer } from '../components/VideoPlayer';
+import { useI18n } from '../i18n';
 import type { ClipRecord } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
 
@@ -36,6 +37,7 @@ export function ClipDetailPage({
   onClipDeleted,
   onNotify,
 }: ClipDetailPageProps) {
+  const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [duration, setDuration] = useState(Math.max(1, clip.durationSeconds));
   const [currentTime, setCurrentTime] = useState(0);
@@ -114,12 +116,12 @@ export function ClipDetailPage({
 
   const handleCopyFile = async (targetClipId: string) => {
     await api.copyToClipboard(targetClipId);
-    onNotify('已複製影片檔案，可直接在 Discord 貼上傳送');
+    onNotify(t('clip.copiedToast'));
   };
 
   const handleTrim = async (lossless: boolean) => {
     setExportOpen(true);
-    setExportTitle(lossless ? '極速無損裁切匯出' : '精準重編碼裁切匯出');
+    setExportTitle(lossless ? t('clip.trimLosslessTitle') : t('clip.trimReencodeTitle'));
     setExportProgress(0);
     setExportedClip(null);
     setExportError(null);
@@ -135,7 +137,7 @@ export function ClipDetailPage({
 
   const handleDiscordExport = async (targetMb: number) => {
     setExportOpen(true);
-    setExportTitle(`Discord ${targetMb}MB 壓縮匯出`);
+    setExportTitle(t('clip.discordExportTitle', { mb: targetMb }));
     setExportProgress(0);
     setExportedClip(null);
     setExportError(null);
@@ -168,7 +170,7 @@ export function ClipDetailPage({
             className="btn-press flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-semibold text-[#E8E8E8] cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            返回
+            {t('clip.back')}
           </button>
 
           {clip.gameId === 'lol' && champIconUrl && (
@@ -199,7 +201,7 @@ export function ClipDetailPage({
             <button
               onClick={() => setEditingTitle(true)}
               className="flex items-center gap-2 text-sm font-bold text-white hover:text-[#A6B0F2] truncate cursor-pointer"
-              title="重新命名"
+              title={t('clip.renameTitle')}
             >
               <span className="truncate">{clip.title}</span>
               <Edit3 className="w-3.5 h-3.5 text-[#686B6E] shrink-0" />
@@ -217,7 +219,7 @@ export function ClipDetailPage({
             }`}
           >
             <Star className={`w-3.5 h-3.5 ${clip.isFavorite ? 'fill-current' : ''}`} />
-            {clip.isFavorite ? '已收藏' : '收藏'}
+            {clip.isFavorite ? t('clip.favorited') : t('clip.favorite')}
           </button>
 
           <button
@@ -225,7 +227,7 @@ export function ClipDetailPage({
             className="btn-press flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-semibold text-[#E8E8E8] cursor-pointer"
           >
             <FolderOpen className="w-3.5 h-3.5" />
-            資料夾
+            {t('clip.openFolder')}
           </button>
 
           <button
@@ -233,7 +235,7 @@ export function ClipDetailPage({
             className="btn-press flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#F03A38]/12 hover:bg-[#F03A38]/20 border border-[#F03A38]/30 text-xs font-semibold text-[#F03A38] cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            刪除
+            {t('clip.delete')}
           </button>
         </div>
       </div>
@@ -270,9 +272,9 @@ export function ClipDetailPage({
           />
 
           <div className="flex items-center gap-4 text-[11px] text-[#9B9C9E]">
-            <span><kbd className="font-mono-stats text-white">Space</kbd> 播放/暫停</span>
+            <span><kbd className="font-mono-stats text-white">Space</kbd> {t('clip.shortcutPlayPause')}</span>
             <span><kbd className="font-mono-stats text-white">← / →</kbd> ±5s</span>
-            <span><kbd className="font-mono-stats text-white">I / O</kbd> 設定裁切起迄</span>
+            <span><kbd className="font-mono-stats text-white">I / O</kbd> {t('clip.shortcutTrim')}</span>
           </div>
         </div>
 
@@ -280,13 +282,13 @@ export function ClipDetailPage({
         <aside className="w-[316px] shrink-0 border-l border-white/[0.09] bg-[#0B0E17]/58 backdrop-blur-xl p-4 overflow-y-auto space-y-5">
           {/* Export */}
           <div className="space-y-2">
-            <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">匯出與分享</h4>
+            <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.exportSection')}</h4>
             <button
               onClick={() => handleCopyFile(clip.id)}
               className="btn-press dpm-gold-cta w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-bold cursor-pointer"
             >
               <Copy className="w-3.5 h-3.5" />
-              複製檔案（貼上 Discord）
+              {t('clip.copyDiscord')}
             </button>
 
             <div className="grid grid-cols-2 gap-1.5">
@@ -295,14 +297,14 @@ export function ClipDetailPage({
                 className="btn-press dpm-glass flex items-center justify-center gap-1.5 py-2 px-2 rounded-md hover:bg-white/[0.08] text-xs font-semibold text-white cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5 text-[#82DBF7]" />
-                Discord 10MB
+                {t('clip.discordLimit', { mb: 10 })}
               </button>
               <button
                 onClick={() => handleDiscordExport(25)}
                 className="btn-press dpm-glass flex items-center justify-center gap-1.5 py-2 px-2 rounded-md hover:bg-white/[0.08] text-xs font-semibold text-white cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5 text-[#A6B0F2]" />
-                Discord 25MB
+                {t('clip.discordLimit', { mb: 25 })}
               </button>
             </div>
 
@@ -311,32 +313,32 @@ export function ClipDetailPage({
               className="btn-press dpm-glass w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-md hover:bg-white/[0.08] text-xs font-semibold text-[#E8E8E8] cursor-pointer"
             >
               <Scissors className="w-3.5 h-3.5 text-[#4AC97E]" />
-              無損裁切所選區間
+              {t('clip.losslessTrim')}
             </button>
           </div>
 
           {/* Match / Technical Metadata */}
           <div className="border-t border-white/[0.08] pt-4 space-y-2">
-            <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">影片資訊</h4>
+            <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.infoSection')}</h4>
             <div className="dpm-glass rounded-md p-3 grid grid-cols-2 gap-y-1.5 text-xs">
-              <span className="text-[#9B9C9E]">遊戲</span>
+              <span className="text-[#9B9C9E]">{t('clip.game')}</span>
               <span className="text-white font-semibold text-right inline-flex items-center justify-end gap-1.5 truncate">
                 <GameIcon gameId={clip.gameId} size={13} />
                 <span className="truncate">{clip.gameName}</span>
               </span>
-              <span className="text-[#9B9C9E]">檔案大小</span>
+              <span className="text-[#9B9C9E]">{t('clip.fileSize')}</span>
               <span className="text-[#82DBF7] text-right font-mono-stats">{formatBytes(clip.fileSizeBytes)}</span>
-              <span className="text-[#9B9C9E]">時長</span>
+              <span className="text-[#9B9C9E]">{t('clip.duration')}</span>
               <span className="text-white text-right font-mono-stats">{formatDuration(duration)}</span>
               {clip.metadata?.encoderUsed && (
                 <>
-                  <span className="text-[#9B9C9E]">編碼器</span>
+                  <span className="text-[#9B9C9E]">{t('clip.encoder')}</span>
                   <span className="text-[#A6B0F2] text-right font-mono-stats">{clip.metadata.encoderUsed}</span>
                 </>
               )}
               {clip.metadata?.championName && (
                 <>
-                  <span className="text-[#9B9C9E]">英雄 / KDA</span>
+                  <span className="text-[#9B9C9E]">{t('clip.championKda')}</span>
                   <span className="text-white text-right font-mono-stats">
                     {clip.metadata.championName} ({clip.metadata.kills ?? 0}/{clip.metadata.deaths ?? 0}/
                     {clip.metadata.assists ?? 0})
@@ -350,7 +352,7 @@ export function ClipDetailPage({
           {chapters.length > 1 && (
             <div className="border-t border-white/[0.08] pt-4 space-y-2">
               <div className="flex items-center justify-between">
-                <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">同場精華段落</h4>
+                <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.chapters')}</h4>
                 <span className="text-[11px] font-mono-stats text-[#A6B0F2]">{chapters.length}</span>
               </div>
               <div className="space-y-1.5">
@@ -378,7 +380,7 @@ export function ClipDetailPage({
                       }}
                       className="btn-press shrink-0 px-2 py-1 rounded bg-[#A6B0F2]/15 hover:bg-[#A6B0F2]/25 border border-[#A6B0F2]/30 text-[10px] font-semibold text-[#A6B0F2] cursor-pointer"
                     >
-                      選取此段
+                      {t('clip.selectSegment')}
                     </button>
                   </div>
                 ))}
@@ -389,12 +391,12 @@ export function ClipDetailPage({
           {/* Events Jump List */}
           <div className="border-t border-white/[0.08] pt-4 space-y-2">
             <div className="flex items-center justify-between">
-              <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">時間軸事件</h4>
+              <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.timelineEvents')}</h4>
               <span className="text-[11px] font-mono-stats text-[#9B9C9E]">{clip.events.length}</span>
             </div>
 
             {clip.events.length === 0 ? (
-              <p className="text-xs text-[#686B6E] py-2">尚無標記事件</p>
+              <p className="text-xs text-[#686B6E] py-2">{t('clip.noEvents')}</p>
             ) : (
               <div className="space-y-1.5">
                 {clip.events.map((ev) => {

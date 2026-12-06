@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { formatDuration } from '../api/bridge';
+import { useI18n } from '../i18n';
 import type { HighlightChapter, TimelineEvent } from '../types/models';
 import { EventIcon, getEventVisual } from './EventIcon';
 
@@ -35,6 +36,7 @@ export function EventTimeline({
   onSeek,
   onTrimChange,
 }: EventTimelineProps) {
+  const { t } = useI18n();
   const trackRef = useRef<HTMLDivElement>(null);
   const [hoveredEvent, setHoveredEvent] = useState<TimelineEvent | null>(null);
   const [instantTooltip, setInstantTooltip] = useState(false);
@@ -191,12 +193,12 @@ export function EventTimeline({
           {isInGameMapped ? (
             <>
               <span className="text-[#FFD47D] font-bold">
-                遊戲內時間 {formatDuration(currentTimelineSec)}
+                {t('clip.gameTime')} {formatDuration(currentTimelineSec)}
               </span>
               <span className="text-[#686B6E]">/</span>
-              <span className="text-[#9B9C9E]">對局 {formatDuration(timelineTotal)}</span>
+              <span className="text-[#9B9C9E]">{t('clip.matchLabel')} {formatDuration(timelineTotal)}</span>
               <span className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[10px] text-[#82DBF7]">
-                精華片 {formatDuration(currentTime)} / {formatDuration(safeVideoDuration)}
+                {t('clip.highlightClip')} {formatDuration(currentTime)} / {formatDuration(safeVideoDuration)}
               </span>
             </>
           ) : (
@@ -210,7 +212,7 @@ export function EventTimeline({
 
         <div className="flex items-center gap-2 text-[11px] font-mono-stats text-[#9B9C9E]">
           <span>
-            裁切 {formatDuration(trimStart)} - {formatDuration(trimEnd)}
+            {t('clip.trimRange')} {formatDuration(trimStart)} - {formatDuration(trimEnd)}
           </span>
           <span className="px-1.5 py-0.5 rounded bg-[#0D0F10] text-[#FFD47D] border border-white/[0.08]">
             {Math.max(0.5, trimEnd - trimStart).toFixed(1)}s
@@ -260,13 +262,13 @@ export function EventTimeline({
             onMouseDown={startDragHandle('start')}
             style={{ left: `${trimStartPct}%` }}
             className="absolute top-0 bottom-0 -translate-x-1/2 w-2 bg-[#FFD47D]/90 hover:bg-[#FFD47D] rounded-l cursor-ew-resize z-20"
-            title="拖曳設定裁切開始點"
+            title={t('clip.dragTrimStart')}
           />
           <div
             onMouseDown={startDragHandle('end')}
             style={{ left: `${trimEndPct}%` }}
             className="absolute top-0 bottom-0 -translate-x-1/2 w-2 bg-[#FFD47D]/90 hover:bg-[#FFD47D] rounded-r cursor-ew-resize z-20"
-            title="拖曳設定裁切結束點"
+            title={t('clip.dragTrimEnd')}
           />
 
           {/* Centered Event Icons inside Track */}

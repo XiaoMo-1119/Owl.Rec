@@ -1,5 +1,6 @@
 import { CheckCircle2, Copy, Loader2, X } from 'lucide-react';
 import { formatBytes } from '../api/bridge';
+import { useI18n } from '../i18n';
 import type { ClipRecord } from '../types/models';
 
 interface ExportModalProps {
@@ -21,6 +22,7 @@ export function ExportModal({
   onCopyExported,
   onClose,
 }: ExportModalProps) {
+  const { t } = useI18n();
   if (!open) return null;
 
   return (
@@ -42,7 +44,7 @@ export function ExportModal({
           <div className="space-y-3">
             <div className="flex items-center gap-2.5 text-xs text-[#E8E8E8]">
               <Loader2 className="w-4 h-4 text-[#FFD47D] animate-spin" />
-              <span>正在處理影片...</span>
+              <span>{t('clip.processing')}</span>
               <span className="ml-auto font-mono-stats text-[#82DBF7]">{Math.round(progress)}%</span>
             </div>
             <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
@@ -56,7 +58,7 @@ export function ExportModal({
 
         {error && (
           <div className="p-3 rounded-md bg-[#F03A38]/12 border border-[#F03A38]/35 text-xs text-[#FCA5A5]">
-            匯出失敗：{error}
+            {t('clip.exportFailed', { err: error })}
           </div>
         )}
 
@@ -67,7 +69,7 @@ export function ExportModal({
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-white truncate">{exportedClip.title}</p>
                 <p className="text-[11px] font-mono-stats text-[#4AC97E]">
-                  檔案大小：{formatBytes(exportedClip.fileSizeBytes)}
+                  {t('clip.fileSize')}：{formatBytes(exportedClip.fileSizeBytes)}
                 </p>
               </div>
             </div>
@@ -78,13 +80,13 @@ export function ExportModal({
                 className="btn-press dpm-gold-cta flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-xs font-bold cursor-pointer"
               >
                 <Copy className="w-3.5 h-3.5" />
-                複製檔案（貼上 Discord）
+                {t('clip.copyDiscord')}
               </button>
               <button
                 onClick={onClose}
                 className="btn-press py-2 px-3 rounded-md bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-[#E8E8E8] text-xs font-semibold cursor-pointer"
               >
-                完成
+                {t('clip.done')}
               </button>
             </div>
           </div>

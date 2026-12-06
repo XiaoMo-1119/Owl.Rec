@@ -3,6 +3,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Width="350"
         Height="78"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -11,47 +15,55 @@
         ShowActivated="False"
         Focusable="False"
         IsHitTestVisible="False">
-    <Border Margin="8"
-            Background="#F20B0F1A"
-            BorderBrush="#33FFFFFF"
-            BorderThickness="1"
-            CornerRadius="12">
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="20" ShadowDepth="5" Opacity="0.65" Color="#000000" />
-        </Border.Effect>
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="4" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <Border x:Name="AccentBar"
-                    Grid.Column="0"
-                    Background="#A6B0F2"
-                    CornerRadius="12,0,0,12" />
-            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="14,8,14,8">
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
-                    <TextBlock Text="OWLREC"
-                               FontFamily="Segoe UI"
-                               FontSize="10.5"
-                               FontWeight="Bold"
-                               Foreground="#FFD47D"
-                               Margin="0,0,8,0"
-                               VerticalAlignment="Center" />
-                    <TextBlock x:Name="TitleText"
-                               Text="已儲存重播"
+    <Grid Margin="10"
+          UseLayoutRounding="True"
+          SnapsToDevicePixels="True"
+          TextOptions.TextFormattingMode="Display"
+          TextOptions.TextRenderingMode="ClearType">
+        <Border Background="#0B0F1A" CornerRadius="12" IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="20" ShadowDepth="5" Opacity="0.65" Color="#000000" />
+            </Border.Effect>
+        </Border>
+        <Border CornerRadius="12"
+                Background="#0B0F1A"
+                BorderBrush="#33FFFFFF"
+                BorderThickness="1"
+                RenderOptions.ClearTypeHint="Enabled">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="4" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border x:Name="AccentBar"
+                        Grid.Column="0"
+                        Background="#A6B0F2"
+                        CornerRadius="12,0,0,12" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="14,8,14,8">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                        <TextBlock Text="OWLREC"
+                                   FontFamily="Segoe UI"
+                                   FontSize="10.5"
+                                   FontWeight="Bold"
+                                   Foreground="#FFD47D"
+                                   Margin="0,0,8,0"
+                                   VerticalAlignment="Center" />
+                        <TextBlock x:Name="TitleText"
+                                   Text="已儲存重播"
+                                   FontFamily="Microsoft JhengHei UI, Segoe UI"
+                                   FontSize="13"
+                                   FontWeight="Bold"
+                                   Foreground="#F3F4F6"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <TextBlock x:Name="SubtitleText"
+                               Text=""
                                FontFamily="Microsoft JhengHei UI, Segoe UI"
-                               FontSize="13"
-                               FontWeight="Bold"
-                               Foreground="#F3F4F6"
+                               FontSize="11.5"
+                               Foreground="#B8C0D2"
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>
-                <TextBlock x:Name="SubtitleText"
-                           Text=""
-                           FontFamily="Microsoft JhengHei UI, Segoe UI"
-                           FontSize="11.5"
-                           Foreground="#B8C0D2"
-                           TextTrimming="CharacterEllipsis" />
-            </StackPanel>
-        </Grid>
-    </Border>
+            </Grid>
+        </Border>
+    </Grid>
 </Window>

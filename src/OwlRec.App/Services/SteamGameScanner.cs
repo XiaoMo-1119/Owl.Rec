@@ -42,7 +42,7 @@ public static class GameLibraryScanner
     private static readonly string[] ExcludedNameTokens =
     [
         "redistributable", "proton", "steam linux runtime", "steamvr",
-        "dedicated server", "soundtrack", "artbook", "mod tools", "sdk"
+        "dedicated server", "soundtrack", "artbook", "mod tools", "sdk", "driver booster"
     ];
 
     private static readonly string[] IgnoredExePrefixes =
@@ -89,33 +89,48 @@ public static class GameLibraryScanner
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var existingExePaths = existingProfiles
-            .Select(p => p.ExecutablePath)
+            .Select(p => NormalizeExecutablePath(p.ExecutablePath))
             .Where(p => !string.IsNullOrWhiteSpace(p))
-            .Select(p => Path.GetFullPath(p!))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var existingProcessNames = existingProfiles
             .SelectMany(p => p.ProcessNames)
-            .Select(Path.GetFileNameWithoutExtension)
+            .Select(NormalizeProcessName)
             .Where(p => !string.IsNullOrWhiteSpace(p))
-            .Select(p => p!)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var results = new List<DiscoveredGame>();
-
-        if (normPlatform is "all" or "steam")
-        {
-            results.AddRange(ScanSteamGames(driveFilter, existingProfiles, existingExePaths, existingProcessNames));
-        }
 
         if (normPlatform is "all" or "riot")
         {
             results.AddRange(ScanRiotGames(driveFilter, existingProfiles, existingExePaths, existingProcessNames));
         }
 
-        return results
-            .GroupBy(g => g.GameId, StringComparer.OrdinalIgnoreCase)
-            .Select(grp => grp.First())
+        if (normPlatform is "all" or "steam")
+        {
+            results.AddRange(ScanSteamGames(driveFilter, existingProfiles, existingExePaths, existingProcessNames));
+        }
+
+        var gameIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var processNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var executablePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var uniqueGames = new List<DiscoveredGame>();
+        foreach (var game in results)
+        {
+            var processName = NormalizeProcessName(game.ProcessName);
+            var executablePath = NormalizeExecutablePath(game.ExecutablePath);
+            if (gameIds.Contains(game.GameId) || processNames.Contains(processName) || executablePaths.Contains(executablePath))
+            {
+                continue;
+            }
+
+            gameIds.Add(game.GameId);
+            processNames.Add(processName);
+            executablePaths.Add(executablePath);
+            uniqueGames.Add(game);
+        }
+
+        return uniqueGames
             .OrderBy(g => g.AlreadyAdded)
             .ThenBy(g => g.Platform, StringComparer.OrdinalIgnoreCase)
             .ThenBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase)
@@ -124,13 +139,18 @@ public static class GameLibraryScanner
 
     public static GameProfile CreateProfileFromDiscovery(DiscoveredGame game)
     {
-        var isLol = string.Equals(game.GameId, "lol", StringComparison.OrdinalIgnoreCase);
         var isDarktide = string.Equals(game.GameId, "darktide", StringComparison.OrdinalIgnoreCase);
 
         return new GameProfile
         {
             GameId = game.GameId,
-            DisplayName = isLol ? "英雄聯盟" : game.Name,
+            DisplayName = game.GameId.ToLowerInvariant() switch
+            {
+                "tft" => "聯盟戰棋",
+                "riot_valorant" => "特戰英豪 (VALORANT)",
+                "lol" => "英雄聯盟",
+                _ => game.Name
+            },
             ProcessNames = [game.ProcessName],
             RecordingMode = isDarktide ? RecordingMode.FullMatch : RecordingMode.ReplayBufferAndHighlights,
             IsBuiltIn = false,
@@ -184,12 +204,13 @@ public static class GameLibraryScanner
                         continue;
                     }
 
-                    if (!seenAppIds.Add(appId) || ExcludedAppIds.Contains(appId))
+                    if (seenAppIds.Contains(appId) || ExcludedAppIds.Contains(appId))
                     {
                         continue;
                     }
 
-                    if (ExcludedNameTokens.Any(tok => name.Contains(tok, StringComparison.OrdinalIgnoreCase)))
+                    if (ExcludedNameTokens.Any(tok => name.Contains(tok, StringComparison.OrdinalIgnoreCase) ||
+                                                      installDirName.Contains(tok, StringComparison.OrdinalIgnoreCase)))
                     {
                         continue;
                     }
@@ -204,6 +225,7 @@ public static class GameLibraryScanner
                     var gameId = appId == "1361210" ? "darktide" : $"steam_{appId}";
                     var alreadyAdded = IsAlreadyAdded(gameId, exePath, procName, existingProfiles, existingExePaths, existingProcessNames);
 
+                    seenAppIds.Add(appId);
                     results.Add(new DiscoveredGame(
                         appId,
                         name,
@@ -249,7 +271,7 @@ public static class GameLibraryScanner
                         if (m.Success)
                         {
                             var dir = m.Groups[1].Value.Trim().Replace('/', Path.DirectorySeparatorChar);
-                            if (Directory.Exists(dir)) candidateDirs.Add(dir);
+                            if (!IsExcludedRiotPath(dir) && Directory.Exists(dir)) candidateDirs.Add(dir);
                         }
                     }
                     catch { }
@@ -279,7 +301,7 @@ public static class GameLibraryScanner
                         if (!string.IsNullOrWhiteSpace(installLoc))
                         {
                             var normalized = installLoc.Trim().Trim('"').Replace('/', Path.DirectorySeparatorChar);
-                            if (Directory.Exists(normalized)) candidateDirs.Add(normalized);
+                            if (!IsExcludedRiotPath(normalized) && Directory.Exists(normalized)) candidateDirs.Add(normalized);
                         }
                     }
                 }
@@ -306,9 +328,7 @@ public static class GameLibraryScanner
                 {
                     foreach (var subDir in Directory.EnumerateDirectories(riotBase))
                     {
-                        var folderName = Path.GetFileName(subDir);
-                        if (folderName.Contains("Riot Client", StringComparison.OrdinalIgnoreCase)) continue;
-                        candidateDirs.Add(subDir);
+                        if (!IsExcludedRiotPath(subDir)) candidateDirs.Add(subDir);
                     }
                 }
                 catch { }
@@ -343,6 +363,23 @@ public static class GameLibraryScanner
 
     private static (string AppId, string GameId, string Name, string ExePath, string ProcName)? ResolveRiotGameFromDir(string dir)
     {
+        if (IsExcludedRiotPath(dir)) return null;
+
+        dir = Path.TrimEndingDirectorySeparator(dir);
+        var folderName = Path.GetFileName(dir);
+
+        const string tftBinary = "TFTClient-Win64-Shipping.exe";
+        var tftExe = new[]
+        {
+            Path.Combine(dir, tftBinary),
+            Path.Combine(dir, "Live", tftBinary),
+            Path.Combine(dir, "Live", "Game", tftBinary)
+        }.FirstOrDefault(File.Exists) ?? FindRiotBinary(dir, tftBinary);
+        if (tftExe is not null)
+        {
+            return ("riot_tft", "tft", "聯盟戰棋 (Teamfight Tactics)", tftExe, "TFTClient-Win64-Shipping");
+        }
+
         var lolGameExe = Path.Combine(dir, "Game", "League of Legends.exe");
         var lolClientExe = Path.Combine(dir, "LeagueClient.exe");
         if (File.Exists(lolGameExe))
@@ -354,14 +391,15 @@ public static class GameLibraryScanner
             return ("riot_lol", "lol", "英雄聯盟 (League of Legends)", lolClientExe, "League of Legends");
         }
 
-        var valExe = Path.Combine(dir, "live", "ShooterGame", "Binaries", "Win64", "VALORANT-Win64-Shipping.exe");
-        if (!File.Exists(valExe))
+        const string valorantBinary = "VALORANT-Win64-Shipping.exe";
+        var valExe = new[]
         {
-            valExe = Path.Combine(dir, "ShooterGame", "Binaries", "Win64", "VALORANT-Win64-Shipping.exe");
-        }
-        if (File.Exists(valExe))
+            Path.Combine(dir, "live", "ShooterGame", "Binaries", "Win64", valorantBinary),
+            Path.Combine(dir, "ShooterGame", "Binaries", "Win64", valorantBinary)
+        }.FirstOrDefault(File.Exists) ?? FindRiotBinary(dir, valorantBinary);
+        if (valExe is not null)
         {
-            return ("riot_valorant", "riot_valorant", "VALORANT", valExe, Path.GetFileNameWithoutExtension(valExe));
+            return ("riot_valorant", "riot_valorant", "特戰英豪 (VALORANT)", valExe, "VALORANT-Win64-Shipping");
         }
 
         var lorExe = Path.Combine(dir, "Game", "LoR.exe");
@@ -376,9 +414,10 @@ public static class GameLibraryScanner
             return ("riot_2xko", "riot_2xko", "2XKO", twoXko, "2XKO");
         }
 
-        // Generic fallback for any other Riot folder under Riot Games (depth <= 4)
-        var folderName = Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        var fallbackExe = FindBestGameExecutable(dir, folderName, folderName, maxDepth: 4);
+        if (folderName.Equals("live", StringComparison.OrdinalIgnoreCase) ||
+            folderName.Equals("game", StringComparison.OrdinalIgnoreCase)) return null;
+
+        var fallbackExe = FindBestGameExecutable(dir, folderName, folderName, maxDepth: 4, riot: true);
         if (!string.IsNullOrWhiteSpace(fallbackExe))
         {
             var proc = Path.GetFileNameWithoutExtension(fallbackExe);
@@ -389,6 +428,23 @@ public static class GameLibraryScanner
         return null;
     }
 
+    private static string? FindRiotBinary(string dir, string binary) =>
+        EnumerateExesBounded(dir, maxDepth: 4, riot: true)
+            .FirstOrDefault(exe => Path.GetFileName(exe).Equals(binary, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsExcludedRiotPath(string path) =>
+        path.Split(['\\', '/']).Any(part => IsRiotUtilityName(part) ||
+            part.Equals("DirectX", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsRiotUtilityName(string name) =>
+        name.Contains("Riot Client", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("RiotClientServices", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("RiotClientUx", StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith("RiotClient", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("Vanguard", StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith("vgc", StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith("vgtray", StringComparison.OrdinalIgnoreCase);
+
     private static bool IsAlreadyAdded(
         string gameId,
         string exePath,
@@ -397,9 +453,25 @@ public static class GameLibraryScanner
         HashSet<string> existingExePaths,
         HashSet<string> existingProcessNames)
     {
-        return existingExePaths.Contains(Path.GetFullPath(exePath)) ||
-               existingProcessNames.Contains(procName) ||
+        return existingExePaths.Contains(NormalizeExecutablePath(exePath)) ||
+               existingProcessNames.Contains(NormalizeProcessName(procName)) ||
                existingProfiles.Any(p => string.Equals(p.GameId, gameId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string NormalizeExecutablePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        path = path.Trim().Trim('"');
+        try { return Path.GetFullPath(path); }
+        catch (ArgumentException) { return path; }
+        catch (NotSupportedException) { return path; }
+        catch (IOException) { return path; }
+    }
+
+    private static string NormalizeProcessName(string? name)
+    {
+        var fileName = Path.GetFileName(name?.Trim().Trim('"')) ?? string.Empty;
+        return fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? fileName[..^4] : fileName;
     }
 
     private static string NormalizeDriveRoot(string path)
@@ -483,18 +555,18 @@ public static class GameLibraryScanner
         return m.Success ? m.Groups[1].Value.Trim() : null;
     }
 
-    private static string? FindBestGameExecutable(string gameDir, string installDirName, string gameName, int maxDepth = 2)
+    private static string? FindBestGameExecutable(string gameDir, string installDirName, string gameName, int maxDepth = 2, bool riot = false)
     {
         var candidates = new List<(string Path, long Size, int Score)>();
 
         try
         {
-            var exes = EnumerateExesBounded(gameDir, maxDepth: maxDepth);
+            var exes = EnumerateExesBounded(gameDir, maxDepth, riot);
             foreach (var exe in exes)
             {
                 var fileName = Path.GetFileNameWithoutExtension(exe);
-                if (IgnoredExePrefixes.Any(p => fileName.StartsWith(p, StringComparison.OrdinalIgnoreCase) ||
-                                                fileName.Contains("crash", StringComparison.OrdinalIgnoreCase)))
+                if (fileName.Contains("crash", StringComparison.OrdinalIgnoreCase) ||
+                    IgnoredExePrefixes.Any(p => fileName.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
                 }
@@ -533,35 +605,27 @@ public static class GameLibraryScanner
             .FirstOrDefault();
     }
 
-    private static IEnumerable<string> EnumerateExesBounded(string dir, int maxDepth, int currentDepth = 0)
+    private static IEnumerable<string> EnumerateExesBounded(string dir, int maxDepth, bool riot, int currentDepth = 0)
     {
-        IEnumerable<string> files;
+        var options = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        string[] files;
+        string[] subDirs;
         try
         {
-            files = Directory.EnumerateFiles(dir, "*.exe");
+            files = Directory.GetFiles(dir, "*.exe", options);
+            subDirs = currentDepth < maxDepth ? Directory.GetDirectories(dir, "*", options) : [];
         }
-        catch
+        catch (IOException) { yield break; }
+        catch (UnauthorizedAccessException) { yield break; }
+
+        foreach (var file in files)
         {
-            yield break;
+            if (!riot || !IsRiotUtilityName(Path.GetFileNameWithoutExtension(file))) yield return file;
         }
-
-        foreach (var f in files) yield return f;
-
-        if (currentDepth >= maxDepth) yield break;
-
-        IEnumerable<string> subDirs;
-        try
-        {
-            subDirs = Directory.EnumerateDirectories(dir);
-        }
-        catch
-        {
-            yield break;
-        }
-
         foreach (var sub in subDirs)
         {
-            foreach (var f in EnumerateExesBounded(sub, maxDepth, currentDepth + 1))
+            if (riot && IsExcludedRiotPath(sub)) continue;
+            foreach (var f in EnumerateExesBounded(sub, maxDepth, riot, currentDepth + 1))
             {
                 yield return f;
             }

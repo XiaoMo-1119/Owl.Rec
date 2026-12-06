@@ -32,7 +32,8 @@ public enum VideoResolutionPreset
     P720,
     P1080,
     P1440,
-    Native
+    Native,
+    P2160
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -212,7 +213,7 @@ public sealed class AppSettings
     public static string GetDefaultOutputDirectory() =>
         Path.Combine(AppContext.BaseDirectory, "Videos");
 
-    public int SettingsSchemaVersion { get; set; } = 4;
+    public int SettingsSchemaVersion { get; set; } = 5;
     public string Language { get; set; } = "zh-TW";
     public CaptureSourceMode CaptureSource { get; set; } = CaptureSourceMode.AutoGameMonitorDxgi;
     public int MonitorIndex { get; set; } = 0;
@@ -301,6 +302,38 @@ public sealed class AppSettings
                 string.IsNullOrWhiteSpace(g.ExecutablePath));
 
             SettingsSchemaVersion = 4;
+        }
+
+        if (SettingsSchemaVersion < 5)
+        {
+            var comparer = StringComparer.OrdinalIgnoreCase;
+            string[] riotClientNames = ["Riot Client", "RiotClientServices", "RiotClientUx"];
+            const string tftProcess = "TFTClient-Win64-Shipping";
+
+            GameProfiles.RemoveAll(g =>
+                comparer.Equals(g.GameId, "riot_live") || comparer.Equals(g.GameId, "riot_riot_client") ||
+                g.ProcessNames?.Any(p => riotClientNames.Contains(Path.GetFileNameWithoutExtension(p), comparer)) == true ||
+                g.ExecutablePath?.Contains("RiotClientServices", StringComparison.OrdinalIgnoreCase) == true);
+
+            var tftProfiles = GameProfiles.Where(g =>
+                comparer.Equals(g.GameId, "tft") || comparer.Equals(g.GameId, "riot_teamfight_tactics") ||
+                g.ProcessNames?.Any(p => comparer.Equals(Path.GetFileNameWithoutExtension(p), tftProcess)) == true).ToList();
+            var tft = tftProfiles.FirstOrDefault(g => comparer.Equals(g.GameId, "tft")) ?? tftProfiles.FirstOrDefault();
+            if (tft is not null)
+            {
+                if (string.IsNullOrWhiteSpace(tft.ExecutablePath))
+                {
+                    tft.ExecutablePath = tftProfiles.Select(g => g.ExecutablePath).FirstOrDefault(p =>
+                        comparer.Equals(Path.GetFileNameWithoutExtension(p), tftProcess));
+                }
+                tft.GameId = "tft";
+                tft.DisplayName = "聯盟戰棋";
+                tft.ProcessNames = [tftProcess];
+                GameProfiles.RemoveAll(g => g != tft && tftProfiles.Contains(g));
+            }
+
+            GameProfiles = GameProfiles.DistinctBy(g => g.GameId, comparer).ToList();
+            SettingsSchemaVersion = 5;
         }
 
         if (string.IsNullOrWhiteSpace(OutputDirectory))

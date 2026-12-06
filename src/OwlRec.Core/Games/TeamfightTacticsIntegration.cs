@@ -1,0 +1,452 @@
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using OwlRec.Core.Models;
+
+namespace OwlRec.Core.Games;
+
+public sealed record TftLiveClientFrame(
+    string? PlayerName,
+    ClipMetadata Metadata,
+    MatchInfo? MatchStarted,
+    MatchResultInfo? MatchEnded);
+
+public sealed class TftEventParser
+{
+    internal const string Id = "tft";
+    internal const string Name = "聯盟戰棋";
+    private const RegexOptions LogOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+    private static readonly Regex Placement = new(@"\b(?:final\s*)?(?:rank|placement)\s*[:=#]?\s*([1-8])\b", LogOptions);
+    private static readonly Regex WinStreak = new(@"\bwin[\s_-]*streak\s*[:=]?\s*(\d+)\b", LogOptions);
+    private static readonly Regex Stage = new(@"\b(?:stage|round)\s*[:=]?\s*(\d+\s*-\s*\d+)\b", LogOptions);
+    private static readonly Regex ThreeStar = new(@"\b3[\s_-]*star\b|三星", LogOptions);
+    private static readonly Regex Objective = new(@"\b(carousel|augment)\b", LogOptions);
+    private static readonly Regex RoundLoss = new(@"\bround[\s:_-]*(?:loss|lost|defeat)\b|\b(?:lost|lose)\s+(?:the\s+)?round\b", LogOptions);
+    private static readonly Regex RoundWin = new(@"\bround[\s:_-]*(?:win|won|victory)\b|\bwon\s+(?:the\s+)?round\b|\bplayer[\s:_-]*eliminat(?:ed|ion)\b", LogOptions);
+    private static readonly Regex GameStart = new(@"\b(?:game|match)[\s:_-]*start(?:ed)?\b", LogOptions);
+
+    private double? _lastGameTime;
+    private bool _started;
+    private bool _ended;
+
+    public TftLiveClientFrame? ParseLiveClientJson(string json, DateTimeOffset timestampUtc)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            var gameData = RiotLocalClient.Property(root, "gameData");
+            var mode = RiotLocalClient.Text(gameData, "gameMode");
+            if (mode is not null && !mode.StartsWith("TFT", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            var gameTime = RiotLocalClient.Number(gameData, "gameTime");
+            if (gameTime < 0 || gameTime > TimeSpan.FromDays(1).TotalSeconds) gameTime = null;
+            if (gameTime.HasValue && _lastGameTime.HasValue && gameTime.Value < _lastGameTime.Value - 5)
+            {
+                _started = false;
+                _ended = false;
+            }
+            _lastGameTime = gameTime ?? _lastGameTime;
+
+            var activePlayer = RiotLocalClient.Property(root, "activePlayer");
+            var playerName = RiotLocalClient.Text(activePlayer, "riotId") ??
+                             RiotLocalClient.Text(activePlayer, "summonerName") ??
+                             RiotLocalClient.Text(activePlayer, "riotIdGameName");
+            var metadata = new ClipMetadata { GameMode = mode, MatchDurationSeconds = gameTime };
+            var events = RiotLocalClient.Property(RiotLocalClient.Property(root, "events"), "Events");
+            var hasStart = false;
+            JsonElement gameEnd = default;
+            if (events.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var entry in events.EnumerateArray())
+                {
+                    switch (RiotLocalClient.Text(entry, "EventName"))
+                    {
+                        case "GameStart":
+                            hasStart = true;
+                            break;
+                        case "GameEnd":
+                            gameEnd = entry;
+                            break;
+                    }
+                }
+            }
+
+            MatchInfo? start = null;
+            MatchResultInfo? end = null;
+            if (!_started && !_ended && (hasStart || gameTime > 0))
+            {
+                _started = true;
+                start = new MatchInfo(Id, Name, $"{Name} 對局", metadata, timestampUtc, gameTime);
+            }
+
+            if (!_ended && gameEnd.ValueKind == JsonValueKind.Object)
+            {
+                _ended = true;
+                var result = RiotLocalClient.Text(gameEnd, "Result");
+                var gameEndTime = RiotLocalClient.Number(gameEnd, "EventTime") ?? gameTime;
+                var endMetadata = new ClipMetadata { GameMode = mode, MatchDurationSeconds = gameEndTime, Result = result };
+                end = new MatchResultInfo(Id, Name, $"{Name} 對局", endMetadata, timestampUtc, gameEndTime);
+            }
+
+            return new TftLiveClientFrame(playerName, metadata, start, end);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public DetectedGameEvent? ParseLogLine(string line, DateTimeOffset timestampUtc)
+    {
+        var placement = Placement.Match(line);
+        if (placement.Success)
+        {
+            var rank = placement.Groups[1].Value[0] - '0';
+            var label = rank <= 4 ? $"第 {rank} 名 · 前四勝出" : $"第 {rank} 名";
+            var metadata = new ClipMetadata { Result = rank <= 4 ? "Win" : "Lose" };
+            return new DetectedGameEvent(Id, TimelineEventType.MissionEnd, label, timestampUtc, metadata);
+        }
+
+        var streak = WinStreak.Match(line);
+        if (streak.Success && int.TryParse(streak.Groups[1].Value, out var wins) && wins >= 5)
+            return new DetectedGameEvent(Id, TimelineEventType.Multikill, $"{wins} 連勝", timestampUtc);
+        if (ThreeStar.IsMatch(line))
+            return new DetectedGameEvent(Id, TimelineEventType.Multikill, "三星升級", timestampUtc);
+        if (RoundLoss.IsMatch(line))
+            return new DetectedGameEvent(Id, TimelineEventType.Death, "回合失利", timestampUtc);
+        if (RoundWin.IsMatch(line))
+            return new DetectedGameEvent(Id, TimelineEventType.Kill, "回合勝利", timestampUtc);
+
+        var stage = Stage.Match(line);
+        if (stage.Success)
+            return new DetectedGameEvent(Id, TimelineEventType.Objective, $"Stage {stage.Groups[1].Value.Replace(" ", "")}", timestampUtc);
+        var objective = Objective.Match(line);
+        if (objective.Success)
+        {
+            var label = objective.Value.Equals("Carousel", StringComparison.OrdinalIgnoreCase) ? "選秀" : "增幅裝置";
+            return new DetectedGameEvent(Id, TimelineEventType.Objective, label, timestampUtc);
+        }
+
+        return GameStart.IsMatch(line)
+            ? new DetectedGameEvent(Id, TimelineEventType.MissionStart, "對局開始", timestampUtc)
+            : null;
+    }
+}
+
+public sealed class TeamfightTacticsIntegration : IGameIntegration
+{
+    private const string Endpoint = "https://127.0.0.1:2999/liveclientdata/allgamedata";
+    private readonly HttpClient _http = RiotLocalClient.CreateHttpClient();
+    private readonly RiotMonitoringTask _monitor = new();
+    private TftEventParser _parser = new();
+    private DateTimeOffset? _matchStartUtc;
+    private ClipMetadata? _metadata;
+    private MatchResultInfo? _pendingEnd;
+    private bool _matchEnded;
+
+    public string GameId => TftEventParser.Id;
+    public event Action<MatchInfo>? MatchStarted;
+    public event Action<MatchResultInfo>? MatchEnded;
+    public event Action<DetectedGameEvent>? GameEventDetected;
+
+    public Task StartMonitoringAsync(int processId, CancellationToken ct = default) =>
+        StartMonitoringAsync(processId, executablePath: null, ct);
+
+    internal async Task StartMonitoringAsync(int processId, string? executablePath, CancellationToken ct = default)
+    {
+        await StopMonitoringAsync();
+        _parser = new TftEventParser();
+        _metadata = null;
+        _matchEnded = false;
+        _monitor.Start(token => PollAsync(GetLogDirectories(executablePath), new RiotLogTail(processId), token), ct);
+    }
+
+    public async Task StopMonitoringAsync()
+    {
+        await _monitor.StopAsync();
+        if (_matchStartUtc.HasValue)
+        {
+            var now = DateTimeOffset.UtcNow;
+            CompleteMatch(_pendingEnd ?? new MatchResultInfo(
+                GameId, TftEventParser.Name, $"{TftEventParser.Name} 對局",
+                BuildMetadata(null, now), now, Elapsed(now)));
+        }
+    }
+
+    private async Task PollAsync(IReadOnlyList<string> logDirectories, RiotLogTail tail, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                var json = await _http.GetStringAsync(Endpoint, ct);
+                var frame = _parser.ParseLiveClientJson(json, DateTimeOffset.UtcNow);
+                if (frame is not null)
+                {
+                    if (frame.MatchStarted is { } start)
+                    {
+                        if (_pendingEnd is { } previousEnd) CompleteMatch(previousEnd);
+                        StartMatch(start);
+                    }
+                    if (_matchStartUtc.HasValue)
+                    {
+                        _metadata = frame.Metadata;
+                        _pendingEnd ??= frame.MatchEnded;
+                    }
+                }
+            }
+            catch (HttpRequestException) { }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+
+            await tail.ReadNewLinesAsync(FindLatestLog(logDirectories), HandleLogLine, ct);
+            // Give the log a moment to supply a placement after the live client announces GameEnd.
+            if (_pendingEnd is { } end && DateTimeOffset.UtcNow >= end.TimestampUtc.AddSeconds(4))
+            {
+                GameEventDetected?.Invoke(new DetectedGameEvent(
+                    GameId, TimelineEventType.MissionEnd, "對局結束", end.TimestampUtc, end.Metadata, end.GameTimeSeconds));
+                CompleteMatch(end);
+            }
+
+            await Task.Delay(750, ct);
+        }
+    }
+
+    private void HandleLogLine(string line)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var detected = _parser.ParseLogLine(line, now);
+        if (detected is null) return;
+        if (_matchEnded && detected.EventType != TimelineEventType.MissionStart && detected.Label != "Stage 1-1") return;
+        if (detected.EventType == TimelineEventType.MissionStart && _matchStartUtc.HasValue) return;
+
+        if (!_matchStartUtc.HasValue)
+            StartMatch(new MatchInfo(GameId, TftEventParser.Name, $"{TftEventParser.Name} 對局", _metadata, now));
+
+        var gameTime = _pendingEnd?.GameTimeSeconds ?? Elapsed(now);
+        var metadata = BuildMetadata(detected.MetadataSnapshot?.Result, now);
+        GameEventDetected?.Invoke(detected with { MetadataSnapshot = metadata, GameTimeSeconds = gameTime });
+        if (detected.EventType == TimelineEventType.MissionEnd)
+        {
+            CompleteMatch(new MatchResultInfo(GameId, TftEventParser.Name,
+                $"{TftEventParser.Name} · {detected.Label}", metadata, now, gameTime));
+        }
+    }
+
+    private double Elapsed(DateTimeOffset now) => Math.Max(0, (now - (_matchStartUtc ?? now)).TotalSeconds);
+
+    private ClipMetadata BuildMetadata(string? result, DateTimeOffset now) => new()
+    {
+        GameMode = _metadata?.GameMode,
+        MatchDurationSeconds = _pendingEnd?.GameTimeSeconds ?? Math.Max(_metadata?.MatchDurationSeconds ?? 0, Elapsed(now)),
+        Result = result
+    };
+
+    private void StartMatch(MatchInfo start)
+    {
+        if (_matchStartUtc.HasValue)
+        {
+            if (start.GameTimeSeconds.HasValue) _matchStartUtc = start.TimestampUtc.AddSeconds(-start.GameTimeSeconds.Value);
+            return;
+        }
+
+        _matchEnded = false;
+        _matchStartUtc = start.TimestampUtc.AddSeconds(-(start.GameTimeSeconds ?? 0));
+        MatchStarted?.Invoke(start);
+    }
+
+    private void CompleteMatch(MatchResultInfo end)
+    {
+        _matchStartUtc = null;
+        _pendingEnd = null;
+        _metadata = null;
+        _matchEnded = true;
+        MatchEnded?.Invoke(end);
+    }
+
+    private static string[] GetLogDirectories(string? executablePath)
+    {
+        var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)
+        })
+        {
+            if (root.Length == 0) continue;
+            var product = Path.Combine(root, "Riot Games", "Teamfight Tactics");
+            directories.Add(Path.Combine(product, "Saved", "Logs"));
+            directories.Add(Path.Combine(product, "Logs"));
+        }
+
+        var install = Path.GetDirectoryName(executablePath);
+        for (var depth = 0; depth <= 4 && !string.IsNullOrEmpty(install); depth++)
+        {
+            directories.Add(Path.Combine(install, "Saved", "Logs"));
+            directories.Add(Path.Combine(install, "Logs"));
+            if (Path.GetFileName(install).Equals("Teamfight Tactics", StringComparison.OrdinalIgnoreCase)) break;
+            install = Path.GetDirectoryName(install);
+        }
+
+        return directories.ToArray();
+    }
+
+    private static FileInfo? FindLatestLog(IEnumerable<string> directories)
+    {
+        FileInfo? newest = null;
+        foreach (var directory in directories)
+        {
+            try
+            {
+                foreach (var file in new DirectoryInfo(directory).EnumerateFiles("*.log"))
+                {
+                    if (newest is null || file.LastWriteTimeUtc > newest.LastWriteTimeUtc ||
+                        (file.LastWriteTimeUtc == newest.LastWriteTimeUtc && file.CreationTimeUtc > newest.CreationTimeUtc))
+                        newest = file;
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        return newest;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopMonitoringAsync();
+        _http.Dispose();
+    }
+}
+
+internal static class RiotLocalClient
+{
+    public static HttpClient CreateHttpClient() => new(new HttpClientHandler
+    {
+        AllowAutoRedirect = false,
+        UseProxy = false,
+        ServerCertificateCustomValidationCallback = (request, _, _, _) =>
+            request.RequestUri is { Scheme: "https", Host: "127.0.0.1" }
+    }) { Timeout = TimeSpan.FromSeconds(2) };
+
+    public static JsonElement Property(JsonElement value, string name) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var property) ? property : default;
+
+    public static string? Text(JsonElement value, string name) =>
+        Property(value, name) is { ValueKind: JsonValueKind.String } property ? property.GetString() : null;
+
+    public static int? Integer(JsonElement value, string name) =>
+        Property(value, name) is { ValueKind: JsonValueKind.Number } property && property.TryGetInt32(out var number)
+            ? number : null;
+
+    public static double? Number(JsonElement value, string name) =>
+        Property(value, name) is { ValueKind: JsonValueKind.Number } property && property.TryGetDouble(out var number) &&
+        double.IsFinite(number) ? number : null;
+}
+
+internal sealed class RiotMonitoringTask
+{
+    private CancellationTokenSource? _cts;
+    private Task? _task;
+
+    public void Start(Func<CancellationToken, Task> monitor, CancellationToken ct)
+    {
+        _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var token = _cts.Token;
+        _task = Task.Run(() => monitor(token), CancellationToken.None);
+    }
+
+    public async Task StopAsync()
+    {
+        if (_cts is null) return;
+        var cts = _cts;
+        var task = _task!;
+        _cts = null;
+        _task = null;
+        using (cts)
+        {
+            cts.Cancel();
+            try { await task; }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+        }
+    }
+}
+
+internal sealed class RiotLogTail
+{
+    private readonly DateTime _processStartUtc;
+    private readonly byte[] _buffer = new byte[16384];
+    private readonly byte[] _line = new byte[65536];
+    private string? _path;
+    private DateTime _creationTimeUtc;
+    private long _offset;
+    private int _lineLength;
+    private bool _skipLine;
+
+    public RiotLogTail(int processId)
+    {
+        _processStartUtc = DateTime.UtcNow;
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(processId);
+            _processStartUtc = process.StartTime.ToUniversalTime();
+        }
+        catch (ArgumentException) { }
+        catch (InvalidOperationException) { }
+        catch (System.ComponentModel.Win32Exception) { }
+    }
+
+    public async Task ReadNewLinesAsync(FileInfo? file, Action<string> onLine, CancellationToken ct)
+    {
+        if (file is null) return;
+        try
+        {
+            using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, bufferSize: 4096, useAsync: true);
+            if (!file.FullName.Equals(_path, StringComparison.OrdinalIgnoreCase) || file.CreationTimeUtc != _creationTimeUtc)
+            {
+                _path = file.FullName;
+                _creationTimeUtc = file.CreationTimeUtc;
+                _offset = _creationTimeUtc >= _processStartUtc.AddSeconds(-2) ? 0 : stream.Length;
+                _lineLength = 0;
+                _skipLine = false;
+            }
+            if (stream.Length < _offset)
+            {
+                _offset = 0;
+                _lineLength = 0;
+                _skipLine = false;
+            }
+
+            stream.Position = _offset;
+            var remaining = stream.Length - _offset;
+            while (remaining > 0)
+            {
+                var count = await stream.ReadAsync(_buffer.AsMemory(0, (int)Math.Min(_buffer.Length, remaining)), ct);
+                if (count == 0) break;
+                _offset += count;
+                remaining -= count;
+                for (var index = 0; index < count; index++)
+                {
+                    if (_buffer[index] == '\n')
+                    {
+                        if (!_skipLine && _lineLength > 0)
+                            onLine(Encoding.UTF8.GetString(_line, 0, _lineLength).TrimEnd('\r'));
+                        _lineLength = 0;
+                        _skipLine = false;
+                    }
+                    else if (!_skipLine)
+                    {
+                        if (_lineLength < _line.Length) _line[_lineLength++] = _buffer[index];
+                        else _skipLine = true;
+                    }
+                }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+}

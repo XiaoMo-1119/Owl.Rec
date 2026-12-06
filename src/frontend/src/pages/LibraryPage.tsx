@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   CheckSquare,
@@ -112,7 +113,7 @@ function MatchRow({
         ? `${t('library.tab.highlights')} · ${chapterCount}`
         : t('library.tab.highlights')
       : clip.clipType === 'TrimmedExport'
-      ? 'Export'
+      ? t('library.tab.trimmedExport')
       : t('library.tab.replay');
 
   const diffMin = Math.max(0, Math.floor((Date.now() - new Date(clip.createdAtUtc).getTime()) / 60000));
@@ -225,7 +226,7 @@ function MatchRow({
                   isWin ? 'bg-[#4AC97E]/15 text-[#4AC97E]' : 'bg-[#F03A38]/15 text-[#F03A38]'
                 }`}
               >
-                {isWin ? 'VICTORY' : 'DEFEAT'}
+                {isWin ? t('library.victory') : t('library.defeat')}
               </span>
             )}
           </div>
@@ -324,8 +325,10 @@ export function LibraryPage({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [batchBusy, setBatchBusy] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const [lastPickedGameId, setLastPickedGameId] = useState<string>('');
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const dropdownBtnRef = useRef<HTMLButtonElement>(null);
+  const dropdownMenuRef = useRef<HTMLDivElement>(null);
 
   const typeTabs: { id: ClipType | 'ALL' | 'FAVORITES'; label: string }[] = [
     { id: 'ALL', label: t('library.tab.all') },
@@ -336,14 +339,34 @@ export function LibraryPage({
   ];
 
   useEffect(() => {
+    if (!dropdownOpen) return;
     const onOutsideClick = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setDropdownOpen(false);
+      const target = e.target as Node;
+      if (dropdownBtnRef.current?.contains(target) || dropdownMenuRef.current?.contains(target)) {
+        return;
       }
+      setDropdownOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDropdownOpen(false);
+    };
+    const onScrollOrResize = (e: Event) => {
+      if (e.target instanceof Node && dropdownMenuRef.current?.contains(e.target)) {
+        return;
+      }
+      setDropdownOpen(false);
     };
     window.addEventListener('mousedown', onOutsideClick);
-    return () => window.removeEventListener('mousedown', onOutsideClick);
-  }, []);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('resize', onScrollOrResize);
+    return () => {
+      window.removeEventListener('mousedown', onOutsideClick);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
+  }, [dropdownOpen]);
 
   // Build available games dynamically from recorded clips + configured non-generic profiles
   const availableGames = useMemo(() => {
@@ -487,13 +510,13 @@ export function LibraryPage({
   return (
     <div className="h-full flex flex-col overflow-hidden">
       {/* Top Game Filter & Controls Bar */}
-      <div className="shrink-0 px-6 pt-4 pb-3 border-b border-white/[0.09] space-y-3 bg-[#0B0E17]/52 backdrop-blur-xl">
+      <div className="relative z-30 shrink-0 px-6 pt-4 pb-3 border-b border-white/[0.09] space-y-3 bg-[#0B0E17]/52 backdrop-blur-xl">
         {!status.ffmpegReady && (
           <div className="dpm-glass rounded-md p-3 flex items-center justify-between gap-4 border-l-2 border-l-[#FFD47D]">
             <div>
-              <p className="text-xs font-bold text-white">尚未偵測到 FFmpeg 錄影核心</p>
+              <p className="text-xs font-bold text-white">{t('library.ffmpegMissingTitle')}</p>
               <p className="text-[11px] text-[#9B9C9E]">
-                {ffmpegDownloading ? ffmpegDownloading.statusText : '下載官方免安裝版 ffmpeg.exe 至本地即可開始錄影'}
+                {ffmpegDownloading ? ffmpegDownloading.statusText : t('library.ffmpegMissingDesc')}
               </p>
             </div>
             {ffmpegDownloading ? (
@@ -507,7 +530,7 @@ export function LibraryPage({
                 className="btn-press dpm-gold-cta flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold shrink-0 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                自動下載 FFmpeg
+                {t('library.ffmpegDownloadAuto')}
               </button>
             )}
           </div>
@@ -532,9 +555,17 @@ export function LibraryPage({
             </button>
 
             {availableGames.length > 0 && activeDropdownGame && (
-              <div ref={dropdownRef} className="relative">
+              <div className="relative">
                 <button
-                  onClick={() => setDropdownOpen((o) => !o)}
+                  ref={dropdownBtnRef}
+                  onClick={() => {
+                    if (!dropdownOpen && dropdownBtnRef.current) {
+                      const rect = dropdownBtnRef.current.getBoundingClientRect();
+                      const left = Math.max(8, Math.min(rect.left, window.innerWidth - 252));
+                      setDropdownPos({ top: rect.bottom + 6, left });
+                    }
+                    setDropdownOpen((o) => !o);
+                  }}
                   className={`btn-press flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-semibold border cursor-pointer ${
                     selectedGame !== 'all'
                       ? 'bg-[#A6B0F2]/18 border-[#A6B0F2]/60 text-white'
@@ -551,37 +582,46 @@ export function LibraryPage({
                   <ChevronDown className={`w-3.5 h-3.5 text-[#9B9C9E] transition-transform duration-150 ${dropdownOpen ? 'rotate-180' : ''}`} />
                 </button>
 
-                {dropdownOpen && (
-                  <div
-                    style={{ transformOrigin: 'top left' }}
-                    className="modal-enter dpm-glass-popover absolute left-0 mt-1.5 w-60 max-h-72 overflow-y-auto rounded-md py-1 z-40"
-                  >
-                    {availableGames.map((game) => {
-                      const isCurrent = selectedGame === game.id;
-                      return (
-                        <button
-                          key={game.id}
-                          onClick={() => {
-                            setLastPickedGameId(game.id);
-                            onSelectGame(game.id);
-                            setDropdownOpen(false);
-                          }}
-                          className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs text-left transition-colors cursor-pointer ${
-                            isCurrent
-                              ? 'bg-[#A6B0F2]/18 text-white font-semibold'
-                              : 'text-[#CDCECF] hover:bg-white/[0.07] hover:text-white'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2 min-w-0">
-                            <GameIcon gameId={game.id} size={16} />
-                            <span className="truncate">{game.label}</span>
-                          </span>
-                          <span className="font-mono-stats text-[11px] text-[#82DBF7] shrink-0">{game.count}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                {dropdownOpen &&
+                  createPortal(
+                    <div
+                      ref={dropdownMenuRef}
+                      style={{
+                        position: 'fixed',
+                        top: dropdownPos.top,
+                        left: dropdownPos.left,
+                        zIndex: 9999,
+                        transformOrigin: 'top left',
+                      }}
+                      className="modal-enter dpm-glass-popover w-60 max-h-72 overflow-y-auto rounded-md py-1"
+                    >
+                      {availableGames.map((game) => {
+                        const isCurrent = selectedGame === game.id;
+                        return (
+                          <button
+                            key={game.id}
+                            onClick={() => {
+                              setLastPickedGameId(game.id);
+                              onSelectGame(game.id);
+                              setDropdownOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs text-left transition-colors cursor-pointer ${
+                              isCurrent
+                                ? 'bg-[#A6B0F2]/18 text-white font-semibold'
+                                : 'text-[#CDCECF] hover:bg-white/[0.07] hover:text-white'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <GameIcon gameId={game.id} size={16} />
+                              <span className="truncate">{game.label}</span>
+                            </span>
+                            <span className="font-mono-stats text-[11px] text-[#82DBF7] shrink-0">{game.count}</span>
+                          </button>
+                        );
+                      })}
+                    </div>,
+                    document.body
+                  )}
               </div>
             )}
           </div>

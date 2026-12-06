@@ -82,6 +82,8 @@ function getRecommendedBitrateKbps(
       ? 1080
       : resolution === 'P1440'
       ? 1440
+      : resolution === 'P2160'
+      ? 2160
       : monitor?.height ?? 1080;
 
   const base60 =
@@ -373,9 +375,9 @@ export function SettingsPage({
                 <SelectDropdown
                   value={settings.captureSource}
                   options={[
-                    { value: 'AutoGameMonitorDxgi' as CaptureSourceMode, label: '自動跟隨遊戲螢幕 (DXGI GPU 零拷貝)' },
-                    { value: 'SpecificMonitorDxgi' as CaptureSourceMode, label: '指定螢幕 (DXGI)' },
-                    { value: 'GameWindowWgc' as CaptureSourceMode, label: '僅擷取遊戲視窗 (WGC)' },
+                    { value: 'AutoGameMonitorDxgi' as CaptureSourceMode, label: t('settings.source.autoDxgi') },
+                    { value: 'SpecificMonitorDxgi' as CaptureSourceMode, label: t('settings.source.specDxgi') },
+                    { value: 'GameWindowWgc' as CaptureSourceMode, label: t('settings.source.wgc') },
                   ]}
                   onChange={(val) => patch({ captureSource: val })}
                 />
@@ -387,7 +389,7 @@ export function SettingsPage({
                   value={settings.monitorIndex}
                   options={monitors.map((m) => ({
                     value: m.index,
-                    label: `#${m.index + 1} ${m.name} ${m.isPrimary ? '(Primary)' : ''}`,
+                    label: `#${m.index + 1} ${m.name}${m.isPrimary ? ` ${t('settings.primaryMonitor')}` : ''}`,
                   }))}
                   onChange={(val) => patch({ monitorIndex: val })}
                 />
@@ -401,6 +403,7 @@ export function SettingsPage({
                     { value: 'P720' as VideoResolutionPreset, label: '720p' },
                     { value: 'P1080' as VideoResolutionPreset, label: '1080p' },
                     { value: 'P1440' as VideoResolutionPreset, label: '1440p' },
+                    { value: 'P2160' as VideoResolutionPreset, label: '2160p (4K)' },
                     { value: 'Native' as VideoResolutionPreset, label: t('sidebar.native') },
                   ]}
                   onChange={(val) => patch({ resolution: val })}
@@ -413,10 +416,10 @@ export function SettingsPage({
                   value={settings.fps}
                   mono
                   options={[
-                    { value: 144, label: '144 FPS' },
-                    { value: 120, label: '120 FPS' },
-                    { value: 60, label: '60 FPS' },
                     { value: 30, label: '30 FPS' },
+                    { value: 60, label: '60 FPS' },
+                    { value: 120, label: '120 FPS' },
+                    { value: 144, label: '144 FPS' },
                   ]}
                   onChange={(val) => patch({ fps: val })}
                 />
@@ -429,11 +432,11 @@ export function SettingsPage({
                     className="flex-1"
                     value={settings.encoderPreference}
                     options={[
-                      { value: 'Auto' as EncoderPreference, label: 'Auto (Best GPU)' },
-                      { value: 'Nvenc' as EncoderPreference, label: 'NVIDIA NVENC' },
-                      { value: 'Amf' as EncoderPreference, label: 'AMD AMF' },
-                      { value: 'Qsv' as EncoderPreference, label: 'Intel QuickSync' },
-                      { value: 'X264' as EncoderPreference, label: 'CPU x264' },
+                      { value: 'Auto' as EncoderPreference, label: t('settings.enc.auto') },
+                      { value: 'Nvenc' as EncoderPreference, label: t('settings.enc.nvenc') },
+                      { value: 'Amf' as EncoderPreference, label: t('settings.enc.amf') },
+                      { value: 'Qsv' as EncoderPreference, label: t('settings.enc.qsv') },
+                      { value: 'X264' as EncoderPreference, label: t('settings.enc.x264') },
                     ]}
                     onChange={(val) => patch({ encoderPreference: val })}
                   />
@@ -540,7 +543,7 @@ export function SettingsPage({
                   value={settings.audio.systemDeviceId}
                   disabled={!settings.audio.captureSystemAudio || settings.audio.captureGameAudioOnly}
                   options={[
-                    { value: '', label: 'Default Playback Device' },
+                    { value: '', label: t('settings.defaultPlayback') },
                     ...playbackDevices.map((d) => ({ value: d.id, label: d.name })),
                   ]}
                   onChange={(val) => patch({ audio: { ...settings.audio, systemDeviceId: val } })}
@@ -580,7 +583,7 @@ export function SettingsPage({
                   value={settings.audio.microphoneDeviceId}
                   disabled={!settings.audio.captureMicrophone}
                   options={[
-                    { value: '', label: 'Default Microphone' },
+                    { value: '', label: t('settings.defaultMic') },
                     ...recordingDevices.map((d) => ({ value: d.id, label: d.name })),
                   ]}
                   onChange={(val) => patch({ audio: { ...settings.audio, microphoneDeviceId: val } })}
@@ -610,8 +613,8 @@ export function SettingsPage({
                 className="w-72"
                 value={settings.audio.trackMode}
                 options={[
-                  { value: 'SingleMixed' as AudioTrackMode, label: 'Single Mixed (Discord / Web Ready)' },
-                  { value: 'DualTrack' as AudioTrackMode, label: 'Dual Track (Game + Mic Separate)' },
+                  { value: 'SingleMixed' as AudioTrackMode, label: t('settings.track.single') },
+                  { value: 'DualTrack' as AudioTrackMode, label: t('settings.track.dual') },
                 ]}
                 onChange={(val) => patch({ audio: { ...settings.audio, trackMode: val } })}
               />

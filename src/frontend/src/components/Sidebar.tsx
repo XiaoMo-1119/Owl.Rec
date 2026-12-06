@@ -284,7 +284,7 @@ export function Sidebar({
           <div className="flex items-center justify-between text-[10px]">
             <span className="text-[#686B6E]">{t('sidebar.encoder')}</span>
             <span className="font-mono-stats text-[#82DBF7]">
-              {status.activeEncoder || (status.availableEncoders[0] ?? 'AUTO')}
+              {status.activeEncoder || (status.availableEncoders[0] ?? t('sidebar.auto'))}
             </span>
           </div>
         </div>

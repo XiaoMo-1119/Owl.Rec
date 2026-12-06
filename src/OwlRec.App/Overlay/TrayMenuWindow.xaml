@@ -3,6 +3,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Width="240"
         SizeToContent="Height"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -64,85 +68,92 @@
         </Style>
     </Window.Resources>
 
-    <Border Margin="10"
-            CornerRadius="12"
-            Background="#F20B0F1A"
-            BorderBrush="#33FFFFFF"
-            BorderThickness="1">
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.7" Color="#000000" />
-        </Border.Effect>
+    <Grid Margin="10"
+          UseLayoutRounding="True"
+          SnapsToDevicePixels="True"
+          TextOptions.TextFormattingMode="Display"
+          TextOptions.TextRenderingMode="ClearType">
+        <Border Background="#0B0F1A" CornerRadius="12" IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.7" Color="#000000" />
+            </Border.Effect>
+        </Border>
+        <Border CornerRadius="12"
+                Background="#0B0F1A"
+                BorderBrush="#33FFFFFF"
+                BorderThickness="1"
+                RenderOptions.ClearTypeHint="Enabled">
+            <Grid>
+                <StackPanel Margin="6,7,6,9">
+                    <!-- Header status badge -->
+                    <Border Padding="8,5,8,7"
+                            BorderBrush="#18FFFFFF"
+                            BorderThickness="0,0,0,1"
+                            Margin="0,0,0,4">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Ellipse x:Name="StatusDot"
+                                     Width="8"
+                                     Height="8"
+                                     Fill="#686B6E"
+                                     Margin="0,0,8,0"
+                                     VerticalAlignment="Center" />
+                            <TextBlock x:Name="StatusText"
+                                       Grid.Column="1"
+                                       Text="OWLREC"
+                                       FontFamily="Microsoft JhengHei UI, Segoe UI"
+                                       FontSize="11.5"
+                                       FontWeight="Bold"
+                                       Foreground="#A6B0F2"
+                                       TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                    </Border>
 
-        <Grid>
-            <StackPanel Margin="6,7,6,9">
-                <!-- Header status badge -->
-                <Border Padding="8,5,8,7"
-                        BorderBrush="#18FFFFFF"
-                        BorderThickness="0,0,0,1"
-                        Margin="0,0,0,4">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Ellipse x:Name="StatusDot"
-                                 Width="8"
-                                 Height="8"
-                                 Fill="#686B6E"
-                                 Margin="0,0,8,0"
-                                 VerticalAlignment="Center" />
-                        <TextBlock x:Name="StatusText"
-                                   Grid.Column="1"
-                                   Text="OWLREC"
-                                   FontFamily="Microsoft JhengHei UI, Segoe UI"
-                                   FontSize="11.5"
-                                   FontWeight="Bold"
-                                   Foreground="#A6B0F2"
-                                   TextTrimming="CharacterEllipsis" />
-                    </Grid>
-                </Border>
+                    <Button x:Name="OpenBtn"
+                            Style="{StaticResource TrayMenuItemStyle}"
+                            Click="OnOpenClick">
+                        <TextBlock x:Name="OpenText" Text="開啟 OWLREC" />
+                    </Button>
 
-                <Button x:Name="OpenBtn"
-                        Style="{StaticResource TrayMenuItemStyle}"
-                        Click="OnOpenClick">
-                    <TextBlock x:Name="OpenText" Text="開啟 OWLREC" />
-                </Button>
+                    <Button x:Name="SettingsBtn"
+                            Style="{StaticResource TrayMenuItemStyle}"
+                            Click="OnSettingsClick">
+                        <TextBlock x:Name="SettingsText" Text="設定" />
+                    </Button>
 
-                <Button x:Name="SettingsBtn"
-                        Style="{StaticResource TrayMenuItemStyle}"
-                        Click="OnSettingsClick">
-                    <TextBlock x:Name="SettingsText" Text="設定" />
-                </Button>
+                    <Border Height="1" Background="#16FFFFFF" Margin="6,4" />
 
-                <Border Height="1" Background="#16FFFFFF" Margin="6,4" />
+                    <Button x:Name="SaveReplayBtn"
+                            Style="{StaticResource TrayMenuItemStyle}"
+                            Click="OnSaveReplayClick">
+                        <TextBlock x:Name="SaveReplayText" Text="儲存前 60 秒重播" Foreground="#FFD47D" />
+                    </Button>
 
-                <Button x:Name="SaveReplayBtn"
-                        Style="{StaticResource TrayMenuItemStyle}"
-                        Click="OnSaveReplayClick">
-                    <TextBlock x:Name="SaveReplayText" Text="儲存前 60 秒重播" Foreground="#FFD47D" />
-                </Button>
+                    <Button x:Name="ToggleRecBtn"
+                            Style="{StaticResource TrayMenuItemStyle}"
+                            Click="OnToggleRecClick">
+                        <TextBlock x:Name="ToggleRecText" Text="開始手動錄影" />
+                    </Button>
 
-                <Button x:Name="ToggleRecBtn"
-                        Style="{StaticResource TrayMenuItemStyle}"
-                        Click="OnToggleRecClick">
-                    <TextBlock x:Name="ToggleRecText" Text="開始手動錄影" />
-                </Button>
+                    <Border Height="1" Background="#16FFFFFF" Margin="6,4" />
 
-                <Border Height="1" Background="#16FFFFFF" Margin="6,4" />
+                    <Button x:Name="ExitBtn"
+                            Style="{StaticResource TrayDangerItemStyle}"
+                            Click="OnExitClick">
+                        <TextBlock x:Name="ExitText" Text="結束 OWLREC" />
+                    </Button>
+                </StackPanel>
 
-                <Button x:Name="ExitBtn"
-                        Style="{StaticResource TrayDangerItemStyle}"
-                        Click="OnExitClick">
-                    <TextBlock x:Name="ExitText" Text="結束 OWLREC" />
-                </Button>
-            </StackPanel>
-
-            <!-- Subtle bottom indigo neon hairline -->
-            <Border Height="2"
-                    VerticalAlignment="Bottom"
-                    CornerRadius="0,0,12,12"
-                    Margin="16,0"
-                    Background="#99818CF8" />
-        </Grid>
-    </Border>
+                <!-- Subtle bottom indigo neon hairline -->
+                <Border Height="2"
+                        VerticalAlignment="Bottom"
+                        CornerRadius="0,0,12,12"
+                        Margin="16,0"
+                        Background="#99818CF8" />
+            </Grid>
+        </Border>
+    </Grid>
 </Window>
