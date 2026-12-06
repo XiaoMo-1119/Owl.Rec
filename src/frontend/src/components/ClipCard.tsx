@@ -125,8 +125,8 @@ export function ClipCard({
 
         {!selectionMode && (
           <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150">
-            <div className="w-10 h-10 rounded-full bg-[#FFD47D] text-[#060708] flex items-center justify-center shadow-lg">
-              <Play className="w-4 h-4 fill-current ml-0.5" />
+            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#6366F1] via-[#7C6BF6] to-[#8B5CF6] border border-white/40 text-white flex items-center justify-center shadow-[0_6px_18px_rgba(99,102,241,0.55)]">
+              <Play className="w-4 h-4 fill-white stroke-white ml-0.5" strokeWidth={1.5} />
             </div>
           </div>
         )}

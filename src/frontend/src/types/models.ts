@@ -135,6 +135,8 @@ export interface AppSettings {
   gitHubRepo: string;
   autoCheckUpdates: boolean;
   uiZoomPercent: number;
+  libraryViewMode: 'rows' | 'grid';
+  disclaimerAccepted: boolean;
   closeBehavior: CloseWindowBehavior;
   lastAutoScannedVersion?: string;
   gameProfiles: GameProfile[];
@@ -249,4 +251,35 @@ export interface ClipQueryFilter {
   clipType?: ClipType | null;
   favoritesOnly?: boolean;
   search?: string;
+}
+
+export interface EditorSegment {
+  id: string;
+  clipId: string;
+  clipTitle: string;
+  gameId: string;
+  gameName: string;
+  filePath: string;
+  thumbnailPath: string;
+  sourceDurationSeconds: number;
+  trimStartSeconds: number;
+  trimEndSeconds: number;
+  volume: number;
+}
+
+export interface EditorProject {
+  id: string;
+  name: string;
+  createdAtUtc: string;
+  updatedAtUtc: string;
+  segments: EditorSegment[];
+}
+
+export interface MontageExportRequest {
+  projectId?: string;
+  outputTitle: string;
+  segments: EditorSegment[];
+  resolution: string;
+  fps: number;
+  targetSizeMb?: number;
 }

@@ -12,6 +12,7 @@ import {
   List,
   Loader2,
   Play,
+  Search,
   Star,
   Trash2,
   X,
@@ -32,9 +33,11 @@ interface LibraryPageProps {
   mediaServerBaseUrl: string;
   selectedGame: string;
   selectedType: ClipType | 'ALL' | 'FAVORITES';
+  viewMode: 'rows' | 'grid';
   ffmpegDownloading: DownloadProgress | null;
   onSelectGame: (gameId: string) => void;
   onSelectType: (t: ClipType | 'ALL' | 'FAVORITES') => void;
+  onChangeViewMode: (mode: 'rows' | 'grid') => void;
   onOpenClip: (clip: ClipRecord) => void;
   onToggleFavorite: (clip: ClipRecord) => void;
   onSetFavoriteBatch: (clipIds: string[], isFavorite: boolean) => Promise<void>;
@@ -170,7 +173,9 @@ function MatchRow({
           </span>
           {!selectionMode && (
             <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-              <Play className="w-4 h-4 text-[#FFD47D] fill-current" />
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#6366F1] via-[#7C6BF6] to-[#8B5CF6] border border-white/40 text-white flex items-center justify-center shadow-[0_4px_14px_rgba(99,102,241,0.55)]">
+                <Play className="w-3.5 h-3.5 fill-white stroke-white ml-0.5" strokeWidth={1.5} />
+              </div>
             </div>
           )}
         </div>
@@ -308,9 +313,11 @@ export function LibraryPage({
   mediaServerBaseUrl,
   selectedGame,
   selectedType,
+  viewMode,
   ffmpegDownloading,
   onSelectGame,
   onSelectType,
+  onChangeViewMode,
   onOpenClip,
   onToggleFavorite,
   onSetFavoriteBatch,
@@ -320,15 +327,16 @@ export function LibraryPage({
   onDownloadFfmpeg,
 }: LibraryPageProps) {
   const { t, language } = useI18n();
-  const [viewMode, setViewMode] = useState<'rows' | 'grid'>('rows');
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [batchBusy, setBatchBusy] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [gameDropdownSearch, setGameDropdownSearch] = useState('');
   const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const [lastPickedGameId, setLastPickedGameId] = useState<string>('');
   const dropdownBtnRef = useRef<HTMLButtonElement>(null);
   const dropdownMenuRef = useRef<HTMLDivElement>(null);
+  const dropdownSearchRef = useRef<HTMLInputElement>(null);
 
   const typeTabs: { id: ClipType | 'ALL' | 'FAVORITES'; label: string }[] = [
     { id: 'ALL', label: t('library.tab.all') },
@@ -339,7 +347,11 @@ export function LibraryPage({
   ];
 
   useEffect(() => {
-    if (!dropdownOpen) return;
+    if (!dropdownOpen) {
+      setGameDropdownSearch('');
+      return;
+    }
+    window.setTimeout(() => dropdownSearchRef.current?.focus(), 20);
     const onOutsideClick = (e: MouseEvent) => {
       const target = e.target as Node;
       if (dropdownBtnRef.current?.contains(target) || dropdownMenuRef.current?.contains(target)) {
@@ -389,6 +401,14 @@ export function LibraryPage({
     list.sort((a, b) => b.count - a.count);
     return list;
   }, [allKnownClips, gameProfiles]);
+
+  const filteredAvailableGames = useMemo(() => {
+    const q = gameDropdownSearch.trim().toLowerCase();
+    if (!q) return availableGames;
+    return availableGames.filter(
+      (g) => g.label.toLowerCase().includes(q) || g.id.toLowerCase().includes(q)
+    );
+  }, [availableGames, gameDropdownSearch]);
 
   const activeDropdownGame = useMemo(() => {
     if (selectedGame !== 'all') {
@@ -593,32 +613,63 @@ export function LibraryPage({
                         zIndex: 9999,
                         transformOrigin: 'top left',
                       }}
-                      className="modal-enter dpm-glass-popover w-60 max-h-72 overflow-y-auto rounded-md py-1"
+                      className="modal-enter dpm-glass-popover w-64 max-h-80 rounded-md flex flex-col overflow-hidden"
                     >
-                      {availableGames.map((game) => {
-                        const isCurrent = selectedGame === game.id;
-                        return (
-                          <button
-                            key={game.id}
-                            onClick={() => {
-                              setLastPickedGameId(game.id);
-                              onSelectGame(game.id);
-                              setDropdownOpen(false);
-                            }}
-                            className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs text-left transition-colors cursor-pointer ${
-                              isCurrent
-                                ? 'bg-[#A6B0F2]/18 text-white font-semibold'
-                                : 'text-[#CDCECF] hover:bg-white/[0.07] hover:text-white'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2 min-w-0">
-                              <GameIcon gameId={game.id} size={16} />
-                              <span className="truncate">{game.label}</span>
-                            </span>
-                            <span className="font-mono-stats text-[11px] text-[#82DBF7] shrink-0">{game.count}</span>
-                          </button>
-                        );
-                      })}
+                      <div className="shrink-0 p-1.5 border-b border-white/[0.08] bg-[#090C14]/70">
+                        <div className="relative">
+                          <Search className="w-3 h-3 text-[#686B6E] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            ref={dropdownSearchRef}
+                            type="text"
+                            value={gameDropdownSearch}
+                            onChange={(e) => setGameDropdownSearch(e.target.value)}
+                            placeholder={t('library.searchGamesPlaceholder')}
+                            className="w-full h-7 pl-7 pr-6 rounded bg-white/[0.05] border border-white/[0.09] focus:border-[#A6B0F2]/60 focus:outline-none text-[11px] text-white placeholder:text-[#686B6E]"
+                          />
+                          {gameDropdownSearch && (
+                            <button
+                              type="button"
+                              onClick={() => setGameDropdownSearch('')}
+                              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#9B9C9E] hover:text-white cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex-1 overflow-y-auto py-1">
+                        {filteredAvailableGames.length === 0 ? (
+                          <p className="px-3 py-4 text-center text-[11px] text-[#686B6E]">
+                            {t('common.noResults')}
+                          </p>
+                        ) : (
+                          filteredAvailableGames.map((game) => {
+                            const isCurrent = selectedGame === game.id;
+                            return (
+                              <button
+                                key={game.id}
+                                onClick={() => {
+                                  setLastPickedGameId(game.id);
+                                  onSelectGame(game.id);
+                                  setDropdownOpen(false);
+                                }}
+                                className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs text-left transition-colors cursor-pointer ${
+                                  isCurrent
+                                    ? 'bg-[#A6B0F2]/18 text-white font-semibold'
+                                    : 'text-[#CDCECF] hover:bg-white/[0.07] hover:text-white'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <GameIcon gameId={game.id} size={16} />
+                                  <span className="truncate">{game.label}</span>
+                                </span>
+                                <span className="font-mono-stats text-[11px] text-[#82DBF7] shrink-0">{game.count}</span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
                     </div>,
                     document.body
                   )}
@@ -630,7 +681,7 @@ export function LibraryPage({
           <div className="flex items-center gap-2">
             <div className="flex items-center bg-white/[0.03] p-0.5 rounded-md border border-white/[0.08]">
               <button
-                onClick={() => setViewMode('rows')}
+                onClick={() => onChangeViewMode('rows')}
                 className={`btn-press p-1.5 rounded cursor-pointer ${
                   viewMode === 'rows' ? 'bg-white/[0.1] text-white' : 'text-[#686B6E] hover:text-white'
                 }`}
@@ -638,7 +689,7 @@ export function LibraryPage({
                 <List className="w-3.5 h-3.5" />
               </button>
               <button
-                onClick={() => setViewMode('grid')}
+                onClick={() => onChangeViewMode('grid')}
                 className={`btn-press p-1.5 rounded cursor-pointer ${
                   viewMode === 'grid' ? 'bg-white/[0.1] text-white' : 'text-[#686B6E] hover:text-white'
                 }`}

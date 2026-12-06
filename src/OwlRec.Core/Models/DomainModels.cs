@@ -261,6 +261,8 @@ public sealed class AppSettings
     public string GitHubRepo { get; set; } = "Kaice1119/Owl.Rec";
     public bool AutoCheckUpdates { get; set; } = true;
     public int UiZoomPercent { get; set; } = 100;
+    public string LibraryViewMode { get; set; } = "rows";
+    public bool DisclaimerAccepted { get; set; } = false;
     public CloseWindowBehavior CloseBehavior { get; set; } = CloseWindowBehavior.Ask;
     public string LastAutoScannedVersion { get; set; } = string.Empty;
     public List<GameProfile> GameProfiles { get; set; } = GameProfile.CreateDefaultProfiles();
@@ -278,6 +280,9 @@ public sealed class AppSettings
         VideoBitrateKbps = Math.Clamp(VideoBitrateKbps, 2000, 80000);
         MaxStorageGb = Math.Clamp(MaxStorageGb, 2.0, 2000.0);
         UiZoomPercent = Math.Clamp((int)(Math.Round(UiZoomPercent / 25.0) * 25), 50, 300);
+        LibraryViewMode = string.Equals(LibraryViewMode, "grid", StringComparison.OrdinalIgnoreCase)
+            ? "grid"
+            : "rows";
         Language = Language switch
         {
             "zh-CN" => "zh-CN",

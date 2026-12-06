@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using OwlRec.Core.Capture;
+using OwlRec.Core.Models;
+using OwlRec.Core.Services;
 using OwlRec.Core.Storage;
 using Xunit;
 
@@ -67,6 +69,57 @@ public sealed class ClipExporterIntegrationTests : IDisposable
         Assert.True(File.Exists(stitchedMp4));
         var stitchedDur = await exporter.ProbeDurationSecondsAsync(stitchedMp4);
         Assert.True(stitchedDur >= 5.0);
+
+        // Export montage combining mixed-resolution and video-only sources
+        var silentClip = Path.Combine(_tempDir, "silent_360p.mp4");
+        var silentPsi = new ProcessStartInfo
+        {
+            FileName = loc.FfmpegPath,
+            Arguments = $"-y -hide_banner -loglevel error -f lavfi -i testsrc=size=640x360:rate=30:duration=2.5 -c:v libx264 -preset ultrafast \"{silentClip}\"",
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        using (var silentProc = Process.Start(silentPsi)!)
+        {
+            await silentProc.WaitForExitAsync();
+            Assert.Equal(0, silentProc.ExitCode);
+        }
+
+        var montageOut = Path.Combine(_tempDir, "montage_out.mp4");
+        await exporter.ExportMontageAsync(
+            [
+                new EditorSegment
+                {
+                    ClipId = "a",
+                    ClipTitle = "Clip A",
+                    FilePath = mergedMp4,
+                    SourceDurationSeconds = duration,
+                    TrimStartSeconds = 1.0,
+                    TrimEndSeconds = 3.0,
+                    Volume = 1.0
+                },
+                new EditorSegment
+                {
+                    ClipId = "b",
+                    ClipTitle = "Silent Clip",
+                    FilePath = silentClip,
+                    SourceDurationSeconds = 2.5,
+                    TrimStartSeconds = 0.2,
+                    TrimEndSeconds = 2.2,
+                    Volume = 1.0
+                }
+            ],
+            montageOut,
+            1280,
+            720,
+            30,
+            null,
+            "libx264");
+
+        Assert.True(File.Exists(montageOut));
+        Assert.True(await exporter.HasAudioStreamAsync(montageOut));
+        var montageDur = await exporter.ProbeDurationSecondsAsync(montageOut);
+        Assert.InRange(montageDur, 3.3, 4.8);
     }
 
     public void Dispose()

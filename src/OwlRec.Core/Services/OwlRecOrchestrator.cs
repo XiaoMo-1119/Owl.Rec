@@ -12,6 +12,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 {
     private readonly AppPaths _paths;
     private readonly SettingsStore _settingsStore;
+    private readonly EditorProjectStore _editorProjectStore;
     private readonly SqliteClipRepository _clipRepo;
     private readonly StorageQuotaCleaner _quotaCleaner;
     private readonly FfmpegProvisioner _ffmpegProvisioner;
@@ -61,6 +62,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public AppPaths Paths => _paths;
     public AppSettings CurrentSettings => _settings;
+    public EditorProjectStore EditorProjects => _editorProjectStore;
     public SqliteClipRepository Repository => _clipRepo;
     public MonitorLocator MonitorLocator => _monitorLocator;
     public DarktideIntegration Darktide => _darktideIntegration;
@@ -78,6 +80,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         _paths.EnsureDirectories();
         _settingsStore = new SettingsStore(_paths);
         _settings = _settingsStore.Load();
+        _editorProjectStore = new EditorProjectStore(_paths);
         _clipRepo = new SqliteClipRepository(_paths.DatabasePath);
         _quotaCleaner = new StorageQuotaCleaner(_clipRepo);
         _ffmpegProvisioner = new FfmpegProvisioner(_paths);
@@ -197,7 +200,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public async Task<AppSettings> ResetSettingsToDefaultsAsync(CancellationToken ct = default)
     {
-        var defaults = new AppSettings();
+        var defaults = new AppSettings
+        {
+            DisclaimerAccepted = _settings.DisclaimerAccepted
+        };
         defaults.Normalize();
         return await SaveSettingsAsync(defaults, ct);
     }
@@ -207,6 +213,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         await _opGate.WaitAsync(ct);
         try
         {
+            if (!_settings.DisclaimerAccepted)
+            {
+                ToastRequested?.Invoke(new ToastNotificationEvent("請先同意免責聲明", "開啟 Owl.Rec 視窗並同意條款後即可開始錄影", "error"));
+                return;
+            }
+
             if (!_ffmpegLocation.IsReady)
             {
                 ToastRequested?.Invoke(new ToastNotificationEvent("尚未安裝 FFmpeg", "請先於設定頁下載或指定 FFmpeg", "error"));
@@ -280,6 +292,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         await _opGate.WaitAsync(ct);
         try
         {
+            if (!_settings.DisclaimerAccepted)
+            {
+                ToastRequested?.Invoke(new ToastNotificationEvent("請先同意免責聲明", "開啟 Owl.Rec 視窗並同意條款後即可開始錄影", "error"));
+                return;
+            }
+
             if (!_ffmpegLocation.IsReady)
             {
                 ToastRequested?.Invoke(new ToastNotificationEvent("尚未安裝 FFmpeg", "請先下載 FFmpeg", "error"));
@@ -322,6 +340,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public async Task<ClipRecord?> SaveInstantReplayAsync(CancellationToken ct = default)
     {
+        if (!_settings.DisclaimerAccepted)
+        {
+            ToastRequested?.Invoke(new ToastNotificationEvent("請先同意免責聲明", "開啟 Owl.Rec 視窗並同意條款後即可開始錄影", "error"));
+            return null;
+        }
+
         if (!_ffmpegLocation.IsReady)
         {
             ToastRequested?.Invoke(new ToastNotificationEvent("無法擷取重播", "尚未安裝 FFmpeg", "error"));
@@ -530,6 +554,135 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         return exported;
     }
 
+    public async Task<ClipRecord> ExportMontageAsync(
+        MontageExportRequest request,
+        IProgress<double>? progress = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!_ffmpegLocation.IsReady)
+        {
+            throw new InvalidOperationException("尚未安裝 FFmpeg，無法匯出剪輯影片。");
+        }
+
+        var resolvedSegments = new List<EditorSegment>();
+        var missingSegments = new List<string>();
+        foreach (var seg in request.Segments ?? [])
+        {
+            var filePath = seg.FilePath;
+            if ((string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) &&
+                !string.IsNullOrWhiteSpace(seg.ClipId))
+            {
+                var dbClip = await _clipRepo.GetClipByIdAsync(seg.ClipId, ct);
+                if (dbClip is not null) filePath = dbClip.FilePath;
+            }
+
+            if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
+            {
+                resolvedSegments.Add(new EditorSegment
+                {
+                    Id = seg.Id,
+                    ClipId = seg.ClipId,
+                    ClipTitle = seg.ClipTitle,
+                    GameId = seg.GameId,
+                    GameName = seg.GameName,
+                    FilePath = filePath,
+                    ThumbnailPath = seg.ThumbnailPath,
+                    SourceDurationSeconds = seg.SourceDurationSeconds,
+                    TrimStartSeconds = seg.TrimStartSeconds,
+                    TrimEndSeconds = seg.TrimEndSeconds,
+                    Volume = seg.Volume
+                });
+            }
+            else
+            {
+                missingSegments.Add(string.IsNullOrWhiteSpace(seg.ClipTitle) ? seg.ClipId : seg.ClipTitle);
+            }
+        }
+
+        if (missingSegments.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"時間軸中有來源影片已遺失或被刪除（{string.Join("、", missingSegments.Take(3))}），請先移除後再匯出。");
+        }
+
+        if (resolvedSegments.Count == 0)
+        {
+            throw new InvalidOperationException("找不到可匯出的有效來源影片檔。");
+        }
+
+        var (targetW, targetH) = request.Resolution?.Trim().ToUpperInvariant() switch
+        {
+            "720P" or "P720" => (1280, 720),
+            "1440P" or "P1440" => (2560, 1440),
+            "2160P" or "P2160" => (3840, 2160),
+            _ => (1920, 1080)
+        };
+        var actualRes = request.Resolution ?? "1080p";
+        if (request.TargetSizeMb is > 0 && targetH > 720)
+        {
+            var estTotalDur = resolvedSegments.Sum(s => Math.Max(0.1, s.TrimEndSeconds - s.TrimStartSeconds));
+            var safeBits = Math.Max(1.0, (request.TargetSizeMb.Value <= 10.5 ? 8.8 : request.TargetSizeMb.Value - 1.5)) * 1024.0 * 1024.0 * 8.0;
+            var estVideoKbps = (safeBits / Math.Max(1.0, estTotalDur) / 1000.0) - (estTotalDur > 90 ? 96 : 160);
+            if (estVideoKbps < 1800)
+            {
+                actualRes = "720p";
+            }
+        }
+
+        var exporter = new ClipExporter(_ffmpegLocation.FfmpegPath, _ffmpegLocation.FfprobePath);
+        var encoder = EncoderProber.ResolveEncoder(_settings.EncoderPreference, _availableEncoders);
+
+        var outId = Guid.NewGuid().ToString("N");
+        var montagesDir = Path.Combine(_settings.OutputDirectory, "Montages");
+        Directory.CreateDirectory(montagesDir);
+        var baseName = SanitizeFileName(string.IsNullOrWhiteSpace(request.OutputTitle) ? $"Montage_{DateTimeOffset.Now:yyyyMMdd_HHmmss}" : request.OutputTitle);
+        var outPath = Path.Combine(montagesDir, $"{baseName}_{outId[..5]}.mp4");
+        var thumbPath = Path.Combine(_paths.ThumbnailsDir, $"{outId}.jpg");
+
+        await exporter.ExportMontageAsync(
+            resolvedSegments,
+            outPath,
+            targetW,
+            targetH,
+            request.Fps > 0 ? request.Fps : _settings.Fps,
+            request.TargetSizeMb,
+            encoder,
+            progress,
+            ct);
+
+        var dur = await exporter.ProbeDurationSecondsAsync(outPath, ct);
+        await exporter.GenerateThumbnailAsync(outPath, thumbPath, Math.Max(0.3, dur * 0.25), ct);
+
+        var distinctGameIds = resolvedSegments.Select(s => s.GameId).Where(g => !string.IsNullOrWhiteSpace(g)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var gameId = distinctGameIds.Count == 1 ? distinctGameIds[0] : "generic";
+        var gameName = distinctGameIds.Count == 1 ? resolvedSegments[0].GameName : "精華合輯";
+
+        var montageClip = new ClipRecord
+        {
+            Id = outId,
+            GameId = gameId,
+            GameName = gameName,
+            Title = string.IsNullOrWhiteSpace(request.OutputTitle) ? $"精華合輯 {DateTimeOffset.Now:MM/dd HH:mm}" : request.OutputTitle.Trim(),
+            FilePath = outPath,
+            ThumbnailPath = File.Exists(thumbPath) ? thumbPath : string.Empty,
+            CreatedAtUtc = DateTimeOffset.UtcNow,
+            DurationSeconds = dur > 0 ? dur : resolvedSegments.Sum(s => Math.Max(0.1, s.TrimEndSeconds - s.TrimStartSeconds)),
+            FileSizeBytes = new FileInfo(outPath).Length,
+            ClipType = ClipType.TrimmedExport,
+            IsFavorite = false,
+            Metadata = new ClipMetadata
+            {
+                EncoderUsed = encoder,
+                Resolution = actualRes,
+                Fps = request.Fps > 0 ? request.Fps : _settings.Fps
+            }
+        };
+
+        await PersistAndNotifyClipAsync(montageClip, "合輯匯出完成", ct);
+        return montageClip;
+    }
+
     public async Task DeleteClipAsync(string clipId, CancellationToken ct = default)
     {
         var clip = await _clipRepo.GetClipByIdAsync(clipId, ct);
@@ -594,7 +747,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 _activeIntegration = null;
             }
 
-            if (game.Profile.RecordingMode == RecordingMode.Disabled || !_ffmpegLocation.IsReady)
+            if (!_settings.DisclaimerAccepted || game.Profile.RecordingMode == RecordingMode.Disabled || !_ffmpegLocation.IsReady)
             {
                 PublishStatus();
                 return;

@@ -15,6 +15,9 @@ import {
   Database,
   History,
   ChevronDown,
+  Info,
+  ShieldCheck,
+  Github,
 } from 'lucide-react';
 import { api, formatBytes } from '../api/bridge';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
@@ -36,11 +39,12 @@ import type {
   VideoResolutionPreset,
 } from '../types/models';
 
-export type SettingsSection = 'general' | 'recording' | 'storage' | 'system';
+export type SettingsSection = 'general' | 'recording' | 'storage' | 'system' | 'about';
 
 interface SettingsPageProps {
   section: SettingsSection;
   onSelectSection: (section: SettingsSection) => void;
+  onOpenDisclaimer: () => void;
   appVersion: string;
   settings: AppSettings;
   status: RecorderStatusSnapshot;
@@ -109,6 +113,7 @@ const LANGUAGE_OPTIONS: { value: AppLanguage; label: string }[] = [
 export function SettingsPage({
   section,
   onSelectSection,
+  onOpenDisclaimer,
   appVersion,
   settings,
   status,
@@ -144,6 +149,7 @@ export function SettingsPage({
     { id: 'recording', label: t('nav.recording'), icon: Video },
     { id: 'storage', label: t('nav.storage'), icon: Database },
     { id: 'system', label: t('nav.system'), icon: Cpu },
+    { id: 'about', label: t('nav.about'), icon: Info },
   ];
 
   const patch = (partial: Partial<AppSettings>) => {
@@ -215,6 +221,8 @@ export function SettingsPage({
       ? { title: t('settings.recording'), subtitle: t('settings.recording.sub') }
       : section === 'storage'
       ? { title: t('settings.storage'), subtitle: t('settings.storage.sub') }
+      : section === 'about'
+      ? { title: t('about.title'), subtitle: t('about.subtitle') }
       : { title: t('settings.system'), subtitle: t('settings.system.sub') };
 
   const maxBytes = settings.maxStorageGb * 1024 * 1024 * 1024;
@@ -1007,7 +1015,67 @@ export function SettingsPage({
         </div>
       )}
 
+      {/* SECTION 5: ABOUT */}
+      {section === 'about' && (
+        <div className="space-y-5">
+          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--indigo rounded-xl p-6 space-y-5">
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="w-16 h-16 rounded-2xl bg-[#0D111E] border border-white/[0.14] flex items-center justify-center shadow-[0_8px_28px_rgba(129,140,248,0.3)] shrink-0">
+                <img
+                  src="./owlrec-logo.png"
+                  alt="Owl.Rec"
+                  className="w-11 h-11 object-contain"
+                />
+              </div>
+
+              <div className="space-y-1.5 min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-xl font-extrabold tracking-[0.03em] text-white">Owl.Rec</h2>
+                  <span className="px-2 py-0.5 rounded bg-[#82DBF7]/15 border border-[#82DBF7]/35 font-mono-stats text-xs font-bold text-[#82DBF7]">
+                    beta {appVersion}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="px-2 py-0.5 rounded bg-[#4AC97E]/12 border border-[#4AC97E]/30 text-[#4AC97E] font-semibold">
+                    {t('about.badgeAntiCheat')}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-[#A6B0F2]/12 border border-[#A6B0F2]/30 text-[#DECCFB] font-semibold">
+                    {t('about.badgeLocal')}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <p className="text-xs text-[#CDCECF] leading-relaxed bg-[#0A0D16]/75 border border-white/[0.08] rounded-lg p-4">
+              {t('about.intro')}
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => void api.openReleasePage('https://github.com/Kaice1119/Owl.Rec')}
+                className="btn-press inline-flex items-center gap-2 px-4 py-2 rounded-md bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.15] text-xs font-bold text-white cursor-pointer"
+              >
+                <Github className="w-4 h-4 text-[#A6B0F2]" />
+                {t('about.githubBtn')}
+                <ExternalLink className="w-3.5 h-3.5 text-[#82DBF7]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenDisclaimer}
+                className="btn-press inline-flex items-center gap-2 px-4 py-2 rounded-md bg-[#A6B0F2]/16 hover:bg-[#A6B0F2]/26 border border-[#A6B0F2]/40 text-xs font-bold text-[#DECCFB] cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4 text-[#A6B0F2]" />
+                {t('about.disclaimerBtn')}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
       {/* Footer: Restore Default Settings */}
+      {section !== 'about' && (
       <div className="dpm-glass rounded-md px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
         <span className="text-[#9B9C9E]">{t('settings.resetDesc')}</span>
 
@@ -1038,6 +1106,7 @@ export function SettingsPage({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

@@ -6,6 +6,8 @@ import type {
   DarktideDiagnosticEntry,
   DiscoveredGame,
   DriveOption,
+  EditorProject,
+  MontageExportRequest,
   RecorderStatusSnapshot,
   ReleaseChangelogEntry,
   UpdateCheckResult,
@@ -105,7 +107,7 @@ class OwlRecBridge {
   private async handleMock<T>(method: string, _params?: unknown): Promise<T> {
     if (method === 'app:getBootstrap') {
       const mock: BootstrapPayload = {
-        appVersion: '1.5.0',
+        appVersion: '1.6.0',
         mediaServerBaseUrl: 'http://127.0.0.1:0',
         usedStorageBytes: 2.4 * 1024 * 1024 * 1024,
         monitors: [{ index: 0, name: 'ROG PG279Q (2560x1440)', width: 2560, height: 1440, isPrimary: true, deviceName: '\\\\.\\DISPLAY1', modelName: 'ROG PG279Q' }],
@@ -166,6 +168,8 @@ class OwlRecBridge {
           gitHubRepo: 'Kaice1119/Owl.Rec',
           autoCheckUpdates: true,
           uiZoomPercent: 100,
+          libraryViewMode: 'rows',
+          disclaimerAccepted: true,
           closeBehavior: 'Ask',
           gameProfiles: [
             {
@@ -192,6 +196,18 @@ class OwlRecBridge {
 
     if (method === 'clips:list') {
       return { clips: [], usedStorageBytes: 0 } as T;
+    }
+
+    if (method === 'editor:listProjects') {
+      return [] as T;
+    }
+
+    if (method === 'editor:saveProject') {
+      return (_params ?? {}) as T;
+    }
+
+    if (method === 'editor:deleteProject') {
+      return { ok: true } as T;
     }
 
     if (method === 'update:check') {
@@ -232,6 +248,11 @@ export const api = {
     bridge.invoke<ClipRecord>('clips:trim', { clipId, startSeconds, endSeconds, lossless }),
   exportDiscord: (clipId: string, startSeconds: number, endSeconds: number, targetSizeMb: number) =>
     bridge.invoke<ClipRecord>('clips:exportDiscord', { clipId, startSeconds, endSeconds, targetSizeMb }),
+
+  listEditorProjects: () => bridge.invoke<EditorProject[]>('editor:listProjects'),
+  saveEditorProject: (project: EditorProject) => bridge.invoke<EditorProject>('editor:saveProject', project),
+  deleteEditorProject: (projectId: string) => bridge.invoke<{ ok: boolean }>('editor:deleteProject', { projectId }),
+  exportMontage: (request: MontageExportRequest) => bridge.invoke<ClipRecord>('editor:exportMontage', request),
   copyToClipboard: (clipId: string) => bridge.invoke('clips:copyToClipboard', { clipId }),
   openInExplorer: (clipId: string) => bridge.invoke('clips:openInExplorer', { clipId }),
 

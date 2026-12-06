@@ -66,7 +66,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.5.0";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.6.0";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -234,6 +234,30 @@ public sealed class WebBridgeService
                 var targetMb = p.GetProperty("targetSizeMb").GetDouble();
                 var progress = new Progress<double>(pct => PushEvent("export:progress", new { percent = pct, mode = "discord" }));
                 return await _orchestrator.ExportForDiscordAsync(clipId, startSec, endSec, targetMb, progress);
+            }
+
+            case "editor:listProjects":
+                return _orchestrator.EditorProjects.LoadAll();
+
+            case "editor:saveProject":
+            {
+                var proj = JsonSerializer.Deserialize<EditorProject>(p.GetRawText(), OwlJsonOptions.Default)
+                    ?? throw new InvalidOperationException("剪輯專案格式無效");
+                return _orchestrator.EditorProjects.SaveProject(proj);
+            }
+
+            case "editor:deleteProject":
+            {
+                var projectId = GetString(p, "projectId");
+                return new { ok = _orchestrator.EditorProjects.DeleteProject(projectId) };
+            }
+
+            case "editor:exportMontage":
+            {
+                var req = JsonSerializer.Deserialize<MontageExportRequest>(p.GetRawText(), OwlJsonOptions.Default)
+                    ?? throw new InvalidOperationException("合輯匯出參數無效");
+                var progress = new Progress<double>(pct => PushEvent("export:progress", new { percent = pct, mode = "montage" }));
+                return await _orchestrator.ExportMontageAsync(req, progress);
             }
 
             case "clips:copyToClipboard":

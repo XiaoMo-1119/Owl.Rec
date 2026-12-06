@@ -24,6 +24,8 @@ public class SettingsAndAudioTests
         Assert.False(s.Audio.CaptureGameAudioOnly);
         Assert.Equal("Kaice1119/Owl.Rec", s.GitHubRepo);
         Assert.Equal(6, s.SettingsSchemaVersion);
+        Assert.Equal("rows", s.LibraryViewMode);
+        Assert.False(s.DisclaimerAccepted);
         Assert.True(s.EnableManualToastOverlay);
         Assert.True(s.EnableAutoToastOverlay);
         Assert.True(new GameEventFilter().RecordAssists);
@@ -291,6 +293,97 @@ public class SettingsAndAudioTests
 
             var reloaded = await repo.GetClipByIdAsync("mig1");
             Assert.Equal(migratedFile, reloaded?.FilePath);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void EditorProjectStore_RoundTripsAndUpdatesProjects()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"owlrec_ed_{Guid.NewGuid():N}");
+        try
+        {
+            var store = new EditorProjectStore(new AppPaths(root));
+            var saved = store.SaveProject(new EditorProject
+            {
+                Id = "proj_1",
+                Name = "LoL Highlights",
+                Segments =
+                [
+                    new EditorSegment
+                    {
+                        Id = "seg_1",
+                        ClipId = "clip_a",
+                        ClipTitle = "Pentakill",
+                        FilePath = "a.mp4",
+                        SourceDurationSeconds = 20,
+                        TrimStartSeconds = 2,
+                        TrimEndSeconds = 12
+                    }
+                ]
+            });
+
+            Assert.Equal("LoL Highlights", saved.Name);
+            var loaded = Assert.Single(store.LoadAll());
+            Assert.Equal("seg_1", loaded.Segments[0].Id);
+            Assert.Equal(2, loaded.Segments[0].TrimStartSeconds);
+            Assert.Equal(12, loaded.Segments[0].TrimEndSeconds);
+
+            Assert.True(store.DeleteProject("proj_1"));
+            Assert.Empty(store.LoadAll());
+
+            // Corrupted project file must not be overwritten by SaveProject
+            var paths = new AppPaths(root);
+            File.WriteAllText(paths.EditorProjectsPath, "{corrupted json");
+            Assert.Throws<InvalidOperationException>(() =>
+                store.SaveProject(new EditorProject { Id = "proj_2", Name = "Should Fail" }));
+            Assert.Equal("{corrupted json", File.ReadAllText(paths.EditorProjectsPath));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Orchestrator_BlocksCaptureUntilDisclaimerAccepted()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"owlrec_disc_{Guid.NewGuid():N}");
+        try
+        {
+            await using var orchestrator = new OwlRec.Core.Services.OwlRecOrchestrator(new AppPaths(root));
+            Assert.False(orchestrator.CurrentSettings.DisclaimerAccepted);
+            var replay = await orchestrator.SaveInstantReplayAsync();
+            Assert.Null(replay);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task ResetSettings_NormalizesViewModeAndPreservesDisclaimerConsent()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"owlrec_rst_{Guid.NewGuid():N}");
+        try
+        {
+            await using var orchestrator = new OwlRec.Core.Services.OwlRecOrchestrator(new AppPaths(root));
+            var s = orchestrator.CurrentSettings;
+            s.DisclaimerAccepted = true;
+            s.LibraryViewMode = "GRID";
+            var saved = await orchestrator.SaveSettingsAsync(s);
+            Assert.Equal("grid", saved.LibraryViewMode);
+            Assert.True(saved.DisclaimerAccepted);
+
+            var reset = await orchestrator.ResetSettingsToDefaultsAsync();
+            Assert.Equal("rows", reset.LibraryViewMode);
+            Assert.True(reset.DisclaimerAccepted);
         }
         finally
         {

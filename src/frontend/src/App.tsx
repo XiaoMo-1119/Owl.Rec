@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { api, bridge } from './api/bridge';
 import { CloseConfirmModal } from './components/CloseConfirmModal';
+import { DisclaimerModal } from './components/DisclaimerModal';
 import { bumpGameIconVersion, configureGameIconServer } from './components/GameIcon';
 import { Sidebar, type NavTab } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { UpdateReadyModal } from './components/UpdateReadyModal';
 import { I18nProvider } from './i18n';
 import { ClipDetailPage } from './pages/ClipDetailPage';
+import { EditorPage } from './pages/EditorPage';
 import { GamesPage } from './pages/GamesPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { SettingsPage, type SettingsSection } from './pages/SettingsPage';
@@ -26,7 +28,7 @@ import type {
 
 export function App() {
   const [tab, setTab] = useState<NavTab>('library');
-  const [appVersion, setAppVersion] = useState('1.5.0');
+  const [appVersion, setAppVersion] = useState('1.6.0');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [status, setStatus] = useState<RecorderStatusSnapshot | null>(null);
   const [mediaBaseUrl, setMediaBaseUrl] = useState('');
@@ -56,6 +58,8 @@ export function App() {
 
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
   const [closeModalOpen, setCloseModalOpen] = useState(false);
+  const [disclaimerViewOpen, setDisclaimerViewOpen] = useState(false);
+  const [montageExportProgress, setMontageExportProgress] = useState<number | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
 
   const notify = useCallback((msg: string) => {
@@ -129,7 +133,7 @@ export function App() {
     void (async () => {
       const boot = await api.getBootstrap();
       if (!active) return;
-      setAppVersion(boot.appVersion || '1.5.0');
+      setAppVersion(boot.appVersion || '1.6.0');
       setSettings(boot.settings);
       setStatus(boot.status);
       setMediaBaseUrl(boot.mediaServerBaseUrl);
@@ -157,6 +161,11 @@ export function App() {
     const offDeleted = bridge.on('clip:deleted', () => void reloadAllClips());
     const offDl = bridge.on<DownloadProgress>('ffmpeg:downloadProgress', (dp) => {
       setFfmpegDownloading(dp.percent >= 100 ? null : dp);
+    });
+    const offExportProg = bridge.on<{ percent: number; mode: string }>('export:progress', (ep) => {
+      if (ep?.mode === 'montage') {
+        setMontageExportProgress(ep.percent >= 100 ? null : ep.percent);
+      }
     });
     const offGameIcons = bridge.on('game-icons:updated', () => {
       bumpGameIconVersion();
@@ -194,6 +203,7 @@ export function App() {
       offUpdated();
       offDeleted();
       offDl();
+      offExportProg();
       offGameIcons();
       offUpdateAvail();
       offUpdateDl();
@@ -359,6 +369,11 @@ export function App() {
     if (selectedClip?.id === clip.id) setSelectedClip(null);
   };
 
+  const handleChangeLibraryViewMode = (mode: 'rows' | 'grid') => {
+    if (!settings || settings.libraryViewMode === mode) return;
+    void handleSaveSettings({ ...settings, libraryViewMode: mode });
+  };
+
   const handleDeleteClipsBatch = async (clipIds: string[]) => {
     const res = await api.deleteClipsBatch(clipIds);
     const idSet = new Set(clipIds);
@@ -380,7 +395,8 @@ export function App() {
     tab === 'settings-general' ||
     tab === 'settings-recording' ||
     tab === 'settings-storage' ||
-    tab === 'settings-system';
+    tab === 'settings-system' ||
+    tab === 'settings-about';
   const settingsSection: SettingsSection =
     tab === 'settings-recording'
       ? 'recording'
@@ -388,6 +404,8 @@ export function App() {
       ? 'storage'
       : tab === 'settings-system'
       ? 'system'
+      : tab === 'settings-about'
+      ? 'about'
       : 'general';
 
   return (
@@ -407,7 +425,7 @@ export function App() {
           status={status}
           replayBufferSeconds={settings.replayBufferSeconds}
           searchQuery={searchQuery}
-          showSearch={tab !== 'games'}
+          showSearch={tab !== 'games' && tab !== 'editor'}
           onSearchChange={(q) => {
             setSearchQuery(q);
             if (tab !== 'library' || selectedClip) {
@@ -471,9 +489,11 @@ export function App() {
                   mediaServerBaseUrl={mediaBaseUrl}
                   selectedGame={selectedGame}
                   selectedType={selectedType}
+                  viewMode={settings.libraryViewMode === 'grid' ? 'grid' : 'rows'}
                   ffmpegDownloading={ffmpegDownloading}
                   onSelectGame={setSelectedGame}
                   onSelectType={setSelectedType}
+                  onChangeViewMode={handleChangeLibraryViewMode}
                   onOpenClip={setSelectedClip}
                   onToggleFavorite={handleToggleFavorite}
                   onSetFavoriteBatch={handleSetFavoriteBatch}
@@ -481,6 +501,19 @@ export function App() {
                   onDeleteClip={handleDeleteClip}
                   onDeleteClipsBatch={handleDeleteClipsBatch}
                   onDownloadFfmpeg={handleDownloadFfmpeg}
+                />
+              ) : tab === 'editor' ? (
+                <EditorPage
+                  allClips={allKnownClips}
+                  gameProfiles={settings.gameProfiles}
+                  status={status}
+                  mediaServerBaseUrl={mediaBaseUrl}
+                  exportProgress={montageExportProgress}
+                  onClipExported={(created) => {
+                    setAllKnownClips((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
+                    void reloadAllClips();
+                  }}
+                  onNotify={notify}
                 />
               ) : tab === 'games' ? (
                 <GamesPage
@@ -502,9 +535,12 @@ export function App() {
                         ? 'settings-recording'
                         : s === 'storage'
                         ? 'settings-storage'
+                        : s === 'about'
+                        ? 'settings-about'
                         : 'settings-system'
                     )
                   }
+                  onOpenDisclaimer={() => setDisclaimerViewOpen(true)}
                   appVersion={appVersion}
                   settings={settings}
                   status={status}
@@ -554,6 +590,21 @@ export function App() {
           version={pendingUpdateVersion ?? ''}
           onLater={() => setUpdateReadyModalOpen(false)}
           onRestartNow={() => void handleApplyPendingRestart()}
+        />
+
+        <DisclaimerModal
+          open={!settings.disclaimerAccepted}
+          mode="accept"
+          onAccept={() => {
+            void handleSaveSettings({ ...settings, disclaimerAccepted: true });
+          }}
+          onDecline={() => void api.exitApp()}
+        />
+
+        <DisclaimerModal
+          open={settings.disclaimerAccepted && disclaimerViewOpen}
+          mode="view"
+          onClose={() => setDisclaimerViewOpen(false)}
         />
       </div>
     </I18nProvider>

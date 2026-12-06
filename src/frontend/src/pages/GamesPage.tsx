@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Trash2, FileSearch, Terminal, Radio, ScanSearch, Search, Check, Loader2, X, ChevronDown, HardDrive } from 'lucide-react';
+import { Plus, Trash2, FileSearch, Terminal, Radio, ScanSearch, Search, Check, Loader2, X, ChevronDown, HardDrive, ChevronsRight, ChevronsDown } from 'lucide-react';
 import { api } from '../api/bridge';
 import { GameIcon } from '../components/GameIcon';
 import { SelectDropdown } from '../components/SelectDropdown';
@@ -47,6 +47,7 @@ export function GamesPage({
   const scanMenuRef = useRef<HTMLDivElement>(null);
 
   const [profileSearch, setProfileSearch] = useState('');
+  const [jumpBarCollapsed, setJumpBarCollapsed] = useState(true);
   const [highlightedGameId, setHighlightedGameId] = useState<string | null>(null);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -276,27 +277,6 @@ export function GamesPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Independent Local Search Box for Games Page */}
-          <div className="relative w-56">
-            <Search className="w-3.5 h-3.5 text-[#686B6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={profileSearch}
-              onChange={(e) => setProfileSearch(e.target.value)}
-              placeholder={t('games.searchPlaceholder')}
-              className="w-full h-8 pl-8 pr-7 rounded-md bg-white/[0.06] hover:bg-white/[0.09] focus:bg-white/[0.1] backdrop-blur-md border border-white/[0.11] focus:border-[#A6B0F2]/60 focus:outline-none text-xs text-white placeholder:text-[#9B9C9E] transition-colors"
-            />
-            {profileSearch && (
-              <button
-                type="button"
-                onClick={() => setProfileSearch('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-[#9B9C9E] hover:text-white cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
           <div className="relative">
             <button
               ref={scanBtnRef}
@@ -370,9 +350,49 @@ export function GamesPage({
         />
       </label>
 
-      {/* Settings-style Quick-Jump Game Pill Bar (Icon + Game Name only) */}
-      {filteredProfiles.length > 0 && (
-        <div className="dpm-glass rounded-lg p-1.5 flex flex-wrap items-center gap-1">
+      {/* Settings-style Quick-Jump Game Pill Bar with Far-Left Collapse Toggle & Integrated Search */}
+      <div className="dpm-glass rounded-lg p-1.5 flex items-start gap-1.5">
+        {/* Far-left Single-Row Collapse / Expand Toggle */}
+        <button
+          type="button"
+          onClick={() => setJumpBarCollapsed((c) => !c)}
+          title={jumpBarCollapsed ? t('games.expandBar') : t('games.collapseBar')}
+          className={`btn-press shrink-0 h-8 w-8 rounded flex items-center justify-center border cursor-pointer ${
+            !jumpBarCollapsed
+              ? 'bg-[#A6B0F2]/20 border-[#A6B0F2]/45 text-[#A6B0F2]'
+              : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.09] text-[#9B9C9E] hover:text-white'
+          }`}
+        >
+          {jumpBarCollapsed ? <ChevronsRight className="w-4 h-4" /> : <ChevronsDown className="w-4 h-4" />}
+        </button>
+
+        {/* Integrated Search Input Inside Quick-Jump Bar */}
+        <div className="relative w-44 shrink-0">
+          <Search className="w-3.5 h-3.5 text-[#686B6E] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={profileSearch}
+            onChange={(e) => setProfileSearch(e.target.value)}
+            placeholder={t('games.searchPlaceholder')}
+            className="w-full h-8 pl-7 pr-6 rounded bg-[#0A0D16]/75 border border-white/[0.1] focus:border-[#A6B0F2]/60 focus:outline-none text-xs text-white placeholder:text-[#686B6E] transition-colors"
+          />
+          {profileSearch && (
+            <button
+              type="button"
+              onClick={() => setProfileSearch('')}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#9B9C9E] hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Game Quick-Jump Pills (1-row horizontal scroll when collapsed, full wrap when expanded) */}
+        <div
+          className={`flex-1 min-w-0 flex items-center gap-1 ${
+            jumpBarCollapsed ? 'flex-nowrap overflow-x-auto pb-0.5' : 'flex-wrap'
+          }`}
+        >
           {filteredProfiles.map((profile) => {
             const active = highlightedGameId === profile.gameId;
             return (
@@ -380,19 +400,19 @@ export function GamesPage({
                 key={`jump_${profile.gameId}`}
                 type="button"
                 onClick={() => handleJumpToGame(profile.gameId)}
-                className={`btn-press flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold cursor-pointer ${
+                className={`btn-press shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold cursor-pointer ${
                   active
                     ? 'bg-[#A6B0F2]/22 text-white border border-[#A6B0F2]/50 shadow-[0_0_12px_rgba(166,176,242,0.25)]'
                     : 'text-[#CDCECF] hover:text-white hover:bg-white/[0.06] border border-transparent'
                 }`}
               >
                 <GameIcon gameId={profile.gameId} size={profile.gameId === 'generic' ? 18 : 16} />
-                <span className="max-w-[160px] truncate">{profile.displayName}</span>
+                <span className="max-w-[150px] truncate">{profile.displayName}</span>
               </button>
             );
           })}
         </div>
-      )}
+      </div>
 
       <div className="space-y-3">
         {filteredProfiles.length === 0 ? (

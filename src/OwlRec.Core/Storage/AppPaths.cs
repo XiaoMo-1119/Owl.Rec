@@ -5,6 +5,7 @@ public sealed class AppPaths
     public string DataRoot { get; }
     public string DatabasePath => Path.Combine(DataRoot, "owlrec.db");
     public string SettingsPath => Path.Combine(DataRoot, "settings.json");
+    public string EditorProjectsPath => Path.Combine(DataRoot, "editor_projects.json");
     public string BufferRootDir => Path.Combine(DataRoot, "buffer");
     public string ThumbnailsDir => Path.Combine(DataRoot, "thumbnails");
     public string GameIconsDir => Path.Combine(DataRoot, "game_icons");

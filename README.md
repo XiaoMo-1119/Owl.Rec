@@ -1,16 +1,36 @@
 # Owl.Rec
 
-輕量、防作弊安全（零 DLL 注入、零記憶體讀取）的 Windows 遊戲錄影與即時重播軟體，極簡暗黑電競風格介面。
+輕量、本機優先（Local-First）、防作弊安全（零 DLL 注入、零記憶體讀取）的 Windows 遊戲錄影、即時重播與精華合輯剪輯軟體，極簡暗黑電競風格介面。
 
 ## 核心特色
 
-- **一鍵即時重播（15 秒 ～ 5 分鐘）**：預設 `Alt+F10` 無損秒存前 60 秒精彩畫面。
+- **一鍵即時重播（15 秒 ～ 5 分鐘）**：預設 `F8` 無損秒存前 N 秒精彩畫面，`Ctrl+F4` 開始／停止手動錄影，`F9` 新增時間軸書籤。
 - **遊戲自動偵測與事件標記**：
-  - **英雄聯盟（LoL）**：透過官方 Live Client Data API (`127.0.0.1:2999`) 自動擷取擊殺、死亡、助攻、多殺、大型物件與勝負/KDA。
-  - **戰鎚 40K：黑潮（Darktide）**：偵測 `Darktide.exe` 並監看 `console_logs` 自動辨識任務起訖分段，同時支援 `Alt+B` 手動書籤與 `Alt+F10` 回溯。
-  - **通用遊戲**：支援自訂 `.exe` 與全螢幕前景遊戲自動啟動緩衝或整場錄影。
-- **雙錄影模式**：支援「重播緩衝＋自動精華片段」與「整場對局錄影＋事件時間軸標記」，可依遊戲個別設定。
-- **硬體加速擷取與音訊混音**：DXGI (`ddagrab`) 自動跟隨遊戲螢幕／指定螢幕／WGC 視窗擷取，支援 NVENC / AMF / QSV 硬體編碼與 WASAPI 系統音訊＋麥克風（單音軌混音或雙軌分離）。
-- **互動式時間軸剪輯與 Discord 匯出**：頭尾裁切、無損快速匯出、Discord 10MB / 25MB 壓縮、直接複製 `.mp4` 到剪貼簿貼上 Discord。
+  - **英雄聯盟（LoL）**：透過官方 Live Client Data API (`127.0.0.1:2999`) 自動擷取擊殺、死亡、助攻、多殺、大型物件與勝負／KDA／使用英雄頭像。
+  - **聯盟戰棋（TFT）**：支援回合勝負、二星／三星升級、階段與勝負名次自動標記。
+  - **特戰英豪（VALORANT）**：透過官方本機 Lockfile 與 Presence 自動偵測開局、回合與對戰結束。
+  - **戰鎚 40K：黑潮（Darktide）**：偵測 `Darktide.exe` 並監看 `console_logs` 自動辨識任務起訖分段。
+  - **通用遊戲與遊戲庫掃描**：支援掃描 Steam / Riot 已安裝遊戲（自動過濾非遊戲工具軟體）、擷取工作列圖標、自訂 `.exe` 與全螢幕前景遊戲偵測。
+- **雙錄影模式與跨對局剪輯器**：支援「重播緩衝＋自動精華片段」與「整場對局錄影＋事件時間軸標記」，並內建**影片剪輯器**可組合多場精華片段匯出合輯。
+- **硬體加速擷取與音訊混音**：DXGI (`ddagrab`) 自動跟隨遊戲螢幕／指定螢幕／WGC 視窗擷取，支援 NVENC / AMF / QSV 硬體編碼與 WASAPI 系統／遊戲音訊隔離與麥克風混音。
+- **互動式時間軸剪輯與 Discord 匯出**：頭尾裁切、無損快速匯出、Discord 10MB / 25MB 壓縮、直接複製 `.mp4` 到剪貼簿貼上 Discord，支援 GitHub 自動更新與繁中／簡中／英文介面。
 
+---
 
+## 免責聲明 / Disclaimer
+
+### 繁體中文
+
+1. **本機運作與隱私保護**：**Owl.Rec** 為本機優先（Local-First）應用程式，所有螢幕錄影、音訊擷取、影片資料庫與剪輯匯出均在您的本機電腦完成，不會將錄影檔案或個人資料上傳至任何開發者伺服器；僅於自動更新檢查或讀取公開英雄／版本資料時向 GitHub／Riot Data Dragon 發起唯讀請求。
+2. **遊戲相容與防作弊原則**：Owl.Rec 僅透過作業系統標準擷取介面（DXGI / WGC / WASAPI）及遊戲公開或本機記錄介面運作，**不會**進行 DLL 注入、記憶體修改或外掛行為。然各家遊戲廠商與反作弊系統政策仍可能調整，使用者應自行遵守相關遊戲之服務條款（ToS），並自行承擔執行錄影工具之風險。
+3. **內容版權與合法使用**：透過本軟體錄製、剪輯或分享之畫面、音訊與第三方遊戲素材，其智慧財產權歸屬各自原權利人所有；請僅用於個人紀錄、學習交流與合理使用，嚴禁非法散布或侵權用途。
+4. **系統穩定性與檔案保管**：螢幕編碼、FFmpeg 處理與儲存空間配額清理功能受限於硬體效能、驅動程式與磁碟狀況，開發者不對錄影失敗、影像遺失或磁碟容量滿載負任何擔保或賠償責任；建議使用者自行定期備份重要影片與專案資料。
+5. **現狀提供與無擔保條款**：本軟體依「現狀（AS IS）」與「可取得性」提供，不附帶任何明示或默示之擔保。繼續安裝或使用 Owl.Rec 即表示您已閱讀、理解並同意本免責聲明之全部條款。
+
+### English
+
+1. **Local-First Processing & Privacy**: **Owl.Rec** is a local-first desktop application. All screen capture, audio recording, video databases, and montage exports run locally on your machine and are never uploaded to developer servers. Network requests are strictly read-only for GitHub update checks and public champion/manifest assets.
+2. **Anti-Cheat Safety & Compliance**: Owl.Rec relies solely on standard Windows capture APIs (DXGI / WGC / WASAPI) and public/local game integration interfaces, with **zero DLL injection** or game memory tampering. Because third-party anti-cheat and Terms of Service policies may evolve over time, users remain responsible for complying with applicable game rules and use this software at their own discretion.
+3. **Copyright & Responsible Sharing**: All intellectual property rights for captured game footage, audio, and assets belong to their respective owners. Use recordings responsibly for personal archival, review, and fair-use sharing only.
+4. **System Reliability & Backups**: Video encoding, disk quota cleanup, and file operations depend on hardware, drivers, and storage health. The author makes no guarantee against missed captures, corrupted files, or data loss; please back up important clips independently.
+5. **Provided "AS IS"**: Owl.Rec is provided on an "AS IS" and "AS AVAILABLE" basis without warranties of any kind, express or implied. By installing or using Owl.Rec, you acknowledge and agree to these terms.

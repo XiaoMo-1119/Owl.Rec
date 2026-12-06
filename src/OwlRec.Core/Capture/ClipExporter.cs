@@ -196,6 +196,200 @@ public sealed class ClipExporter
         await RunFfmpegAsync(args, duration, progress, ct);
     }
 
+    public async Task<bool> HasAudioStreamAsync(string videoPath, CancellationToken ct = default)
+    {
+        if (!File.Exists(videoPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            if (File.Exists(_ffprobePath))
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = _ffprobePath,
+                    Arguments = $"-v error -select_streams a -show_entries stream=index -of csv=p=0 \"{videoPath}\"",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+
+                using var proc = Process.Start(psi);
+                if (proc is not null)
+                {
+                    var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
+                    await proc.WaitForExitAsync(ct);
+                    return !string.IsNullOrWhiteSpace(stdout);
+                }
+            }
+
+            if (File.Exists(_ffmpegPath))
+            {
+                var fbPsi = new ProcessStartInfo
+                {
+                    FileName = _ffmpegPath,
+                    Arguments = $"-hide_banner -i \"{videoPath}\"",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using var fbProc = Process.Start(fbPsi);
+                if (fbProc is not null)
+                {
+                    var stderr = await fbProc.StandardError.ReadToEndAsync(ct);
+                    await fbProc.WaitForExitAsync(ct);
+                    return stderr.Contains("Audio:", StringComparison.OrdinalIgnoreCase);
+                }
+            }
+        }
+        catch
+        {
+            // Fall through safely when probing cannot confirm audio stream presence.
+        }
+
+        return false;
+    }
+
+    public async Task ExportMontageAsync(
+        IReadOnlyList<EditorSegment> segments,
+        string outputPath,
+        int targetWidth,
+        int targetHeight,
+        int fps,
+        double? targetSizeMb,
+        string encoder,
+        IProgress<double>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (segments.Count == 0)
+        {
+            throw new InvalidOperationException("合輯時間軸沒有任何可用片段。");
+        }
+
+        var normalizedFps = Math.Clamp(fps <= 0 ? 60 : fps, 24, 144);
+        var w = Math.Max(640, targetWidth - (targetWidth % 2));
+        var h = Math.Max(360, targetHeight - (targetHeight % 2));
+
+        var validSegments = segments
+            .Where(s => !string.IsNullOrWhiteSpace(s.FilePath) && File.Exists(s.FilePath) && s.TrimEndSeconds > s.TrimStartSeconds + 0.08)
+            .ToList();
+        if (validSegments.Count == 0)
+        {
+            throw new InvalidOperationException("找不到可匯出的有效來源影片檔。");
+        }
+
+        var totalDuration = validSegments.Sum(s => Math.Max(0.1, s.TrimEndSeconds - s.TrimStartSeconds));
+        var audioKbps = targetSizeMb.HasValue && totalDuration > 90 ? 96 : 160;
+        var videoKbps = 12000;
+        if (targetSizeMb.HasValue && targetSizeMb.Value > 0)
+        {
+            var safeMb = targetSizeMb.Value <= 10.5 ? 8.8 : Math.Max(8.8, targetSizeMb.Value - 1.5);
+            var targetBits = safeMb * 1024.0 * 1024.0 * 8.0;
+            var totalKbps = targetBits / Math.Max(1.0, totalDuration) / 1000.0;
+            if (totalKbps < audioKbps + 220)
+            {
+                audioKbps = 64;
+            }
+            if (totalKbps < audioKbps + 160)
+            {
+                throw new InvalidOperationException(
+                    $"合輯總時長 ({totalDuration:F0}s) 過長，無法壓縮至 {targetSizeMb.Value}MB 以內，請減少片段或改用標準畫質匯出。");
+            }
+
+            videoKbps = Math.Max(160, (int)Math.Floor(totalKbps - audioKbps));
+            if (videoKbps < 1800 && w > 1280)
+            {
+                w = 1280;
+                h = 720;
+            }
+        }
+
+        var enc = string.IsNullOrWhiteSpace(encoder) ? "libx264" : encoder;
+        var encPreset = enc switch
+        {
+            "libx264" => "-preset veryfast",
+            "h264_nvenc" => "-preset p4",
+            _ => string.Empty
+        };
+
+        var outDir = Path.GetDirectoryName(outputPath);
+        if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
+
+        var workDir = Path.Combine(Path.GetTempPath(), $"owlrec_montage_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(workDir);
+
+        try
+        {
+            var normalizedParts = new List<string>(validSegments.Count);
+            var vf = $"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={normalizedFps},format=yuv420p";
+
+            for (var i = 0; i < validSegments.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var seg = validSegments[i];
+                var segDur = Math.Max(0.1, seg.TrimEndSeconds - seg.TrimStartSeconds);
+                var ss = Math.Max(0, seg.TrimStartSeconds).ToString("F3", CultureInfo.InvariantCulture);
+                var durStr = segDur.ToString("F3", CultureInfo.InvariantCulture);
+                var partPath = Path.Combine(workDir, $"part_{i:D3}.ts");
+
+                var hasAudio = await HasAudioStreamAsync(seg.FilePath, ct);
+                var volStr = Math.Clamp(seg.Volume, 0.0, 2.0).ToString("F2", CultureInfo.InvariantCulture);
+                var partIdx = i;
+                var segProgress = new Progress<double>(pct =>
+                {
+                    var overall = ((partIdx + pct / 100.0) / validSegments.Count) * 90.0;
+                    progress?.Report(Math.Clamp(overall, 0, 90.0));
+                });
+
+                string args;
+                if (hasAudio)
+                {
+                    var af = Math.Abs(seg.Volume - 1.0) > 0.02 ? $"-af \"volume={volStr}\"" : string.Empty;
+                    args =
+                        $"-y -hide_banner -loglevel error -ss {ss} -t {durStr} -i \"{seg.FilePath}\" " +
+                        $"-vf \"{vf}\" {af} -c:v {enc} {encPreset} -b:v {videoKbps}k -maxrate {(int)(videoKbps * 1.15)}k -bufsize {videoKbps * 2}k " +
+                        $"-c:a aac -ar 48000 -ac 2 -b:a {audioKbps}k -f mpegts -progress pipe:1 \"{partPath}\"";
+                }
+                else
+                {
+                    args =
+                        $"-y -hide_banner -loglevel error -ss {ss} -t {durStr} -i \"{seg.FilePath}\" " +
+                        $"-f lavfi -t {durStr} -i anullsrc=channel_layout=stereo:sample_rate=48000 " +
+                        $"-map 0:v:0 -map 1:a:0 -vf \"{vf}\" -c:v {enc} {encPreset} -b:v {videoKbps}k -maxrate {(int)(videoKbps * 1.15)}k -bufsize {videoKbps * 2}k " +
+                        $"-c:a aac -ar 48000 -ac 2 -b:a {audioKbps}k -shortest -f mpegts -progress pipe:1 \"{partPath}\"";
+                }
+
+                await RunFfmpegAsync(args, segDur, segProgress, ct);
+                normalizedParts.Add(partPath);
+            }
+
+            progress?.Report(92);
+            await ConcatFilesLosslessAsync(normalizedParts, outputPath, ct);
+
+            if (targetSizeMb.HasValue && targetSizeMb.Value > 0 && File.Exists(outputPath))
+            {
+                var limitBytes = (long)(targetSizeMb.Value * 1024 * 1024);
+                var actualBytes = new FileInfo(outputPath).Length;
+                if (actualBytes > limitBytes)
+                {
+                    try { File.Delete(outputPath); } catch { }
+                    throw new InvalidOperationException(
+                        $"匯出檔案 ({actualBytes / (1024.0 * 1024.0):F1} MB) 超出 {targetSizeMb.Value}MB 上限，請縮短片段後重試。");
+                }
+            }
+
+            progress?.Report(100);
+        }
+        finally
+        {
+            try { if (Directory.Exists(workDir)) Directory.Delete(workDir, recursive: true); } catch { }
+        }
+    }
+
     private async Task RunFfmpegAsync(
         string arguments,
         double expectedDurationSec,

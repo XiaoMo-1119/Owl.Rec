@@ -12,6 +12,8 @@ import {
   Database,
   Bookmark,
   BookmarkPlus,
+  Scissors,
+  Info,
 } from 'lucide-react';
 import { formatBytes } from '../api/bridge';
 import { useI18n } from '../i18n';
@@ -19,11 +21,13 @@ import type { AppSettings, RecorderStatusSnapshot, UpdateCheckResult } from '../
 
 export type NavTab =
   | 'library'
+  | 'editor'
   | 'games'
   | 'settings-general'
   | 'settings-recording'
   | 'settings-storage'
-  | 'settings-system';
+  | 'settings-system'
+  | 'settings-about';
 
 interface SidebarProps {
   appVersion: string;
@@ -108,6 +112,17 @@ export function Sidebar({
               <span className="truncate">{t('nav.library')}</span>
             </button>
             <button
+              onClick={() => onSelectTab('editor')}
+              className={`btn-press w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md text-[13px] font-semibold cursor-pointer ${
+                activeTab === 'editor'
+                  ? 'bg-[#A6B0F2]/14 text-white border-l-2 border-[#A6B0F2] shadow-[inset_2px_0_12px_rgba(166,176,242,0.18)]'
+                  : 'text-[#9B9C9E] hover:text-white hover:bg-white/[0.05]'
+              }`}
+            >
+              <Scissors className={`w-4 h-4 shrink-0 ${activeTab === 'editor' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`} />
+              <span className="truncate">{t('nav.editor')}</span>
+            </button>
+            <button
               onClick={() => onSelectTab('games')}
               className={`btn-press w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md text-[13px] font-semibold cursor-pointer ${
                 activeTab === 'games'
@@ -177,6 +192,19 @@ export function Sidebar({
                 <span className="truncate">{t('nav.system')}</span>
               </span>
               {updateInfo?.hasUpdate && <span className="w-2 h-2 rounded-full bg-[#FFD47D] shadow-[0_0_8px_#FFD47D] shrink-0" />}
+            </button>
+            <button
+              onClick={() => onSelectTab('settings-about')}
+              className={`btn-press w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md text-[13px] font-semibold cursor-pointer ${
+                activeTab === 'settings-about'
+                  ? 'bg-[#A6B0F2]/14 text-white border-l-2 border-[#A6B0F2] shadow-[inset_2px_0_12px_rgba(166,176,242,0.18)]'
+                  : 'text-[#9B9C9E] hover:text-white hover:bg-white/[0.05]'
+              }`}
+            >
+              <Info
+                className={`w-4 h-4 shrink-0 ${activeTab === 'settings-about' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`}
+              />
+              <span className="truncate">{t('nav.about')}</span>
             </button>
           </div>
 
