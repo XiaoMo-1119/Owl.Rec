@@ -83,13 +83,19 @@ public sealed class GameDetectionManager : IAsyncDisposable
                 lock (_gate)
                 {
                     previous = _current;
+                    var isGenericToAutoSamePid =
+                        previous is not null &&
+                        detected is not null &&
+                        previous.ProcessId == detected.ProcessId &&
+                        string.Equals(previous.Profile.GameId, "generic", StringComparison.OrdinalIgnoreCase);
+
                     if (previous?.ProcessId != detected?.ProcessId ||
-                        previous?.Profile.GameId != detected?.Profile.GameId)
+                        (!isGenericToAutoSamePid && previous?.Profile.GameId != detected?.Profile.GameId))
                     {
                         _current = detected;
                         changed = true;
                     }
-                    else if (detected is not null && previous is not null && detected.MainWindowHandle != previous.MainWindowHandle)
+                    else if (detected is not null && previous is not null)
                     {
                         _current = detected;
                     }
@@ -137,12 +143,17 @@ public sealed class GameDetectionManager : IAsyncDisposable
                 if (stillAlive is not null)
                 {
                     var latestProfile = settings.GameProfiles.FirstOrDefault(g =>
-                        g.GameId.Equals(sticky.Profile.GameId, StringComparison.OrdinalIgnoreCase)) ?? sticky.Profile;
+                        !g.GameId.Equals("generic", StringComparison.OrdinalIgnoreCase) &&
+                        (g.GameId.Equals(sticky.Profile.GameId, StringComparison.OrdinalIgnoreCase) ||
+                         g.ProcessNames.Any(pn => string.Equals(Path.GetFileNameWithoutExtension(pn), sticky.ProcessName, StringComparison.OrdinalIgnoreCase))))
+                        ?? settings.GameProfiles.FirstOrDefault(g => g.GameId.Equals(sticky.Profile.GameId, StringComparison.OrdinalIgnoreCase))
+                        ?? sticky.Profile;
                     if (latestProfile.RecordingMode != RecordingMode.Disabled)
                     {
                         var hwnd = SafeGetWindowHandle(stillAlive);
                         return sticky with { Profile = latestProfile, MainWindowHandle = hwnd != IntPtr.Zero ? hwnd : sticky.MainWindowHandle };
                     }
+                    return null;
                 }
             }
 
@@ -188,7 +199,12 @@ public sealed class GameDetectionManager : IAsyncDisposable
                     {
                         var fgProc = processes.FirstOrDefault(p => p.Id == (int)pid);
                         var exePath = fgProc is not null ? TryGetProcessExecutablePath(fgProc.Id) : null;
-                        if (fgProc is not null && !IsExcludedGenericFullscreenProcess(fgProc.ProcessName, exePath))
+                        var alreadyKnownDisabled = fgProc is not null && settings.GameProfiles.Any(g =>
+                            g.RecordingMode == RecordingMode.Disabled &&
+                            (g.ProcessNames.Any(pn => string.Equals(Path.GetFileNameWithoutExtension(pn), fgProc.ProcessName, StringComparison.OrdinalIgnoreCase)) ||
+                             (!string.IsNullOrWhiteSpace(exePath) && !string.IsNullOrWhiteSpace(g.ExecutablePath) &&
+                              string.Equals(g.ExecutablePath, exePath, StringComparison.OrdinalIgnoreCase))));
+                        if (fgProc is not null && !alreadyKnownDisabled && !IsExcludedGenericFullscreenProcess(fgProc.ProcessName, exePath))
                         {
                             if (_pendingFullscreenPid == fgProc.Id)
                             {

@@ -11,13 +11,12 @@ import { I18nProvider } from './i18n';
 import { ClipDetailPage } from './pages/ClipDetailPage';
 import { EditorPage } from './pages/EditorPage';
 import { GamesPage } from './pages/GamesPage';
-import { LibraryPage } from './pages/LibraryPage';
+import { LibraryPage, type LibraryFilterTab } from './pages/LibraryPage';
 import { SettingsPage, type SettingsSection } from './pages/SettingsPage';
 import type {
   AppSettings,
   AudioDeviceInfo,
   ClipRecord,
-  ClipType,
   DarktideDiagnosticEntry,
   DownloadProgress,
   MonitorInfo,
@@ -28,7 +27,7 @@ import type {
 
 export function App() {
   const [tab, setTab] = useState<NavTab>('library');
-  const [appVersion, setAppVersion] = useState('1.6.0');
+  const [appVersion, setAppVersion] = useState('2.0.0');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [status, setStatus] = useState<RecorderStatusSnapshot | null>(null);
   const [mediaBaseUrl, setMediaBaseUrl] = useState('');
@@ -38,9 +37,10 @@ export function App() {
   const [usedStorageBytes, setUsedStorageBytes] = useState(0);
 
   const [allKnownClips, setAllKnownClips] = useState<ClipRecord[]>([]);
+  const [trashedClips, setTrashedClips] = useState<ClipRecord[]>([]);
   const [selectedClip, setSelectedClip] = useState<ClipRecord | null>(null);
   const [selectedGame, setSelectedGame] = useState('all');
-  const [selectedType, setSelectedType] = useState<ClipType | 'ALL' | 'FAVORITES'>('ALL');
+  const [selectedType, setSelectedType] = useState<LibraryFilterTab>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [darktideDiagnostics, setDarktideDiagnostics] = useState<DarktideDiagnosticEntry[]>([]);
@@ -71,8 +71,12 @@ export function App() {
   }, []);
 
   const reloadAllClips = useCallback(async () => {
-    const allRes = await api.listClips({});
+    const [allRes, trashRes] = await Promise.all([
+      api.listClips({}),
+      api.listClips({ trashOnly: true }),
+    ]);
     setAllKnownClips(allRes.clips);
+    setTrashedClips(trashRes.clips);
     setUsedStorageBytes(allRes.usedStorageBytes);
   }, []);
 
@@ -133,7 +137,7 @@ export function App() {
     void (async () => {
       const boot = await api.getBootstrap();
       if (!active) return;
-      setAppVersion(boot.appVersion || '1.6.0');
+      setAppVersion(boot.appVersion || '2.0.0');
       setSettings(boot.settings);
       setStatus(boot.status);
       setMediaBaseUrl(boot.mediaServerBaseUrl);
@@ -217,7 +221,8 @@ export function App() {
   // Synchronous zero-latency filtering for instant search & tab switching
   const clips = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return allKnownClips.filter((clip) => {
+    const sourceList = selectedType === 'TRASH' ? trashedClips : allKnownClips;
+    return sourceList.filter((clip) => {
       if (selectedGame !== 'all') {
         if (selectedGame === 'other') {
           if (clip.gameId === 'lol' || clip.gameId === 'darktide') return false;
@@ -228,7 +233,7 @@ export function App() {
 
       if (selectedType === 'FAVORITES') {
         if (!clip.isFavorite) return false;
-      } else if (selectedType !== 'ALL') {
+      } else if (selectedType !== 'ALL' && selectedType !== 'TRASH') {
         if (clip.clipType !== selectedType) return false;
       }
 
@@ -249,7 +254,7 @@ export function App() {
 
       return true;
     });
-  }, [allKnownClips, selectedGame, selectedType, searchQuery]);
+  }, [allKnownClips, trashedClips, selectedGame, selectedType, searchQuery]);
 
   const handleSaveSettings = async (next: AppSettings) => {
     const saved = await api.saveSettings(next);
@@ -367,6 +372,7 @@ export function App() {
     setAllKnownClips((prev) => prev.filter((c) => c.id !== clip.id));
     setUsedStorageBytes(res.usedStorageBytes);
     if (selectedClip?.id === clip.id) setSelectedClip(null);
+    await reloadAllClips();
   };
 
   const handleChangeLibraryViewMode = (mode: 'rows' | 'grid') => {
@@ -380,7 +386,43 @@ export function App() {
     setAllKnownClips((prev) => prev.filter((c) => !idSet.has(c.id)));
     setUsedStorageBytes(res.usedStorageBytes);
     if (selectedClip && idSet.has(selectedClip.id)) setSelectedClip(null);
-    notify(`已刪除 ${res.deletedCount} 部影片`);
+    await reloadAllClips();
+    notify(`已將 ${res.deletedCount} 部影片移至最近刪除`);
+  };
+
+  const handleRestoreClip = async (clip: ClipRecord) => {
+    const res = await api.restoreClip(clip.id);
+    setUsedStorageBytes(res.usedStorageBytes);
+    await reloadAllClips();
+    notify(`已復原「${clip.title}」`);
+  };
+
+  const handleRestoreClipsBatch = async (clipIds: string[]) => {
+    const res = await api.restoreClipsBatch(clipIds);
+    setUsedStorageBytes(res.usedStorageBytes);
+    await reloadAllClips();
+    notify(`已復原 ${res.restoredCount} 部影片`);
+  };
+
+  const handlePermanentDeleteClip = async (clip: ClipRecord) => {
+    const res = await api.permanentDeleteClip(clip.id);
+    setUsedStorageBytes(res.usedStorageBytes);
+    if (selectedClip?.id === clip.id) setSelectedClip(null);
+    await reloadAllClips();
+  };
+
+  const handlePermanentDeleteClipsBatch = async (clipIds: string[]) => {
+    const res = await api.permanentDeleteClipsBatch(clipIds);
+    setUsedStorageBytes(res.usedStorageBytes);
+    await reloadAllClips();
+    notify(`已永久刪除 ${res.deletedCount} 部影片`);
+  };
+
+  const handleEmptyTrash = async () => {
+    const res = await api.emptyTrash();
+    setUsedStorageBytes(res.usedStorageBytes);
+    await reloadAllClips();
+    notify(`已永久清空 ${res.deletedCount} 部最近刪除影片`);
   };
 
   if (!settings || !status) {
@@ -423,7 +465,7 @@ export function App() {
 
         <TitleBar
           status={status}
-          replayBufferSeconds={settings.replayBufferSeconds}
+          settings={settings}
           searchQuery={searchQuery}
           showSearch={tab !== 'games' && tab !== 'editor'}
           onSearchChange={(q) => {
@@ -433,6 +475,10 @@ export function App() {
               setSelectedClip(null);
             }
           }}
+          onStartStandby={() => void api.startBuffer()}
+          onStartScreenRec={() => void api.toggleRecording()}
+          onTriggerReplayOrBookmark={() => void api.triggerReplayOrBookmark()}
+          onStopRecorder={() => void api.stopRecorder()}
           onRequestClose={handleRequestClose}
         />
 
@@ -448,11 +494,6 @@ export function App() {
             status={status}
             settings={settings}
             usedStorageBytes={usedStorageBytes}
-            onStartBuffer={() => void api.startBuffer()}
-            onQuickSaveReplay={() => void api.saveReplay()}
-            onAddBookmark={() => void api.addBookmark()}
-            onStopRecorder={() => void api.stopRecorder()}
-            onToggleManualRecording={() => void api.toggleRecording()}
           />
 
           <main className="flex-1 min-w-0 relative overflow-hidden flex flex-col">
@@ -484,6 +525,8 @@ export function App() {
                 <LibraryPage
                   clips={clips}
                   allKnownClips={allKnownClips}
+                  trashedClipsCount={trashedClips.length}
+                  trashRetentionDays={settings.trashRetentionDays ?? 7}
                   gameProfiles={settings.gameProfiles}
                   status={status}
                   mediaServerBaseUrl={mediaBaseUrl}
@@ -500,6 +543,11 @@ export function App() {
                   onCopyFile={handleCopyFile}
                   onDeleteClip={handleDeleteClip}
                   onDeleteClipsBatch={handleDeleteClipsBatch}
+                  onRestoreClip={(clip) => void handleRestoreClip(clip)}
+                  onRestoreClipsBatch={handleRestoreClipsBatch}
+                  onPermanentDeleteClip={(clip) => void handlePermanentDeleteClip(clip)}
+                  onPermanentDeleteClipsBatch={handlePermanentDeleteClipsBatch}
+                  onEmptyTrash={handleEmptyTrash}
                   onDownloadFfmpeg={handleDownloadFfmpeg}
                 />
               ) : tab === 'editor' ? (
@@ -527,19 +575,6 @@ export function App() {
               ) : isSettingsTab ? (
                 <SettingsPage
                   section={settingsSection}
-                  onSelectSection={(s) =>
-                    setTab(
-                      s === 'general'
-                        ? 'settings-general'
-                        : s === 'recording'
-                        ? 'settings-recording'
-                        : s === 'storage'
-                        ? 'settings-storage'
-                        : s === 'about'
-                        ? 'settings-about'
-                        : 'settings-system'
-                    )
-                  }
                   onOpenDisclaimer={() => setDisclaimerViewOpen(true)}
                   appVersion={appVersion}
                   settings={settings}

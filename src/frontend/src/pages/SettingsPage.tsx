@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Download,
   FolderOpen,
@@ -9,13 +9,8 @@ import {
   Sparkles,
   Lock,
   RotateCcw,
-  SlidersHorizontal,
-  Video,
-  Cpu,
-  Database,
   History,
   ChevronDown,
-  Info,
   ShieldCheck,
   Github,
 } from 'lucide-react';
@@ -36,6 +31,7 @@ import type {
   RecorderStatusSnapshot,
   ReleaseChangelogEntry,
   UpdateCheckResult,
+  VideoCodec,
   VideoResolutionPreset,
 } from '../types/models';
 
@@ -43,7 +39,6 @@ export type SettingsSection = 'general' | 'recording' | 'storage' | 'system' | '
 
 interface SettingsPageProps {
   section: SettingsSection;
-  onSelectSection: (section: SettingsSection) => void;
   onOpenDisclaimer: () => void;
   appVersion: string;
   settings: AppSettings;
@@ -112,7 +107,6 @@ const LANGUAGE_OPTIONS: { value: AppLanguage; label: string }[] = [
 
 export function SettingsPage({
   section,
-  onSelectSection,
   onOpenDisclaimer,
   appVersion,
   settings,
@@ -138,26 +132,23 @@ export function SettingsPage({
   onRefreshChangelog,
 }: SettingsPageProps) {
   const { t } = useI18n();
-  const [recordingHotkeyField, setRecordingHotkeyField] = useState<'saveReplay' | 'toggleRecording' | 'addBookmark' | null>(null);
+  const [recordingHotkeyField, setRecordingHotkeyField] = useState<'saveReplay' | 'toggleRecording' | null>(null);
   const [probing, setProbing] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [changelogExpanded, setChangelogExpanded] = useState(false);
+  const [trashDaysInput, setTrashDaysInput] = useState(() => String(settings.trashRetentionDays ?? 7));
 
-  const sectionTabs: { id: SettingsSection; label: string; icon: typeof SlidersHorizontal }[] = [
-    { id: 'general', label: t('nav.general'), icon: SlidersHorizontal },
-    { id: 'recording', label: t('nav.recording'), icon: Video },
-    { id: 'storage', label: t('nav.storage'), icon: Database },
-    { id: 'system', label: t('nav.system'), icon: Cpu },
-    { id: 'about', label: t('nav.about'), icon: Info },
-  ];
+  useEffect(() => {
+    setTrashDaysInput(String(settings.trashRetentionDays ?? 7));
+  }, [settings.trashRetentionDays]);
 
   const patch = (partial: Partial<AppSettings>) => {
     void onSaveSettings({ ...settings, ...partial });
   };
 
   const handleHotkeyKeyDown = (
-    field: 'saveReplay' | 'toggleRecording' | 'addBookmark',
+    field: 'saveReplay' | 'toggleRecording',
     e: React.KeyboardEvent
   ) => {
     e.preventDefault();
@@ -230,37 +221,14 @@ export function SettingsPage({
   const activeMonitor = monitors.find((m) => m.index === settings.monitorIndex) ?? monitors[0];
   const recommendedBitrateKbps = getRecommendedBitrateKbps(settings.resolution, settings.fps, activeMonitor);
   const latestChangelog = changelog.length > 0 ? changelog[0] : null;
-  const fullReleasesUrl = `https://github.com/${settings.gitHubRepo || 'Kaice1119/Owl.Rec'}/releases`;
+  const fullReleasesUrl = `https://github.com/${settings.gitHubRepo || 'XiaoMo-1119/Owl.Rec'}/releases`;
 
   return (
     <div className="h-full overflow-y-auto p-6 pb-14 space-y-6 max-w-4xl mx-auto">
-      {/* Header + Split Category Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
-        <div>
-          <h1 className="text-base font-bold text-white">{sectionHeader.title}</h1>
-          <p className="text-xs text-[#9B9C9E] mt-0.5">{sectionHeader.subtitle}</p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-md dpm-glass">
-          {sectionTabs.map((item) => {
-            const Icon = item.icon;
-            const active = section === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => onSelectSection(item.id)}
-                className={`btn-press flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold cursor-pointer ${
-                  active
-                    ? 'bg-[#A6B0F2]/20 text-white border border-[#A6B0F2]/45'
-                    : 'text-[#9B9C9E] hover:text-white hover:bg-white/[0.05] border border-transparent'
-                }`}
-              >
-                <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#A6B0F2]' : ''}`} />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+      {/* Header (navigation strictly handled by left sidebar SETTING list) */}
+      <div className="border-b border-white/[0.08] pb-4">
+        <h1 className="text-base font-bold text-white">{sectionHeader.title}</h1>
+        <p className="text-xs text-[#9B9C9E] mt-0.5">{sectionHeader.subtitle}</p>
       </div>
 
       {/* SECTION 1: GENERAL */}
@@ -465,6 +433,18 @@ export function SettingsPage({
               </div>
 
               <div className="space-y-1.5">
+                <span className="text-[#9B9C9E] block">{t('settings.videoCodec')}</span>
+                <SelectDropdown
+                  value={settings.videoCodec ?? 'H264'}
+                  options={[
+                    { value: 'H264' as VideoCodec, label: t('settings.codec.h264') },
+                    { value: 'H265' as VideoCodec, label: t('settings.codec.h265') },
+                  ]}
+                  onChange={(val) => patch({ videoCodec: val })}
+                />
+              </div>
+
+              <div className="space-y-1.5">
                 <span className="text-[#9B9C9E] block">{t('settings.encoder')}</span>
                 <div className="flex gap-2">
                   <SelectDropdown
@@ -491,7 +471,7 @@ export function SettingsPage({
                 </p>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 md:col-span-2">
                 <div className="flex justify-between">
                   <span className="text-[#9B9C9E]">{t('settings.bitrate')}</span>
                   <span className="font-mono-stats text-[#FFD47D]">{(settings.videoBitrateKbps / 1000).toFixed(1)} Mbps</span>
@@ -522,22 +502,45 @@ export function SettingsPage({
               </div>
             </div>
 
-            <div className="pt-2 border-t border-white/[0.07]">
-              <div className="flex justify-between text-xs mb-1.5">
-                <span className="text-[#9B9C9E]">{t('settings.replayLen')}</span>
-                <span className="font-mono-stats text-[#4AC97E] font-bold">
-                  {settings.replayBufferSeconds} {t('settings.seconds')}
-                </span>
+            <div className="pt-3 border-t border-white/[0.07] space-y-3">
+              <p className="text-xs font-semibold text-white">{t('settings.replayLen')}</p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <div className="flex justify-between text-xs mb-1.5">
+                    <span className="text-[#9B9C9E]">{t('settings.replayPre')}</span>
+                    <span className="font-mono-stats text-[#4AC97E] font-bold">
+                      {settings.replayBufferSeconds} {t('settings.seconds')}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={300}
+                    step={5}
+                    value={settings.replayBufferSeconds}
+                    onChange={(e) => patch({ replayBufferSeconds: Number(e.target.value) })}
+                    className="w-full accent-[#4AC97E]"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-xs mb-1.5">
+                    <span className="text-[#9B9C9E]">{t('settings.replayPost')}</span>
+                    <span className="font-mono-stats text-[#82DBF7] font-bold">
+                      {settings.replayPostSeconds ?? 5} {t('settings.seconds')}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={300}
+                    step={5}
+                    value={settings.replayPostSeconds ?? 5}
+                    onChange={(e) => patch({ replayPostSeconds: Number(e.target.value) })}
+                    className="w-full accent-[#82DBF7]"
+                  />
+                </div>
               </div>
-              <input
-                type="range"
-                min={15}
-                max={300}
-                step={5}
-                value={settings.replayBufferSeconds}
-                onChange={(e) => patch({ replayBufferSeconds: Number(e.target.value) })}
-                className="w-full accent-[#4AC97E]"
-              />
             </div>
           </section>
 
@@ -662,18 +665,18 @@ export function SettingsPage({
 
           <section className="dpm-glass neon-edge-bottom neon-edge-bottom--gold rounded-md p-5 space-y-3 text-xs">
             <h2 className="text-[11px] font-bold text-[#FFD47D] uppercase tracking-[0.08em]">{t('settings.hotkeys')}</h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {(
                 [
-                  ['saveReplay', t('settings.hotkeySave')],
-                  ['toggleRecording', t('settings.hotkeyToggle')],
-                  ['addBookmark', t('settings.hotkeyBookmark')],
+                  ['saveReplay', t('settings.hotkeySave'), t('settings.hotkeySaveHint')],
+                  ['toggleRecording', t('settings.hotkeyToggle'), ''],
                 ] as const
-              ).map(([field, label]) => {
+              ).map(([field, label, hint]) => {
                 const listening = recordingHotkeyField === field;
                 return (
                   <div key={field} className="p-3 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
-                    <p className="text-[#9B9C9E]">{label}</p>
+                    <p className="text-white font-semibold">{label}</p>
+                    {hint && <p className="text-[10.5px] text-[#686B6E]">{hint}</p>}
                     <button
                       data-hotkey-capture="true"
                       onClick={() => setRecordingHotkeyField(field)}
@@ -765,6 +768,45 @@ export function SettingsPage({
                   className="w-4 h-4 accent-[#A6B0F2]"
                 />
               </label>
+            </div>
+
+            <div className="p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="font-semibold text-white">{t('settings.trashRetention')}</p>
+                <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.trashRetentionDesc')}</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <input
+                  type="number"
+                  min={0}
+                  max={30}
+                  step={1}
+                  value={trashDaysInput}
+                  onChange={(e) => {
+                    setTrashDaysInput(e.target.value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  onBlur={() => {
+                    const trimmed = trashDaysInput.trim();
+                    if (trimmed === '') {
+                      setTrashDaysInput(String(settings.trashRetentionDays ?? 7));
+                      return;
+                    }
+                    const n = Number(trimmed);
+                    const clamped = Number.isFinite(n) ? Math.max(0, Math.min(30, Math.round(n))) : (settings.trashRetentionDays ?? 7);
+                    setTrashDaysInput(String(clamped));
+                    if (clamped !== settings.trashRetentionDays) {
+                      patch({ trashRetentionDays: clamped });
+                    }
+                  }}
+                  className="w-20 px-2.5 py-1.5 rounded-md bg-[#101420] border border-white/[0.12] focus:border-[#82DBF7]/60 focus:outline-none text-center font-mono-stats font-bold text-[#82DBF7]"
+                />
+                <span className="text-[#9B9C9E]">{t('settings.daysUnit')}</span>
+              </div>
             </div>
           </section>
         </div>
@@ -880,7 +922,7 @@ export function SettingsPage({
                 <span className="text-[#9B9C9E]">{t('settings.updateSource')}</span>
                 <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-[#0A0D16]/60 border border-white/[0.08] font-mono-stats text-[#9B9C9E] select-none cursor-not-allowed">
                   <Lock className="w-3.5 h-3.5 text-[#686B6E] shrink-0" />
-                  <span className="truncate">{settings.gitHubRepo || 'Kaice1119/Owl.Rec'}</span>
+                  <span className="truncate">{settings.gitHubRepo || 'XiaoMo-1119/Owl.Rec'}</span>
                 </div>
               </div>
 
@@ -1024,7 +1066,9 @@ export function SettingsPage({
                 <img
                   src="./owlrec-logo.png"
                   alt="Owl.Rec"
-                  className="w-11 h-11 object-contain"
+                  draggable={false}
+                  onDragStart={(e) => e.preventDefault()}
+                  className="w-11 h-11 object-contain pointer-events-none select-none [-webkit-user-drag:none]"
                 />
               </div>
 
@@ -1053,7 +1097,7 @@ export function SettingsPage({
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
-                onClick={() => void api.openReleasePage('https://github.com/Kaice1119/Owl.Rec')}
+                onClick={() => void api.openReleasePage('https://github.com/XiaoMo-1119/Owl.Rec')}
                 className="btn-press inline-flex items-center gap-2 px-4 py-2 rounded-md bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.15] text-xs font-bold text-white cursor-pointer"
               >
                 <Github className="w-4 h-4 text-[#A6B0F2]" />

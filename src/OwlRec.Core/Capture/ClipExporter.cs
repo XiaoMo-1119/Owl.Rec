@@ -22,22 +22,25 @@ public sealed class ClipExporter
     public async Task ConcatSegmentsToMp4Async(
         IReadOnlyList<string> tsFiles,
         string outputMp4Path,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool isHevc = false)
     {
-        await ConcatFilesLosslessAsync(tsFiles, outputMp4Path, ct);
+        await ConcatFilesLosslessAsync(tsFiles, outputMp4Path, isHevc, ct);
     }
 
     public Task AppendHighlightToSessionMp4Async(
         IReadOnlyList<string> mp4Parts,
         string outputMp4Path,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool isHevc = false)
     {
-        return ConcatFilesLosslessAsync(mp4Parts, outputMp4Path, ct);
+        return ConcatFilesLosslessAsync(mp4Parts, outputMp4Path, isHevc, ct);
     }
 
     private async Task ConcatFilesLosslessAsync(
         IReadOnlyList<string> files,
         string outputMp4Path,
+        bool isHevc,
         CancellationToken ct)
     {
         if (files.Count == 0)
@@ -63,7 +66,8 @@ public sealed class ClipExporter
 
             await File.WriteAllTextAsync(listPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), ct);
 
-            var args = $"-y -hide_banner -loglevel error -fflags +genpts -f concat -safe 0 -i \"{listPath}\" -c copy -map 0 -avoid_negative_ts make_zero -movflags +faststart \"{outputMp4Path}\"";
+            var tagArg = isHevc ? "-tag:v hvc1 " : string.Empty;
+            var args = $"-y -hide_banner -loglevel error -fflags +genpts -f concat -safe 0 -i \"{listPath}\" -c copy -map 0 {tagArg}-avoid_negative_ts make_zero -movflags +faststart \"{outputMp4Path}\"";
             await RunFfmpegAsync(args, 0, null, ct);
         }
         finally
@@ -146,12 +150,15 @@ public sealed class ClipExporter
         string args;
         if (lossless)
         {
-            args = $"-y -hide_banner -loglevel error -ss {ss} -to {to} -i \"{inputPath}\" -c copy -map 0 -movflags +faststart \"{outputPath}\"";
+            var srcIsHevc = await ProbeIsHevcAsync(inputPath, ct);
+            var tagArg = srcIsHevc ? "-tag:v hvc1 " : string.Empty;
+            args = $"-y -hide_banner -loglevel error -ss {ss} -to {to} -i \"{inputPath}\" -c copy -map 0 {tagArg}-movflags +faststart \"{outputPath}\"";
         }
         else
         {
             var enc = string.IsNullOrWhiteSpace(encoder) ? "libx264" : encoder;
-            args = $"-y -hide_banner -loglevel error -ss {ss} -to {to} -i \"{inputPath}\" -c:v {enc} -b:v 10000k -c:a aac -b:a 192k -movflags +faststart -progress pipe:1 \"{outputPath}\"";
+            var tagArg = EncoderProber.IsHevcEncoder(enc) ? "-tag:v hvc1 " : string.Empty;
+            args = $"-y -hide_banner -loglevel error -ss {ss} -to {to} -i \"{inputPath}\" -c:v {enc} {tagArg}-b:v 10000k -c:a aac -b:a 192k -movflags +faststart -progress pipe:1 \"{outputPath}\"";
         }
 
         await RunFfmpegAsync(args, duration, progress, ct);
@@ -184,12 +191,13 @@ public sealed class ClipExporter
 
         var scaleFilter = videoKbps < 1800 ? "-vf \"scale=-2:720\"" : string.Empty;
         var enc = string.IsNullOrWhiteSpace(encoder) ? "libx264" : encoder;
-        var preset = enc == "libx264" ? "-preset veryfast" : string.Empty;
+        var preset = enc is "libx264" or "libx265" ? "-preset veryfast" : string.Empty;
+        var tagArg = EncoderProber.IsHevcEncoder(enc) ? "-tag:v hvc1 " : string.Empty;
 
         // Note: map 0:v:0 and 0:a:0? ensures single clean stereo AAC stream playable inline in Discord.
         var args =
             $"-y -hide_banner -loglevel error -ss {ss} -t {durStr} -i \"{inputPath}\" " +
-            $"-map 0:v:0 -map 0:a:0? {scaleFilter} -c:v {enc} {preset} " +
+            $"-map 0:v:0 -map 0:a:0? {scaleFilter} -c:v {enc} {preset} {tagArg}" +
             $"-b:v {videoKbps}k -maxrate {(int)(videoKbps * 1.15)}k -bufsize {videoKbps * 2}k " +
             $"-pix_fmt yuv420p -c:a aac -ac 2 -b:a {audioKbps}k -movflags +faststart -progress pipe:1 \"{outputPath}\"";
 
@@ -254,6 +262,37 @@ public sealed class ClipExporter
         return false;
     }
 
+    public async Task<bool> ProbeIsHevcAsync(string videoPath, CancellationToken ct = default)
+    {
+        if (!File.Exists(videoPath) || !File.Exists(_ffprobePath))
+        {
+            return false;
+        }
+
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = _ffprobePath,
+                Arguments = $"-v error -select_streams v:0 -show_entries stream=codec_name -of default=noprint_wrappers=1:nokey=1 \"{videoPath}\"",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            using var proc = Process.Start(psi);
+            if (proc is null) return false;
+            var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
+            await proc.WaitForExitAsync(ct);
+            return stdout.Trim().Contains("hevc", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public async Task ExportMontageAsync(
         IReadOnlyList<EditorSegment> segments,
         string outputPath,
@@ -311,10 +350,11 @@ public sealed class ClipExporter
         var enc = string.IsNullOrWhiteSpace(encoder) ? "libx264" : encoder;
         var encPreset = enc switch
         {
-            "libx264" => "-preset veryfast",
-            "h264_nvenc" => "-preset p4",
+            "libx264" or "libx265" => "-preset veryfast",
+            "h264_nvenc" or "hevc_nvenc" => "-preset p4",
             _ => string.Empty
         };
+        var outIsHevc = EncoderProber.IsHevcEncoder(enc);
 
         var outDir = Path.GetDirectoryName(outputPath);
         if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
@@ -368,7 +408,7 @@ public sealed class ClipExporter
             }
 
             progress?.Report(92);
-            await ConcatFilesLosslessAsync(normalizedParts, outputPath, ct);
+            await ConcatFilesLosslessAsync(normalizedParts, outputPath, outIsHevc, ct);
 
             if (targetSizeMb.HasValue && targetSizeMb.Value > 0 && File.Exists(outputPath))
             {

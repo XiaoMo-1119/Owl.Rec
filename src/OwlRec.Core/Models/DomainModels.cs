@@ -10,7 +10,15 @@ public enum RecordingMode
 {
     Disabled,
     ReplayBufferAndHighlights,
-    FullMatch
+    FullMatch,
+    ManualOnly
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum VideoCodec
+{
+    H264,
+    H265
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -140,6 +148,7 @@ public sealed class ClipRecord
     public long FileSizeBytes { get; set; }
     public ClipType ClipType { get; set; } = ClipType.ManualReplay;
     public bool IsFavorite { get; set; }
+    public DateTimeOffset? DeletedAtUtc { get; set; }
     public ClipMetadata? Metadata { get; set; }
     public List<TimelineEvent> Events { get; set; } = [];
 }
@@ -168,12 +177,21 @@ public sealed class GameProfile
     public string GameId { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
     public List<string> ProcessNames { get; set; } = [];
-    public RecordingMode RecordingMode { get; set; } = RecordingMode.ReplayBufferAndHighlights;
+    public RecordingMode RecordingMode { get; set; } = RecordingMode.FullMatch;
     public bool IsBuiltIn { get; set; }
+    public bool ModeConfirmed { get; set; }
     public GameEventFilter EventFilter { get; set; } = new();
     public int PreRollSeconds { get; set; } = 15;
     public int PostRollSeconds { get; set; } = 8;
     public string? ExecutablePath { get; set; }
+
+    public static bool SupportsAutoEvents(string? gameId)
+    {
+        if (string.IsNullOrWhiteSpace(gameId)) return false;
+        return gameId.Equals("lol", StringComparison.OrdinalIgnoreCase) ||
+               gameId.Equals("tft", StringComparison.OrdinalIgnoreCase) ||
+               gameId.Equals("riot_valorant", StringComparison.OrdinalIgnoreCase);
+    }
 
     public static List<GameProfile> CreateDefaultProfiles() =>
     [
@@ -182,8 +200,9 @@ public sealed class GameProfile
             GameId = "generic",
             DisplayName = "通用遊戲",
             ProcessNames = [],
-            RecordingMode = RecordingMode.ReplayBufferAndHighlights,
+            RecordingMode = RecordingMode.FullMatch,
             IsBuiltIn = true,
+            ModeConfirmed = true,
             EventFilter = new GameEventFilter(),
             PreRollSeconds = 15,
             PostRollSeconds = 5
@@ -236,19 +255,22 @@ public sealed class AppSettings
         return "en";
     }
 
-    public int SettingsSchemaVersion { get; set; } = 6;
+    public int SettingsSchemaVersion { get; set; } = 7;
     public string Language { get; set; } = DetectDefaultLanguage();
     public CaptureSourceMode CaptureSource { get; set; } = CaptureSourceMode.AutoGameMonitorDxgi;
     public int MonitorIndex { get; set; } = 0;
     public VideoResolutionPreset Resolution { get; set; } = VideoResolutionPreset.P1080;
     public int Fps { get; set; } = 60;
     public int VideoBitrateKbps { get; set; } = 12000;
-    public int ReplayBufferSeconds { get; set; } = 60;
+    public int ReplayBufferSeconds { get; set; } = 30;
+    public int ReplayPostSeconds { get; set; } = 5;
+    public VideoCodec VideoCodec { get; set; } = VideoCodec.H264;
     public EncoderPreference EncoderPreference { get; set; } = EncoderPreference.Auto;
     public AudioSettings Audio { get; set; } = new();
     public HotkeySettings Hotkeys { get; set; } = new();
     public string OutputDirectory { get; set; } = GetDefaultOutputDirectory();
     public double MaxStorageGb { get; set; } = 30.0;
+    public int TrashRetentionDays { get; set; } = 7;
     public bool AutoCleanStorage { get; set; } = true;
     public bool StartWithWindows { get; set; } = false;
     public bool StartMinimizedToTray { get; set; } = true;
@@ -258,7 +280,7 @@ public sealed class AppSettings
     public bool EnableAutoToastOverlay { get; set; } = true;
     public bool AutoDetectFullscreenGames { get; set; } = true;
     public string CustomFfmpegPath { get; set; } = string.Empty;
-    public string GitHubRepo { get; set; } = "Kaice1119/Owl.Rec";
+    public string GitHubRepo { get; set; } = "XiaoMo-1119/Owl.Rec";
     public bool AutoCheckUpdates { get; set; } = true;
     public int UiZoomPercent { get; set; } = 100;
     public string LibraryViewMode { get; set; } = "rows";
@@ -269,7 +291,9 @@ public sealed class AppSettings
 
     public void Normalize()
     {
-        ReplayBufferSeconds = Math.Clamp(ReplayBufferSeconds, 15, 300);
+        ReplayBufferSeconds = Math.Clamp(ReplayBufferSeconds, 5, 300);
+        ReplayPostSeconds = Math.Clamp(ReplayPostSeconds, 0, 300);
+        TrashRetentionDays = Math.Clamp(TrashRetentionDays, 0, 30);
         Fps = Fps switch
         {
             <= 30 => 30,
@@ -385,6 +409,31 @@ public sealed class AppSettings
             SettingsSchemaVersion = 6;
         }
 
+        if (SettingsSchemaVersion < 7)
+        {
+            if (ReplayBufferSeconds == 60)
+            {
+                ReplayBufferSeconds = 30;
+            }
+            if (ReplayPostSeconds < 0)
+            {
+                ReplayPostSeconds = 5;
+            }
+            foreach (var profile in GameProfiles)
+            {
+                if (string.Equals(profile.GameId, "generic", StringComparison.OrdinalIgnoreCase))
+                {
+                    profile.ModeConfirmed = true;
+                }
+                if (!GameProfile.SupportsAutoEvents(profile.GameId) &&
+                    profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights)
+                {
+                    profile.RecordingMode = RecordingMode.FullMatch;
+                }
+            }
+            SettingsSchemaVersion = 7;
+        }
+
         EnableToastOverlay = EnableManualToastOverlay || EnableAutoToastOverlay;
 
         // Migrate default install Videos folder from old Programs\OWLREC\Videos to Programs\Owl.Rec\Videos
@@ -406,7 +455,7 @@ public sealed class AppSettings
         }
 
         // Enforce locked release repository
-        GitHubRepo = "Kaice1119/Owl.Rec";
+        GitHubRepo = "XiaoMo-1119/Owl.Rec";
 
         GameProfiles ??= [];
         foreach (var builtIn in GameProfile.CreateDefaultProfiles())
@@ -414,6 +463,18 @@ public sealed class AppSettings
             if (GameProfiles.All(g => !string.Equals(g.GameId, builtIn.GameId, StringComparison.OrdinalIgnoreCase)))
             {
                 GameProfiles.Add(builtIn);
+            }
+        }
+        foreach (var profile in GameProfiles)
+        {
+            if (string.Equals(profile.GameId, "generic", StringComparison.OrdinalIgnoreCase))
+            {
+                profile.ModeConfirmed = true;
+            }
+            if (!GameProfile.SupportsAutoEvents(profile.GameId) &&
+                profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights)
+            {
+                profile.RecordingMode = RecordingMode.FullMatch;
             }
         }
     }
@@ -451,11 +512,14 @@ public sealed record DownloadProgress(double Percent, long BytesReceived, long? 
 
 public sealed record DarktideDiagnosticEntry(DateTimeOffset TimestampUtc, string Line, string MatchedRule, string Action);
 
+public sealed record GameModePromptEvent(string GameId, string GameName, bool SupportsAutoEvents);
+
 public sealed class ClipQueryFilter
 {
     public string? GameId { get; set; }
     public ClipType? ClipType { get; set; }
     public bool FavoritesOnly { get; set; }
+    public bool TrashOnly { get; set; }
     public string? Search { get; set; }
 }
 

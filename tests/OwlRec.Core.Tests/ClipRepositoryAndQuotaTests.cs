@@ -174,6 +174,87 @@ public sealed class ClipRepositoryAndQuotaTests : IDisposable
         Assert.Null(await _repo.GetClipByIdAsync("c2"));
     }
 
+    [Fact]
+    public async Task SoftDeleteRestoreAndExpirationWorkEndToEnd()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var mp4Expired = Path.Combine(_tempDir, "expired.mp4");
+        var mp4Recent = Path.Combine(_tempDir, "recent.mp4");
+        await File.WriteAllBytesAsync(mp4Expired, [1, 2]);
+        await File.WriteAllBytesAsync(mp4Recent, [3, 4]);
+
+        await _repo.InsertClipAsync(new ClipRecord
+        {
+            Id = "exp_1",
+            GameId = "lol",
+            GameName = "LoL",
+            Title = "Expired Clip",
+            FilePath = mp4Expired,
+            FileSizeBytes = 2000
+        });
+        await _repo.InsertClipAsync(new ClipRecord
+        {
+            Id = "rec_1",
+            GameId = "lol",
+            GameName = "LoL",
+            Title = "Recent Trash",
+            FilePath = mp4Recent,
+            FileSizeBytes = 2000
+        });
+
+        Assert.Equal(1, await _repo.SoftDeleteClipsBatchAsync(["exp_1"], now.AddDays(-10)));
+        Assert.True(await _repo.SoftDeleteClipAsync("rec_1", now.AddDays(-2)));
+
+        // Normal query excludes trashed clips; TrashOnly returns them
+        Assert.Empty(await _repo.GetClipsAsync(new ClipQueryFilter { TrashOnly = false }));
+        var trashed = await _repo.GetClipsAsync(new ClipQueryFilter { TrashOnly = true });
+        Assert.Equal(2, trashed.Count);
+
+        // Restore rec_1 moves it back to live clips
+        Assert.True(await _repo.RestoreClipAsync("rec_1"));
+        Assert.Single(await _repo.GetClipsAsync(new ClipQueryFilter { TrashOnly = false }));
+
+        // Expired query returns only exp_1 when retention = 7 days
+        var expired = await _repo.GetExpiredTrashedClipsAsync(now.AddDays(-7));
+        var onlyExpired = Assert.Single(expired);
+        Assert.Equal("exp_1", onlyExpired.Id);
+    }
+
+    [Fact]
+    public async Task QuotaCleanerPurgesTrashedClipsBeforeLiveClips()
+    {
+        var oneGb = 1024L * 1024L * 1024L;
+        await _repo.InsertClipAsync(new ClipRecord
+        {
+            Id = "live_old",
+            GameId = "lol",
+            GameName = "LoL",
+            Title = "Live Clip",
+            FilePath = Path.Combine(_tempDir, "live.mp4"),
+            CreatedAtUtc = DateTimeOffset.UtcNow.AddDays(-5),
+            FileSizeBytes = oneGb
+        });
+        await _repo.InsertClipAsync(new ClipRecord
+        {
+            Id = "trash_clip",
+            GameId = "lol",
+            GameName = "LoL",
+            Title = "Trashed Clip",
+            FilePath = Path.Combine(_tempDir, "trash.mp4"),
+            CreatedAtUtc = DateTimeOffset.UtcNow,
+            FileSizeBytes = oneGb
+        });
+        await _repo.SoftDeleteClipAsync("trash_clip", DateTimeOffset.UtcNow.AddDays(-1));
+
+        var cleaner = new StorageQuotaCleaner(_repo);
+        var purged = await cleaner.EnforceQuotaAsync(1.2);
+
+        Assert.Contains("trash_clip", purged);
+        Assert.DoesNotContain("live_old", purged);
+        Assert.NotNull(await _repo.GetClipByIdAsync("live_old"));
+        Assert.Null(await _repo.GetClipByIdAsync("trash_clip"));
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();

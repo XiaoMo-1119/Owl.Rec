@@ -98,6 +98,32 @@ public sealed class FfmpegArgumentsTests : IDisposable
         Assert.NotEmpty(segments);
     }
 
+    [Fact]
+    public void BuildFfmpegArguments_SupportsHevcEncodersWithHvc1Tag()
+    {
+        var settings = new AppSettings
+        {
+            Fps = 60,
+            Resolution = VideoResolutionPreset.P1080,
+            VideoBitrateKbps = 12000,
+            VideoCodec = VideoCodec.H265
+        };
+
+        var nvencHevc = UnifiedSegmentRecorder.BuildFfmpegArguments(
+            settings, "hevc_nvenc", 0, 1920, 1080, null,
+            useZeroCopyGpu: true, useGdigrabFallback: false,
+            null, null, _tempDir);
+        Assert.Contains("-c:v hevc_nvenc", nvencHevc);
+        Assert.Contains("-tag:v hvc1", nvencHevc);
+
+        var x265Args = UnifiedSegmentRecorder.BuildFfmpegArguments(
+            settings, "libx265", 0, 1920, 1080, null,
+            useZeroCopyGpu: false, useGdigrabFallback: false,
+            null, null, _tempDir);
+        Assert.Contains("-c:v libx265 -preset veryfast -x265-params bframes=0:scenecut=0", x265Args);
+        Assert.Contains("-tag:v hvc1", x265Args);
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }

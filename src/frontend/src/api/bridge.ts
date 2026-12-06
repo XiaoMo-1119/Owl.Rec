@@ -107,7 +107,7 @@ class OwlRecBridge {
   private async handleMock<T>(method: string, _params?: unknown): Promise<T> {
     if (method === 'app:getBootstrap') {
       const mock: BootstrapPayload = {
-        appVersion: '1.6.0',
+        appVersion: '2.0.0',
         mediaServerBaseUrl: 'http://127.0.0.1:0',
         usedStorageBytes: 2.4 * 1024 * 1024 * 1024,
         monitors: [{ index: 0, name: 'ROG PG279Q (2560x1440)', width: 2560, height: 1440, isPrimary: true, deviceName: '\\\\.\\DISPLAY1', modelName: 'ROG PG279Q' }],
@@ -137,7 +137,9 @@ class OwlRecBridge {
           resolution: 'P1080',
           fps: 60,
           videoBitrateKbps: 12000,
-          replayBufferSeconds: 60,
+          replayBufferSeconds: 30,
+          replayPostSeconds: 5,
+          videoCodec: 'H264',
           encoderPreference: 'Auto',
           audio: {
             captureSystemAudio: true,
@@ -156,6 +158,7 @@ class OwlRecBridge {
           },
           outputDirectory: 'C:\\Program Files\\Owl.Rec\\Videos',
           maxStorageGb: 30,
+          trashRetentionDays: 7,
           autoCleanStorage: true,
           startWithWindows: false,
           startMinimizedToTray: true,
@@ -165,7 +168,7 @@ class OwlRecBridge {
           enableAutoToastOverlay: true,
           autoDetectFullscreenGames: true,
           customFfmpegPath: '',
-          gitHubRepo: 'Kaice1119/Owl.Rec',
+          gitHubRepo: 'XiaoMo-1119/Owl.Rec',
           autoCheckUpdates: true,
           uiZoomPercent: 100,
           libraryViewMode: 'rows',
@@ -176,8 +179,9 @@ class OwlRecBridge {
               gameId: 'generic',
               displayName: '通用遊戲',
               processNames: [],
-              recordingMode: 'ReplayBufferAndHighlights',
+              recordingMode: 'FullMatch',
               isBuiltIn: true,
+              modeConfirmed: true,
               eventFilter: {
                 recordKills: true,
                 recordDeaths: true,
@@ -212,12 +216,12 @@ class OwlRecBridge {
 
     if (method === 'update:check') {
       return {
-        currentVersion: '1.0.0',
-        latestVersion: '1.0.0',
+        currentVersion: '2.0.0',
+        latestVersion: '2.0.0',
         hasUpdate: false,
-        releaseName: 'v1.0.0',
+        releaseName: 'v2.0.0',
         releaseNotes: '',
-        releaseUrl: 'https://github.com/Kaice1119/Owl.Rec/releases',
+        releaseUrl: 'https://github.com/XiaoMo-1119/Owl.Rec/releases',
         assetSizeBytes: 0,
         isInstallerAsset: false,
         checkedAtUtc: new Date().toISOString(),
@@ -244,6 +248,16 @@ export const api = {
     bridge.invoke<{ ok: boolean; usedStorageBytes: number }>('clips:delete', { clipId }),
   deleteClipsBatch: (clipIds: string[]) =>
     bridge.invoke<{ deletedCount: number; usedStorageBytes: number }>('clips:deleteBatch', { clipIds }),
+  restoreClip: (clipId: string) =>
+    bridge.invoke<{ ok: boolean; usedStorageBytes: number }>('clips:restore', { clipId }),
+  restoreClipsBatch: (clipIds: string[]) =>
+    bridge.invoke<{ restoredCount: number; usedStorageBytes: number }>('clips:restoreBatch', { clipIds }),
+  permanentDeleteClip: (clipId: string) =>
+    bridge.invoke<{ ok: boolean; usedStorageBytes: number }>('clips:permanentDelete', { clipId }),
+  permanentDeleteClipsBatch: (clipIds: string[]) =>
+    bridge.invoke<{ deletedCount: number; usedStorageBytes: number }>('clips:permanentDeleteBatch', { clipIds }),
+  emptyTrash: () =>
+    bridge.invoke<{ deletedCount: number; usedStorageBytes: number }>('clips:emptyTrash'),
   trimClip: (clipId: string, startSeconds: number, endSeconds: number, lossless: boolean) =>
     bridge.invoke<ClipRecord>('clips:trim', { clipId, startSeconds, endSeconds, lossless }),
   exportDiscord: (clipId: string, startSeconds: number, endSeconds: number, targetSizeMb: number) =>
@@ -256,7 +270,8 @@ export const api = {
   copyToClipboard: (clipId: string) => bridge.invoke('clips:copyToClipboard', { clipId }),
   openInExplorer: (clipId: string) => bridge.invoke('clips:openInExplorer', { clipId }),
 
-  saveReplay: () => bridge.invoke<ClipRecord | null>('recorder:saveReplay'),
+  saveReplay: () => bridge.invoke<ClipRecord | null>('recorder:triggerReplayOrBookmark'),
+  triggerReplayOrBookmark: () => bridge.invoke<ClipRecord | null>('recorder:triggerReplayOrBookmark'),
   toggleRecording: () => bridge.invoke<RecorderStatusSnapshot>('recorder:toggleRecording'),
   startBuffer: () => bridge.invoke<RecorderStatusSnapshot>('recorder:startBuffer'),
   stopRecorder: () => bridge.invoke<RecorderStatusSnapshot>('recorder:stop'),

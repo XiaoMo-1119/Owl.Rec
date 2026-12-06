@@ -35,12 +35,15 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private List<string> _availableEncoders = [];
     private int _webhookPort;
     private bool _isManualRecording;
+    private bool _isStandbyMode;
     private string? _lastError;
     private DateTimeOffset? _manualStartUtc;
     private ActiveGameProcess? _currentGame;
+    private ActiveGameProcess? _pendingModePromptGame;
     private MatchHighlightSession? _activeHighlightSession;
     private CancellationTokenSource? _tickCts;
     private Task? _tickTask;
+    private DateTimeOffset _lastTrashPurgeUtc = DateTimeOffset.MinValue;
 
     private sealed class MatchHighlightSession
     {
@@ -73,6 +76,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public event Action<string>? ClipDeleted;
     public event Action<ToastNotificationEvent>? ToastRequested;
     public event Action<string, string?>? GameExecutableSeen;
+    public event Action<AppSettings>? SettingsUpdated;
+    public event Action<GameModePromptEvent>? ModePromptRequested;
+    public event Action? ModePromptDismissed;
 
     public OwlRecOrchestrator(AppPaths paths)
     {
@@ -113,6 +119,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             "OWLREC",
             "Videos");
         await _clipRepo.MigrateClipPathsPrefixAsync(legacyProgramsVideos, _settings.OutputDirectory, ct);
+        await PurgeExpiredTrashedClipsAsync(ct);
 
         _ffmpegLocation = _ffmpegProvisioner.Resolve(_settings.CustomFfmpegPath);
         if (_ffmpegLocation.IsReady)
@@ -139,13 +146,25 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             ? Math.Max(0, (DateTimeOffset.UtcNow - matchStart.Value).TotalSeconds)
             : 0;
 
+        var resolvedIdleEncoder = EncoderProber.ResolveEncoder(_settings.EncoderPreference, _settings.VideoCodec, _availableEncoders);
+        var activeEncoder = _recorder.IsRunning && !string.IsNullOrWhiteSpace(_recorder.ActiveEncoder)
+            ? _recorder.ActiveEncoder
+            : resolvedIdleEncoder;
+
+        var mode = _currentGame?.Profile.RecordingMode ??
+                   (_isManualRecording
+                       ? RecordingMode.FullMatch
+                       : _isStandbyMode
+                           ? RecordingMode.ManualOnly
+                           : RecordingMode.ReplayBufferAndHighlights);
+
         return new RecorderStatusSnapshot
         {
             State = state,
             ActiveGameId = _currentGame?.Profile.GameId ?? (_recorder.IsRunning ? "manual" : string.Empty),
-            ActiveGameName = _currentGame?.Profile.DisplayName ?? (_recorder.IsRunning ? "桌面 / 手動錄影" : string.Empty),
-            RecordingMode = _currentGame?.Profile.RecordingMode ?? (_isManualRecording ? RecordingMode.FullMatch : RecordingMode.ReplayBufferAndHighlights),
-            ActiveEncoder = _recorder.ActiveEncoder,
+            ActiveGameName = _currentGame?.Profile.DisplayName ?? (_isStandbyMode ? "待機錄影" : _recorder.IsRunning ? "螢幕錄影" : string.Empty),
+            RecordingMode = mode,
+            ActiveEncoder = activeEncoder,
             BufferDurationSeconds = _recorder.CurrentBufferedSeconds,
             MatchElapsedSeconds = matchElapsed,
             IsManualRecording = _isManualRecording,
@@ -182,6 +201,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public async Task<AppSettings> SaveSettingsAsync(AppSettings updated, CancellationToken ct = default)
     {
         _settings = _settingsStore.Save(updated);
+        _recorder.UpdateLiveSettings(_settings);
         _ffmpegLocation = _ffmpegProvisioner.Resolve(_settings.CustomFfmpegPath);
         if (_ffmpegLocation.IsReady && _availableEncoders.Count == 0)
         {
@@ -194,6 +214,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             foreach (var id in deleted) ClipDeleted?.Invoke(id);
         }
 
+        await PurgeExpiredTrashedClipsAsync(ct);
+        SettingsUpdated?.Invoke(_settings);
         PublishStatus();
         return _settings;
     }
@@ -229,8 +251,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             _lastError = null;
             _isManualRecording = false;
+            _isStandbyMode = true;
             var gameId = _currentGame?.Profile.GameId ?? "generic";
-            var gameName = _currentGame?.Profile.DisplayName ?? "桌面手動緩衝";
+            var gameName = _currentGame?.Profile.DisplayName ?? "待機錄影";
             var hwnd = _currentGame?.MainWindowHandle ?? IntPtr.Zero;
 
             await _recorder.StartAsync(
@@ -240,12 +263,15 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 _availableEncoders,
                 gameId,
                 gameName,
-                RecordingMode.ReplayBufferAndHighlights,
+                RecordingMode.ManualOnly,
                 hwnd,
                 ct,
                 _currentGame?.ProcessId);
 
-            ToastRequested?.Invoke(new ToastNotificationEvent("重播緩衝已開啟", $"持續緩衝最近 {_settings.ReplayBufferSeconds} 秒", "info"));
+            ToastRequested?.Invoke(new ToastNotificationEvent(
+                "已啟動待機錄影",
+                $"按 {_settings.Hotkeys.SaveReplay} 可儲存最近 {_settings.ReplayBufferSeconds} 秒重播",
+                "info"));
             PublishStatus();
         }
         finally
@@ -262,6 +288,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             var wasFullMatch = _isManualRecording || _currentGame?.Profile.RecordingMode == RecordingMode.FullMatch;
             var saved = await _recorder.StopAndFinalizeMatchAsync(ct: ct);
             _isManualRecording = false;
+            _isStandbyMode = false;
             _manualStartUtc = null;
 
             if (saved is not null)
@@ -310,11 +337,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
 
             _lastError = null;
+            _isStandbyMode = false;
             _isManualRecording = true;
             _manualStartUtc = DateTimeOffset.UtcNow;
 
             var gameId = _currentGame?.Profile.GameId ?? "generic";
-            var gameName = _currentGame?.Profile.DisplayName ?? "手動錄影";
+            var gameName = _currentGame?.Profile.DisplayName ?? "螢幕錄影";
             var hwnd = _currentGame?.MainWindowHandle ?? IntPtr.Zero;
 
             await _recorder.StartAsync(
@@ -329,7 +357,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 ct,
                 _currentGame?.ProcessId);
 
-            ToastRequested?.Invoke(new ToastNotificationEvent("開始手動錄影", gameName, "record"));
+            ToastRequested?.Invoke(new ToastNotificationEvent("開始螢幕錄影", gameName, "record"));
             PublishStatus();
         }
         finally
@@ -338,110 +366,107 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
-    public async Task<ClipRecord?> SaveInstantReplayAsync(CancellationToken ct = default)
+    public Task<ClipRecord?> SaveInstantReplayAsync(CancellationToken ct = default) =>
+        TriggerReplayOrBookmarkAsync(ct);
+
+    public async Task<ClipRecord?> TriggerReplayOrBookmarkAsync(CancellationToken ct = default)
     {
-        if (!_settings.DisclaimerAccepted)
+        if (!_settings.DisclaimerAccepted || !_ffmpegLocation.IsReady)
         {
-            ToastRequested?.Invoke(new ToastNotificationEvent("請先同意免責聲明", "開啟 Owl.Rec 視窗並同意條款後即可開始錄影", "error"));
             return null;
         }
 
-        if (!_ffmpegLocation.IsReady)
-        {
-            ToastRequested?.Invoke(new ToastNotificationEvent("無法擷取重播", "尚未安裝 FFmpeg", "error"));
-            return null;
-        }
-
+        // Only allow replay capture or bookmarking while Standby Recording, Screen Recording, or an enabled Game session is running.
         if (!_recorder.IsRunning)
         {
-            await StartManualBufferAsync(ct);
-            ToastRequested?.Invoke(new ToastNotificationEvent("已啟動重播緩衝", $"緩衝累積 {_settings.ReplayBufferSeconds} 秒後即可擷取", "info"));
             return null;
         }
 
-        var now = DateTimeOffset.UtcNow;
-        var start = now.AddSeconds(-_settings.ReplayBufferSeconds);
-        var gameId = _currentGame?.Profile.GameId ?? "generic";
-        var gameName = _currentGame?.Profile.DisplayName ?? "即時重播";
-
-        // When a game session is active in ReplayBufferAndHighlights mode, append into the unified match timeline.
-        if (_currentGame is { Profile.RecordingMode: RecordingMode.ReplayBufferAndHighlights })
+        // Dispatch based on the active recorder pipeline state/mode so Standby mode saves a replay even when a FullMatch game sits idle in menu.
+        if (_isManualRecording || _recorder.CurrentMode == RecordingMode.FullMatch)
         {
-            var gameStartAnchor = _activeHighlightSession?.MatchStartUtc ?? now.AddSeconds(-_settings.ReplayBufferSeconds);
-            var approxGameEnd = Math.Max(_settings.ReplayBufferSeconds, (now - gameStartAnchor).TotalSeconds);
-            var approxGameStart = Math.Max(0, approxGameEnd - _settings.ReplayBufferSeconds);
+            AddManualBookmark();
+            return null;
+        }
 
-            var manualEvent = new TimelineEvent(
-                Guid.NewGuid().ToString("N"),
-                string.Empty,
-                TimelineEventType.Bookmark,
-                $"手動重播 ({_settings.ReplayBufferSeconds}s)",
-                0,
-                now,
-                approxGameEnd);
+        var triggerUtc = DateTimeOffset.UtcNow;
+        var triggerSessionId = _recorder.CurrentSessionId;
+        var preSec = _settings.ReplayBufferSeconds;
+        var postSec = _settings.ReplayPostSeconds;
+        var start = triggerUtc.AddSeconds(-preSec);
+        var gameId = _currentGame?.Profile.GameId ?? "generic";
+        var gameName = _currentGame?.Profile.DisplayName ?? (_isStandbyMode ? "待機錄影" : "即時重播");
 
-            var stitched = await AppendWindowToMatchSessionAsync(
+        if (postSec > 0)
+        {
+            ToastRequested?.Invoke(new ToastNotificationEvent(
+                "擷取精彩重播中...",
+                $"將繼續錄製重播後 {postSec} 秒",
+                "info",
+                IsAutoEvent: false));
+            await Task.Delay(TimeSpan.FromSeconds(postSec), ct);
+        }
+
+        var end = triggerUtc.AddSeconds(postSec);
+        var title = $"{gameName} 精彩重播 {DateTimeOffset.Now:HH:mm:ss}";
+
+        await _opGate.WaitAsync(ct);
+        try
+        {
+            if (!_recorder.IsRunning || !string.Equals(_recorder.CurrentSessionId, triggerSessionId, StringComparison.Ordinal))
+            {
+                ToastRequested?.Invoke(new ToastNotificationEvent("重播已取消", "錄影工作階段在重播結束前已切換或停止", "info"));
+                return null;
+            }
+
+            var clip = await _recorder.SaveRangeAsync(
                 start,
-                now,
+                end,
+                ClipType.ManualReplay,
+                title,
                 gameId,
                 gameName,
-                [manualEvent],
-                null,
-                "手動重播",
-                approxGameStart,
-                approxGameEnd,
-                ct,
-                isAutoEvent: false);
+                ct: ct);
 
-            if (stitched is not null)
+            if (clip is not null)
             {
-                return stitched;
+                var summary = postSec > 0
+                    ? $"已儲存精彩重播 (前 {preSec} 秒 / 後 {postSec} 秒)"
+                    : $"已儲存前 {preSec} 秒重播";
+                await PersistAndNotifyClipAsync(clip, summary, ct, isAutoEvent: false);
             }
+            else
+            {
+                ToastRequested?.Invoke(new ToastNotificationEvent("重播儲存失敗", "目前重播分片尚不足以匯出", "error"));
+            }
+
+            return clip;
         }
-
-        var title = $"{gameName} 即時重播 {DateTimeOffset.Now:HH:mm:ss}";
-
-        var clip = await _recorder.SaveRangeAsync(
-            start,
-            now,
-            ClipType.ManualReplay,
-            title,
-            gameId,
-            gameName,
-            ct: ct);
-
-        if (clip is not null)
+        finally
         {
-            await PersistAndNotifyClipAsync(clip, $"已儲存前 {_settings.ReplayBufferSeconds} 秒", ct, isAutoEvent: false);
+            _opGate.Release();
         }
-        else
-        {
-            ToastRequested?.Invoke(new ToastNotificationEvent("重播儲存失敗", "目前緩衝區尚未累積到完整分段", "error"));
-        }
-
-        return clip;
     }
 
     public void AddManualBookmark(string label = "精彩書籤")
     {
-        var now = DateTimeOffset.UtcNow;
         if (!_recorder.IsRunning)
         {
-            _ = SaveInstantReplayAsync();
             return;
         }
 
+        var now = DateTimeOffset.UtcNow;
         var gameTimeSec = _activeHighlightSession is not null
             ? Math.Max(0, (now - _activeHighlightSession.MatchStartUtc).TotalSeconds)
             : (_recorder.MatchStartUtc.HasValue ? Math.Max(0, (now - _recorder.MatchStartUtc.Value).TotalSeconds) : (double?)null);
 
         _recorder.RecordTimelineEvent(TimelineEventType.Bookmark, label, now, gameTimeSec);
 
-        if (_currentGame?.Profile.RecordingMode != RecordingMode.FullMatch && !_isManualRecording)
+        if (_currentGame?.Profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights && !_isManualRecording)
         {
-            var gameId = _currentGame?.Profile.GameId ?? "generic";
-            _coalescer.PreRollSeconds = _currentGame?.Profile.PreRollSeconds ?? 15;
-            _coalescer.PostRollSeconds = _currentGame?.Profile.PostRollSeconds ?? 8;
+            var gameId = _currentGame.Profile.GameId;
+            _coalescer.PreRollSeconds = _currentGame.Profile.PreRollSeconds;
+            _coalescer.PostRollSeconds = _currentGame.Profile.PostRollSeconds;
             _coalescer.PushEvent(new DetectedGameEvent(gameId, TimelineEventType.Bookmark, label, now, null, gameTimeSec));
         }
 
@@ -476,7 +501,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             ?? throw new InvalidOperationException("找不到指定的影片。");
 
         var exporter = new ClipExporter(_ffmpegLocation.FfmpegPath, _ffmpegLocation.FfprobePath);
-        var encoder = EncoderProber.ResolveEncoder(_settings.EncoderPreference, _availableEncoders);
+        var encoder = EncoderProber.ResolveEncoder(_settings.EncoderPreference, _settings.VideoCodec, _availableEncoders);
 
         var outId = Guid.NewGuid().ToString("N");
         var dir = Path.GetDirectoryName(source.FilePath) ?? _settings.OutputDirectory;
@@ -523,7 +548,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             ?? throw new InvalidOperationException("找不到指定的影片。");
 
         var exporter = new ClipExporter(_ffmpegLocation.FfmpegPath, _ffmpegLocation.FfprobePath);
-        var encoder = EncoderProber.ResolveEncoder(_settings.EncoderPreference, _availableEncoders);
+        // Always encode Discord share exports in H.264 for universal inline Discord playback across all clients.
+        var encoder = EncoderProber.ResolveEncoder(_settings.EncoderPreference, VideoCodec.H264, _availableEncoders);
 
         var outId = Guid.NewGuid().ToString("N");
         var dir = Path.GetDirectoryName(source.FilePath) ?? _settings.OutputDirectory;
@@ -631,7 +657,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
 
         var exporter = new ClipExporter(_ffmpegLocation.FfmpegPath, _ffmpegLocation.FfprobePath);
-        var encoder = EncoderProber.ResolveEncoder(_settings.EncoderPreference, _availableEncoders);
+        var targetCodec = request.TargetSizeMb is > 0 ? VideoCodec.H264 : _settings.VideoCodec;
+        var encoder = EncoderProber.ResolveEncoder(_settings.EncoderPreference, targetCodec, _availableEncoders);
 
         var outId = Guid.NewGuid().ToString("N");
         var montagesDir = Path.Combine(_settings.OutputDirectory, "Montages");
@@ -688,57 +715,277 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         var clip = await _clipRepo.GetClipByIdAsync(clipId, ct);
         if (clip is null) return;
 
-        try { if (File.Exists(clip.FilePath)) File.Delete(clip.FilePath); } catch { }
-        try { if (File.Exists(clip.ThumbnailPath)) File.Delete(clip.ThumbnailPath); } catch { }
-        await _clipRepo.DeleteClipAsync(clipId, ct);
-        ClipDeleted?.Invoke(clipId);
+        if (_settings.TrashRetentionDays <= 0)
+        {
+            await PermanentDeleteClipAsync(clipId, ct);
+            return;
+        }
+
+        if (await _clipRepo.SoftDeleteClipAsync(clipId, DateTimeOffset.UtcNow, ct))
+        {
+            ClipDeleted?.Invoke(clipId);
+            PublishStatus();
+        }
     }
 
     public async Task<int> DeleteClipsBatchAsync(IReadOnlyList<string> clipIds, CancellationToken ct = default)
     {
+        if (_settings.TrashRetentionDays <= 0)
+        {
+            return await PermanentDeleteClipsBatchAsync(clipIds, ct);
+        }
+
+        var moved = await _clipRepo.SoftDeleteClipsBatchAsync(clipIds, DateTimeOffset.UtcNow, ct);
+        if (moved > 0)
+        {
+            foreach (var clipId in clipIds.Distinct())
+            {
+                ClipDeleted?.Invoke(clipId);
+            }
+            PublishStatus();
+        }
+        return moved;
+    }
+
+    public async Task<bool> RestoreClipAsync(string clipId, CancellationToken ct = default)
+    {
+        await _opGate.WaitAsync(ct);
+        try
+        {
+            var restored = await _clipRepo.RestoreClipAsync(clipId, ct);
+            if (restored)
+            {
+                var clip = await _clipRepo.GetClipByIdAsync(clipId, ct);
+                if (clip is not null)
+                {
+                    ClipCreated?.Invoke(clip);
+                }
+                PublishStatus();
+            }
+            return restored;
+        }
+        finally
+        {
+            _opGate.Release();
+        }
+    }
+
+    public async Task<int> RestoreClipsBatchAsync(IReadOnlyList<string> clipIds, CancellationToken ct = default)
+    {
+        await _opGate.WaitAsync(ct);
+        try
+        {
+            var restored = await _clipRepo.RestoreClipsBatchAsync(clipIds, ct);
+            if (restored > 0)
+            {
+                foreach (var id in clipIds.Distinct())
+                {
+                    var clip = await _clipRepo.GetClipByIdAsync(id, ct);
+                    if (clip is not null)
+                    {
+                        ClipCreated?.Invoke(clip);
+                    }
+                }
+                PublishStatus();
+            }
+            return restored;
+        }
+        finally
+        {
+            _opGate.Release();
+        }
+    }
+
+    public async Task<bool> PermanentDeleteClipAsync(string clipId, CancellationToken ct = default)
+    {
+        await _opGate.WaitAsync(ct);
+        try
+        {
+            var clip = await _clipRepo.GetClipByIdAsync(clipId, ct);
+            if (clip is null) return false;
+
+            var deleted = await _clipRepo.DeleteClipAsync(clipId, ct);
+            if (deleted)
+            {
+                try { if (File.Exists(clip.FilePath)) File.Delete(clip.FilePath); } catch { }
+                try { if (File.Exists(clip.ThumbnailPath)) File.Delete(clip.ThumbnailPath); } catch { }
+                ClipDeleted?.Invoke(clipId);
+                PublishStatus();
+            }
+            return deleted;
+        }
+        finally
+        {
+            _opGate.Release();
+        }
+    }
+
+    public async Task<int> PermanentDeleteClipsBatchAsync(IReadOnlyList<string> clipIds, CancellationToken ct = default)
+    {
+        await _opGate.WaitAsync(ct);
+        try
+        {
+            return await PermanentDeleteClipsBatchInternalAsync(clipIds, onlyIfTrashed: false, ct);
+        }
+        finally
+        {
+            _opGate.Release();
+        }
+    }
+
+    public async Task<int> EmptyTrashAsync(CancellationToken ct = default)
+    {
+        await _opGate.WaitAsync(ct);
+        try
+        {
+            var trashed = await _clipRepo.GetAllTrashedClipsAsync(ct);
+            if (trashed.Count == 0) return 0;
+            return await PermanentDeleteClipsBatchInternalAsync(trashed.Select(c => c.Id).ToList(), onlyIfTrashed: true, ct);
+        }
+        finally
+        {
+            _opGate.Release();
+        }
+    }
+
+    public async Task<int> PurgeExpiredTrashedClipsAsync(CancellationToken ct = default)
+    {
+        await _opGate.WaitAsync(ct);
+        try
+        {
+            return await PurgeExpiredTrashedClipsInternalAsync(ct);
+        }
+        finally
+        {
+            _opGate.Release();
+        }
+    }
+
+    private async Task<int> PurgeExpiredTrashedClipsInternalAsync(CancellationToken ct)
+    {
+        _lastTrashPurgeUtc = DateTimeOffset.UtcNow;
+        var days = Math.Clamp(_settings.TrashRetentionDays, 0, 30);
+        var cutoff = DateTimeOffset.UtcNow.AddDays(-days);
+        var expired = await _clipRepo.GetExpiredTrashedClipsAsync(cutoff, ct);
+        if (expired.Count == 0) return 0;
+        return await PermanentDeleteClipsBatchInternalAsync(expired.Select(c => c.Id).ToList(), onlyIfTrashed: true, ct);
+    }
+
+    private async Task<int> PermanentDeleteClipsBatchInternalAsync(IReadOnlyList<string> clipIds, bool onlyIfTrashed, CancellationToken ct)
+    {
         var deletedCount = 0;
-        foreach (var clipId in clipIds)
+        foreach (var clipId in clipIds.Distinct())
         {
             ct.ThrowIfCancellationRequested();
             var clip = await _clipRepo.GetClipByIdAsync(clipId, ct);
             if (clip is null) continue;
 
-            try { if (File.Exists(clip.FilePath)) File.Delete(clip.FilePath); } catch { }
-            try { if (File.Exists(clip.ThumbnailPath)) File.Delete(clip.ThumbnailPath); } catch { }
-            if (await _clipRepo.DeleteClipAsync(clipId, ct))
+            var deleted = onlyIfTrashed
+                ? await _clipRepo.DeleteTrashedClipIfStillTrashedAsync(clipId, ct)
+                : await _clipRepo.DeleteClipAsync(clipId, ct);
+            if (deleted)
             {
+                try { if (File.Exists(clip.FilePath)) File.Delete(clip.FilePath); } catch { }
+                try { if (File.Exists(clip.ThumbnailPath)) File.Delete(clip.ThumbnailPath); } catch { }
                 deletedCount++;
                 ClipDeleted?.Invoke(clipId);
             }
         }
 
-        PublishStatus();
+        if (deletedCount > 0) PublishStatus();
         return deletedCount;
     }
 
     public Task<int> SetFavoriteBatchAsync(IEnumerable<string> clipIds, bool isFavorite, CancellationToken ct = default)
         => _clipRepo.SetFavoriteBatchAsync(clipIds, isFavorite, ct);
 
+    private GameProfile ResolveOrRegisterProfile(ActiveGameProcess game, out bool addedNewProfile)
+    {
+        addedNewProfile = false;
+        var incoming = game.Profile;
+        var comparer = StringComparer.OrdinalIgnoreCase;
+
+        if (!comparer.Equals(incoming.GameId, "generic"))
+        {
+            var existing = _settings.GameProfiles.FirstOrDefault(p => comparer.Equals(p.GameId, incoming.GameId));
+            if (existing is not null)
+            {
+                return existing;
+            }
+        }
+
+        var procClean = Path.GetFileNameWithoutExtension(game.ProcessName ?? string.Empty);
+        if (!string.IsNullOrWhiteSpace(procClean))
+        {
+            var byProc = _settings.GameProfiles.FirstOrDefault(p =>
+                !comparer.Equals(p.GameId, "generic") &&
+                (p.ProcessNames.Any(pn => comparer.Equals(Path.GetFileNameWithoutExtension(pn), procClean)) ||
+                 (!string.IsNullOrWhiteSpace(game.ExecutablePath) &&
+                  !string.IsNullOrWhiteSpace(p.ExecutablePath) &&
+                  comparer.Equals(p.ExecutablePath, game.ExecutablePath))));
+            if (byProc is not null)
+            {
+                return byProc;
+            }
+
+            // First time encountering this fullscreen game: register a dedicated GameProfile with ModeConfirmed = false.
+            var slug = new string(procClean.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray()).Trim('_');
+            if (string.IsNullOrWhiteSpace(slug)) slug = "game";
+            var candidateId = $"auto_{slug}";
+            if (_settings.GameProfiles.Any(p => comparer.Equals(p.GameId, candidateId)))
+            {
+                candidateId = $"auto_{slug}_{Guid.NewGuid().ToString("N")[..4]}";
+            }
+
+            var created = new GameProfile
+            {
+                GameId = candidateId,
+                DisplayName = procClean,
+                ProcessNames = [procClean],
+                RecordingMode = RecordingMode.FullMatch,
+                IsBuiltIn = false,
+                ModeConfirmed = false,
+                EventFilter = new GameEventFilter(),
+                PreRollSeconds = 15,
+                PostRollSeconds = 5,
+                ExecutablePath = game.ExecutablePath
+            };
+            _settings.GameProfiles.Add(created);
+            addedNewProfile = true;
+            return created;
+        }
+
+        return incoming;
+    }
+
     private async void OnGameStarted(ActiveGameProcess game)
     {
         await _opGate.WaitAsync();
         try
         {
-            _currentGame = game;
             _lastError = null;
+            _isStandbyMode = false;
+
+            var profile = ResolveOrRegisterProfile(game, out var addedNewProfile);
+            if (!string.IsNullOrWhiteSpace(game.ExecutablePath) && string.IsNullOrWhiteSpace(profile.ExecutablePath))
+            {
+                profile.ExecutablePath = game.ExecutablePath;
+                addedNewProfile = true;
+            }
+
+            if (addedNewProfile)
+            {
+                _settings = _settingsStore.Save(_settings);
+                SettingsUpdated?.Invoke(_settings);
+            }
 
             if (!string.IsNullOrWhiteSpace(game.ExecutablePath))
             {
-                var matchedProfile = _settings.GameProfiles.FirstOrDefault(g =>
-                    string.Equals(g.GameId, game.Profile.GameId, StringComparison.OrdinalIgnoreCase));
-                if (matchedProfile is not null && string.IsNullOrWhiteSpace(matchedProfile.ExecutablePath))
-                {
-                    matchedProfile.ExecutablePath = game.ExecutablePath;
-                    _settings = _settingsStore.Save(_settings);
-                }
-
-                GameExecutableSeen?.Invoke(game.Profile.GameId, game.ExecutablePath);
+                GameExecutableSeen?.Invoke(profile.GameId, game.ExecutablePath);
             }
+
+            var resolvedGame = game with { Profile = profile };
+            _currentGame = resolvedGame;
 
             if (_activeIntegration is not null)
             {
@@ -747,55 +994,24 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 _activeIntegration = null;
             }
 
-            if (!_settings.DisclaimerAccepted || game.Profile.RecordingMode == RecordingMode.Disabled || !_ffmpegLocation.IsReady)
+            if (!_settings.DisclaimerAccepted || !_ffmpegLocation.IsReady)
             {
                 PublishStatus();
                 return;
             }
 
-            _coalescer.PreRollSeconds = game.Profile.PreRollSeconds;
-            _coalescer.PostRollSeconds = game.Profile.PostRollSeconds;
-
-            var gameId = game.Profile.GameId.ToLowerInvariant();
-            _activeIntegration = gameId switch
+            if (!profile.ModeConfirmed && !string.Equals(profile.GameId, "generic", StringComparison.OrdinalIgnoreCase))
             {
-                "lol" => _lolIntegration,
-                "darktide" => _darktideIntegration,
-                "tft" => _tftIntegration,
-                "riot_valorant" => _valorantIntegration,
-                _ => new GenericGameIntegration(game.Profile.GameId)
-            };
-
-            AttachIntegration(_activeIntegration);
-            if (_activeIntegration == _tftIntegration)
-                await _tftIntegration.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath);
-            else
-                await _activeIntegration.StartMonitoringAsync(game.ProcessId);
-
-            // TFT and VALORANT can buffer while their match telemetry is still loading.
-            var launchMode = UsesRiotMatchBuffer(gameId) ? RecordingMode.ReplayBufferAndHighlights : game.Profile.RecordingMode;
-            if (game.Profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights ||
-                gameId is not ("lol" or "darktide"))
-            {
-                await _recorder.StartAsync(
-                    _ffmpegLocation.FfmpegPath,
-                    _ffmpegLocation.FfprobePath,
-                    _settings,
-                    _availableEncoders,
-                    game.Profile.GameId,
-                    game.Profile.DisplayName,
-                    launchMode,
-                    game.MainWindowHandle,
-                    CancellationToken.None,
-                    game.ProcessId);
-
-                ToastRequested?.Invoke(new ToastNotificationEvent(
-                    $"偵測到 {game.Profile.DisplayName}",
-                    launchMode == RecordingMode.FullMatch ? "已開始自動錄製對局" : $"重播緩衝已啟用 ({_settings.ReplayBufferSeconds}s)",
-                    "info",
-                    IsAutoEvent: true));
+                _pendingModePromptGame = resolvedGame;
+                ModePromptRequested?.Invoke(new GameModePromptEvent(
+                    profile.GameId,
+                    profile.DisplayName,
+                    GameProfile.SupportsAutoEvents(profile.GameId)));
+                PublishStatus();
+                return;
             }
 
+            await StartGameRecordingInternalAsync(resolvedGame, CancellationToken.None);
             PublishStatus();
         }
         catch (Exception ex)
@@ -809,11 +1025,177 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
+    public async Task ApplyPendingGameModeChoiceAsync(int choiceIndex, CancellationToken ct = default)
+    {
+        await _opGate.WaitAsync(ct);
+        try
+        {
+            var pending = _pendingModePromptGame;
+            if (pending is null) return;
+
+            var supportsEvents = GameProfile.SupportsAutoEvents(pending.Profile.GameId);
+            if (choiceIndex == 1 && !supportsEvents)
+            {
+                return;
+            }
+
+            var chosenMode = choiceIndex switch
+            {
+                1 => RecordingMode.ReplayBufferAndHighlights,
+                2 => RecordingMode.FullMatch,
+                3 => RecordingMode.ManualOnly,
+                4 => RecordingMode.Disabled,
+                _ => (RecordingMode?)null
+            };
+            if (chosenMode is null) return;
+
+            var savedProfile = _settings.GameProfiles.FirstOrDefault(p =>
+                string.Equals(p.GameId, pending.Profile.GameId, StringComparison.OrdinalIgnoreCase));
+            if (savedProfile is null)
+            {
+                savedProfile = pending.Profile;
+                _settings.GameProfiles.Add(savedProfile);
+            }
+
+            savedProfile.RecordingMode = chosenMode.Value;
+            savedProfile.ModeConfirmed = true;
+            _settings = _settingsStore.Save(_settings);
+            SettingsUpdated?.Invoke(_settings);
+
+            _pendingModePromptGame = null;
+            ModePromptDismissed?.Invoke();
+
+            var updatedGame = pending with { Profile = savedProfile };
+            if (_currentGame is not null && _currentGame.ProcessId == pending.ProcessId)
+            {
+                _currentGame = updatedGame;
+            }
+
+            var modeLabel = chosenMode.Value switch
+            {
+                RecordingMode.ReplayBufferAndHighlights => "重播 + 事件精華",
+                RecordingMode.FullMatch => "整場對局錄影",
+                RecordingMode.ManualOnly => "僅手動錄影",
+                _ => "已停用"
+            };
+
+            ToastRequested?.Invoke(new ToastNotificationEvent(
+                $"{savedProfile.DisplayName} 錄影模式已設定",
+                modeLabel,
+                chosenMode.Value == RecordingMode.Disabled ? "info" : "success",
+                IsAutoEvent: false));
+
+            if (chosenMode.Value != RecordingMode.Disabled && _settings.DisclaimerAccepted && _ffmpegLocation.IsReady)
+            {
+                // Preserve an active Screen Recording instead of silently discarding it when switching to the chosen game mode.
+                if (_isManualRecording && _recorder.IsRunning)
+                {
+                    var savedManual = await _recorder.StopAndFinalizeMatchAsync(ct: ct);
+                    _isManualRecording = false;
+                    _manualStartUtc = null;
+                    if (savedManual is not null)
+                    {
+                        await PersistAndNotifyClipAsync(savedManual, "已儲存先前的螢幕錄影", ct, isAutoEvent: false);
+                    }
+                }
+                await StartGameRecordingInternalAsync(updatedGame, ct);
+            }
+
+            PublishStatus();
+        }
+        finally
+        {
+            _opGate.Release();
+        }
+    }
+
+    private async Task StartGameRecordingInternalAsync(ActiveGameProcess game, CancellationToken ct)
+    {
+        if (game.Profile.RecordingMode == RecordingMode.Disabled || !_ffmpegLocation.IsReady)
+        {
+            return;
+        }
+
+        _isStandbyMode = false;
+        var gameId = game.Profile.GameId.ToLowerInvariant();
+        if (game.Profile.RecordingMode == RecordingMode.ManualOnly)
+        {
+            await _recorder.StartAsync(
+                _ffmpegLocation.FfmpegPath,
+                _ffmpegLocation.FfprobePath,
+                _settings,
+                _availableEncoders,
+                game.Profile.GameId,
+                game.Profile.DisplayName,
+                RecordingMode.ManualOnly,
+                game.MainWindowHandle,
+                ct,
+                game.ProcessId);
+
+            ToastRequested?.Invoke(new ToastNotificationEvent(
+                $"偵測到 {game.Profile.DisplayName}",
+                $"僅手動錄影已待機 (按 {_settings.Hotkeys.SaveReplay} 儲存重播)",
+                "info",
+                IsAutoEvent: true));
+            return;
+        }
+
+        _coalescer.PreRollSeconds = game.Profile.PreRollSeconds;
+        _coalescer.PostRollSeconds = game.Profile.PostRollSeconds;
+
+        _activeIntegration = gameId switch
+        {
+            "lol" => _lolIntegration,
+            "darktide" => _darktideIntegration,
+            "tft" => _tftIntegration,
+            "riot_valorant" => _valorantIntegration,
+            _ => new GenericGameIntegration(game.Profile.GameId)
+        };
+
+        AttachIntegration(_activeIntegration);
+        if (_activeIntegration == _tftIntegration)
+            await _tftIntegration.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath);
+        else
+            await _activeIntegration.StartMonitoringAsync(game.ProcessId);
+
+        // TFT and VALORANT can buffer while their match telemetry is still loading.
+        var launchMode = UsesRiotMatchBuffer(gameId) ? RecordingMode.ReplayBufferAndHighlights : game.Profile.RecordingMode;
+        if (game.Profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights ||
+            gameId is not ("lol" or "darktide"))
+        {
+            await _recorder.StartAsync(
+                _ffmpegLocation.FfmpegPath,
+                _ffmpegLocation.FfprobePath,
+                _settings,
+                _availableEncoders,
+                game.Profile.GameId,
+                game.Profile.DisplayName,
+                launchMode,
+                game.MainWindowHandle,
+                ct,
+                game.ProcessId);
+
+            ToastRequested?.Invoke(new ToastNotificationEvent(
+                $"偵測到 {game.Profile.DisplayName}",
+                launchMode == RecordingMode.FullMatch
+                    ? "已開始自動錄製對局"
+                    : $"重播與事件精華已啟用 (前 {_settings.ReplayBufferSeconds}s / 後 {_settings.ReplayPostSeconds}s)",
+                "info",
+                IsAutoEvent: true));
+        }
+    }
+
     private async void OnGameExited(ActiveGameProcess game)
     {
         await _opGate.WaitAsync();
         try
         {
+            if (_pendingModePromptGame is not null)
+            {
+                _pendingModePromptGame = null;
+                ModePromptDismissed?.Invoke();
+            }
+
             MatchResultInfo? result = null;
             if (_activeIntegration is not null)
             {
@@ -846,6 +1228,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             CleanupActiveHighlightSession();
             _currentGame = null;
             _isManualRecording = false;
+            _isStandbyMode = false;
             PublishStatus();
 
             void CaptureResult(MatchResultInfo end) => result = end;
@@ -1014,7 +1397,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         try
         {
             var profile = _currentGame?.Profile;
-            if (profile is null || !IsCurrentGame(ev.GameId) || profile.RecordingMode == RecordingMode.Disabled ||
+            if (profile is null || !IsCurrentGame(ev.GameId) ||
+                profile.RecordingMode is RecordingMode.Disabled or RecordingMode.ManualOnly ||
                 !profile.EventFilter.IsEnabled(ev.EventType))
             {
                 return;
@@ -1336,6 +1720,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 {
                     _coalescer.Tick(DateTimeOffset.UtcNow);
                     await DrainCompletedHighlightsAsync();
+                    if (DateTimeOffset.UtcNow - _lastTrashPurgeUtc >= TimeSpan.FromMinutes(10))
+                    {
+                        await PurgeExpiredTrashedClipsInternalAsync(ct);
+                    }
                 }
                 finally
                 {

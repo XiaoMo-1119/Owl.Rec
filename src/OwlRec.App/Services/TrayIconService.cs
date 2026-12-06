@@ -20,7 +20,7 @@ public sealed class TrayIconService : IDisposable
     private string _lastStatusLabel = "Owl.Rec — 待命中";
     private bool _lastIsRecording;
     private bool _lastIsManualRecording;
-    private int _lastReplaySeconds = 60;
+    private int _lastReplaySeconds = 30;
 
     public event Action? OpenRequested;
     public event Action? SettingsRequested;
@@ -88,21 +88,21 @@ public sealed class TrayIconService : IDisposable
         {
             "zh-CN" => status.State switch
             {
-                RecorderState.Buffering => $"Owl.Rec — 缓冲中 ({status.ActiveGameName})",
+                RecorderState.Buffering => $"Owl.Rec — 重播待机中 ({status.ActiveGameName})",
                 RecorderState.RecordingMatch => $"Owl.Rec — 录制中 ({status.ActiveGameName})",
                 RecorderState.Error => "Owl.Rec — 异常",
                 _ => "Owl.Rec — 待命中"
             },
             "en" => status.State switch
             {
-                RecorderState.Buffering => $"Owl.Rec — Buffering ({status.ActiveGameName})",
+                RecorderState.Buffering => $"Owl.Rec — Replay Standby ({status.ActiveGameName})",
                 RecorderState.RecordingMatch => $"Owl.Rec — Recording ({status.ActiveGameName})",
                 RecorderState.Error => "Owl.Rec — Error",
                 _ => "Owl.Rec — Ready"
             },
             _ => status.State switch
             {
-                RecorderState.Buffering => $"Owl.Rec — 緩衝中 ({status.ActiveGameName})",
+                RecorderState.Buffering => $"Owl.Rec — 重播待機中 ({status.ActiveGameName})",
                 RecorderState.RecordingMatch => $"Owl.Rec — 錄影中 ({status.ActiveGameName})",
                 RecorderState.Error => "Owl.Rec — 異常",
                 _ => "Owl.Rec — 待命中"

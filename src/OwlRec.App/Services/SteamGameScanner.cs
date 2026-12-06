@@ -127,6 +127,7 @@ public static class GameLibraryScanner
     public static GameProfile CreateProfileFromDiscovery(DiscoveredGame game)
     {
         var isDarktide = string.Equals(game.GameId, "darktide", StringComparison.OrdinalIgnoreCase);
+        var supportsAuto = GameProfile.SupportsAutoEvents(game.GameId);
 
         return new GameProfile
         {
@@ -139,8 +140,9 @@ public static class GameLibraryScanner
                 _ => game.Name
             },
             ProcessNames = [game.ProcessName],
-            RecordingMode = isDarktide ? RecordingMode.FullMatch : RecordingMode.ReplayBufferAndHighlights,
+            RecordingMode = supportsAuto ? RecordingMode.ReplayBufferAndHighlights : RecordingMode.FullMatch,
             IsBuiltIn = false,
+            ModeConfirmed = false,
             EventFilter = new GameEventFilter
             {
                 RecordKills = true,

@@ -1,0 +1,224 @@
+<Window x:Class="OwlRec.App.Overlay.ModePickerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="448"
+        SizeToContent="Height"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Focusable="False"
+        IsHitTestVisible="False">
+    <Grid Margin="12"
+          UseLayoutRounding="True"
+          SnapsToDevicePixels="True"
+          TextOptions.TextFormattingMode="Display"
+          TextOptions.TextRenderingMode="ClearType">
+        <!-- Ambient drop shadow on sibling layer -->
+        <Border Background="#090D18" CornerRadius="14" IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="26" ShadowDepth="6" Opacity="0.78" Color="#000000" />
+            </Border.Effect>
+        </Border>
+
+        <!-- Neon left-edge glow halo -->
+        <Border Width="16"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Stretch"
+                Margin="0,8,0,8"
+                CornerRadius="8"
+                Background="#82DBF7"
+                Opacity="0.6"
+                IsHitTestVisible="False">
+            <Border.Effect>
+                <BlurEffect Radius="14" />
+            </Border.Effect>
+        </Border>
+
+        <!-- Frosted glass card shell -->
+        <Border x:Name="CardBorder"
+                CornerRadius="14"
+                BorderThickness="1"
+                BorderBrush="#4DA6B0F2"
+                ClipToBounds="True"
+                RenderOptions.ClearTypeHint="Enabled">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#F2111729" Offset="0" />
+                    <GradientStop Color="#EE0B0F1B" Offset="0.6" />
+                    <GradientStop Color="#F2090C16" Offset="1" />
+                </LinearGradientBrush>
+            </Border.Background>
+
+            <Grid>
+                <!-- Subtle horizontal neon wash -->
+                <Border IsHitTestVisible="False" Opacity="0.16">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="0.7,0.5">
+                            <GradientStop Color="#FF82DBF7" Offset="0" />
+                            <GradientStop Color="#0082DBF7" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
+
+                <!-- Specular top hairline -->
+                <Border Height="1" VerticalAlignment="Top" Background="#36FFFFFF" IsHitTestVisible="False" />
+
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="4" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Luminous neon left edge accent bar -->
+                    <Border Grid.Column="0" Background="#82DBF7" />
+
+                    <StackPanel Grid.Column="1" Margin="15,13,15,14">
+                        <!-- Header -->
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0"
+                                    Width="36"
+                                    Height="36"
+                                    CornerRadius="9"
+                                    Background="#1CFFFFFF"
+                                    BorderBrush="#2EFFFFFF"
+                                    BorderThickness="1"
+                                    Margin="0,0,11,0"
+                                    VerticalAlignment="Center">
+                                <Image Source="pack://application:,,,/Assets/owlrec-logo.png"
+                                       Width="22"
+                                       Height="22"
+                                       RenderOptions.BitmapScalingMode="HighQuality"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                            </Border>
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                    <Border CornerRadius="4"
+                                            Padding="5,1"
+                                            Margin="0,0,7,0"
+                                            Background="#2682DBF7"
+                                            BorderBrush="#5982DBF7"
+                                            BorderThickness="1"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="Owl.Rec"
+                                                   FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI, Meiryo UI"
+                                                   FontSize="10"
+                                                   FontWeight="Bold"
+                                                   Foreground="#82DBF7" />
+                                    </Border>
+                                    <TextBlock x:Name="GameTitleText"
+                                               Text="遊戲名稱"
+                                               FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI, Meiryo UI"
+                                               FontSize="14.5"
+                                               FontWeight="Bold"
+                                               Foreground="#F8FAFC"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <TextBlock x:Name="PromptHintText"
+                                           Text="首次偵測到此遊戲，請按快捷鍵選擇錄影模式"
+                                           FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI, Meiryo UI"
+                                           FontSize="11.5"
+                                           Foreground="#AEB8CE"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Option 1: Replay + Highlights -->
+                        <Border x:Name="Opt1Border"
+                                CornerRadius="8"
+                                Background="#14FFFFFF"
+                                BorderBrush="#24FFFFFF"
+                                BorderThickness="1"
+                                Padding="10,7"
+                                Margin="0,0,0,6">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border CornerRadius="5" Background="#28A6B0F2" BorderBrush="#66A6B0F2" BorderThickness="1" Padding="7,2" Margin="0,0,10,0">
+                                    <TextBlock Text="Ctrl+1" FontFamily="Consolas, Segoe UI" FontSize="11.5" FontWeight="Bold" Foreground="#DECCFB" />
+                                </Border>
+                                <TextBlock x:Name="Opt1Text" Grid.Column="1" Text="重播 + 事件精華" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                                <Border x:Name="Opt1UnsupportedBadge" Grid.Column="2" CornerRadius="4" Background="#22FFFFFF" Padding="6,2" Visibility="Collapsed">
+                                    <TextBlock x:Name="Opt1UnsupportedText" Text="不支援" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="10" Foreground="#94A3B8" />
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- Option 2: Full Match -->
+                        <Border CornerRadius="8"
+                                Background="#14FFFFFF"
+                                BorderBrush="#24FFFFFF"
+                                BorderThickness="1"
+                                Padding="10,7"
+                                Margin="0,0,0,6">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border CornerRadius="5" Background="#2482DBF7" BorderBrush="#5C82DBF7" BorderThickness="1" Padding="7,2" Margin="0,0,10,0">
+                                    <TextBlock Text="Ctrl+2" FontFamily="Consolas, Segoe UI" FontSize="11.5" FontWeight="Bold" Foreground="#82DBF7" />
+                                </Border>
+                                <TextBlock x:Name="Opt2Text" Grid.Column="1" Text="整場對局錄影" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Option 3: Manual Only -->
+                        <Border CornerRadius="8"
+                                Background="#14FFFFFF"
+                                BorderBrush="#24FFFFFF"
+                                BorderThickness="1"
+                                Padding="10,7"
+                                Margin="0,0,0,6">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border CornerRadius="5" Background="#24FFD47D" BorderBrush="#5CFFD47D" BorderThickness="1" Padding="7,2" Margin="0,0,10,0">
+                                    <TextBlock Text="Ctrl+3" FontFamily="Consolas, Segoe UI" FontSize="11.5" FontWeight="Bold" Foreground="#FFD47D" />
+                                </Border>
+                                <TextBlock x:Name="Opt3Text" Grid.Column="1" Text="僅手動錄影" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Option 4: Disabled -->
+                        <Border CornerRadius="8"
+                                Background="#10FFFFFF"
+                                BorderBrush="#1CFFFFFF"
+                                BorderThickness="1"
+                                Padding="10,7">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border CornerRadius="5" Background="#1EFFFFFF" BorderBrush="#3CFFFFFF" BorderThickness="1" Padding="7,2" Margin="0,0,10,0">
+                                    <TextBlock Text="Ctrl+4" FontFamily="Consolas, Segoe UI" FontSize="11.5" FontWeight="Bold" Foreground="#CBD5E1" />
+                                </Border>
+                                <TextBlock x:Name="Opt4Text" Grid.Column="1" Text="停用" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold" Foreground="#CBD5E1" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

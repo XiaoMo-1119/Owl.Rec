@@ -2,6 +2,7 @@
     [switch]$SkipFfmpegDownload,
     [switch]$SkipRestore,
     [switch]$SkipInstaller,
+    [switch]$IncludeZip,
     [ValidateSet("none", "patch", "minor", "major")]
     [string]$Bump = "none",
     [bool]$SelfContained = $true
@@ -34,7 +35,7 @@ foreach ($islName in @("ChineseTraditional.isl", "ChineseSimplified.isl")) {
 # Read <Version> from OwlRec.App.csproj
 [xml]$projXml = Get-Content $appProj
 $appVersion = ($projXml.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
-if ([string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = "1.1.0" }
+if ([string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = "2.0.0" }
 
 Write-Host "[Owl.Rec] 目標版本：v$appVersion" -ForegroundColor Cyan
 
@@ -93,50 +94,53 @@ if (Test-Path $toolsDir) {
     Copy-Item -Path (Join-Path $toolsDir "*.exe") -Destination $distTools -Force -ErrorAction SilentlyContinue
 }
 
-# Create lightweight differential patch ZIP (only Owl.Rec app assemblies, Config, and wwwroot)
-$patchStage = Join-Path $releasesDir "_patch_stage"
-if (Test-Path $patchStage) { Remove-Item -Recurse -Force $patchStage }
-New-Item -ItemType Directory -Force -Path $patchStage | Out-Null
+$patchZipPath = $null
+$zipPath = $null
+if ($IncludeZip) {
+    # Optional ZIP outputs (skipped by default — releases ship Setup.exe only)
+    $patchStage = Join-Path $releasesDir "_patch_stage"
+    if (Test-Path $patchStage) { Remove-Item -Recurse -Force $patchStage }
+    New-Item -ItemType Directory -Force -Path $patchStage | Out-Null
 
-$patchRootFiles = @(
-    "OwlRec.exe",
-    "OwlRec.dll",
-    "OwlRec.Core.dll",
-    "OwlRec.deps.json",
-    "OwlRec.runtimeconfig.json"
-)
-foreach ($f in $patchRootFiles) {
-    $src = Join-Path $distDir $f
-    if (Test-Path $src) { Copy-Item -Path $src -Destination $patchStage -Force }
-}
-foreach ($sub in @("Assets", "Config", "wwwroot")) {
-    $srcSub = Join-Path $distDir $sub
-    if (Test-Path $srcSub) {
-        Copy-Item -Path $srcSub -Destination (Join-Path $patchStage $sub) -Recurse -Force
+    $patchRootFiles = @(
+        "OwlRec.exe",
+        "OwlRec.dll",
+        "OwlRec.Core.dll",
+        "OwlRec.deps.json",
+        "OwlRec.runtimeconfig.json"
+    )
+    foreach ($f in $patchRootFiles) {
+        $src = Join-Path $distDir $f
+        if (Test-Path $src) { Copy-Item -Path $src -Destination $patchStage -Force }
     }
-}
-
-$manifestItems = Get-ChildItem -Path $patchStage -Recurse -File | ForEach-Object {
-    [pscustomobject]@{
-        path = $_.FullName.Substring($patchStage.Length).TrimStart('\', '/').Replace('\', '/')
-        size = $_.Length
-        sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+    foreach ($sub in @("Assets", "Config", "wwwroot")) {
+        $srcSub = Join-Path $distDir $sub
+        if (Test-Path $srcSub) {
+            Copy-Item -Path $srcSub -Destination (Join-Path $patchStage $sub) -Recurse -Force
+        }
     }
+
+    $manifestItems = Get-ChildItem -Path $patchStage -Recurse -File | ForEach-Object {
+        [pscustomobject]@{
+            path = $_.FullName.Substring($patchStage.Length).TrimStart('\', '/').Replace('\', '/')
+            size = $_.Length
+            sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+        }
+    }
+    @{ version = $appVersion; files = $manifestItems } | ConvertTo-Json -Depth 4 |
+        Set-Content -Path (Join-Path $patchStage "manifest.json") -Encoding UTF8
+
+    $patchZipPath = Join-Path $releasesDir "Owl.Rec-v$appVersion-patch.zip"
+    if (Test-Path $patchZipPath) { Remove-Item -Force $patchZipPath }
+    Write-Host "[Owl.Rec] 封裝輕量增量更新包：$patchZipPath" -ForegroundColor Cyan
+    Compress-Archive -Path (Join-Path $patchStage "*") -DestinationPath $patchZipPath -CompressionLevel Optimal
+    Remove-Item -Recurse -Force $patchStage
+
+    $zipPath = Join-Path $releasesDir "Owl.Rec-v$appVersion-win-x64.zip"
+    if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+    Write-Host "[Owl.Rec] 封裝免安裝攜帶版 ZIP：$zipPath" -ForegroundColor Cyan
+    Compress-Archive -Path (Join-Path $distDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
 }
-@{ version = $appVersion; files = $manifestItems } | ConvertTo-Json -Depth 4 |
-    Set-Content -Path (Join-Path $patchStage "manifest.json") -Encoding UTF8
-
-$patchZipPath = Join-Path $releasesDir "Owl.Rec-v$appVersion-patch.zip"
-if (Test-Path $patchZipPath) { Remove-Item -Force $patchZipPath }
-Write-Host "[Owl.Rec] 封裝輕量增量更新包：$patchZipPath" -ForegroundColor Cyan
-Compress-Archive -Path (Join-Path $patchStage "*") -DestinationPath $patchZipPath -CompressionLevel Optimal
-Remove-Item -Recurse -Force $patchStage
-
-# Create Portable ZIP
-$zipPath = Join-Path $releasesDir "Owl.Rec-v$appVersion-win-x64.zip"
-if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
-Write-Host "[Owl.Rec] 封裝免安裝攜帶版 ZIP：$zipPath" -ForegroundColor Cyan
-Compress-Archive -Path (Join-Path $distDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
 
 # Compile Inno Setup Installer if ISCC.exe is installed
 $setupPath = $null
@@ -165,8 +169,8 @@ Write-Host ""
 Write-Host "=========================================" -ForegroundColor Green
 Write-Host " Owl.Rec v$appVersion 封裝完成！" -ForegroundColor Green
 Write-Host " 執行檔目錄：$distDir\OwlRec.exe" -ForegroundColor Green
-Write-Host " 增量更新包：$patchZipPath" -ForegroundColor Green
-Write-Host " 攜帶版 ZIP：$zipPath" -ForegroundColor Green
+if ($patchZipPath) { Write-Host " 增量更新包：$patchZipPath" -ForegroundColor Green }
+if ($zipPath) { Write-Host " 攜帶版 ZIP：$zipPath" -ForegroundColor Green }
 if ($setupPath) {
     Write-Host " 安裝檔 EXE：$setupPath" -ForegroundColor Green
 }

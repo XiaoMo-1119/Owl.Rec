@@ -60,9 +60,9 @@ public partial class TrayMenuWindow : Window
         };
         ToggleRecText.Text = language switch
         {
-            "zh-CN" => isManualRecording ? "停止手动录制" : "开始手动录制",
-            "en" => isManualRecording ? "Stop Recording" : "Start Manual Recording",
-            _ => isManualRecording ? "停止目前錄影" : "開始手動錄影"
+            "zh-CN" => isManualRecording ? "停止屏幕录制" : "开始屏幕录制",
+            "en" => isManualRecording ? "Stop Recording" : "Start Screen Recording",
+            _ => isManualRecording ? "停止目前錄影" : "開始螢幕錄影"
         };
         ExitText.Text = language switch
         {

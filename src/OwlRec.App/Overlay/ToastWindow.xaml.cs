@@ -22,7 +22,7 @@ public partial class ToastWindow : Window
     public ToastWindow()
     {
         InitializeComponent();
-        _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2700) };
+        _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(4500) };
         _hideTimer.Tick += (_, _) =>
         {
             _hideTimer.Stop();
@@ -43,7 +43,7 @@ public partial class ToastWindow : Window
         SetWindowLong(hwnd, GWL_EXSTYLE, exStyle | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
     }
 
-    public void ShowToast(string title, string subtitle, string accentKind)
+    public void ShowToast(string title, string subtitle, string accentKind, double topOffset = 0)
     {
         TitleText.Text = title;
         SubtitleText.Text = subtitle;
@@ -71,7 +71,7 @@ public partial class ToastWindow : Window
 
         var workArea = SystemParameters.WorkArea;
         Left = workArea.Right - Width - 16;
-        Top = workArea.Top + 16;
+        Top = workArea.Top + 16 + Math.Max(0, topOffset);
 
         _hideTimer.Stop();
         BeginAnimation(OpacityProperty, null);

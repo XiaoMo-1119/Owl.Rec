@@ -12,6 +12,7 @@ import {
   List,
   Loader2,
   Play,
+  RotateCcw,
   Search,
   Star,
   Trash2,
@@ -25,18 +26,22 @@ import { useI18n } from '../i18n';
 import type { ClipRecord, ClipType, DownloadProgress, GameProfile, RecorderStatusSnapshot } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
 
+export type LibraryFilterTab = ClipType | 'ALL' | 'FAVORITES' | 'TRASH';
+
 interface LibraryPageProps {
   clips: ClipRecord[];
   allKnownClips: ClipRecord[];
+  trashedClipsCount: number;
+  trashRetentionDays: number;
   gameProfiles: GameProfile[];
   status: RecorderStatusSnapshot;
   mediaServerBaseUrl: string;
   selectedGame: string;
-  selectedType: ClipType | 'ALL' | 'FAVORITES';
+  selectedType: LibraryFilterTab;
   viewMode: 'rows' | 'grid';
   ffmpegDownloading: DownloadProgress | null;
   onSelectGame: (gameId: string) => void;
-  onSelectType: (t: ClipType | 'ALL' | 'FAVORITES') => void;
+  onSelectType: (t: LibraryFilterTab) => void;
   onChangeViewMode: (mode: 'rows' | 'grid') => void;
   onOpenClip: (clip: ClipRecord) => void;
   onToggleFavorite: (clip: ClipRecord) => void;
@@ -44,6 +49,11 @@ interface LibraryPageProps {
   onCopyFile: (clip: ClipRecord) => void;
   onDeleteClip: (clip: ClipRecord) => void;
   onDeleteClipsBatch: (clipIds: string[]) => Promise<void>;
+  onRestoreClip: (clip: ClipRecord) => void;
+  onRestoreClipsBatch: (clipIds: string[]) => Promise<void>;
+  onPermanentDeleteClip: (clip: ClipRecord) => void;
+  onPermanentDeleteClipsBatch: (clipIds: string[]) => Promise<void>;
+  onEmptyTrash: () => Promise<void>;
   onDownloadFfmpeg: () => void;
 }
 
@@ -72,23 +82,36 @@ function MatchRow({
   mediaServerBaseUrl,
   selectionMode,
   isSelected,
+  isTrashMode = false,
+  trashRetentionDays = 7,
   onToggleSelect,
   onOpenClip,
   onToggleFavorite,
   onCopyFile,
   onDeleteClip,
+  onRestoreClip,
+  onPermanentDeleteClip,
 }: {
   clip: ClipRecord;
   mediaServerBaseUrl: string;
   selectionMode: boolean;
   isSelected: boolean;
+  isTrashMode?: boolean;
+  trashRetentionDays?: number;
   onToggleSelect: (id: string) => void;
   onOpenClip: (clip: ClipRecord) => void;
   onToggleFavorite: (clip: ClipRecord) => void;
   onCopyFile: (clip: ClipRecord) => void;
   onDeleteClip: (clip: ClipRecord) => void;
+  onRestoreClip?: (clip: ClipRecord) => void;
+  onPermanentDeleteClip?: (clip: ClipRecord) => void;
 }) {
   const { t } = useI18n();
+  const daysLeft = (() => {
+    if (!isTrashMode || !clip.deletedAtUtc) return trashRetentionDays;
+    const elapsedDays = (Date.now() - new Date(clip.deletedAtUtc).getTime()) / 86400000;
+    return Math.max(0, Math.ceil(trashRetentionDays - elapsedDays));
+  })();
   const result = clip.metadata?.result;
   const isWin = result === 'Win';
   const isLose = result === 'Lose';
@@ -256,11 +279,16 @@ function MatchRow({
 
         {/* Size + Quick Actions */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {isTrashMode && (
+            <span className="px-1.5 py-0.5 rounded bg-[#F03A38]/16 border border-[#F03A38]/40 text-[10px] font-mono-stats font-semibold text-[#FCA5A5]">
+              {t('library.daysRemaining', { n: daysLeft })}
+            </span>
+          )}
           <span className="text-[11px] font-mono-stats text-[#82DBF7] w-16 text-right">
             {formatBytes(clip.fileSizeBytes)}
           </span>
 
-          {!selectionMode && (
+          {!selectionMode && !isTrashMode && (
             <div className="flex items-center gap-0.5">
               <button
                 onClick={(e) => {
@@ -293,6 +321,32 @@ function MatchRow({
               </button>
             </div>
           )}
+
+          {!selectionMode && isTrashMode && (
+            <div className="flex items-center gap-1">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRestoreClip?.(clip);
+                }}
+                className="btn-press flex items-center gap-1 px-2 py-1 rounded bg-[#4AC97E]/15 hover:bg-[#4AC97E]/25 border border-[#4AC97E]/40 text-[#4AC97E] text-[11px] font-semibold cursor-pointer"
+                title={t('library.restore')}
+              >
+                <RotateCcw className="w-3 h-3" />
+                {t('library.restore')}
+              </button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPermanentDeleteClip?.(clip);
+                }}
+                className="btn-press p-1.5 rounded bg-[#F03A38]/15 hover:bg-[#F03A38]/28 text-[#FCA5A5] hover:text-white cursor-pointer"
+                title={t('library.permanentDelete')}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -308,6 +362,8 @@ function MatchRow({
 export function LibraryPage({
   clips,
   allKnownClips,
+  trashedClipsCount,
+  trashRetentionDays,
   gameProfiles,
   status,
   mediaServerBaseUrl,
@@ -324,12 +380,18 @@ export function LibraryPage({
   onCopyFile,
   onDeleteClip,
   onDeleteClipsBatch,
+  onRestoreClip,
+  onRestoreClipsBatch,
+  onPermanentDeleteClip,
+  onPermanentDeleteClipsBatch,
+  onEmptyTrash,
   onDownloadFfmpeg,
 }: LibraryPageProps) {
   const { t, language } = useI18n();
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [batchBusy, setBatchBusy] = useState(false);
+  const [confirmingEmptyTrash, setConfirmingEmptyTrash] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [gameDropdownSearch, setGameDropdownSearch] = useState('');
   const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
@@ -338,12 +400,15 @@ export function LibraryPage({
   const dropdownMenuRef = useRef<HTMLDivElement>(null);
   const dropdownSearchRef = useRef<HTMLInputElement>(null);
 
-  const typeTabs: { id: ClipType | 'ALL' | 'FAVORITES'; label: string }[] = [
+  const isTrashMode = selectedType === 'TRASH';
+
+  const typeTabs: { id: LibraryFilterTab; label: string }[] = [
     { id: 'ALL', label: t('library.tab.all') },
     { id: 'AutoHighlight', label: t('library.tab.highlights') },
     { id: 'ManualReplay', label: t('library.tab.replay') },
     { id: 'FullMatch', label: t('library.tab.fullMatch') },
     { id: 'FAVORITES', label: t('library.tab.favorites') },
+    { id: 'TRASH', label: t('library.tab.trash') },
   ];
 
   useEffect(() => {
@@ -423,9 +488,9 @@ export function LibraryPage({
     [selectedIds, visibleIdSet]
   );
 
-  // Select All excludes favorited clips UNLESS currently viewing FAVORITES tab
+  // Select All excludes favorited clips UNLESS currently viewing FAVORITES or TRASH tab
   const selectAllCandidates = useMemo(
-    () => (selectedType === 'FAVORITES' ? clips : clips.filter((c) => !c.isFavorite)),
+    () => (selectedType === 'FAVORITES' || selectedType === 'TRASH' ? clips : clips.filter((c) => !c.isFavorite)),
     [clips, selectedType]
   );
 
@@ -509,7 +574,34 @@ export function LibraryPage({
     if (activeSelectedIds.length === 0 || batchBusy) return;
     setBatchBusy(true);
     try {
-      await onDeleteClipsBatch(activeSelectedIds);
+      if (isTrashMode) {
+        await onPermanentDeleteClipsBatch(activeSelectedIds);
+      } else {
+        await onDeleteClipsBatch(activeSelectedIds);
+      }
+      exitSelectionMode();
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleBatchRestore = async () => {
+    if (activeSelectedIds.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      await onRestoreClipsBatch(activeSelectedIds);
+      exitSelectionMode();
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleConfirmEmptyTrash = async () => {
+    if (batchBusy) return;
+    setBatchBusy(true);
+    try {
+      await onEmptyTrash();
+      setConfirmingEmptyTrash(false);
       exitSelectionMode();
     } finally {
       setBatchBusy(false);
@@ -715,30 +807,95 @@ export function LibraryPage({
         </div>
 
         {/* Type Tabs + Count */}
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1">
-            {typeTabs.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => onSelectType(tab.id)}
-                className={`btn-press flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
-                  selectedType === tab.id
-                    ? 'bg-white/[0.09] text-white font-semibold border border-white/[0.1]'
-                    : 'text-[#9B9C9E] hover:text-white hover:bg-white/[0.04] border border-transparent'
-                }`}
-              >
-                {tab.id === 'FAVORITES' && <Star className="w-3 h-3 text-[#FFD47D]" />}
-                {tab.label}
-              </button>
-            ))}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1">
+            {typeTabs.map((tab) => {
+              const active = selectedType === tab.id;
+              if (tab.id === 'TRASH') {
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => {
+                      setConfirmingEmptyTrash(false);
+                      onSelectType('TRASH');
+                    }}
+                    className={`btn-press flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold cursor-pointer ${
+                      active
+                        ? 'bg-[#F03A38]/20 text-[#FCA5A5] border border-[#F03A38]/50'
+                        : 'text-[#F87171] hover:text-[#FCA5A5] hover:bg-[#F03A38]/12 border border-transparent'
+                    }`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{tab.label}</span>
+                    {trashedClipsCount > 0 && (
+                      <span className="font-mono-stats text-[10px] px-1.5 py-px rounded bg-[#F03A38]/20 text-[#FCA5A5]">
+                        {trashedClipsCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              }
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => {
+                    setConfirmingEmptyTrash(false);
+                    onSelectType(tab.id);
+                  }}
+                  className={`btn-press flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
+                    active
+                      ? 'bg-white/[0.09] text-white font-semibold border border-white/[0.1]'
+                      : 'text-[#9B9C9E] hover:text-white hover:bg-white/[0.04] border border-transparent'
+                  }`}
+                >
+                  {tab.id === 'FAVORITES' && <Star className="w-3 h-3 text-[#FFD47D]" />}
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
 
-          <span className="text-[11px] font-mono-stats text-[#9B9C9E]">
+          <span className="text-[11px] font-mono-stats text-[#9B9C9E] shrink-0">
             {t('library.totalRecords', { n: clips.length })}
           </span>
         </div>
 
-        {/* Selection Mode Batch Action Bar (Favorite + Delete + Smart Select All) */}
+        {/* Trash Info & Empty Trash Banner */}
+        {isTrashMode && (
+          <div className="rounded-md px-3.5 py-2 bg-[#F03A38]/[0.08] border border-[#F03A38]/28 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <span className="text-[#FCA5A5]">{t('library.trashBanner', { n: trashRetentionDays })}</span>
+            {trashedClipsCount > 0 && (
+              !confirmingEmptyTrash ? (
+                <button
+                  onClick={() => setConfirmingEmptyTrash(true)}
+                  className="btn-press flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#F03A38]/20 hover:bg-[#F03A38]/35 border border-[#F03A38]/45 text-[#FCA5A5] hover:text-white font-semibold cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {t('library.emptyTrash')}
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <span className="text-[#FFD47D] font-semibold">{t('library.emptyTrashConfirm')}</span>
+                  <button
+                    onClick={() => setConfirmingEmptyTrash(false)}
+                    className="btn-press px-2 py-0.5 rounded bg-white/[0.08] hover:bg-white/[0.14] text-[#E8E8E8] cursor-pointer"
+                  >
+                    {t('library.cancel')}
+                  </button>
+                  <button
+                    onClick={() => void handleConfirmEmptyTrash()}
+                    disabled={batchBusy}
+                    className="btn-press px-2.5 py-0.5 rounded bg-[#F03A38] hover:bg-[#DC2626] text-white font-bold cursor-pointer"
+                  >
+                    {t('library.permanentDelete')}
+                  </button>
+                </div>
+              )
+            )}
+          </div>
+        )}
+
+        {/* Selection Mode Batch Action Bar */}
         {selectionMode && (
           <div className="modal-enter dpm-glass rounded-md px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 border-[#A6B0F2]/35 bg-[#A6B0F2]/[0.07]">
             <div className="flex items-center gap-3 text-xs">
@@ -770,14 +927,25 @@ export function LibraryPage({
                 {t('library.cancel')}
               </button>
 
-              <button
-                onClick={() => void handleBatchFavorite(!allSelectedAreFavorites)}
-                disabled={activeSelectedIds.length === 0 || batchBusy}
-                className="btn-press flex items-center gap-1.5 px-3 py-1 rounded bg-[#FFD47D]/18 hover:bg-[#FFD47D]/28 border border-[#FFD47D]/45 disabled:opacity-35 text-[#FFD47D] text-xs font-bold cursor-pointer"
-              >
-                <Star className={`w-3.5 h-3.5 ${!allSelectedAreFavorites ? 'fill-current' : ''}`} />
-                {allSelectedAreFavorites ? t('library.unfavSelected') : t('library.favSelected')} ({activeSelectedIds.length})
-              </button>
+              {isTrashMode ? (
+                <button
+                  onClick={() => void handleBatchRestore()}
+                  disabled={activeSelectedIds.length === 0 || batchBusy}
+                  className="btn-press flex items-center gap-1.5 px-3 py-1 rounded bg-[#4AC97E]/18 hover:bg-[#4AC97E]/28 border border-[#4AC97E]/45 disabled:opacity-35 text-[#4AC97E] text-xs font-bold cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  {t('library.restoreSelected')} ({activeSelectedIds.length})
+                </button>
+              ) : (
+                <button
+                  onClick={() => void handleBatchFavorite(!allSelectedAreFavorites)}
+                  disabled={activeSelectedIds.length === 0 || batchBusy}
+                  className="btn-press flex items-center gap-1.5 px-3 py-1 rounded bg-[#FFD47D]/18 hover:bg-[#FFD47D]/28 border border-[#FFD47D]/45 disabled:opacity-35 text-[#FFD47D] text-xs font-bold cursor-pointer"
+                >
+                  <Star className={`w-3.5 h-3.5 ${!allSelectedAreFavorites ? 'fill-current' : ''}`} />
+                  {allSelectedAreFavorites ? t('library.unfavSelected') : t('library.favSelected')} ({activeSelectedIds.length})
+                </button>
+              )}
 
               <button
                 onClick={handleBatchDelete}
@@ -785,7 +953,7 @@ export function LibraryPage({
                 className="btn-press flex items-center gap-1.5 px-3 py-1 rounded bg-[#F03A38] hover:bg-[#DC2626] disabled:opacity-35 text-white text-xs font-bold cursor-pointer"
               >
                 {batchBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                {t('library.deleteSelected')} ({activeSelectedIds.length})
+                {isTrashMode ? t('library.permanentDeleteSelected') : t('library.deleteSelected')} ({activeSelectedIds.length})
               </button>
             </div>
           </div>
@@ -797,10 +965,14 @@ export function LibraryPage({
         {clips.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center max-w-sm mx-auto space-y-2.5">
             <div className="w-12 h-12 rounded-lg dpm-glass flex items-center justify-center text-[#686B6E]">
-              <Film className="w-5 h-5" />
+              {isTrashMode ? <Trash2 className="w-5 h-5 text-[#F87171]" /> : <Film className="w-5 h-5" />}
             </div>
-            <h2 className="text-sm font-semibold text-white">{t('library.emptyTitle')}</h2>
-            <p className="text-xs text-[#9B9C9E]">{t('library.emptyDesc')}</p>
+            <h2 className="text-sm font-semibold text-white">
+              {isTrashMode ? t('library.trashEmptyTitle') : t('library.emptyTitle')}
+            </h2>
+            <p className="text-xs text-[#9B9C9E]">
+              {isTrashMode ? t('library.trashEmptyDesc') : t('library.emptyDesc')}
+            </p>
           </div>
         ) : (
           <div className="space-y-6 max-w-6xl mx-auto">
@@ -842,11 +1014,15 @@ export function LibraryPage({
                         mediaServerBaseUrl={mediaServerBaseUrl}
                         selectionMode={selectionMode}
                         isSelected={selectedIds.has(clip.id)}
+                        isTrashMode={isTrashMode}
+                        trashRetentionDays={trashRetentionDays}
                         onToggleSelect={toggleSelect}
                         onOpen={onOpenClip}
                         onToggleFavorite={onToggleFavorite}
                         onCopyFile={onCopyFile}
                         onDelete={onDeleteClip}
+                        onRestore={onRestoreClip}
+                        onPermanentDelete={onPermanentDeleteClip}
                       />
                     ))}
                   </div>
@@ -859,11 +1035,15 @@ export function LibraryPage({
                         mediaServerBaseUrl={mediaServerBaseUrl}
                         selectionMode={selectionMode}
                         isSelected={selectedIds.has(clip.id)}
+                        isTrashMode={isTrashMode}
+                        trashRetentionDays={trashRetentionDays}
                         onToggleSelect={toggleSelect}
                         onOpenClip={onOpenClip}
                         onToggleFavorite={onToggleFavorite}
                         onCopyFile={onCopyFile}
                         onDeleteClip={onDeleteClip}
+                        onRestoreClip={onRestoreClip}
+                        onPermanentDeleteClip={onPermanentDeleteClip}
                       />
                     ))}
                   </div>

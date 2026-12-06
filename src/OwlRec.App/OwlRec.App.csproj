@@ -8,11 +8,11 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>OwlRec</AssemblyName>
     <RootNamespace>OwlRec.App</RootNamespace>
-    <Version>1.6.0</Version>
-    <AssemblyVersion>1.6.0.0</AssemblyVersion>
-    <FileVersion>1.6.0.0</FileVersion>
+    <Version>2.0.0</Version>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.0.0.0</FileVersion>
     <Product>Owl.Rec</Product>
-    <Company>Kaice_TW</Company>
+    <Company>XiaoMo</Company>
     <ApplicationIcon>Assets\owlrec.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

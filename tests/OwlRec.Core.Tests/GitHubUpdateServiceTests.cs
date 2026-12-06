@@ -18,32 +18,32 @@ public class GitHubUpdateServiceTests
     }
 
     [Fact]
-    public void SelectBestWindowsAsset_PrefersPatchZipWhenAvailable()
+    public void SelectBestWindowsAsset_AlwaysPrefersSetupExeWhenAvailable()
     {
         var assets = new List<GitHubReleaseAsset>
         {
-            new("Owl.Rec-v1.5.0-win-x64.zip", "https://example.com/app.zip", 160_000_000),
-            new("Owl.Rec-v1.5.0-Setup.exe", "https://example.com/setup.exe", 115_000_000),
-            new("Owl.Rec-v1.5.0-patch.zip", "https://example.com/patch.zip", 2_500_000),
+            new("Owl.Rec-v2.0.0-win-x64.zip", "https://example.com/app.zip", 160_000_000),
+            new("Owl.Rec-v2.0.0-Setup.exe", "https://example.com/setup.exe", 115_000_000),
+            new("Owl.Rec-v2.0.0-patch.zip", "https://example.com/patch.zip", 2_500_000),
         };
 
-        Assert.Equal("Owl.Rec-v1.5.0-patch.zip", GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: true)?.Name);
-        Assert.Equal("Owl.Rec-v1.5.0-patch.zip", GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: false)?.Name);
+        Assert.Equal("Owl.Rec-v2.0.0-Setup.exe", GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: true)?.Name);
+        Assert.Equal("Owl.Rec-v2.0.0-Setup.exe", GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: false)?.Name);
     }
 
     [Fact]
-    public void SelectBestWindowsAsset_PrefersSetupForInstalledMode_AndZipForPortableMode_WhenNoPatch()
+    public void SelectBestWindowsAsset_FallsBackToPatchOrZipWhenSetupMissing()
     {
-        var assets = new List<GitHubReleaseAsset>
+        var onlyZips = new List<GitHubReleaseAsset>
         {
             new("Owl.Rec-v1.5.0-win-x64.zip", "https://example.com/app.zip", 160_000_000),
-            new("Owl.Rec-v1.5.0-Setup.exe", "https://example.com/setup.exe", 115_000_000),
+            new("Owl.Rec-v1.5.0-patch.zip", "https://example.com/patch.zip", 2_500_000),
         };
 
-        var installedPick = GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: true);
-        var portablePick = GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: false);
+        var installedPick = GitHubUpdateService.SelectBestWindowsAsset(onlyZips, isInstalledViaSetup: true);
+        var portablePick = GitHubUpdateService.SelectBestWindowsAsset(onlyZips, isInstalledViaSetup: false);
 
-        Assert.Equal("Owl.Rec-v1.5.0-Setup.exe", installedPick?.Name);
+        Assert.Equal("Owl.Rec-v1.5.0-patch.zip", installedPick?.Name);
         Assert.Equal("Owl.Rec-v1.5.0-win-x64.zip", portablePick?.Name);
     }
 

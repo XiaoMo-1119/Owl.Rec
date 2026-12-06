@@ -1,4 +1,4 @@
-import { Star, Trash2, Copy, Play, Film, Check } from 'lucide-react';
+import { Star, Trash2, Copy, Play, Film, Check, RotateCcw } from 'lucide-react';
 import { formatBytes, formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { ClipRecord, TimelineEvent } from '../types/models';
@@ -11,11 +11,15 @@ interface ClipCardProps {
   mediaServerBaseUrl: string;
   selectionMode: boolean;
   isSelected: boolean;
+  isTrashMode?: boolean;
+  trashRetentionDays?: number;
   onToggleSelect: (clipId: string) => void;
   onOpen: (clip: ClipRecord) => void;
   onToggleFavorite: (clip: ClipRecord) => void;
   onCopyFile: (clip: ClipRecord) => void;
   onDelete: (clip: ClipRecord) => void;
+  onRestore?: (clip: ClipRecord) => void;
+  onPermanentDelete?: (clip: ClipRecord) => void;
 }
 
 export function groupClipEvents(events: TimelineEvent[]) {
@@ -35,13 +39,22 @@ export function ClipCard({
   mediaServerBaseUrl,
   selectionMode,
   isSelected,
+  isTrashMode = false,
+  trashRetentionDays = 7,
   onToggleSelect,
   onOpen,
   onToggleFavorite,
   onCopyFile,
   onDelete,
+  onRestore,
+  onPermanentDelete,
 }: ClipCardProps) {
   const { t, language } = useI18n();
+  const daysLeft = (() => {
+    if (!isTrashMode || !clip.deletedAtUtc) return trashRetentionDays;
+    const elapsedDays = (Date.now() - new Date(clip.deletedAtUtc).getTime()) / 86400000;
+    return Math.max(0, Math.ceil(trashRetentionDays - elapsedDays));
+  })();
   const result = clip.metadata?.result;
   const isWin = result === 'Win';
   const isLose = result === 'Lose';
@@ -155,7 +168,7 @@ export function ClipCard({
             </span>
           </div>
 
-          {!selectionMode && (
+          {!selectionMode && !isTrashMode && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -170,6 +183,12 @@ export function ClipCard({
             >
               <Star className={`w-3.5 h-3.5 ${clip.isFavorite ? 'fill-current' : ''}`} />
             </button>
+          )}
+
+          {isTrashMode && (
+            <span className="px-1.5 py-0.5 rounded bg-[#F03A38]/25 border border-[#F03A38]/50 text-[10px] font-mono-stats font-semibold text-[#FCA5A5]">
+              {t('library.daysRemaining', { n: daysLeft })}
+            </span>
           )}
         </div>
 
@@ -245,7 +264,7 @@ export function ClipCard({
             <span className="text-[#82DBF7]">{formatBytes(clip.fileSizeBytes)}</span>
           </div>
 
-          {!selectionMode && (
+          {!selectionMode && !isTrashMode && (
             <div className="flex items-center gap-0.5">
               <button
                 onClick={(e) => {
@@ -264,6 +283,32 @@ export function ClipCard({
                 }}
                 className="btn-press p-1 rounded hover:bg-[#F03A38]/15 text-[#9B9C9E] hover:text-[#F03A38] cursor-pointer"
                 title={t('clip.delete')}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {!selectionMode && isTrashMode && (
+            <div className="flex items-center gap-1">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRestore?.(clip);
+                }}
+                className="btn-press flex items-center gap-1 px-2 py-0.5 rounded bg-[#4AC97E]/15 hover:bg-[#4AC97E]/25 border border-[#4AC97E]/40 text-[#4AC97E] text-[10.5px] font-semibold cursor-pointer"
+                title={t('library.restore')}
+              >
+                <RotateCcw className="w-3 h-3" />
+                {t('library.restore')}
+              </button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPermanentDelete?.(clip);
+                }}
+                className="btn-press p-1 rounded bg-[#F03A38]/15 hover:bg-[#F03A38]/28 text-[#FCA5A5] hover:text-white cursor-pointer"
+                title={t('library.permanentDelete')}
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>

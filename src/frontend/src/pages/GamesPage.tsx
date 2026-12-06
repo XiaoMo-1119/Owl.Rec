@@ -38,6 +38,7 @@ export function GamesPage({
   const modeOptions: { value: RecordingMode; label: string; desc: string }[] = [
     { value: 'ReplayBufferAndHighlights', label: t('games.mode.highlights'), desc: t('games.mode.highlightsDesc') },
     { value: 'FullMatch', label: t('games.mode.fullMatch'), desc: t('games.mode.fullMatchDesc') },
+    { value: 'ManualOnly', label: t('games.mode.manualOnly'), desc: t('games.mode.manualOnlyDesc') },
     { value: 'Disabled', label: t('games.mode.disabled'), desc: t('games.mode.disabledDesc') },
   ];
 
@@ -107,8 +108,9 @@ export function GamesPage({
       gameId: id,
       displayName: baseName,
       processNames: [baseName],
-      recordingMode: 'ReplayBufferAndHighlights',
+      recordingMode: 'FullMatch',
       isBuiltIn: false,
+      modeConfirmed: false,
       eventFilter: {
         recordKills: true,
         recordDeaths: true,
@@ -206,12 +208,14 @@ export function GamesPage({
       const isTft = g.gameId === 'tft';
       const isVal = g.gameId === 'riot_valorant';
       const isDarktide = g.gameId === 'darktide';
+      const supportsAuto = isLol || isTft || isVal;
       return {
         gameId: g.gameId,
         displayName: isLol ? '英雄聯盟' : isTft ? '聯盟戰棋' : isVal ? '特戰英豪 (VALORANT)' : g.name,
         processNames: [g.processName],
-        recordingMode: isDarktide ? 'FullMatch' : 'ReplayBufferAndHighlights',
+        recordingMode: supportsAuto ? 'ReplayBufferAndHighlights' : 'FullMatch',
         isBuiltIn: false,
+        modeConfirmed: false,
         eventFilter: {
           recordKills: true,
           recordDeaths: true,
@@ -350,43 +354,31 @@ export function GamesPage({
         />
       </label>
 
-      {/* Settings-style Quick-Jump Game Pill Bar with Far-Left Collapse Toggle & Integrated Search */}
-      <div className="dpm-glass rounded-lg p-1.5 flex items-start gap-1.5">
-        {/* Far-left Single-Row Collapse / Expand Toggle */}
-        <button
-          type="button"
-          onClick={() => setJumpBarCollapsed((c) => !c)}
-          title={jumpBarCollapsed ? t('games.expandBar') : t('games.collapseBar')}
-          className={`btn-press shrink-0 h-8 w-8 rounded flex items-center justify-center border cursor-pointer ${
-            !jumpBarCollapsed
-              ? 'bg-[#A6B0F2]/20 border-[#A6B0F2]/45 text-[#A6B0F2]'
-              : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.09] text-[#9B9C9E] hover:text-white'
-          }`}
-        >
-          {jumpBarCollapsed ? <ChevronsRight className="w-4 h-4" /> : <ChevronsDown className="w-4 h-4" />}
-        </button>
-
-        {/* Integrated Search Input Inside Quick-Jump Bar */}
-        <div className="relative w-44 shrink-0">
+      {/* Search Row Right-Aligned Above Quick-Jump Pill Bar */}
+      <div className="flex justify-end">
+        <div className="relative w-64">
           <Search className="w-3.5 h-3.5 text-[#686B6E] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={profileSearch}
             onChange={(e) => setProfileSearch(e.target.value)}
             placeholder={t('games.searchPlaceholder')}
-            className="w-full h-8 pl-7 pr-6 rounded bg-[#0A0D16]/75 border border-white/[0.1] focus:border-[#A6B0F2]/60 focus:outline-none text-xs text-white placeholder:text-[#686B6E] transition-colors"
+            className="w-full h-8 pl-8 pr-7 rounded-md bg-[#0A0D16]/75 border border-white/[0.1] focus:border-[#A6B0F2]/60 focus:outline-none text-xs text-white placeholder:text-[#686B6E] transition-colors"
           />
           {profileSearch && (
             <button
               type="button"
               onClick={() => setProfileSearch('')}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#9B9C9E] hover:text-white cursor-pointer"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-[#9B9C9E] hover:text-white cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
+      </div>
 
+      {/* Settings-style Quick-Jump Game Pill Bar with Far-Right Collapse Toggle */}
+      <div className="dpm-glass rounded-lg p-1.5 flex items-start gap-1.5">
         {/* Game Quick-Jump Pills (1-row horizontal scroll when collapsed, full wrap when expanded) */}
         <div
           className={`flex-1 min-w-0 flex items-center gap-1 ${
@@ -412,6 +404,20 @@ export function GamesPage({
             );
           })}
         </div>
+
+        {/* Far-right Single-Row Collapse / Expand Toggle */}
+        <button
+          type="button"
+          onClick={() => setJumpBarCollapsed((c) => !c)}
+          title={jumpBarCollapsed ? t('games.expandBar') : t('games.collapseBar')}
+          className={`btn-press shrink-0 h-8 w-8 rounded flex items-center justify-center border cursor-pointer ${
+            !jumpBarCollapsed
+              ? 'bg-[#A6B0F2]/20 border-[#A6B0F2]/45 text-[#A6B0F2]'
+              : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.09] text-[#9B9C9E] hover:text-white'
+          }`}
+        >
+          {jumpBarCollapsed ? <ChevronsRight className="w-4 h-4" /> : <ChevronsDown className="w-4 h-4" />}
+        </button>
       </div>
 
       <div className="space-y-3">
@@ -503,21 +509,35 @@ export function GamesPage({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                 {modeOptions.map((opt) => {
-                  const active = profile.recordingMode === opt.value;
+                  const unsupported = opt.value === 'ReplayBufferAndHighlights' && !hasRichEvents;
+                  const active = profile.recordingMode === opt.value && !unsupported;
                   return (
                     <button
                       key={opt.value}
-                      onClick={() => updateProfile(profile.gameId, (p) => ({ ...p, recordingMode: opt.value }))}
-                      className={`btn-press p-2.5 rounded-md border text-left cursor-pointer ${
-                        active
-                          ? 'bg-[#A6B0F2]/12 border-[#A6B0F2]/50 text-white'
-                          : 'bg-[#0D0F10]/70 border-white/[0.08] text-[#9B9C9E] hover:border-white/[0.16]'
+                      type="button"
+                      disabled={unsupported}
+                      title={unsupported ? t('games.mode.highlightsUnsupported') : undefined}
+                      onClick={() =>
+                        updateProfile(profile.gameId, (p) => ({
+                          ...p,
+                          recordingMode: opt.value,
+                          modeConfirmed: true,
+                        }))
+                      }
+                      className={`btn-press p-2.5 rounded-md border text-left ${
+                        unsupported
+                          ? 'bg-[#0D0F10]/35 border-white/[0.04] text-[#686B6E] opacity-45 cursor-not-allowed'
+                          : active
+                          ? 'bg-[#A6B0F2]/12 border-[#A6B0F2]/50 text-white cursor-pointer'
+                          : 'bg-[#0D0F10]/70 border-white/[0.08] text-[#9B9C9E] hover:border-white/[0.16] cursor-pointer'
                       }`}
                     >
                       <p className="text-xs font-semibold">{opt.label}</p>
-                      <p className="text-[11px] text-[#686B6E] mt-0.5">{opt.desc}</p>
+                      <p className="text-[11px] text-[#686B6E] mt-0.5">
+                        {unsupported ? t('games.mode.highlightsUnsupported') : opt.desc}
+                      </p>
                     </button>
                   );
                 })}

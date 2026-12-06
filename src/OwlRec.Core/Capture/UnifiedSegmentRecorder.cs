@@ -32,12 +32,17 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     private string _currentGameId = "generic";
     private string _currentGameName = "通用遊戲";
     private RecordingMode _currentMode = RecordingMode.ReplayBufferAndHighlights;
+    private string _sessionId = string.Empty;
     private bool _disposed;
 
     public bool IsRunning => _ffmpegProcess is { HasExited: false };
     public string ActiveEncoder => _activeEncoder;
+    public RecordingMode CurrentMode => _currentMode;
+    public string CurrentSessionId => _sessionId;
     public DateTimeOffset? MatchStartUtc => _fullMatchStartUtc;
     public double CurrentBufferedSeconds => IsRunning ? _ringBuffer.GetCurrentBufferedSeconds(DateTimeOffset.UtcNow) : 0;
+
+    public void UpdateLiveSettings(AppSettings settings) => _settings = settings;
 
     public event Action<string>? RecorderError;
 
@@ -70,7 +75,8 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             _currentGameId = gameId;
             _currentGameName = gameName;
             _currentMode = mode;
-            _activeEncoder = EncoderProber.ResolveEncoder(settings.EncoderPreference, availableEncoders);
+            _sessionId = Guid.NewGuid().ToString("N");
+            _activeEncoder = EncoderProber.ResolveEncoder(settings.EncoderPreference, settings.VideoCodec, availableEncoders);
 
             _sessionBufferDir = Path.Combine(_paths.BufferRootDir, $"{DateTimeOffset.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}"[..24]);
             Directory.CreateDirectory(_sessionBufferDir);
@@ -93,7 +99,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
 
             var canTryZeroCopy = settings.CaptureSource != CaptureSourceMode.GameWindowWgc &&
                                  settings.Resolution != VideoResolutionPreset.P720 &&
-                                 (_activeEncoder == "h264_nvenc" || _activeEncoder == "h264_amf");
+                                 (_activeEncoder is "h264_nvenc" or "h264_amf" or "hevc_nvenc" or "hevc_amf");
 
             var started = false;
             if (canTryZeroCopy)
@@ -311,7 +317,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         var thumbPath = Path.Combine(_paths.ThumbnailsDir, $"{clipId}.jpg");
 
         var exporter = new ClipExporter(_ffmpegPath, _ffprobePath);
-        await exporter.ConcatSegmentsToMp4Async(files, mp4Path, ct);
+        await exporter.ConcatSegmentsToMp4Async(files, mp4Path, ct, EncoderProber.IsHevcEncoder(_activeEncoder));
 
         var probedDuration = await exporter.ProbeDurationSecondsAsync(mp4Path, ct);
         var actualStart = firstSegStart.Value;
@@ -410,7 +416,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         }
 
         var exporter = new ClipExporter(_ffmpegPath, _ffprobePath);
-        await exporter.ConcatSegmentsToMp4Async(files, partOutputPath, ct);
+        await exporter.ConcatSegmentsToMp4Async(files, partOutputPath, ct, EncoderProber.IsHevcEncoder(_activeEncoder));
 
         var probedDuration = await exporter.ProbeDurationSecondsAsync(partOutputPath, ct);
         var actualStart = firstSegStart.Value;
@@ -608,10 +614,11 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     private async Task MonitorSegmentsLoopAsync(CancellationToken ct, List<string> stderrLines)
     {
         var seenIndices = new HashSet<long>();
-        var retention = TimeSpan.FromSeconds((_settings?.ReplayBufferSeconds ?? 60) + 24);
 
         while (!ct.IsCancellationRequested)
         {
+            var retentionSeconds = Math.Max((_settings?.ReplayBufferSeconds ?? 30) + (_settings?.ReplayPostSeconds ?? 5) + 25, 60);
+            var retention = TimeSpan.FromSeconds(retentionSeconds);
             try
             {
                 if (_ffmpegProcess is { HasExited: true } && !ct.IsCancellationRequested)
@@ -790,13 +797,17 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         // Video encoder parameters tuned for real-time smooth 60fps CFR capture
         var encoderExtra = encoder switch
         {
-            "h264_nvenc" => "-preset p1 -tune ll -rc vbr -bf 0",
+            "h264_nvenc" or "hevc_nvenc" => "-preset p1 -tune ll -rc vbr -bf 0",
             "h264_amf" => "-quality speed -rc vbr_latency -bf 0",
+            "hevc_amf" => "-quality speed -rc vbr_latency",
             "h264_qsv" => "-preset veryfast -bf 0",
+            "hevc_qsv" => "-preset veryfast",
+            "libx265" => "-preset veryfast -x265-params bframes=0:scenecut=0",
             _ => "-preset veryfast -tune zerolatency -bf 0"
         };
 
-        args.Add($"-c:v {encoder} {encoderExtra} -fps_mode cfr -r {fps} -b:v {bitrate}k -maxrate {(int)(bitrate * 1.2)}k -bufsize {bitrate * 2}k");
+        var codecTag = EncoderProber.IsHevcEncoder(encoder) ? " -tag:v hvc1" : string.Empty;
+        args.Add($"-c:v {encoder} {encoderExtra} -fps_mode cfr -r {fps} -b:v {bitrate}k -maxrate {(int)(bitrate * 1.2)}k -bufsize {bitrate * 2}k{codecTag}");
         args.Add($"-g {gop} -keyint_min {gop} -force_key_frames \"expr:gte(t,n_forced*2)\"");
 
         if (audioInputs.Count > 0)

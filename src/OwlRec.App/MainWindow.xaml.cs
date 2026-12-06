@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private readonly TrayIconService _trayService;
     private readonly SoundFeedbackService _soundService;
     private readonly ToastWindow _toastWindow;
+    private readonly ModePickerWindow _modePickerWindow;
     private readonly WebBridgeService _bridge;
     private GlobalHotkeyService? _hotkeys;
     private HwndSource? _hwndSource;
@@ -55,6 +56,7 @@ public partial class MainWindow : Window
         _trayService = new TrayIconService();
         _soundService = new SoundFeedbackService();
         _toastWindow = new ToastWindow();
+        _modePickerWindow = new ModePickerWindow();
         _bridge = new WebBridgeService(
             _orchestrator,
             _mediaServer,
@@ -67,6 +69,8 @@ public partial class MainWindow : Window
         _orchestrator.StatusChanged += OnStatusChanged;
         _orchestrator.ToastRequested += OnToastRequested;
         _orchestrator.GameExecutableSeen += OnGameExecutableSeen;
+        _orchestrator.ModePromptRequested += OnModePromptRequested;
+        _orchestrator.ModePromptDismissed += OnModePromptDismissed;
 
         _trayService.OpenRequested += () => Dispatcher.BeginInvoke(RestoreFromTray);
         _trayService.SettingsRequested += () => Dispatcher.BeginInvoke(() =>
@@ -74,7 +78,7 @@ public partial class MainWindow : Window
             RestoreFromTray();
             _bridge.PushEvent("nav:openTab", new { tab = "settings-general" });
         });
-        _trayService.SaveReplayRequested += () => _ = _orchestrator.SaveInstantReplayAsync();
+        _trayService.SaveReplayRequested += () => _ = _orchestrator.TriggerReplayOrBookmarkAsync();
         _trayService.ToggleRecordingRequested += () => _ = _orchestrator.ToggleManualRecordingAsync();
         _trayService.ExitRequested += () => Dispatcher.BeginInvoke(ExitApplication);
 
@@ -97,9 +101,9 @@ public partial class MainWindow : Window
         _hwndSource?.AddHook(WindowProcHook);
 
         _hotkeys = new GlobalHotkeyService(hwnd);
-        _hotkeys.SaveReplayPressed += () => _ = _orchestrator.SaveInstantReplayAsync();
+        _hotkeys.SaveReplayPressed += () => _ = _orchestrator.TriggerReplayOrBookmarkAsync();
         _hotkeys.ToggleRecordingPressed += () => _ = _orchestrator.ToggleManualRecordingAsync();
-        _hotkeys.AddBookmarkPressed += () => _orchestrator.AddManualBookmark();
+        _hotkeys.ModePickerChoicePressed += choice => _ = _orchestrator.ApplyPendingGameModeChoiceAsync(choice);
         _hotkeys.ApplySettings(_orchestrator.CurrentSettings.Hotkeys);
         ApplyDwmWindowStyle();
     }
@@ -459,9 +463,28 @@ public partial class MainWindow : Window
         {
             Dispatcher.BeginInvoke(() =>
             {
-                _toastWindow.ShowToast(toast.Title, toast.Subtitle, toast.AccentKind);
+                var offset = _modePickerWindow.IsVisible ? _modePickerWindow.ActualHeight + 8 : 0;
+                _toastWindow.ShowToast(toast.Title, toast.Subtitle, toast.AccentKind, offset);
             });
         }
+    }
+
+    private void OnModePromptRequested(GameModePromptEvent prompt)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _hotkeys?.RegisterModePickerHotkeys();
+            _modePickerWindow.ShowPrompt(prompt.GameName, prompt.SupportsAutoEvents, _orchestrator.CurrentSettings.Language);
+        });
+    }
+
+    private void OnModePromptDismissed()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _hotkeys?.UnregisterModePickerHotkeys();
+            _modePickerWindow.HidePrompt();
+        });
     }
 
     public void RestoreFromTray()
@@ -516,6 +539,7 @@ public partial class MainWindow : Window
         _hotkeys?.Dispose();
         _trayService.Dispose();
         _toastWindow.Close();
+        _modePickerWindow.Close();
         await _mediaServer.DisposeAsync();
         await _orchestrator.DisposeAsync();
         System.Windows.Application.Current.Shutdown();

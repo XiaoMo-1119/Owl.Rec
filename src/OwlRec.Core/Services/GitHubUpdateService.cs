@@ -101,32 +101,27 @@ public sealed class GitHubUpdateService
     {
         if (assets.Count == 0) return null;
 
-        // First preference for BOTH installed and portable editions: differential patch ZIP (~1-4 MB)
+        // Prefer Setup installer .exe (all new releases publish installer-only .exe)
+        var setupExe = assets.FirstOrDefault(a =>
+            a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+            a.Name.Contains("setup", StringComparison.OrdinalIgnoreCase));
+
+        var anyExe = assets.FirstOrDefault(a => a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+
         var patchZip = assets.FirstOrDefault(a =>
             a.Name.EndsWith("-patch.zip", StringComparison.OrdinalIgnoreCase))
             ?? assets.FirstOrDefault(a =>
                 a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
                 a.Name.Contains("patch", StringComparison.OrdinalIgnoreCase));
 
-        if (patchZip is not null)
-        {
-            return patchZip;
-        }
-
-        var setupExe = assets.FirstOrDefault(a =>
-            a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-            a.Name.Contains("setup", StringComparison.OrdinalIgnoreCase));
-
         var portableZip = assets.FirstOrDefault(a =>
             a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
             a.Name.Contains("win-x64", StringComparison.OrdinalIgnoreCase))
             ?? assets.FirstOrDefault(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
 
-        var anyExe = assets.FirstOrDefault(a => a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
-
         return isInstalledViaSetup
-            ? (setupExe ?? portableZip ?? anyExe)
-            : (portableZip ?? setupExe ?? anyExe);
+            ? (setupExe ?? anyExe ?? patchZip ?? portableZip)
+            : (setupExe ?? portableZip ?? anyExe ?? patchZip);
     }
 
     public async Task<UpdateCheckResult> CheckForUpdatesAsync(
@@ -134,7 +129,7 @@ public sealed class GitHubUpdateService
         string repo,
         CancellationToken ct = default)
     {
-        var safeRepo = string.IsNullOrWhiteSpace(repo) ? "Kaice1119/Owl.Rec" : repo.Trim().Trim('/');
+        var safeRepo = string.IsNullOrWhiteSpace(repo) ? "XiaoMo-1119/Owl.Rec" : repo.Trim().Trim('/');
         var apiUrl = $"https://api.github.com/repos/{safeRepo}/releases/latest";
 
         try
@@ -249,14 +244,14 @@ public sealed class GitHubUpdateService
         int limit = 1,
         CancellationToken ct = default)
     {
-        var safeRepo = string.IsNullOrWhiteSpace(repo) ? "Kaice1119/Owl.Rec" : repo.Trim().Trim('/');
+        var safeRepo = string.IsNullOrWhiteSpace(repo) ? "XiaoMo-1119/Owl.Rec" : repo.Trim().Trim('/');
         var apiUrl = $"https://api.github.com/repos/{safeRepo}/releases?per_page={Math.Clamp(limit, 1, 20)}";
         var entries = new List<ReleaseChangelogEntry>();
 
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("Owl.Rec/1.5.0");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("Owl.Rec/2.0.0");
             http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
             using var resp = await http.GetAsync(apiUrl, ct);

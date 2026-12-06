@@ -1,4 +1,5 @@
-export type RecordingMode = 'Disabled' | 'ReplayBufferAndHighlights' | 'FullMatch';
+export type RecordingMode = 'Disabled' | 'ReplayBufferAndHighlights' | 'FullMatch' | 'ManualOnly';
+export type VideoCodec = 'H264' | 'H265';
 export type CaptureSourceMode = 'AutoGameMonitorDxgi' | 'SpecificMonitorDxgi' | 'GameWindowWgc';
 export type AudioTrackMode = 'SingleMixed' | 'DualTrack';
 export type VideoResolutionPreset = 'P720' | 'P1080' | 'P1440' | 'P2160' | 'Native';
@@ -68,6 +69,7 @@ export interface ClipRecord {
   fileSizeBytes: number;
   clipType: ClipType;
   isFavorite: boolean;
+  deletedAtUtc?: string | null;
   metadata?: ClipMetadata | null;
   events: TimelineEvent[];
 }
@@ -86,6 +88,7 @@ export interface GameProfile {
   processNames: string[];
   recordingMode: RecordingMode;
   isBuiltIn: boolean;
+  modeConfirmed?: boolean;
   eventFilter: GameEventFilter;
   preRollSeconds: number;
   postRollSeconds: number;
@@ -118,11 +121,14 @@ export interface AppSettings {
   fps: number;
   videoBitrateKbps: number;
   replayBufferSeconds: number;
+  replayPostSeconds: number;
+  videoCodec: VideoCodec;
   encoderPreference: EncoderPreference;
   audio: AudioSettings;
   hotkeys: HotkeySettings;
   outputDirectory: string;
   maxStorageGb: number;
+  trashRetentionDays: number;
   autoCleanStorage: boolean;
   startWithWindows: boolean;
   startMinimizedToTray: boolean;
@@ -250,6 +256,7 @@ export interface ClipQueryFilter {
   gameId?: string;
   clipType?: ClipType | null;
   favoritesOnly?: boolean;
+  trashOnly?: boolean;
   search?: string;
 }
 

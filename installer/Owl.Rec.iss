@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.6.0"
+  #define MyAppVersion "2.0.0"
 #endif
 
 [Setup]
@@ -7,10 +7,10 @@ AppId={{A9C4F1E2-5B7D-4E81-9C3A-2D8F6E1B4C90}
 AppName=Owl.Rec
 AppVersion={#MyAppVersion}
 AppVerName=Owl.Rec beta {#MyAppVersion}
-AppPublisher=Kaice_TW
-AppPublisherURL=https://github.com/Kaice1119/Owl.Rec
-AppSupportURL=https://github.com/Kaice1119/Owl.Rec/issues
-AppUpdatesURL=https://github.com/Kaice1119/Owl.Rec/releases
+AppPublisher=XiaoMo
+AppPublisherURL=https://github.com/XiaoMo-1119/Owl.Rec
+AppSupportURL=https://github.com/XiaoMo-1119/Owl.Rec/issues
+AppUpdatesURL=https://github.com/XiaoMo-1119/Owl.Rec/releases
 PrivilegesRequired=lowest
 UsePreviousAppDir=no
 DefaultDirName={localappdata}\Programs\Owl.Rec

@@ -78,6 +78,7 @@ public sealed class SqliteClipRepository
         cmd.ExecuteNonQuery();
 
         EnsureColumnExists(conn, "timeline_events", "game_time_seconds", "REAL NULL");
+        EnsureColumnExists(conn, "clips", "deleted_at_utc", "TEXT NULL");
     }
 
     public async Task<int> MigrateClipPathsPrefixAsync(
@@ -163,10 +164,10 @@ public sealed class SqliteClipRepository
             cmd.CommandText = """
                 INSERT INTO clips (
                     id, game_id, game_name, title, file_path, thumbnail_path,
-                    created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json
+                    created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json, deleted_at_utc
                 ) VALUES (
                     $id, $gameId, $gameName, $title, $filePath, $thumbPath,
-                    $createdAt, $duration, $size, $clipType, $fav, $meta
+                    $createdAt, $duration, $size, $clipType, $fav, $meta, $deletedAt
                 );
                 """;
             cmd.Parameters.AddWithValue("$id", clip.Id);
@@ -183,6 +184,9 @@ public sealed class SqliteClipRepository
             cmd.Parameters.AddWithValue("$meta", clip.Metadata is null
                 ? DBNull.Value
                 : JsonSerializer.Serialize(clip.Metadata, OwlJsonOptions.Default));
+            cmd.Parameters.AddWithValue("$deletedAt", clip.DeletedAtUtc.HasValue
+                ? clip.DeletedAtUtc.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)
+                : DBNull.Value);
             await cmd.ExecuteNonQueryAsync(ct);
         }
 
@@ -199,6 +203,15 @@ public sealed class SqliteClipRepository
         await using var conn = OpenConnection();
         var conditions = new List<string>();
         await using var cmd = conn.CreateCommand();
+
+        if (filter?.TrashOnly == true)
+        {
+            conditions.Add("deleted_at_utc IS NOT NULL");
+        }
+        else
+        {
+            conditions.Add("deleted_at_utc IS NULL");
+        }
 
         if (!string.IsNullOrWhiteSpace(filter?.GameId) && filter.GameId != "all")
         {
@@ -231,12 +244,13 @@ public sealed class SqliteClipRepository
         }
 
         var where = conditions.Count > 0 ? "WHERE " + string.Join(" AND ", conditions) : string.Empty;
+        var orderBy = filter?.TrashOnly == true ? "deleted_at_utc DESC, created_at_utc DESC" : "created_at_utc DESC";
         cmd.CommandText = $"""
             SELECT id, game_id, game_name, title, file_path, thumbnail_path,
-                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json
+                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json, deleted_at_utc
             FROM clips
             {where}
-            ORDER BY created_at_utc DESC;
+            ORDER BY {orderBy};
             """;
 
         var clips = new List<ClipRecord>();
@@ -267,7 +281,7 @@ public sealed class SqliteClipRepository
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT id, game_id, game_name, title, file_path, thumbnail_path,
-                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json
+                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json, deleted_at_utc
             FROM clips
             WHERE id = $id;
             """;
@@ -427,6 +441,150 @@ public sealed class SqliteClipRepository
         return affected > 0;
     }
 
+    public async Task<bool> DeleteTrashedClipIfStillTrashedAsync(string clipId, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM clips WHERE id = $id AND deleted_at_utc IS NOT NULL;";
+        cmd.Parameters.AddWithValue("$id", clipId);
+        var affected = await cmd.ExecuteNonQueryAsync(ct);
+        return affected > 0;
+    }
+
+    public async Task<bool> SoftDeleteClipAsync(string clipId, DateTimeOffset deletedAtUtc, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE clips SET deleted_at_utc = $ts WHERE id = $id AND deleted_at_utc IS NULL;";
+        cmd.Parameters.AddWithValue("$ts", deletedAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue("$id", clipId);
+        var affected = await cmd.ExecuteNonQueryAsync(ct);
+        return affected > 0;
+    }
+
+    public async Task<int> SoftDeleteClipsBatchAsync(IEnumerable<string> clipIds, DateTimeOffset deletedAtUtc, CancellationToken ct = default)
+    {
+        var ids = clipIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
+        if (ids.Count == 0) return 0;
+
+        var ts = deletedAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+        await using var conn = OpenConnection();
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+        var updated = 0;
+
+        foreach (var id in ids)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "UPDATE clips SET deleted_at_utc = $ts WHERE id = $id AND deleted_at_utc IS NULL;";
+            cmd.Parameters.AddWithValue("$ts", ts);
+            cmd.Parameters.AddWithValue("$id", id);
+            updated += await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+        return updated;
+    }
+
+    public async Task<bool> RestoreClipAsync(string clipId, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE clips SET deleted_at_utc = NULL WHERE id = $id AND deleted_at_utc IS NOT NULL;";
+        cmd.Parameters.AddWithValue("$id", clipId);
+        var affected = await cmd.ExecuteNonQueryAsync(ct);
+        return affected > 0;
+    }
+
+    public async Task<int> RestoreClipsBatchAsync(IEnumerable<string> clipIds, CancellationToken ct = default)
+    {
+        var ids = clipIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
+        if (ids.Count == 0) return 0;
+
+        await using var conn = OpenConnection();
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+        var restored = 0;
+
+        foreach (var id in ids)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "UPDATE clips SET deleted_at_utc = NULL WHERE id = $id AND deleted_at_utc IS NOT NULL;";
+            cmd.Parameters.AddWithValue("$id", id);
+            restored += await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+        return restored;
+    }
+
+    public async Task<List<ClipRecord>> GetExpiredTrashedClipsAsync(DateTimeOffset cutoffUtc, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, game_id, game_name, title, file_path, thumbnail_path,
+                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json, deleted_at_utc
+            FROM clips
+            WHERE deleted_at_utc IS NOT NULL
+              AND deleted_at_utc <= $cutoff
+            ORDER BY deleted_at_utc ASC;
+            """;
+        cmd.Parameters.AddWithValue("$cutoff", cutoffUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+
+        var result = new List<ClipRecord>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            result.Add(ReadClipRow(reader));
+        }
+        return result;
+    }
+
+    public async Task<List<ClipRecord>> GetAllTrashedClipsAsync(CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, game_id, game_name, title, file_path, thumbnail_path,
+                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json, deleted_at_utc
+            FROM clips
+            WHERE deleted_at_utc IS NOT NULL
+            ORDER BY deleted_at_utc DESC;
+            """;
+
+        var result = new List<ClipRecord>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            result.Add(ReadClipRow(reader));
+        }
+        return result;
+    }
+
+    public async Task<List<ClipRecord>> GetOldestTrashedClipsAsync(int limit = 200, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, game_id, game_name, title, file_path, thumbnail_path,
+                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json, deleted_at_utc
+            FROM clips
+            WHERE deleted_at_utc IS NOT NULL
+            ORDER BY deleted_at_utc ASC, created_at_utc ASC
+            LIMIT $limit;
+            """;
+        cmd.Parameters.AddWithValue("$limit", limit);
+
+        var result = new List<ClipRecord>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            result.Add(ReadClipRow(reader));
+        }
+        return result;
+    }
+
     public async Task<long> GetTotalStorageBytesAsync(CancellationToken ct = default)
     {
         await using var conn = OpenConnection();
@@ -442,9 +600,9 @@ public sealed class SqliteClipRepository
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT id, game_id, game_name, title, file_path, thumbnail_path,
-                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json
+                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json, deleted_at_utc
             FROM clips
-            WHERE is_favorite = 0
+            WHERE deleted_at_utc IS NULL AND is_favorite = 0
             ORDER BY created_at_utc ASC
             LIMIT $limit;
             """;
@@ -560,6 +718,15 @@ public sealed class SqliteClipRepository
             }
         }
 
+        DateTimeOffset? deletedAt = null;
+        if (reader.FieldCount > 12 && !reader.IsDBNull(12))
+        {
+            if (DateTimeOffset.TryParse(reader.GetString(12), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedDeleted))
+            {
+                deletedAt = parsedDeleted;
+            }
+        }
+
         return new ClipRecord
         {
             Id = reader.GetString(0),
@@ -573,6 +740,7 @@ public sealed class SqliteClipRepository
             FileSizeBytes = reader.GetInt64(8),
             ClipType = clipType,
             IsFavorite = reader.GetInt32(10) != 0,
+            DeletedAtUtc = deletedAt,
             Metadata = metadata
         };
     }

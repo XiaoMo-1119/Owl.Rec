@@ -15,14 +15,22 @@ public sealed class GlobalHotkeyService : IDisposable
 
     private const int IdSaveReplay = 9001;
     private const int IdToggleRec = 9002;
-    private const int IdAddBookmark = 9003;
+    private const int IdModeChoice1 = 9101;
+    private const int IdModeChoice2 = 9102;
+    private const int IdModeChoice3 = 9103;
+    private const int IdModeChoice4 = 9104;
+
+    private const uint VK_1 = 0x31;
+    private const uint VK_2 = 0x32;
+    private const uint VK_3 = 0x33;
+    private const uint VK_4 = 0x34;
 
     private readonly IntPtr _hwnd;
     private readonly HwndSource _source;
 
     public event Action? SaveReplayPressed;
     public event Action? ToggleRecordingPressed;
-    public event Action? AddBookmarkPressed;
+    public event Action<int>? ModePickerChoicePressed;
 
     public GlobalHotkeyService(IntPtr hwnd)
     {
@@ -33,10 +41,38 @@ public sealed class GlobalHotkeyService : IDisposable
 
     public void ApplySettings(HotkeySettings settings)
     {
-        UnregisterAll();
+        UnregisterPrimaryHotkeys();
         TryRegister(IdSaveReplay, settings.SaveReplay);
         TryRegister(IdToggleRec, settings.ToggleRecording);
-        TryRegister(IdAddBookmark, settings.AddBookmark);
+    }
+
+    public void RegisterModePickerHotkeys()
+    {
+        UnregisterModePickerHotkeys();
+        Span<(int Id, uint Vk)> items =
+        [
+            (IdModeChoice1, VK_1),
+            (IdModeChoice2, VK_2),
+            (IdModeChoice3, VK_3),
+            (IdModeChoice4, VK_4)
+        ];
+
+        foreach (var (id, vk) in items)
+        {
+            if (!RegisterHotKey(_hwnd, id, MOD_CONTROL | MOD_NOREPEAT, vk))
+            {
+                // Fallback if Ctrl+<digit> is already bound by user/another app.
+                RegisterHotKey(_hwnd, id, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, vk);
+            }
+        }
+    }
+
+    public void UnregisterModePickerHotkeys()
+    {
+        UnregisterHotKey(_hwnd, IdModeChoice1);
+        UnregisterHotKey(_hwnd, IdModeChoice2);
+        UnregisterHotKey(_hwnd, IdModeChoice3);
+        UnregisterHotKey(_hwnd, IdModeChoice4);
     }
 
     private void TryRegister(int id, string? combo)
@@ -46,11 +82,16 @@ public sealed class GlobalHotkeyService : IDisposable
         RegisterHotKey(_hwnd, id, mods | MOD_NOREPEAT, vk);
     }
 
-    private void UnregisterAll()
+    private void UnregisterPrimaryHotkeys()
     {
         UnregisterHotKey(_hwnd, IdSaveReplay);
         UnregisterHotKey(_hwnd, IdToggleRec);
-        UnregisterHotKey(_hwnd, IdAddBookmark);
+    }
+
+    private void UnregisterAll()
+    {
+        UnregisterPrimaryHotkeys();
+        UnregisterModePickerHotkeys();
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -67,8 +108,11 @@ public sealed class GlobalHotkeyService : IDisposable
                     ToggleRecordingPressed?.Invoke();
                     handled = true;
                     break;
-                case IdAddBookmark:
-                    AddBookmarkPressed?.Invoke();
+                case IdModeChoice1:
+                case IdModeChoice2:
+                case IdModeChoice3:
+                case IdModeChoice4:
+                    ModePickerChoicePressed?.Invoke(wParam.ToInt32() - 9100);
                     handled = true;
                     break;
             }

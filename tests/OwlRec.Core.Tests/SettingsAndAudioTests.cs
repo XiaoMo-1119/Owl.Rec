@@ -19,11 +19,15 @@ public class SettingsAndAudioTests
         Assert.Equal("F8", s.Hotkeys.SaveReplay);
         Assert.Equal("Ctrl+F4", s.Hotkeys.ToggleRecording);
         Assert.Equal("F9", s.Hotkeys.AddBookmark);
+        Assert.Equal(30, s.ReplayBufferSeconds);
+        Assert.Equal(5, s.ReplayPostSeconds);
+        Assert.Equal(7, s.TrashRetentionDays);
+        Assert.Equal(VideoCodec.H264, s.VideoCodec);
         Assert.Equal(100, s.UiZoomPercent);
         Assert.Equal(CloseWindowBehavior.Ask, s.CloseBehavior);
         Assert.False(s.Audio.CaptureGameAudioOnly);
-        Assert.Equal("Kaice1119/Owl.Rec", s.GitHubRepo);
-        Assert.Equal(6, s.SettingsSchemaVersion);
+        Assert.Equal("XiaoMo-1119/Owl.Rec", s.GitHubRepo);
+        Assert.Equal(7, s.SettingsSchemaVersion);
         Assert.Equal("rows", s.LibraryViewMode);
         Assert.False(s.DisclaimerAccepted);
         Assert.True(s.EnableManualToastOverlay);
@@ -58,12 +62,12 @@ public class SettingsAndAudioTests
         Assert.Equal(150, s.UiZoomPercent);
         Assert.Equal(144, s.Fps);
         Assert.Equal(80000, s.VideoBitrateKbps);
-        Assert.Equal("Kaice1119/Owl.Rec", s.GitHubRepo);
+        Assert.Equal("XiaoMo-1119/Owl.Rec", s.GitHubRepo);
         Assert.Equal("F8", s.Hotkeys.SaveReplay);
         Assert.Equal("Ctrl+F4", s.Hotkeys.ToggleRecording);
         Assert.Equal("F9", s.Hotkeys.AddBookmark);
         Assert.Equal(AppSettings.GetDefaultOutputDirectory(), s.OutputDirectory);
-        Assert.Equal(6, s.SettingsSchemaVersion);
+        Assert.Equal(7, s.SettingsSchemaVersion);
     }
 
     [Fact]
@@ -91,7 +95,7 @@ public class SettingsAndAudioTests
         Assert.Equal("F10", s.Hotkeys.SaveReplay);
         Assert.Equal("F11", s.Hotkeys.ToggleRecording);
         Assert.Equal("F12", s.Hotkeys.AddBookmark);
-        Assert.Equal(6, s.SettingsSchemaVersion);
+        Assert.Equal(7, s.SettingsSchemaVersion);
 
         var lowZoom = new AppSettings { UiZoomPercent = 20 };
         lowZoom.Normalize();
@@ -404,5 +408,74 @@ public class SettingsAndAudioTests
         bool expectedExcluded)
     {
         Assert.Equal(expectedExcluded, GameDetectionManager.IsExcludedGenericFullscreenProcess(processName, exePath));
+    }
+
+    [Fact]
+    public void SupportsAutoEvents_AllowsOnlySupportedRiotTitlesAndNormalizesOthersToFullMatch()
+    {
+        Assert.True(GameProfile.SupportsAutoEvents("lol"));
+        Assert.True(GameProfile.SupportsAutoEvents("tft"));
+        Assert.True(GameProfile.SupportsAutoEvents("riot_valorant"));
+        Assert.False(GameProfile.SupportsAutoEvents("darktide"));
+        Assert.False(GameProfile.SupportsAutoEvents("steam_1245620"));
+        Assert.False(GameProfile.SupportsAutoEvents("generic"));
+
+        var s = new AppSettings
+        {
+            ReplayBufferSeconds = 1,
+            ReplayPostSeconds = 500,
+            TrashRetentionDays = 45,
+            GameProfiles =
+            [
+                new GameProfile { GameId = "lol", DisplayName = "LoL", RecordingMode = RecordingMode.ReplayBufferAndHighlights },
+                new GameProfile { GameId = "steam_730", DisplayName = "CS2", RecordingMode = RecordingMode.ReplayBufferAndHighlights },
+                new GameProfile { GameId = "generic", DisplayName = "通用遊戲", RecordingMode = RecordingMode.ReplayBufferAndHighlights, IsBuiltIn = true },
+            ]
+        };
+
+        s.Normalize();
+
+        Assert.Equal(5, s.ReplayBufferSeconds);
+        Assert.Equal(300, s.ReplayPostSeconds);
+        Assert.Equal(30, s.TrashRetentionDays);
+        Assert.Equal(RecordingMode.ReplayBufferAndHighlights, s.GameProfiles.First(g => g.GameId == "lol").RecordingMode);
+        Assert.Equal(RecordingMode.FullMatch, s.GameProfiles.First(g => g.GameId == "steam_730").RecordingMode);
+        Assert.Equal(RecordingMode.FullMatch, s.GameProfiles.First(g => g.GameId == "generic").RecordingMode);
+    }
+
+    [Fact]
+    public void EncoderProber_ResolvesH264AndH265PreferencesCorrectly()
+    {
+        var available = new[] { "h264_nvenc", "libx264", "hevc_nvenc", "libx265" };
+
+        Assert.Equal("h264_nvenc", EncoderProber.ResolveEncoder(EncoderPreference.Auto, VideoCodec.H264, available));
+        Assert.Equal("hevc_nvenc", EncoderProber.ResolveEncoder(EncoderPreference.Auto, VideoCodec.H265, available));
+        Assert.Equal("libx265", EncoderProber.ResolveEncoder(EncoderPreference.X264, VideoCodec.H265, available));
+        Assert.Equal("hevc_nvenc", EncoderProber.ResolveEncoder(EncoderPreference.Nvenc, VideoCodec.H265, available));
+        Assert.True(EncoderProber.IsHevcEncoder("hevc_nvenc"));
+        Assert.True(EncoderProber.IsHevcEncoder("libx265"));
+        Assert.False(EncoderProber.IsHevcEncoder("h264_nvenc"));
+    }
+
+    [Fact]
+    public async Task Orchestrator_IdleF8DoesNotAutoStartRecording()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"owlrec_idle_{Guid.NewGuid():N}");
+        try
+        {
+            await using var orchestrator = new OwlRec.Core.Services.OwlRecOrchestrator(new AppPaths(root));
+            var s = orchestrator.CurrentSettings;
+            s.DisclaimerAccepted = true;
+            await orchestrator.SaveSettingsAsync(s);
+
+            var clip = await orchestrator.TriggerReplayOrBookmarkAsync();
+            Assert.Null(clip);
+            Assert.Equal(RecorderState.Idle, orchestrator.GetStatusSnapshot().State);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
     }
 }

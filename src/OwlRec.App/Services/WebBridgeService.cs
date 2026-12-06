@@ -53,6 +53,7 @@ public sealed class WebBridgeService
         _orchestrator.ClipUpdated += clip => PushEvent("clip:updated", clip);
         _orchestrator.ClipDeleted += id => PushEvent("clip:deleted", new { clipId = id });
         _orchestrator.ToastRequested += toast => PushEvent("toast:event", toast);
+        _orchestrator.SettingsUpdated += settings => PushEvent("settings:updated", settings);
     }
 
     public static string GetAppVersion()
@@ -66,7 +67,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.6.0";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.0.0";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -216,6 +217,49 @@ public sealed class WebBridgeService
                 return new { deletedCount, usedStorageBytes = usedBytes };
             }
 
+            case "clips:restore":
+            {
+                var clipId = GetString(p, "clipId");
+                var ok = await _orchestrator.RestoreClipAsync(clipId);
+                var usedBytes = await _orchestrator.Repository.GetTotalStorageBytesAsync();
+                return new { ok, usedStorageBytes = usedBytes };
+            }
+
+            case "clips:restoreBatch":
+            {
+                var ids = p.TryGetProperty("clipIds", out var arr) && arr.ValueKind == JsonValueKind.Array
+                    ? arr.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList()
+                    : [];
+                var restoredCount = await _orchestrator.RestoreClipsBatchAsync(ids);
+                var usedBytes = await _orchestrator.Repository.GetTotalStorageBytesAsync();
+                return new { restoredCount, usedStorageBytes = usedBytes };
+            }
+
+            case "clips:permanentDelete":
+            {
+                var clipId = GetString(p, "clipId");
+                var ok = await _orchestrator.PermanentDeleteClipAsync(clipId);
+                var usedBytes = await _orchestrator.Repository.GetTotalStorageBytesAsync();
+                return new { ok, usedStorageBytes = usedBytes };
+            }
+
+            case "clips:permanentDeleteBatch":
+            {
+                var ids = p.TryGetProperty("clipIds", out var arr) && arr.ValueKind == JsonValueKind.Array
+                    ? arr.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList()
+                    : [];
+                var deletedCount = await _orchestrator.PermanentDeleteClipsBatchAsync(ids);
+                var usedBytes = await _orchestrator.Repository.GetTotalStorageBytesAsync();
+                return new { deletedCount, usedStorageBytes = usedBytes };
+            }
+
+            case "clips:emptyTrash":
+            {
+                var deletedCount = await _orchestrator.EmptyTrashAsync();
+                var usedBytes = await _orchestrator.Repository.GetTotalStorageBytesAsync();
+                return new { deletedCount, usedStorageBytes = usedBytes };
+            }
+
             case "clips:trim":
             {
                 var clipId = GetString(p, "clipId");
@@ -296,7 +340,8 @@ public sealed class WebBridgeService
             }
 
             case "recorder:saveReplay":
-                return await _orchestrator.SaveInstantReplayAsync();
+            case "recorder:triggerReplayOrBookmark":
+                return await _orchestrator.TriggerReplayOrBookmarkAsync();
 
             case "recorder:toggleRecording":
                 await _orchestrator.ToggleManualRecordingAsync();
