@@ -40,6 +40,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private readonly DarktideIntegration _darktideIntegration;
     private readonly TeamfightTacticsIntegration _tftIntegration = new();
     private readonly ValorantIntegration _valorantIntegration = new();
+    private readonly LegendsOfRuneterraIntegration _lorIntegration = new();
+    private readonly ApexLegendsIntegration _apexIntegration = new();
+    private readonly Overwatch2Integration _ow2Integration = new();
     private IGameIntegration? _activeIntegration;
 
     private AppSettings _settings;
@@ -1089,7 +1092,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 IsBuiltIn = false,
                 ModeConfirmed = false,
                 EventFilter = new GameEventFilter(),
-                PreRollSeconds = 15,
+                PreRollSeconds = 30,
                 PostRollSeconds = 8,
                 ExecutablePath = game.ExecutablePath
             };
@@ -1139,7 +1142,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 IsBuiltIn = false,
                 ModeConfirmed = false,
                 EventFilter = new GameEventFilter(),
-                PreRollSeconds = 15,
+                PreRollSeconds = 30,
                 PostRollSeconds = 5,
                 ExecutablePath = game.ExecutablePath
             };
@@ -1346,6 +1349,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             "darktide" => _darktideIntegration,
             "tft" => _tftIntegration,
             "riot_valorant" => _valorantIntegration,
+            "riot_lor" => _lorIntegration,
+            "apex_legends" => _apexIntegration,
+            "overwatch2" => _ow2Integration,
             _ => new GenericGameIntegration(game.Profile.GameId)
         };
 
@@ -1399,7 +1405,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             {
                 var integration = _activeIntegration;
                 DetachIntegration(integration);
-                if (UsesRiotMatchBuffer(integration.GameId)) integration.MatchEnded += CaptureResult;
+                if (UsesRiotMatchBuffer(integration.GameId) || IsContinuousOcrSessionGame(integration.GameId))
+                    integration.MatchEnded += CaptureResult;
                 try { await integration.StopMonitoringAsync(); }
                 finally { integration.MatchEnded -= CaptureResult; }
                 _activeIntegration = null;
@@ -1453,7 +1460,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private static bool UsesRiotMatchBuffer(string gameId) =>
         gameId.Equals("tft", StringComparison.OrdinalIgnoreCase) ||
-        gameId.Equals("riot_valorant", StringComparison.OrdinalIgnoreCase);
+        gameId.Equals("riot_valorant", StringComparison.OrdinalIgnoreCase) ||
+        gameId.Equals("riot_lor", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsContinuousOcrSessionGame(string gameId) =>
+        gameId.Equals("apex_legends", StringComparison.OrdinalIgnoreCase) ||
+        gameId.Equals("overwatch2", StringComparison.OrdinalIgnoreCase);
 
     private bool IsCurrentGame(string gameId) =>
         string.Equals(_currentGame?.Profile.GameId, gameId, StringComparison.OrdinalIgnoreCase);
@@ -1525,6 +1537,22 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         try
         {
             if (!IsCurrentGame(result.GameId)) return;
+            if (IsContinuousOcrSessionGame(result.GameId))
+            {
+                if (_currentGame?.Profile.RecordingMode == RecordingMode.FullMatch && _recorder.IsRunning)
+                {
+                    _recorder.RecordTimelineEvent(
+                        TimelineEventType.MissionEnd,
+                        result.TitleHint ?? "對局結束",
+                        result.TimestampUtc,
+                        result.GameTimeSeconds);
+                    return;
+                }
+
+                await FinalizeMatchAsync(result, keepBufferRunning: true);
+                return;
+            }
+
             await FinalizeMatchAsync(result, keepBufferRunning: UsesRiotMatchBuffer(result.GameId));
         }
         catch (Exception ex)
@@ -1966,6 +1994,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         await _darktideIntegration.DisposeAsync();
         await _tftIntegration.DisposeAsync();
         await _valorantIntegration.DisposeAsync();
+        await _lorIntegration.DisposeAsync();
+        await _apexIntegration.DisposeAsync();
+        await _ow2Integration.DisposeAsync();
         await _recorder.DisposeAsync();
         _opGate.Dispose();
     }

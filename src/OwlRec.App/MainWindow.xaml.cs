@@ -75,7 +75,19 @@ public partial class MainWindow : Window
             this,
             ApplySettingsSideEffects,
             ExitApplication,
-            vol => _soundService.PlaySaved(vol));
+            vol => _soundService.PlaySaved(vol),
+            scale => Dispatcher.BeginInvoke(() =>
+            {
+                var lang = _orchestrator.CurrentSettings.Language;
+                var (title, subtitle) = lang switch
+                {
+                    "zh-CN" => ("通知缩放预览", $"当前 OSD 比例 {scale}% · 游戏内通知示例"),
+                    "en" => ("OSD Scale Preview", $"Current OSD scale: {scale}% · In-game sample"),
+                    _ => ("通知縮放預覽", $"目前 OSD 比例 {scale}% · 遊戲內通知範例")
+                };
+                var offset = _modePickerWindow.IsVisible ? _modePickerWindow.ActualHeight + 8 : 0;
+                _toastWindow.ShowToast(title, subtitle, "info", offset, scale);
+            }));
 
         _orchestrator.StatusChanged += OnStatusChanged;
         _orchestrator.ToastRequested += OnToastRequested;

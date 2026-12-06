@@ -294,64 +294,63 @@ export function SettingsPage({
   };
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
-      {/* Pinned top header so right-side Language & Recording sub-tabs stay floating while scrolling */}
-      <div className="shrink-0 bg-[#080B13]/80 backdrop-blur-xl border-b border-white/[0.08] px-6 py-4 z-20">
-        <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
+    <div className="relative h-full overflow-hidden">
+      {/* Floating top-right controls only (no full-width pinned header bar) */}
+      {section === 'general' && (
+        <div className="absolute top-4 right-7 z-30">
+          <div className="lang-glow-frame bg-[#101524]/86 backdrop-blur-xl shadow-[0_6px_22px_rgba(0,0,0,0.55)] shrink-0 flex items-center gap-1.5">
+            <span className="pl-2 pr-0.5 flex items-center gap-1 text-[11px] font-semibold text-[#DECCFB] whitespace-nowrap">
+              <Globe className="w-3.5 h-3.5 text-[#82DBF7]" />
+              {t('settings.language')}
+            </span>
+            <SelectDropdown
+              className="w-32 text-xs"
+              value={settings.language}
+              options={LANGUAGE_OPTIONS}
+              onChange={(lang) => patch({ language: lang })}
+            />
+          </div>
+        </div>
+      )}
+
+      {section === 'recording' && (
+        <div className="absolute top-4 right-7 z-30">
+          <div className="rounded-xl p-1 bg-[#101524]/86 backdrop-blur-xl border border-white/[0.12] shadow-[0_6px_22px_rgba(0,0,0,0.55),0_0_16px_rgba(166,176,242,0.18)] inline-flex items-center gap-1 shrink-0">
+            {(
+              [
+                ['video', Video, t('settings.subtab.video')],
+                ['audio', Headphones, t('settings.subtab.audio')],
+                ['hotkeys', Keyboard, t('settings.subtab.hotkeys')],
+              ] as const
+            ).map(([subKey, Icon, label]) => {
+              const active = recordingSubTab === subKey;
+              return (
+                <button
+                  key={subKey}
+                  type="button"
+                  onClick={() => setRecordingSubTab(subKey)}
+                  className={`btn-press flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    active
+                      ? 'bg-[#A6B0F2]/22 text-white border border-[#A6B0F2]/50 shadow-[0_0_12px_rgba(166,176,242,0.22)]'
+                      : 'text-[#CDCECF] hover:text-white hover:bg-white/[0.06] border border-transparent'
+                  }`}
+                >
+                  <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#82DBF7]' : 'text-[#9B9C9E]'}`} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Scrollable Settings Content */}
+      <div ref={scrollContainerRef} className="h-full overflow-y-auto px-6 py-5 pb-14">
+        <div className="max-w-4xl mx-auto space-y-6">
+          <div className={section === 'general' ? 'md:pr-64' : section === 'recording' ? 'md:pr-80' : ''}>
             <h1 className="text-base font-bold text-white">{sectionHeader.title}</h1>
             <p className="text-xs text-[#9B9C9E] mt-0.5">{sectionHeader.subtitle}</p>
           </div>
-
-          {section === 'general' && (
-            <div className="lang-glow-frame shrink-0 flex items-center gap-1.5">
-              <span className="pl-2 pr-0.5 flex items-center gap-1 text-[11px] font-semibold text-[#DECCFB] whitespace-nowrap">
-                <Globe className="w-3.5 h-3.5 text-[#82DBF7]" />
-                {t('settings.language')}
-              </span>
-              <SelectDropdown
-                className="w-32 text-xs"
-                value={settings.language}
-                options={LANGUAGE_OPTIONS}
-                onChange={(lang) => patch({ language: lang })}
-              />
-            </div>
-          )}
-
-          {section === 'recording' && (
-            <div className="dpm-glass rounded-lg p-1 inline-flex items-center gap-1 shrink-0">
-              {(
-                [
-                  ['video', Video, t('settings.subtab.video')],
-                  ['audio', Headphones, t('settings.subtab.audio')],
-                  ['hotkeys', Keyboard, t('settings.subtab.hotkeys')],
-                ] as const
-              ).map(([subKey, Icon, label]) => {
-                const active = recordingSubTab === subKey;
-                return (
-                  <button
-                    key={subKey}
-                    type="button"
-                    onClick={() => setRecordingSubTab(subKey)}
-                    className={`btn-press flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold cursor-pointer ${
-                      active
-                        ? 'bg-[#A6B0F2]/22 text-white border border-[#A6B0F2]/50 shadow-[0_0_12px_rgba(166,176,242,0.22)]'
-                        : 'text-[#CDCECF] hover:text-white hover:bg-white/[0.06] border border-transparent'
-                    }`}
-                  >
-                    <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#82DBF7]' : 'text-[#9B9C9E]'}`} />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Scrollable Settings Content */}
-      <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto px-6 py-5 pb-14">
-        <div className="max-w-4xl mx-auto space-y-6">
 
       {/* SECTION 1: GENERAL */}
       {section === 'general' && (
@@ -361,7 +360,16 @@ export function SettingsPage({
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
               <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
-                <span className="text-[#E8E8E8] font-semibold block">{t('settings.notifyScale')}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#E8E8E8] font-semibold">{t('settings.notifyScale')}</span>
+                  <button
+                    type="button"
+                    onClick={() => void api.previewToast(settings.notificationScalePercent ?? 100)}
+                    className="btn-press px-2 py-0.5 rounded bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.12] text-[10.5px] font-semibold text-[#82DBF7] hover:text-white cursor-pointer"
+                  >
+                    {t('settings.notifyPreview')}
+                  </button>
+                </div>
                 <SelectDropdown
                   value={settings.notificationScalePercent ?? 100}
                   options={NOTIFY_SCALE_OPTIONS}
@@ -747,9 +755,10 @@ export function SettingsPage({
                     <input
                       type="checkbox"
                       checked={settings.audio.captureSystemAudio}
-                      onChange={(e) =>
-                        patchAudio((audio) => ({ ...audio, captureSystemAudio: e.target.checked }))
-                      }
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        patchAudio((audio) => ({ ...audio, captureSystemAudio: checked }));
+                      }}
                       className="accent-[#A6B0F2]"
                     />
                   </label>
@@ -767,13 +776,14 @@ export function SettingsPage({
                       type="checkbox"
                       disabled={!settings.audio.captureSystemAudio}
                       checked={settings.audio.captureGameAudioOnly}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const checked = e.target.checked;
                         patchAudio((audio) => ({
                           ...audio,
-                          captureGameAudioOnly: e.target.checked,
-                          captureGameAndDiscordAudio: e.target.checked ? false : audio.captureGameAndDiscordAudio,
-                        }))
-                      }
+                          captureGameAudioOnly: checked,
+                          captureGameAndDiscordAudio: checked ? false : audio.captureGameAndDiscordAudio,
+                        }));
+                      }}
                       className="accent-[#82DBF7] shrink-0"
                     />
                   </label>
@@ -791,13 +801,14 @@ export function SettingsPage({
                       type="checkbox"
                       disabled={!settings.audio.captureSystemAudio}
                       checked={Boolean(settings.audio.captureGameAndDiscordAudio)}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const checked = e.target.checked;
                         patchAudio((audio) => ({
                           ...audio,
-                          captureGameAndDiscordAudio: e.target.checked,
-                          captureGameAudioOnly: e.target.checked ? false : audio.captureGameAudioOnly,
-                        }))
-                      }
+                          captureGameAndDiscordAudio: checked,
+                          captureGameAudioOnly: checked ? false : audio.captureGameAudioOnly,
+                        }));
+                      }}
                       className="accent-[#A6B0F2] shrink-0"
                     />
                   </label>
@@ -824,9 +835,10 @@ export function SettingsPage({
                       max={1.5}
                       step={0.05}
                       value={settings.audio.systemVolume}
-                      onChange={(e) =>
-                        patchAudio((audio) => ({ ...audio, systemVolume: Number(e.target.value) }))
-                      }
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        patchAudio((audio) => ({ ...audio, systemVolume: val }));
+                      }}
                       className="flex-1 accent-[#A6B0F2]"
                     />
                     <span className="font-mono-stats w-10 text-right text-[#82DBF7]">{Math.round(settings.audio.systemVolume * 100)}%</span>
@@ -839,9 +851,10 @@ export function SettingsPage({
                     <input
                       type="checkbox"
                       checked={settings.audio.captureMicrophone}
-                      onChange={(e) =>
-                        patchAudio((audio) => ({ ...audio, captureMicrophone: e.target.checked }))
-                      }
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        patchAudio((audio) => ({ ...audio, captureMicrophone: checked }));
+                      }}
                       className="accent-[#A6B0F2]"
                     />
                   </label>
@@ -864,9 +877,10 @@ export function SettingsPage({
                       max={1.5}
                       step={0.05}
                       value={settings.audio.microphoneVolume}
-                      onChange={(e) =>
-                        patchAudio((audio) => ({ ...audio, microphoneVolume: Number(e.target.value) }))
-                      }
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        patchAudio((audio) => ({ ...audio, microphoneVolume: val }));
+                      }}
                       className="flex-1 accent-[#A6B0F2]"
                     />
                     <span className="font-mono-stats w-10 text-right text-[#82DBF7]">{Math.round(settings.audio.microphoneVolume * 100)}%</span>

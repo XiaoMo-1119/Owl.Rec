@@ -100,6 +100,48 @@ export function GameIcon({ gameId, size = 15, className = '' }: GameIconProps) {
     );
   }
 
+  if (gameId === 'riot_lor') {
+    return (
+      <span
+        style={{ width: size, height: size }}
+        className={`shrink-0 inline-flex items-center justify-center rounded-[3px] bg-[#0F1B2E] border border-[#82DBF7]/60 ${className}`}
+      >
+        <svg viewBox="0 0 24 24" className="w-[80%] h-[80%]" fill="none">
+          <path d="M12 3l6.5 9-6.5 9-6.5-9L12 3z" stroke="#82DBF7" strokeWidth="1.8" fill="#182C46" />
+          <path d="M12 7.5l2.8 4.5-2.8 4.5-2.8-4.5L12 7.5z" fill="#FFD47D" />
+        </svg>
+      </span>
+    );
+  }
+
+  if (gameId === 'apex_legends') {
+    return (
+      <span
+        style={{ width: size, height: size }}
+        className={`shrink-0 inline-flex items-center justify-center rounded-[3px] bg-[#240D10] border border-[#EF4444]/65 ${className}`}
+      >
+        <svg viewBox="0 0 24 24" className="w-[80%] h-[80%]" fill="none">
+          <path d="M12 4L4.5 19h3.4l4.1-8.4L16.1 19h3.4L12 4z" fill="#F87171" />
+          <path d="M9.5 15.5h5L12 19l-2.5-3.5z" fill="#FCA5A5" />
+        </svg>
+      </span>
+    );
+  }
+
+  if (gameId === 'overwatch2') {
+    return (
+      <span
+        style={{ width: size, height: size }}
+        className={`shrink-0 inline-flex items-center justify-center rounded-[3px] bg-[#1E1912] border border-[#FB923C]/65 ${className}`}
+      >
+        <svg viewBox="0 0 24 24" className="w-[80%] h-[80%]" fill="none">
+          <path d="M6.2 8.2A7.5 7.5 0 0 1 17.8 8.2" stroke="#FB923C" strokeWidth="2.3" strokeLinecap="round" />
+          <path d="M6 9.8a7.5 7.5 0 1 0 12 0l-3.4 4.2-2.6-3.1-2.6 3.1L6 9.8z" stroke="#E5E7EB" strokeWidth="1.8" strokeLinejoin="round" />
+        </svg>
+      </span>
+    );
+  }
+
   if (gameId === 'darktide') {
     return (
       <span

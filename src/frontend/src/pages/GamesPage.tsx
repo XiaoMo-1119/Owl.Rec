@@ -110,11 +110,17 @@ export function GamesPage({
     const lowerBase = baseName.toLowerCase();
     const canonical =
       lowerBase === 'league of legends'
-        ? { id: 'lol', name: '英雄聯盟', supportsAuto: true }
+        ? { id: 'lol', name: '英雄聯盟', procs: [baseName], supportsAuto: true }
         : lowerBase === 'tftclient-win64-shipping'
-        ? { id: 'tft', name: '聯盟戰棋', supportsAuto: true }
+        ? { id: 'tft', name: '聯盟戰棋', procs: [baseName], supportsAuto: true }
         : lowerBase === 'valorant-win64-shipping'
-        ? { id: 'riot_valorant', name: '特戰英豪 (VALORANT)', supportsAuto: true }
+        ? { id: 'riot_valorant', name: '特戰英豪 (VALORANT)', procs: [baseName], supportsAuto: true }
+        : lowerBase === 'lor'
+        ? { id: 'riot_lor', name: '符文大地傳說 (LoR)', procs: ['LoR'], supportsAuto: true }
+        : lowerBase === 'r5apex' || lowerBase === 'r5apex_dx12'
+        ? { id: 'apex_legends', name: 'Apex Legends', procs: ['r5apex', 'r5apex_dx12'], supportsAuto: true }
+        : lowerBase === 'overwatch'
+        ? { id: 'overwatch2', name: '鬥陣特攻 2 (Overwatch 2)', procs: ['Overwatch'], supportsAuto: true }
         : null;
 
     if (canonical) {
@@ -127,7 +133,7 @@ export function GamesPage({
               ? {
                   ...g,
                   executablePath: exePath,
-                  processNames: g.processNames.includes(baseName) ? g.processNames : [...g.processNames, baseName],
+                  processNames: Array.from(new Set([...g.processNames, ...canonical.procs])),
                 }
               : g
           ),
@@ -141,7 +147,7 @@ export function GamesPage({
     const newProfile: GameProfile = {
       gameId: id,
       displayName: canonical ? canonical.name : baseName,
-      processNames: [baseName],
+      processNames: canonical ? canonical.procs : [baseName],
       recordingMode: canonical?.supportsAuto ? 'ReplayBufferAndHighlights' : 'FullMatch',
       isBuiltIn: false,
       modeConfirmed: false,
@@ -152,7 +158,7 @@ export function GamesPage({
         recordMultikills: true,
         recordObjectives: true,
       },
-      preRollSeconds: 15,
+      preRollSeconds: 30,
       postRollSeconds: 8,
       executablePath: exePath,
     };
@@ -257,12 +263,27 @@ export function GamesPage({
       const isLol = g.gameId === 'lol';
       const isTft = g.gameId === 'tft';
       const isVal = g.gameId === 'riot_valorant';
+      const isLor = g.gameId === 'riot_lor';
+      const isApex = g.gameId === 'apex_legends';
+      const isOw2 = g.gameId === 'overwatch2';
       const isDarktide = g.gameId === 'darktide';
-      const supportsAuto = isLol || isTft || isVal;
+      const supportsAuto = isLol || isTft || isVal || isLor || isApex || isOw2;
       return {
         gameId: g.gameId,
-        displayName: isLol ? '英雄聯盟' : isTft ? '聯盟戰棋' : isVal ? '特戰英豪 (VALORANT)' : g.name,
-        processNames: [g.processName],
+        displayName: isLol
+          ? '英雄聯盟'
+          : isTft
+          ? '聯盟戰棋'
+          : isVal
+          ? '特戰英豪 (VALORANT)'
+          : isLor
+          ? '符文大地傳說 (LoR)'
+          : isApex
+          ? 'Apex Legends'
+          : isOw2
+          ? '鬥陣特攻 2 (Overwatch 2)'
+          : g.name,
+        processNames: isApex ? ['r5apex', 'r5apex_dx12'] : [g.processName],
         recordingMode: supportsAuto ? 'ReplayBufferAndHighlights' : 'FullMatch',
         isBuiltIn: false,
         modeConfirmed: false,
@@ -273,7 +294,7 @@ export function GamesPage({
           recordMultikills: true,
           recordObjectives: true,
         },
-        preRollSeconds: isDarktide ? 20 : 15,
+        preRollSeconds: 30,
         postRollSeconds: isDarktide ? 10 : 8,
         executablePath: g.executablePath,
       };
@@ -329,84 +350,79 @@ export function GamesPage({
   };
 
   return (
-    <div className="relative h-full flex flex-col overflow-hidden">
-      {/* Pinned top header so Scan & Add Game buttons stay floating in top-right while scrolling */}
-      <div className="shrink-0 bg-[#080B13]/80 backdrop-blur-xl border-b border-white/[0.08] px-6 py-4 z-20">
-        <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-base font-bold text-white">{t('games.title')}</h1>
-            <p className="text-xs text-[#9B9C9E] mt-0.5">{t('games.subtitle')}</p>
-          </div>
+    <div className="relative h-full overflow-hidden">
+      {/* Floating top-right action buttons only (matching bottom-right scroll-to-top aesthetic) */}
+      <div className="absolute top-4 right-7 z-30 flex items-center gap-2 p-1.5 rounded-xl bg-[#101524]/82 backdrop-blur-xl border border-white/[0.12] shadow-[0_6px_22px_rgba(0,0,0,0.55),0_0_16px_rgba(130,219,247,0.16)]">
+        <div className="relative">
+          <button
+            ref={scanBtnRef}
+            onClick={() => {
+              if (!scanMenuOpen && scanBtnRef.current) {
+                const rect = scanBtnRef.current.getBoundingClientRect();
+                const left = Math.max(8, Math.min(rect.right - 176, window.innerWidth - 184));
+                setScanMenuPos({ top: rect.bottom + 6, left });
+              }
+              setScanMenuOpen((o) => !o);
+            }}
+            className="btn-press flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-[#82DBF7]/35 text-[#82DBF7] text-xs font-semibold cursor-pointer"
+          >
+            <ScanSearch className="w-3.5 h-3.5" />
+            <span>{t('games.scanSteam')}</span>
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${scanMenuOpen ? 'rotate-180' : ''}`} />
+          </button>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <button
-                ref={scanBtnRef}
-                onClick={() => {
-                  if (!scanMenuOpen && scanBtnRef.current) {
-                    const rect = scanBtnRef.current.getBoundingClientRect();
-                    const left = Math.max(8, Math.min(rect.right - 176, window.innerWidth - 184));
-                    setScanMenuPos({ top: rect.bottom + 6, left });
-                  }
-                  setScanMenuOpen((o) => !o);
+          {scanMenuOpen &&
+            createPortal(
+              <div
+                ref={scanMenuRef}
+                style={{
+                  position: 'fixed',
+                  top: scanMenuPos.top,
+                  left: scanMenuPos.left,
+                  zIndex: 9999,
+                  transformOrigin: 'top right',
                 }}
-                className="btn-press flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-[#82DBF7]/35 text-[#82DBF7] text-xs font-semibold cursor-pointer"
+                className="modal-enter dpm-glass-popover w-44 rounded-md py-1"
               >
-                <ScanSearch className="w-3.5 h-3.5" />
-                <span>{t('games.scanSteam')}</span>
-                <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${scanMenuOpen ? 'rotate-180' : ''}`} />
-              </button>
-
-              {scanMenuOpen &&
-                createPortal(
-                  <div
-                    ref={scanMenuRef}
-                    style={{
-                      position: 'fixed',
-                      top: scanMenuPos.top,
-                      left: scanMenuPos.left,
-                      zIndex: 9999,
-                      transformOrigin: 'top right',
-                    }}
-                    className="modal-enter dpm-glass-popover w-44 rounded-md py-1"
-                  >
-                    <button
-                      onClick={() => void handleOpenLibraryScan('Steam')}
-                      className="w-full px-3 py-2 text-left text-xs text-[#E8E8E8] hover:bg-white/[0.08] hover:text-white flex items-center justify-between cursor-pointer"
-                    >
-                      <span className="font-semibold">Steam</span>
-                      <span className="text-[10px] font-mono-stats text-[#82DBF7]">SteamLibrary</span>
-                    </button>
-                    <button
-                      onClick={() => void handleOpenLibraryScan('Riot')}
-                      className="w-full px-3 py-2 text-left text-xs text-[#E8E8E8] hover:bg-white/[0.08] hover:text-white flex items-center justify-between cursor-pointer"
-                    >
-                      <span className="font-semibold">Riot</span>
-                      <span className="text-[10px] font-mono-stats text-[#FFD47D]">LoL / TFT / VAL</span>
-                    </button>
-                  </div>,
-                  document.body
-                )}
-            </div>
-
-            <button
-              onClick={handleAddCustomGame}
-              className="btn-press dpm-gold-cta flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              {t('games.addCustom')}
-            </button>
-          </div>
+                <button
+                  onClick={() => void handleOpenLibraryScan('Steam')}
+                  className="w-full px-3 py-2 text-left text-xs text-[#E8E8E8] hover:bg-white/[0.08] hover:text-white flex items-center justify-between cursor-pointer"
+                >
+                  <span className="font-semibold">Steam</span>
+                  <span className="text-[10px] font-mono-stats text-[#82DBF7]">SteamLibrary</span>
+                </button>
+                <button
+                  onClick={() => void handleOpenLibraryScan('Riot')}
+                  className="w-full px-3 py-2 text-left text-xs text-[#E8E8E8] hover:bg-white/[0.08] hover:text-white flex items-center justify-between cursor-pointer"
+                >
+                  <span className="font-semibold">Riot</span>
+                  <span className="text-[10px] font-mono-stats text-[#FFD47D]">LoL / TFT / VAL / LoR</span>
+                </button>
+              </div>,
+              document.body
+            )}
         </div>
+
+        <button
+          onClick={handleAddCustomGame}
+          className="btn-press dpm-gold-cta flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          {t('games.addCustom')}
+        </button>
       </div>
 
       {/* Scrollable Game Rules Body */}
       <div
         ref={scrollContainerRef}
         onScroll={(e) => setShowScrollTop(e.currentTarget.scrollTop > 140)}
-        className="flex-1 min-h-0 overflow-y-auto px-6 py-5 pb-16"
+        className="h-full overflow-y-auto px-6 py-5 pb-16"
       >
         <div className="max-w-5xl mx-auto space-y-5">
+          <div className="sm:pr-64">
+            <h1 className="text-base font-bold text-white">{t('games.title')}</h1>
+            <p className="text-xs text-[#9B9C9E] mt-0.5">{t('games.subtitle')}</p>
+          </div>
 
       <label className="dpm-glass card-hover-lift rounded-md px-4 py-3 flex items-center justify-between cursor-pointer">
         <div>
@@ -416,7 +432,10 @@ export function GamesPage({
         <input
           type="checkbox"
           checked={settings.autoDetectFullscreenGames}
-          onChange={(e) => void onSaveSettings((prev) => ({ ...prev, autoDetectFullscreenGames: e.target.checked }))}
+          onChange={(e) => {
+            const checked = e.target.checked;
+            void onSaveSettings((prev) => ({ ...prev, autoDetectFullscreenGames: checked }));
+          }}
           className="w-4 h-4 accent-[#A6B0F2] cursor-pointer"
         />
       </label>
@@ -495,15 +514,23 @@ export function GamesPage({
         ) : (
         filteredProfiles.map((profile) => {
           const gid = profile.gameId.toLowerCase();
-          const hasRichEvents = gid === 'lol' || gid === 'tft' || gid === 'riot_valorant';
+          const hasRichEvents =
+            gid === 'lol' ||
+            gid === 'tft' ||
+            gid === 'riot_valorant' ||
+            gid === 'riot_lor' ||
+            gid === 'apex_legends' ||
+            gid === 'overwatch2';
           const isHighlighted = highlightedGameId === profile.gameId;
           const neonEdge =
             gid === 'lol' || gid === 'tft'
               ? 'neon-edge-left--gold'
-              : gid === 'riot_valorant'
+              : gid === 'riot_valorant' || gid === 'apex_legends'
               ? 'neon-edge-left--loss'
-              : gid === 'darktide'
+              : gid === 'darktide' || gid === 'riot_lor'
               ? 'neon-edge-left--cyan'
+              : gid === 'overwatch2'
+              ? 'neon-edge-left--gold'
               : 'neon-edge-left--purple';
           const eventItems: readonly (readonly [keyof GameProfile['eventFilter'], string])[] =
             gid === 'tft'
@@ -519,6 +546,29 @@ export function GamesPage({
                   ['recordMultikills', t('games.val.multikills')],
                   ['recordObjectives', t('games.val.objectives')],
                   ['recordDeaths', t('games.val.deaths')],
+                ]
+              : gid === 'riot_lor'
+              ? [
+                  ['recordKills', t('games.lor.kills')],
+                  ['recordMultikills', t('games.lor.multikills')],
+                  ['recordObjectives', t('games.lor.objectives')],
+                  ['recordDeaths', t('games.lor.deaths')],
+                ]
+              : gid === 'apex_legends'
+              ? [
+                  ['recordKills', t('games.apex.kills')],
+                  ['recordMultikills', t('games.apex.multikills')],
+                  ['recordObjectives', t('games.apex.objectives')],
+                  ['recordDeaths', t('games.apex.deaths')],
+                  ['recordAssists', t('games.apex.assists')],
+                ]
+              : gid === 'overwatch2'
+              ? [
+                  ['recordKills', t('games.ow2.kills')],
+                  ['recordMultikills', t('games.ow2.multikills')],
+                  ['recordObjectives', t('games.ow2.objectives')],
+                  ['recordDeaths', t('games.ow2.deaths')],
+                  ['recordAssists', t('games.ow2.assists')],
                 ]
               : [
                   ['recordKills', t('games.evt.kills')],
@@ -554,6 +604,21 @@ export function GamesPage({
                   {gid === 'riot_valorant' && (
                     <span className="px-1.5 py-0.5 rounded bg-[#F03A38]/15 text-[#FCA5A5] border border-[#F03A38]/30 text-[10px] font-mono-stats font-semibold">
                       Riot Lockfile + Presence
+                    </span>
+                  )}
+                  {gid === 'riot_lor' && (
+                    <span className="px-1.5 py-0.5 rounded bg-[#82DBF7]/15 text-[#82DBF7] border border-[#82DBF7]/30 text-[10px] font-mono-stats font-semibold">
+                      Local Client API :21337
+                    </span>
+                  )}
+                  {gid === 'apex_legends' && (
+                    <span className="px-1.5 py-0.5 rounded bg-[#EF4444]/15 text-[#FCA5A5] border border-[#EF4444]/30 text-[10px] font-mono-stats font-semibold">
+                      HUD OCR + Live API
+                    </span>
+                  )}
+                  {gid === 'overwatch2' && (
+                    <span className="px-1.5 py-0.5 rounded bg-[#FB923C]/15 text-[#FDBA74] border border-[#FB923C]/30 text-[10px] font-mono-stats font-semibold">
+                      HUD OCR + Workshop
                     </span>
                   )}
                   {gid === 'darktide' && (
@@ -619,12 +684,13 @@ export function GamesPage({
                         <input
                           type="checkbox"
                           checked={profile.eventFilter[key]}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const checked = e.target.checked;
                             updateProfile(profile.gameId, (p) => ({
                               ...p,
-                              eventFilter: { ...p.eventFilter, [key]: e.target.checked },
-                            }))
-                          }
+                              eventFilter: { ...p.eventFilter, [key]: checked },
+                            }));
+                          }}
                           className="accent-[#A6B0F2]"
                         />
                         {label}
@@ -642,9 +708,10 @@ export function GamesPage({
                           min={5}
                           max={45}
                           value={profile.preRollSeconds}
-                          onChange={(e) =>
-                            updateProfile(profile.gameId, (p) => ({ ...p, preRollSeconds: Number(e.target.value) }))
-                          }
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            updateProfile(profile.gameId, (p) => ({ ...p, preRollSeconds: val }));
+                          }}
                           className="w-28 accent-[#A6B0F2]"
                         />
                       </label>
@@ -656,9 +723,10 @@ export function GamesPage({
                           min={3}
                           max={30}
                           value={profile.postRollSeconds}
-                          onChange={(e) =>
-                            updateProfile(profile.gameId, (p) => ({ ...p, postRollSeconds: Number(e.target.value) }))
-                          }
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            updateProfile(profile.gameId, (p) => ({ ...p, postRollSeconds: val }));
+                          }}
                           className="w-28 accent-[#A6B0F2]"
                         />
                       </label>
@@ -666,6 +734,20 @@ export function GamesPage({
                   )}
                 </div>
               )}
+
+              {(gid === 'riot_lor' || gid === 'apex_legends' || gid === 'overwatch2') &&
+                profile.recordingMode !== 'Disabled' && (
+                  <p className="text-[11px] text-[#9B9C9E] flex items-center gap-1.5 pt-1 border-t border-white/[0.06]">
+                    <Terminal className="w-3.5 h-3.5 text-[#82DBF7] shrink-0" />
+                    <span>
+                      {gid === 'riot_lor'
+                        ? t('games.lor.hint')
+                        : gid === 'apex_legends'
+                        ? t('games.apex.hint')
+                        : t('games.ow2.hint')}
+                    </span>
+                  </p>
+                )}
 
               {gid === 'darktide' && (
                 <div className="pt-3 border-t border-white/[0.07] space-y-2">

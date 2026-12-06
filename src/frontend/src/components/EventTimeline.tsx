@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Scissors } from 'lucide-react';
+import { Check, Scissors } from 'lucide-react';
 import { formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { HighlightChapter, TimelineEvent } from '../types/models';
@@ -18,6 +18,7 @@ interface EventTimelineProps {
   onSeek: (videoTime: number) => void;
   onTrimChange: (startVideoSec: number, endVideoSec: number) => void;
   onToggleTrim: () => void;
+  onSaveTrim?: () => void;
 }
 
 function formatRulerTick(seconds: number): string {
@@ -41,6 +42,7 @@ export function EventTimeline({
   onSeek,
   onTrimChange,
   onToggleTrim,
+  onSaveTrim,
 }: EventTimelineProps) {
   const { t, language } = useI18n();
   const trackRef = useRef<HTMLDivElement>(null);
@@ -310,6 +312,17 @@ export function EventTimeline({
             <span>{trimEnabled ? t('clip.trimExitBtn') : t('clip.trimBtn')}</span>
           </button>
 
+          {trimEnabled && onSaveTrim && (
+            <button
+              type="button"
+              onClick={onSaveTrim}
+              className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold bg-[#4AC97E]/20 hover:bg-[#4AC97E]/32 border-[#4AC97E]/65 text-[#6EE7B7] shadow-[0_0_14px_rgba(74,201,126,0.35)] cursor-pointer"
+            >
+              <Check className="w-3 h-3" />
+              <span>{t('clip.saveTrimBtn')}</span>
+            </button>
+          )}
+
           {trimEnabled && (
             <>
               <span>
@@ -352,6 +365,17 @@ export function EventTimeline({
           )}
 
           {/* Active Trim Selection Window & Handles (shown only when Trim mode is active) */}
+          {trimEnabled && onSaveTrim && (
+            <button
+              type="button"
+              onClick={onSaveTrim}
+              className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold bg-[#4AC97E]/20 hover:bg-[#4AC97E]/32 border-[#4AC97E]/65 text-[#6EE7B7] shadow-[0_0_14px_rgba(74,201,126,0.35)] cursor-pointer"
+            >
+              <Check className="w-3 h-3" />
+              <span>{t('clip.saveTrimBtn')}</span>
+            </button>
+          )}
+
           {trimEnabled && (
             <>
               <div
@@ -421,7 +445,7 @@ export function EventTimeline({
           >
             <div
               onMouseDown={startScrubPlayhead}
-              className={`pointer-events-auto cursor-ew-resize w-3.5 h-3.5 -ml-[6px] rounded-t-[3px] bg-[#E51E52] absolute -bottom-1.5 shadow-[0_0_8px_rgba(229,30,82,0.85)] transition-transform duration-100 ${
+              className={`pointer-events-auto cursor-ew-resize w-3.5 h-3.5 -ml-[6px] rounded-t-[3px] bg-[#E51E52] absolute -bottom-2 z-35 shadow-[0_0_8px_rgba(229,30,82,0.85)] transition-transform duration-100 ${
                 isScrubbing ? 'scale-125' : 'hover:scale-115'
               }`}
             />

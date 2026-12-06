@@ -208,9 +208,12 @@ public sealed class GameDetectionManager : IAsyncDisposable
             "lol" => 0,
             "tft" => 1,
             "riot_valorant" => 2,
-            "darktide" => 3,
-            _ when !g.GameId.StartsWith("auto_", StringComparison.OrdinalIgnoreCase) => 4,
-            _ => 5
+            "riot_lor" => 3,
+            "apex_legends" => 4,
+            "overwatch2" => 5,
+            "darktide" => 6,
+            _ when !g.GameId.StartsWith("auto_", StringComparison.OrdinalIgnoreCase) => 7,
+            _ => 8
         };
 
         ActiveGameProcess? MatchConfiguredProfile(bool excludeAutoProfiles)
@@ -376,10 +379,10 @@ public sealed class GameDetectionManager : IAsyncDisposable
         }
 
         var exePath = fgProc.ExecutablePath ?? resolveExecutablePath?.Invoke(fgProc.ProcessId);
-        var canonRiot = GameProfile.TryResolveCanonicalRiotGame(fgProc.ProcessName, exePath);
+        var canonGame = GameProfile.TryResolveCanonicalGame(fgProc.ProcessName, exePath);
         var alreadyKnownDisabled = settings.GameProfiles.Any(g =>
             g.RecordingMode == RecordingMode.Disabled &&
-            ((canonRiot is { } canon && string.Equals(g.GameId, canon.GameId, StringComparison.OrdinalIgnoreCase)) ||
+            ((canonGame is { } canon && string.Equals(g.GameId, canon.GameId, StringComparison.OrdinalIgnoreCase)) ||
              g.ProcessNames.Any(pn => string.Equals(Path.GetFileNameWithoutExtension(pn), fgProc.ProcessName, StringComparison.OrdinalIgnoreCase)) ||
              (!string.IsNullOrWhiteSpace(exePath) && !string.IsNullOrWhiteSpace(g.ExecutablePath) &&
               string.Equals(g.ExecutablePath, exePath, StringComparison.OrdinalIgnoreCase))));
@@ -408,10 +411,10 @@ public sealed class GameDetectionManager : IAsyncDisposable
 
         var customProfile = new GameProfile
         {
-            GameId = canonRiot?.GameId ?? "generic",
-            DisplayName = canonRiot?.DisplayName ?? fgProc.ProcessName,
-            ProcessNames = [canonRiot?.CanonicalProcess ?? fgProc.ProcessName],
-            RecordingMode = canonRiot is not null ? RecordingMode.ReplayBufferAndHighlights : generic.RecordingMode,
+            GameId = canonGame?.GameId ?? "generic",
+            DisplayName = canonGame?.DisplayName ?? fgProc.ProcessName,
+            ProcessNames = canonGame is not null ? [.. canonGame.Value.CanonicalProcesses] : [fgProc.ProcessName],
+            RecordingMode = canonGame is not null ? RecordingMode.ReplayBufferAndHighlights : generic.RecordingMode,
             IsBuiltIn = false,
             EventFilter = generic.EventFilter,
             PreRollSeconds = generic.PreRollSeconds,

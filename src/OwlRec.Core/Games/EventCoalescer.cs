@@ -21,7 +21,7 @@ public sealed class EventCoalescer
     private readonly object _gate = new();
     private CoalescedHighlightWindow? _pending;
 
-    public int PreRollSeconds { get; set; } = 15;
+    public int PreRollSeconds { get; set; } = 30;
     public int PostRollSeconds { get; set; } = 8;
     public int MaxWindowSeconds { get; set; } = 120;
 

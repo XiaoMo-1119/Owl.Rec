@@ -136,10 +136,15 @@ public static class GameLibraryScanner
             {
                 "tft" => "聯盟戰棋",
                 "riot_valorant" => "特戰英豪 (VALORANT)",
+                "riot_lor" => "符文大地傳說 (LoR)",
                 "lol" => "英雄聯盟",
+                "apex_legends" => "Apex Legends",
+                "overwatch2" => "鬥陣特攻 2 (Overwatch 2)",
                 _ => game.Name
             },
-            ProcessNames = [game.ProcessName],
+            ProcessNames = game.GameId.Equals("apex_legends", StringComparison.OrdinalIgnoreCase)
+                ? ["r5apex", "r5apex_dx12"]
+                : [game.ProcessName],
             RecordingMode = supportsAuto ? RecordingMode.ReplayBufferAndHighlights : RecordingMode.FullMatch,
             IsBuiltIn = false,
             ModeConfirmed = false,
@@ -151,7 +156,7 @@ public static class GameLibraryScanner
                 RecordMultikills = true,
                 RecordObjectives = true
             },
-            PreRollSeconds = isDarktide ? 20 : 15,
+            PreRollSeconds = 30,
             PostRollSeconds = isDarktide ? 10 : 8,
             ExecutablePath = game.ExecutablePath
         };
@@ -210,7 +215,13 @@ public static class GameLibraryScanner
                     if (string.IsNullOrWhiteSpace(exePath)) continue;
 
                     var procName = Path.GetFileNameWithoutExtension(exePath);
-                    var gameId = appId == "1361210" ? "darktide" : $"steam_{appId}";
+                    var gameId = appId switch
+                    {
+                        "1361210" => "darktide",
+                        "1172470" => "apex_legends",
+                        "2357570" => "overwatch2",
+                        _ => $"steam_{appId}"
+                    };
                     var alreadyAdded = IsAlreadyAdded(gameId, exePath, procName, existingProfiles, existingExePaths, existingProcessNames);
 
                     seenAppIds.Add(appId);
@@ -395,10 +406,16 @@ public static class GameLibraryScanner
             return ("riot_valorant", "riot_valorant", "特戰英豪 (VALORANT)", valExe, "VALORANT-Win64-Shipping");
         }
 
-        var lorExe = Path.Combine(dir, "Game", "LoR.exe");
-        if (File.Exists(lorExe))
+        const string lorBinary = "LoR.exe";
+        var lorExe = new[]
         {
-            return ("riot_lor", "riot_lor", "Legends of Runeterra", lorExe, "LoR");
+            Path.Combine(dir, lorBinary),
+            Path.Combine(dir, "Game", lorBinary),
+            Path.Combine(dir, "Live", "Game", lorBinary)
+        }.FirstOrDefault(File.Exists) ?? FindRiotBinary(dir, lorBinary);
+        if (lorExe is not null)
+        {
+            return ("riot_lor", "riot_lor", "符文大地傳說 (LoR)", lorExe, "LoR");
         }
 
         var twoXko = Path.Combine(dir, "2XKO.exe");

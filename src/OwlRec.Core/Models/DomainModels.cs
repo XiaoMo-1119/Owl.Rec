@@ -181,7 +181,7 @@ public sealed class GameProfile
     public bool IsBuiltIn { get; set; }
     public bool ModeConfirmed { get; set; }
     public GameEventFilter EventFilter { get; set; } = new();
-    public int PreRollSeconds { get; set; } = 15;
+    public int PreRollSeconds { get; set; } = 30;
     public int PostRollSeconds { get; set; } = 8;
     public string? ExecutablePath { get; set; }
 
@@ -190,18 +190,21 @@ public sealed class GameProfile
         if (string.IsNullOrWhiteSpace(gameId)) return false;
         return gameId.Equals("lol", StringComparison.OrdinalIgnoreCase) ||
                gameId.Equals("tft", StringComparison.OrdinalIgnoreCase) ||
-               gameId.Equals("riot_valorant", StringComparison.OrdinalIgnoreCase);
+               gameId.Equals("riot_valorant", StringComparison.OrdinalIgnoreCase) ||
+               gameId.Equals("riot_lor", StringComparison.OrdinalIgnoreCase) ||
+               gameId.Equals("apex_legends", StringComparison.OrdinalIgnoreCase) ||
+               gameId.Equals("overwatch2", StringComparison.OrdinalIgnoreCase);
     }
 
     public static bool SupportsAutoEvents(GameProfile? profile)
     {
         if (profile is null) return false;
         if (SupportsAutoEvents(profile.GameId)) return true;
-        if (TryResolveCanonicalRiotGame(null, profile.ExecutablePath) is not null) return true;
-        return profile.ProcessNames.Any(p => TryResolveCanonicalRiotGame(p, null) is not null);
+        if (TryResolveCanonicalGame(null, profile.ExecutablePath) is not null) return true;
+        return profile.ProcessNames.Any(p => TryResolveCanonicalGame(p, null) is not null);
     }
 
-    public static (string GameId, string DisplayName, string CanonicalProcess)? TryResolveCanonicalRiotGame(
+    public static (string GameId, string DisplayName, string[] CanonicalProcesses)? TryResolveCanonicalGame(
         string? processName,
         string? executablePath = null)
     {
@@ -211,16 +214,42 @@ public sealed class GameProfile
             var clean = Path.GetFileNameWithoutExtension(candidate.Trim().Trim('"'));
             if (clean.Equals("League of Legends", StringComparison.OrdinalIgnoreCase))
             {
-                return ("lol", "英雄聯盟", "League of Legends");
+                return ("lol", "英雄聯盟", ["League of Legends"]);
             }
             if (clean.Equals("TFTClient-Win64-Shipping", StringComparison.OrdinalIgnoreCase))
             {
-                return ("tft", "聯盟戰棋", "TFTClient-Win64-Shipping");
+                return ("tft", "聯盟戰棋", ["TFTClient-Win64-Shipping"]);
             }
             if (clean.Equals("VALORANT-Win64-Shipping", StringComparison.OrdinalIgnoreCase))
             {
-                return ("riot_valorant", "特戰英豪 (VALORANT)", "VALORANT-Win64-Shipping");
+                return ("riot_valorant", "特戰英豪 (VALORANT)", ["VALORANT-Win64-Shipping"]);
             }
+            if (clean.Equals("LoR", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("riot_lor", "符文大地傳說 (LoR)", ["LoR"]);
+            }
+            if (clean.Equals("r5apex", StringComparison.OrdinalIgnoreCase) ||
+                clean.Equals("r5apex_dx12", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("apex_legends", "Apex Legends", ["r5apex", "r5apex_dx12"]);
+            }
+            if (clean.Equals("Overwatch", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("overwatch2", "鬥陣特攻 2 (Overwatch 2)", ["Overwatch"]);
+            }
+        }
+
+        return null;
+    }
+
+    public static (string GameId, string DisplayName, string CanonicalProcess)? TryResolveCanonicalRiotGame(
+        string? processName,
+        string? executablePath = null)
+    {
+        if (TryResolveCanonicalGame(processName, executablePath) is { } match &&
+            match.GameId is "lol" or "tft" or "riot_valorant" or "riot_lor")
+        {
+            return (match.GameId, match.DisplayName, match.CanonicalProcesses[0]);
         }
 
         return null;
@@ -237,7 +266,7 @@ public sealed class GameProfile
             IsBuiltIn = true,
             ModeConfirmed = true,
             EventFilter = new GameEventFilter(),
-            PreRollSeconds = 15,
+            PreRollSeconds = 30,
             PostRollSeconds = 5
         }
     ];
@@ -289,7 +318,7 @@ public sealed class AppSettings
         return "en";
     }
 
-    public int SettingsSchemaVersion { get; set; } = 10;
+    public int SettingsSchemaVersion { get; set; } = 11;
     public string Language { get; set; } = DetectDefaultLanguage();
     public CaptureSourceMode CaptureSource { get; set; } = CaptureSourceMode.AutoGameMonitorDxgi;
     public int MonitorIndex { get; set; } = 0;
@@ -549,6 +578,19 @@ public sealed class AppSettings
             SettingsSchemaVersion = 10;
         }
 
+        if (SettingsSchemaVersion < 11)
+        {
+            foreach (var profile in GameProfiles)
+            {
+                if (profile.PreRollSeconds == 15)
+                {
+                    profile.PreRollSeconds = 30;
+                }
+            }
+
+            SettingsSchemaVersion = 11;
+        }
+
         NotificationScalePercent = Math.Clamp((int)(Math.Round(NotificationScalePercent / 25.0) * 25), 50, 300);
         EnableAutoToastOverlay = EnableDetectionToast || EnableAutoEventToast;
         EnableToastOverlay = EnableManualToastOverlay || EnableAutoToastOverlay;
@@ -597,20 +639,23 @@ public sealed class AppSettings
             g.GameId.StartsWith("auto_riotclient", comp) ||
             (g.GameId.StartsWith("auto_", comp) && g.ProcessNames.Any(pn => riotLauncherClients.Contains(Path.GetFileNameWithoutExtension(pn), comparer))));
 
-        (string Id, string Name, string Proc, string[] ExtraIdPrefixes)[] canonicalSpecs =
+        (string Id, string Name, string[] Procs, string[] ExtraIdPrefixes)[] canonicalSpecs =
         [
-            ("lol", "英雄聯盟", "League of Legends", ["auto_league_of_legends", "riot_league_of_legends", "riot_lol"]),
-            ("tft", "聯盟戰棋", "TFTClient-Win64-Shipping", ["auto_tft", "riot_teamfight_tactics"]),
-            ("riot_valorant", "特戰英豪 (VALORANT)", "VALORANT-Win64-Shipping", ["auto_valorant"])
+            ("lol", "英雄聯盟", ["League of Legends"], ["auto_league_of_legends", "riot_league_of_legends", "riot_lol"]),
+            ("tft", "聯盟戰棋", ["TFTClient-Win64-Shipping"], ["auto_tft", "riot_teamfight_tactics"]),
+            ("riot_valorant", "特戰英豪 (VALORANT)", ["VALORANT-Win64-Shipping"], ["auto_valorant"]),
+            ("riot_lor", "符文大地傳說 (LoR)", ["LoR"], ["auto_lor", "lor"]),
+            ("apex_legends", "Apex Legends", ["r5apex", "r5apex_dx12"], ["steam_1172470", "auto_r5apex", "auto_r5apex_dx12"]),
+            ("overwatch2", "鬥陣特攻 2 (Overwatch 2)", ["Overwatch"], ["steam_2357570", "auto_overwatch"])
         ];
 
-        foreach (var (canonId, canonDisplay, canonProc, extraPrefixes) in canonicalSpecs)
+        foreach (var (canonId, canonDisplay, canonProcs, extraPrefixes) in canonicalSpecs)
         {
             var matches = GameProfiles.Where(g =>
                 string.Equals(g.GameId, canonId, comp) ||
                 extraPrefixes.Any(prefix => string.Equals(g.GameId, prefix, comp) || g.GameId.StartsWith(prefix + "_", comp)) ||
-                string.Equals(GameProfile.TryResolveCanonicalRiotGame(null, g.ExecutablePath)?.GameId, canonId, comp) ||
-                g.ProcessNames.Any(pn => string.Equals(GameProfile.TryResolveCanonicalRiotGame(pn, null)?.GameId, canonId, comp)))
+                string.Equals(GameProfile.TryResolveCanonicalGame(null, g.ExecutablePath)?.GameId, canonId, comp) ||
+                g.ProcessNames.Any(pn => string.Equals(GameProfile.TryResolveCanonicalGame(pn, null)?.GameId, canonId, comp)))
                 .ToList();
 
             if (matches.Count == 0) continue;
@@ -632,11 +677,11 @@ public sealed class AppSettings
             survivor.GameId = canonId;
             if (string.IsNullOrWhiteSpace(survivor.DisplayName) ||
                 !wasCanonicalId ||
-                string.Equals(survivor.DisplayName, canonProc, comp))
+                canonProcs.Any(p => string.Equals(survivor.DisplayName, p, comp)))
             {
                 survivor.DisplayName = canonDisplay;
             }
-            survivor.ProcessNames = [canonProc];
+            survivor.ProcessNames = [.. canonProcs];
             if (!string.IsNullOrWhiteSpace(bestExePath))
             {
                 survivor.ExecutablePath = bestExePath;

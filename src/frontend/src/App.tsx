@@ -43,7 +43,7 @@ function SidebarDivider({ collapsed, onToggle }: { collapsed: boolean; onToggle:
 
 export function App() {
   const [tab, setTab] = useState<NavTab>('library');
-  const [appVersion, setAppVersion] = useState('2.3.0');
+  const [appVersion, setAppVersion] = useState('2.5.0');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [status, setStatus] = useState<RecorderStatusSnapshot | null>(null);
   const [mediaBaseUrl, setMediaBaseUrl] = useState('');
@@ -87,7 +87,10 @@ export function App() {
   });
   const noticeTimerRef = useRef<number | null>(null);
   const settingsRef = useRef<AppSettings | null>(null);
+  const acknowledgedSettingsRef = useRef<AppSettings | null>(null);
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const saveSeqRef = useRef(0);
+  const inFlightSavesRef = useRef(0);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -194,7 +197,9 @@ export function App() {
     void (async () => {
       const boot = await api.getBootstrap();
       if (!active) return;
-      setAppVersion(boot.appVersion || '2.3.0');
+      setAppVersion(boot.appVersion || '2.5.0');
+      settingsRef.current = boot.settings;
+      acknowledgedSettingsRef.current = boot.settings;
       setSettings(boot.settings);
       setStatus(boot.status);
       setMediaBaseUrl(boot.mediaServerBaseUrl);
@@ -252,8 +257,11 @@ export function App() {
     });
     const offSettingsUpdated = bridge.on<AppSettings>('settings:updated', (next) => {
       if (next) {
-        settingsRef.current = next;
-        setSettings(next);
+        acknowledgedSettingsRef.current = next;
+        if (inFlightSavesRef.current === 0) {
+          settingsRef.current = next;
+          setSettings(next);
+        }
       }
     });
     const offCloseReq = bridge.on('window:closeRequested', () => {
@@ -318,31 +326,65 @@ export function App() {
 
   const handleSaveSettings = useCallback(
     async (nextOrUpdater: AppSettings | ((prev: AppSettings) => AppSettings)) => {
+      const base = settingsRef.current;
+      const target =
+        typeof nextOrUpdater === 'function'
+          ? base
+            ? nextOrUpdater(base)
+            : null
+          : nextOrUpdater;
+      if (!target) return;
+
+      const seq = ++saveSeqRef.current;
+      inFlightSavesRef.current++;
+      settingsRef.current = target;
+      setSettings(target);
+
       const run = saveChainRef.current.then(async () => {
-        const base = settingsRef.current;
-        const target =
-          typeof nextOrUpdater === 'function'
-            ? base
-              ? nextOrUpdater(base)
-              : null
-            : nextOrUpdater;
-        if (!target) return;
-        settingsRef.current = target;
-        setSettings(target);
-        const saved = await api.saveSettings(target);
-        settingsRef.current = saved;
-        setSettings(saved);
+        try {
+          const saved = await api.saveSettings(target);
+          acknowledgedSettingsRef.current = saved;
+          if (saveSeqRef.current === seq) {
+            settingsRef.current = saved;
+            setSettings(saved);
+          }
+        } catch (err) {
+          if (saveSeqRef.current === seq && acknowledgedSettingsRef.current) {
+            settingsRef.current = acknowledgedSettingsRef.current;
+            setSettings(acknowledgedSettingsRef.current);
+          }
+          notify(err instanceof Error ? err.message : String(err));
+        } finally {
+          inFlightSavesRef.current = Math.max(0, inFlightSavesRef.current - 1);
+        }
+      });
+      saveChainRef.current = run.catch(() => {});
+      await run;
+    },
+    [notify]
+  );
+
+  const handleResetSettingsSection = useCallback(
+    async (section: 'general' | 'recording' | 'storage' | 'system') => {
+      const seq = ++saveSeqRef.current;
+      inFlightSavesRef.current++;
+      const run = saveChainRef.current.then(async () => {
+        try {
+          const saved = await api.resetSettingsSection(section);
+          acknowledgedSettingsRef.current = saved;
+          if (saveSeqRef.current === seq) {
+            settingsRef.current = saved;
+            setSettings(saved);
+          }
+        } finally {
+          inFlightSavesRef.current = Math.max(0, inFlightSavesRef.current - 1);
+        }
       });
       saveChainRef.current = run.catch(() => {});
       await run;
     },
     []
   );
-
-  const handleResetSettingsSection = async (section: 'general' | 'recording' | 'storage' | 'system') => {
-    const saved = await api.resetSettingsSection(section);
-    setSettings(saved);
-  };
 
   const handleRequestClose = () => {
     if (!settings) {
@@ -589,6 +631,7 @@ export function App() {
                 {tab === 'library' && selectedClip ? (
                 <ClipDetailPage
                   clip={selectedClip}
+                  trashRetentionDays={settings.trashRetentionDays ?? 7}
                   mediaServerBaseUrl={mediaBaseUrl}
                   onBack={() => setSelectedClip(null)}
                   onClipUpdated={(updated) => {

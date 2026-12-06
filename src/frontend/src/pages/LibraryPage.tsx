@@ -13,6 +13,7 @@ import {
   Loader2,
   Play,
   RotateCcw,
+  Scissors,
   Search,
   Star,
   Trash2,
@@ -21,6 +22,7 @@ import {
 import { formatBytes, formatDuration } from '../api/bridge';
 import { ClipCard, groupClipEvents } from '../components/ClipCard';
 import { EventIcon, getEventVisual } from '../components/EventIcon';
+import { FavoriteDeleteConfirmModal } from '../components/FavoriteDeleteConfirmModal';
 import { GameIcon } from '../components/GameIcon';
 import { useI18n } from '../i18n';
 import type { ClipRecord, ClipType, DownloadProgress, GameProfile, RecorderStatusSnapshot } from '../types/models';
@@ -399,6 +401,11 @@ export function LibraryPage({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [batchBusy, setBatchBusy] = useState(false);
   const [confirmingEmptyTrash, setConfirmingEmptyTrash] = useState(false);
+  const [pendingFavDelete, setPendingFavDelete] = useState<
+    | { mode: 'single'; clip: ClipRecord }
+    | { mode: 'batch'; ids: string[]; favCount: number; permanent: boolean }
+    | null
+  >(null);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [gameDropdownSearch, setGameDropdownSearch] = useState('');
   const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
@@ -419,11 +426,16 @@ export function LibraryPage({
 
   const isTrashMode = selectedType === 'TRASH';
 
+  useEffect(() => {
+    setPendingFavDelete(null);
+  }, [isTrashMode]);
+
   const typeTabs: { id: LibraryFilterTab; label: string }[] = [
     { id: 'ALL', label: t('library.tab.all') },
     { id: 'AutoHighlight', label: t('library.tab.highlights') },
     { id: 'ManualReplay', label: t('library.tab.replay') },
     { id: 'FullMatch', label: t('library.tab.fullMatch') },
+    { id: 'TrimmedExport', label: t('library.tab.trimmedExport') },
     { id: 'FAVORITES', label: t('library.tab.favorites') },
     { id: 'TRASH', label: t('library.tab.trash') },
   ];
@@ -587,19 +599,39 @@ export function LibraryPage({
     setSelectedIds(new Set());
   };
 
-  const handleBatchDelete = async () => {
-    if (activeSelectedIds.length === 0 || batchBusy) return;
+  const handleRequestDeleteClip = (clip: ClipRecord) => {
+    if (!isTrashMode && clip.isFavorite) {
+      setPendingFavDelete({ mode: 'single', clip });
+      return;
+    }
+    onDeleteClip(clip);
+  };
+
+  const executeBatchDelete = async (ids: string[], permanent: boolean) => {
+    if (ids.length === 0 || batchBusy) return;
     setBatchBusy(true);
     try {
-      if (isTrashMode) {
-        await onPermanentDeleteClipsBatch(activeSelectedIds);
+      if (permanent) {
+        await onPermanentDeleteClipsBatch(ids);
       } else {
-        await onDeleteClipsBatch(activeSelectedIds);
+        await onDeleteClipsBatch(ids);
       }
       exitSelectionMode();
     } finally {
       setBatchBusy(false);
     }
+  };
+
+  const handleBatchDelete = () => {
+    if (activeSelectedIds.length === 0 || batchBusy) return;
+    if (!isTrashMode) {
+      const favCount = selectedClips.filter((c) => c.isFavorite).length;
+      if (favCount > 0) {
+        setPendingFavDelete({ mode: 'batch', ids: activeSelectedIds, favCount, permanent: false });
+        return;
+      }
+    }
+    void executeBatchDelete(activeSelectedIds, isTrashMode);
   };
 
   const handleBatchRestore = async () => {
@@ -891,6 +923,7 @@ export function LibraryPage({
                       : 'text-[#9B9C9E] hover:text-white hover:bg-white/[0.04] border border-transparent'
                   }`}
                 >
+                  {tab.id === 'TrimmedExport' && <Scissors className="w-3 h-3 text-[#82DBF7]" />}
                   {tab.id === 'FAVORITES' && <Star className="w-3 h-3 text-[#FFD47D]" />}
                   {tab.label}
                 </button>
@@ -1063,7 +1096,7 @@ export function LibraryPage({
                         onOpen={onOpenClip}
                         onToggleFavorite={onToggleFavorite}
                         onCopyFile={onCopyFile}
-                        onDelete={onDeleteClip}
+                        onDelete={handleRequestDeleteClip}
                         onRestore={onRestoreClip}
                         onPermanentDelete={onPermanentDeleteClip}
                       />
@@ -1084,7 +1117,7 @@ export function LibraryPage({
                         onOpenClip={onOpenClip}
                         onToggleFavorite={onToggleFavorite}
                         onCopyFile={onCopyFile}
-                        onDeleteClip={onDeleteClip}
+                        onDeleteClip={handleRequestDeleteClip}
                         onRestoreClip={onRestoreClip}
                         onPermanentDeleteClip={onPermanentDeleteClip}
                       />
@@ -1096,6 +1129,37 @@ export function LibraryPage({
           </div>
         )}
       </div>
+
+      <FavoriteDeleteConfirmModal
+        open={Boolean(pendingFavDelete)}
+        title={t('library.favDeleteTitle')}
+        message={
+          pendingFavDelete?.mode === 'single'
+            ? t(trashRetentionDays === 0 ? 'library.favDeleteSinglePerm' : 'library.favDeleteSingle', {
+                title: pendingFavDelete.clip.title,
+              })
+            : pendingFavDelete?.mode === 'batch'
+            ? t(trashRetentionDays === 0 ? 'library.favDeleteBatchPerm' : 'library.favDeleteBatch', {
+                favCount: pendingFavDelete.favCount,
+                total: pendingFavDelete.ids.length,
+              })
+            : ''
+        }
+        confirmLabel={t('library.favDeleteConfirm')}
+        cancelLabel={t('library.cancel')}
+        busy={batchBusy}
+        onCancel={() => setPendingFavDelete(null)}
+        onConfirm={() => {
+          const target = pendingFavDelete;
+          setPendingFavDelete(null);
+          if (!target) return;
+          if (target.mode === 'single') {
+            onDeleteClip(target.clip);
+          } else {
+            void executeBatchDelete(target.ids, target.permanent);
+          }
+        }}
+      />
     </div>
   );
 }

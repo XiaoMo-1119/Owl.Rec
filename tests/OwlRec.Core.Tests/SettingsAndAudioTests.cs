@@ -28,7 +28,7 @@ public class SettingsAndAudioTests
         Assert.Equal(CloseWindowBehavior.Ask, s.CloseBehavior);
         Assert.False(s.Audio.CaptureGameAudioOnly);
         Assert.Equal("XiaoMo-1119/Owl.Rec", s.GitHubRepo);
-        Assert.Equal(10, s.SettingsSchemaVersion);
+        Assert.Equal(11, s.SettingsSchemaVersion);
         Assert.False(s.OutputDirectoryIsCustom);
         Assert.Equal("rows", s.LibraryViewMode);
         Assert.False(s.DisclaimerAccepted);
@@ -73,7 +73,7 @@ public class SettingsAndAudioTests
         Assert.Equal("Ctrl+F4", s.Hotkeys.ToggleRecording);
         Assert.Equal("F9", s.Hotkeys.AddBookmark);
         Assert.Equal(AppSettings.GetDefaultOutputDirectory(), s.OutputDirectory);
-        Assert.Equal(10, s.SettingsSchemaVersion);
+        Assert.Equal(11, s.SettingsSchemaVersion);
     }
 
     [Fact]
@@ -101,7 +101,7 @@ public class SettingsAndAudioTests
         Assert.Equal("F10", s.Hotkeys.SaveReplay);
         Assert.Equal("F11", s.Hotkeys.ToggleRecording);
         Assert.Equal("F12", s.Hotkeys.AddBookmark);
-        Assert.Equal(10, s.SettingsSchemaVersion);
+        Assert.Equal(11, s.SettingsSchemaVersion);
 
         var lowZoom = new AppSettings { UiZoomPercent = 20 };
         lowZoom.Normalize();
@@ -520,7 +520,7 @@ public class SettingsAndAudioTests
 
         settings.Normalize();
 
-        Assert.Equal(10, settings.SettingsSchemaVersion);
+        Assert.Equal(11, settings.SettingsSchemaVersion);
         Assert.DoesNotContain(settings.GameProfiles, g => g.GameId is "auto_krita" or "steam_280680");
         Assert.Contains(settings.GameProfiles, g => g.GameId == "custom_krita_manual");
         Assert.Contains(settings.GameProfiles, g => g.GameId == "steam_1245620");
@@ -576,7 +576,7 @@ public class SettingsAndAudioTests
 
         settings.Normalize();
 
-        Assert.Equal(10, settings.SettingsSchemaVersion);
+        Assert.Equal(11, settings.SettingsSchemaVersion);
         Assert.False(settings.EnableDetectionToast);
         Assert.False(settings.EnableAutoEventToast);
         Assert.Equal(150, settings.NotificationScalePercent);
@@ -771,7 +771,7 @@ public class SettingsAndAudioTests
             OutputDirectory = oldPerUserVideos
         };
         migratedDefault.Normalize();
-        Assert.Equal(10, migratedDefault.SettingsSchemaVersion);
+        Assert.Equal(11, migratedDefault.SettingsSchemaVersion);
         Assert.False(migratedDefault.OutputDirectoryIsCustom);
         Assert.Equal(AppSettings.GetDefaultOutputDirectory(), migratedDefault.OutputDirectory);
 
@@ -824,5 +824,30 @@ public class SettingsAndAudioTests
         {
             try { Directory.Delete(root, recursive: true); } catch { }
         }
+    }
+
+    [Fact]
+    public void V11Migration_UpgradesDefaultPreRoll15To30AndPreservesCustomPreRoll()
+    {
+        var defaults = new AppSettings();
+        Assert.Equal(11, defaults.SettingsSchemaVersion);
+        Assert.Equal(30, Assert.Single(defaults.GameProfiles).PreRollSeconds);
+        Assert.Equal(30, new EventCoalescer().PreRollSeconds);
+
+        var settings = new AppSettings
+        {
+            SettingsSchemaVersion = 10,
+            GameProfiles =
+            [
+                new GameProfile { GameId = "lol", DisplayName = "LoL", PreRollSeconds = 15, PostRollSeconds = 8 },
+                new GameProfile { GameId = "tft", DisplayName = "TFT", PreRollSeconds = 25, PostRollSeconds = 8 },
+            ]
+        };
+
+        settings.Normalize();
+
+        Assert.Equal(11, settings.SettingsSchemaVersion);
+        Assert.Equal(30, Assert.Single(settings.GameProfiles, g => g.GameId == "lol").PreRollSeconds);
+        Assert.Equal(25, Assert.Single(settings.GameProfiles, g => g.GameId == "tft").PreRollSeconds);
     }
 }

@@ -21,6 +21,7 @@ public sealed class WebBridgeService
     private readonly Action _applySettingsSideEffects;
     private readonly Action _requestAppExit;
     private readonly Action<double>? _previewSound;
+    private readonly Action<int>? _previewToast;
     private (string DownloadedPath, bool IsInstaller, bool IsPatch, string Version)? _pendingUpdate;
     private CoreWebView2? _webView;
 
@@ -32,7 +33,8 @@ public sealed class WebBridgeService
         Window window,
         Action applySettingsSideEffects,
         Action requestAppExit,
-        Action<double>? previewSound = null)
+        Action<double>? previewSound = null,
+        Action<int>? previewToast = null)
     {
         _orchestrator = orchestrator;
         _mediaServer = mediaServer;
@@ -42,6 +44,7 @@ public sealed class WebBridgeService
         _applySettingsSideEffects = applySettingsSideEffects;
         _requestAppExit = requestAppExit;
         _previewSound = previewSound;
+        _previewToast = previewToast;
 
         _orchestrator.StatusChanged += status =>
         {
@@ -70,7 +73,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.3.0";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.5.0";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -418,6 +421,19 @@ public sealed class WebBridgeService
                     ? v.GetDouble()
                     : _orchestrator.CurrentSettings.SoundFeedbackVolume;
                 _previewSound?.Invoke(vol);
+                return new { ok = true };
+            }
+
+            case "settings:previewToast":
+            {
+                var scale = p.ValueKind == JsonValueKind.Object &&
+                            p.TryGetProperty("scalePercent", out var sp) &&
+                            sp.ValueKind == JsonValueKind.Number &&
+                            sp.TryGetInt32(out var parsedScale)
+                    ? parsedScale
+                    : _orchestrator.CurrentSettings.NotificationScalePercent;
+                scale = Math.Clamp((int)(Math.Round(scale / 25.0) * 25), 50, 300);
+                _previewToast?.Invoke(scale);
                 return new { ok = true };
             }
 

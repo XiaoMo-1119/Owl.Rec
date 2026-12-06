@@ -14,6 +14,7 @@ import { api, bridge, formatBytes, formatDuration } from '../api/bridge';
 import { EventIcon, getEventVisual } from '../components/EventIcon';
 import { EventTimeline } from '../components/EventTimeline';
 import { ExportModal } from '../components/ExportModal';
+import { FavoriteDeleteConfirmModal } from '../components/FavoriteDeleteConfirmModal';
 import { GameIcon } from '../components/GameIcon';
 import { VideoPlayer } from '../components/VideoPlayer';
 import { useI18n } from '../i18n';
@@ -23,6 +24,7 @@ import { formatEventLabel } from '../utils/eventLabels';
 
 interface ClipDetailPageProps {
   clip: ClipRecord;
+  trashRetentionDays?: number;
   mediaServerBaseUrl: string;
   onBack: () => void;
   onClipUpdated: (clip: ClipRecord) => void;
@@ -32,6 +34,7 @@ interface ClipDetailPageProps {
 
 export function ClipDetailPage({
   clip,
+  trashRetentionDays = 7,
   mediaServerBaseUrl,
   onBack,
   onClipUpdated,
@@ -54,6 +57,7 @@ export function ClipDetailPage({
   const [exportProgress, setExportProgress] = useState(0);
   const [exportedClip, setExportedClip] = useState<ClipRecord | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [confirmFavDeleteOpen, setConfirmFavDeleteOpen] = useState(false);
 
   useEffect(() => {
     setTitleDraft(clip.title);
@@ -166,9 +170,18 @@ export function ClipDetailPage({
     }
   };
 
-  const handleDelete = async () => {
+  const performDelete = async () => {
+    setConfirmFavDeleteOpen(false);
     await api.deleteClip(clip.id);
     onClipDeleted(clip.id);
+  };
+
+  const handleDelete = () => {
+    if (clip.isFavorite) {
+      setConfirmFavDeleteOpen(true);
+      return;
+    }
+    void performDelete();
   };
 
   const chapters = clip.metadata?.chapters ?? [];
@@ -286,6 +299,7 @@ export function ClipDetailPage({
               setTrimEnd(e);
             }}
             onToggleTrim={handleToggleTrim}
+            onSaveTrim={() => void handleTrim(true)}
           />
 
           <div className="flex items-center gap-4 text-[11px] text-[#9B9C9E]">
@@ -336,9 +350,13 @@ export function ClipDetailPage({
                 }
                 void handleTrim(true);
               }}
-              className="btn-press dpm-glass w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-md hover:bg-white/[0.08] text-xs font-semibold text-[#E8E8E8] cursor-pointer"
+              className={`btn-press w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-xs font-bold cursor-pointer border transition-all ${
+                trimEnabled
+                  ? 'bg-gradient-to-r from-[#4AC97E]/30 via-[#38BDF8]/24 to-[#4AC97E]/30 hover:from-[#4AC97E]/42 hover:to-[#4AC97E]/42 border-[#4AC97E]/80 text-white shadow-[0_0_20px_rgba(74,201,126,0.48),inset_0_1px_0_rgba(255,255,255,0.2)]'
+                  : 'bg-gradient-to-r from-[#4AC97E]/18 via-[#38BDF8]/14 to-[#4AC97E]/18 hover:from-[#4AC97E]/28 hover:to-[#4AC97E]/28 border-[#4AC97E]/55 text-[#A7F3D0] hover:text-white shadow-[0_0_16px_rgba(74,201,126,0.28)]'
+              }`}
             >
-              <Scissors className="w-3.5 h-3.5 text-[#4AC97E]" />
+              <Scissors className="w-3.5 h-3.5 text-[#6EE7B7]" />
               {trimEnabled ? t('clip.losslessTrim') : t('clip.trimBtn')}
             </button>
           </div>
@@ -458,6 +476,18 @@ export function ClipDetailPage({
         error={exportError}
         onCopyExported={(id) => handleCopyFile(id)}
         onClose={() => setExportOpen(false)}
+      />
+
+      <FavoriteDeleteConfirmModal
+        open={confirmFavDeleteOpen}
+        title={t('library.favDeleteTitle')}
+        message={t(trashRetentionDays === 0 ? 'library.favDeleteSinglePerm' : 'library.favDeleteSingle', {
+          title: clip.title,
+        })}
+        confirmLabel={t('library.favDeleteConfirm')}
+        cancelLabel={t('library.cancel')}
+        onCancel={() => setConfirmFavDeleteOpen(false)}
+        onConfirm={() => void performDelete()}
       />
     </div>
   );
