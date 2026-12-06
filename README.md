@@ -13,25 +13,4 @@
 - **硬體加速擷取與音訊混音**：DXGI (`ddagrab`) 自動跟隨遊戲螢幕／指定螢幕／WGC 視窗擷取，支援 NVENC / AMF / QSV 硬體編碼與 WASAPI 系統音訊＋麥克風（單音軌混音或雙軌分離）。
 - **互動式時間軸剪輯與 Discord 匯出**：頭尾裁切、無損快速匯出、Discord 10MB / 25MB 壓縮、直接複製 `.mp4` 到剪貼簿貼上 Discord。
 
-## 快速開始
 
-```powershell
-# 1. 下載免安裝 FFmpeg（一次即可）
-pwsh -File scripts/setup-ffmpeg.ps1
-
-# 2. 一鍵建置可雙擊執行的發行版
-pwsh -File scripts/build-release.ps1
-
-# 3. 執行
-.\dist\OWLREC\OwlRec.exe
-```
-
-## 開發與測試
-
-```powershell
-# 啟動開發模式（Vite HMR + .NET App）
-pwsh -File scripts/dev.ps1
-
-# 執行單元與整合測試
-dotnet test tests/OwlRec.Core.Tests -c Release
-```
