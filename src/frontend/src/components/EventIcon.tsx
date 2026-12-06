@@ -1,4 +1,27 @@
-import { ArrowUpCircle, Bookmark, Flag, Flame, Handshake, ShieldCheck, Skull, Swords, Trophy, Zap } from 'lucide-react';
+import {
+  ArrowUpCircle,
+  Award,
+  Bomb,
+  Bookmark,
+  Castle,
+  Compass,
+  Crosshair,
+  Crown,
+  Flag,
+  Flame,
+  Handshake,
+  Layers,
+  ShieldCheck,
+  ShieldPlus,
+  Skull,
+  Sparkles,
+  Star,
+  Swords,
+  Target,
+  Timer,
+  Trophy,
+  Zap,
+} from 'lucide-react';
 import type { TimelineEventType } from '../types/models';
 
 export interface EventVisual {
@@ -7,14 +30,42 @@ export interface EventVisual {
   textClass: string;
   borderClass: string;
   badgeText?: string;
-  kind: 'kill' | 'multikill' | 'death' | 'assist' | 'dragon' | 'baron' | 'herald' | 'objective' | 'bookmark' | 'missionStart' | 'missionEnd' | 'custom';
+  kind:
+    | 'kill'
+    | 'headshot'
+    | 'knockdown'
+    | 'multikill'
+    | 'starUp'
+    | 'death'
+    | 'assist'
+    | 'levelUp'
+    | 'saveAlly'
+    | 'dragon'
+    | 'baron'
+    | 'herald'
+    | 'turret'
+    | 'carousel'
+    | 'augment'
+    | 'stage'
+    | 'bombPlant'
+    | 'bombDefuse'
+    | 'mvp'
+    | 'victoryCrown'
+    | 'matchPoint'
+    | 'breach'
+    | 'objective'
+    | 'bookmark'
+    | 'missionStart'
+    | 'missionEnd'
+    | 'custom';
 }
 
 export function getEventVisual(eventType: TimelineEventType, label = ''): EventVisual {
   const lower = label.toLowerCase();
 
+  // TFT & Match Objective specialization
   if (eventType === 'Objective') {
-    if (label.includes('飛龍') || label.includes('小龍') || lower.includes('dragon')) {
+    if (label.includes('飛龍') || label.includes('小龍') || label.includes('小龙') || lower.includes('dragon')) {
       return {
         kind: 'dragon',
         color: '#FB923C',
@@ -23,7 +74,7 @@ export function getEventVisual(eventType: TimelineEventType, label = ''): EventV
         borderClass: 'border-orange-500/35',
       };
     }
-    if (label.includes('巴龍') || lower.includes('baron')) {
+    if (label.includes('巴龍') || label.includes('大龙') || lower.includes('baron')) {
       return {
         kind: 'baron',
         color: '#C084FC',
@@ -32,7 +83,14 @@ export function getEventVisual(eventType: TimelineEventType, label = ''): EventV
         borderClass: 'border-purple-500/35',
       };
     }
-    if (label.includes('預示者') || label.includes('幼蟲') || lower.includes('herald') || lower.includes('horde')) {
+    if (
+      label.includes('預示者') ||
+      label.includes('先锋') ||
+      label.includes('幼蟲') ||
+      label.includes('巢虫') ||
+      lower.includes('herald') ||
+      lower.includes('horde')
+    ) {
       return {
         kind: 'herald',
         color: '#A78BFA',
@@ -41,6 +99,108 @@ export function getEventVisual(eventType: TimelineEventType, label = ''): EventV
         borderClass: 'border-violet-500/35',
       };
     }
+    if (label.includes('防禦塔') || label.includes('防御塔') || label.includes('兵營') || label.includes('兵营') || lower.includes('turret') || lower.includes('inhib')) {
+      return {
+        kind: 'turret',
+        color: '#F59E0B',
+        bgClass: 'bg-amber-500/15',
+        textClass: 'text-amber-300',
+        borderClass: 'border-amber-500/35',
+      };
+    }
+    if (label.includes('選秀') || label.includes('选秀') || lower.includes('carousel')) {
+      return {
+        kind: 'carousel',
+        color: '#38BDF8',
+        bgClass: 'bg-sky-500/15',
+        textClass: 'text-sky-300',
+        borderClass: 'border-sky-500/35',
+      };
+    }
+    if (label.includes('增幅') || label.includes('海克斯') || label.includes('強化') || label.includes('强化') || lower.includes('augment')) {
+      return {
+        kind: 'augment',
+        color: '#C084FC',
+        bgClass: 'bg-purple-500/15',
+        textClass: 'text-purple-300',
+        borderClass: 'border-purple-500/35',
+      };
+    }
+    if (lower.startsWith('stage') || label.includes('階段') || label.includes('阶段')) {
+      return {
+        kind: 'stage',
+        color: '#A6B0F2',
+        bgClass: 'bg-indigo-500/15',
+        textClass: 'text-indigo-300',
+        borderClass: 'border-indigo-500/35',
+      };
+    }
+    if (label.includes('拆除') || label.includes('拆彈') || label.includes('拆弹') || lower.includes('defuse')) {
+      return {
+        kind: 'bombDefuse',
+        color: '#22D3EE',
+        bgClass: 'bg-cyan-500/15',
+        textClass: 'text-cyan-300',
+        borderClass: 'border-cyan-500/35',
+      };
+    }
+    if (label.includes('安裝') || label.includes('安装') || label.includes('炸彈') || label.includes('C4') || lower.includes('plant') || lower.includes('spike')) {
+      return {
+        kind: 'bombPlant',
+        color: '#F43F5E',
+        bgClass: 'bg-rose-500/15',
+        textClass: 'text-rose-300',
+        borderClass: 'border-rose-500/35',
+      };
+    }
+    if (label.includes('MVP') || label.includes('全場最佳') || label.includes('全场最佳') || lower.includes('potg')) {
+      return {
+        kind: 'mvp',
+        color: '#FACC15',
+        bgClass: 'bg-yellow-500/15',
+        textClass: 'text-yellow-300',
+        borderClass: 'border-yellow-500/40',
+      };
+    }
+    if (
+      label.includes('吃雞') ||
+      label.includes('吃鸡') ||
+      label.includes('冠軍') ||
+      label.includes('冠军') ||
+      label.includes('擊殺王') ||
+      label.includes('击杀王') ||
+      label.includes('對局勝利') ||
+      label.includes('对局胜利') ||
+      label.includes('回合勝利') ||
+      label.includes('回合胜利')
+    ) {
+      return {
+        kind: 'victoryCrown',
+        color: '#FACC15',
+        bgClass: 'bg-yellow-500/15',
+        textClass: 'text-yellow-300',
+        borderClass: 'border-yellow-500/40',
+      };
+    }
+    if (label.includes('賽點') || label.includes('赛点') || label.includes('延長') || label.includes('延长') || lower.includes('overtime')) {
+      return {
+        kind: 'matchPoint',
+        color: '#FBBF24',
+        bgClass: 'bg-amber-500/15',
+        textClass: 'text-amber-300',
+        borderClass: 'border-amber-500/35',
+      };
+    }
+    if (label.includes('破門') || label.includes('攻堅') || lower.includes('breach')) {
+      return {
+        kind: 'breach',
+        color: '#F59E0B',
+        bgClass: 'bg-amber-500/15',
+        textClass: 'text-amber-300',
+        borderClass: 'border-amber-500/35',
+      };
+    }
+
     return {
       kind: 'objective',
       color: '#EAB308',
@@ -52,6 +212,33 @@ export function getEventVisual(eventType: TimelineEventType, label = ''): EventV
 
   switch (eventType) {
     case 'Kill':
+      if (label.includes('爆頭') || label.includes('爆头') || lower.includes('headshot')) {
+        return {
+          kind: 'headshot',
+          color: '#F97316',
+          bgClass: 'bg-orange-500/15',
+          textClass: 'text-orange-300',
+          borderClass: 'border-orange-500/35',
+        };
+      }
+      if (label.includes('擊倒') || label.includes('击倒') || label.includes('擊傷') || label.includes('击伤') || lower.includes('knock')) {
+        return {
+          kind: 'knockdown',
+          color: '#34D399',
+          bgClass: 'bg-emerald-500/15',
+          textClass: 'text-emerald-300',
+          borderClass: 'border-emerald-500/35',
+        };
+      }
+      if (label.includes('回合勝利') || label.includes('回合胜利') || label.includes('對局勝利')) {
+        return {
+          kind: 'victoryCrown',
+          color: '#22C55E',
+          bgClass: 'bg-emerald-500/15',
+          textClass: 'text-emerald-300',
+          borderClass: 'border-emerald-500/35',
+        };
+      }
       return {
         kind: 'kill',
         color: '#22C55E',
@@ -60,13 +247,29 @@ export function getEventVisual(eventType: TimelineEventType, label = ''): EventV
         borderClass: 'border-emerald-500/35',
       };
     case 'Multikill': {
-      const badgeText = label.includes('五') || lower.includes('penta')
-        ? '5X'
-        : label.includes('四')
-        ? '4X'
-        : label.includes('三')
-        ? '3X'
-        : '2X';
+      if (label.includes('星') || label.includes('★')) {
+        const starBadge = label.includes('三') || label.includes('3') ? '3★' : '2★';
+        return {
+          kind: 'starUp',
+          color: '#FBBF24',
+          bgClass: 'bg-amber-500/15',
+          textClass: 'text-amber-300',
+          borderClass: 'border-amber-500/40',
+          badgeText: starBadge,
+        };
+      }
+      const badgeText =
+        lower.includes('ace') || label.includes('五') || lower.includes('penta')
+          ? lower.includes('ace')
+            ? 'ACE'
+            : '5X'
+          : label.includes('小隊全滅') || label.includes('團滅') || lower.includes('wipe') || lower.includes('team kill')
+          ? 'WIPE'
+          : label.includes('四')
+          ? '4X'
+          : label.includes('三')
+          ? '3X'
+          : '2X';
       return {
         kind: 'multikill',
         color: '#E8A838',
@@ -85,6 +288,24 @@ export function getEventVisual(eventType: TimelineEventType, label = ''): EventV
         borderClass: 'border-rose-500/35',
       };
     case 'Assist':
+      if (label.includes('升級') || label.includes('升级') || lower.includes('level')) {
+        return {
+          kind: 'levelUp',
+          color: '#38BDF8',
+          bgClass: 'bg-sky-500/15',
+          textClass: 'text-sky-300',
+          borderClass: 'border-sky-500/35',
+        };
+      }
+      if (label.includes('拯救') || lower.includes('save')) {
+        return {
+          kind: 'saveAlly',
+          color: '#38BDF8',
+          bgClass: 'bg-sky-500/15',
+          textClass: 'text-sky-300',
+          borderClass: 'border-sky-500/35',
+        };
+      }
       return {
         kind: 'assist',
         color: '#38BDF8',
@@ -109,6 +330,15 @@ export function getEventVisual(eventType: TimelineEventType, label = ''): EventV
         borderClass: 'border-teal-500/35',
       };
     case 'MissionEnd':
+      if (label.includes('第') || label.includes('勝出') || label.includes('勝')) {
+        return {
+          kind: 'victoryCrown',
+          color: '#22C55E',
+          bgClass: 'bg-emerald-500/15',
+          textClass: 'text-emerald-300',
+          borderClass: 'border-emerald-500/35',
+        };
+      }
       return {
         kind: 'missionEnd',
         color: '#22C55E',
@@ -194,17 +424,44 @@ export function EventIcon({ eventType, label = '', size = 13, className = '' }: 
   }
 
   switch (visual.kind) {
+    case 'headshot':
+      return <Crosshair size={size} className={className} />;
+    case 'knockdown':
+      return <Target size={size} className={className} />;
     case 'kill':
       return <Swords size={size} className={className} />;
+    case 'starUp':
+      return <Star size={size} className={className} />;
     case 'multikill':
       return <Flame size={size} className={className} />;
     case 'death':
       return <Skull size={size} className={className} />;
+    case 'levelUp':
+      return <ArrowUpCircle size={size} className={className} />;
+    case 'saveAlly':
+      return <ShieldPlus size={size} className={className} />;
     case 'assist':
-      if (label.includes('升級') || label.includes('升级') || label.toLowerCase().includes('level')) {
-        return <ArrowUpCircle size={size} className={className} />;
-      }
       return <Handshake size={size} className={className} />;
+    case 'turret':
+      return <Castle size={size} className={className} />;
+    case 'carousel':
+      return <Compass size={size} className={className} />;
+    case 'augment':
+      return <Sparkles size={size} className={className} />;
+    case 'stage':
+      return <Layers size={size} className={className} />;
+    case 'bombPlant':
+      return <Bomb size={size} className={className} />;
+    case 'bombDefuse':
+      return <ShieldCheck size={size} className={className} />;
+    case 'mvp':
+      return <Award size={size} className={className} />;
+    case 'victoryCrown':
+      return <Crown size={size} className={className} />;
+    case 'matchPoint':
+      return <Timer size={size} className={className} />;
+    case 'breach':
+      return <Zap size={size} className={className} />;
     case 'objective':
       return <Trophy size={size} className={className} />;
     case 'bookmark':

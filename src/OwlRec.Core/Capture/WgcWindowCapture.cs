@@ -14,10 +14,17 @@ namespace OwlRec.Core.Capture;
 
 /// <summary>
 /// Captures a specific game window via Windows.Graphics.Capture (WGC) and streams raw BGRA frames
-/// into a Named Pipe consumed by FFmpeg when the user enables GameWindowWgc mode.
+/// into a Named Pipe consumed by FFmpeg when GameWindowWgc mode is selected.
 /// </summary>
 public sealed class WgcWindowCapture : IAsyncDisposable
 {
+    private const int GWL_EXSTYLE = -20;
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
+
+    private static readonly Guid IidIGraphicsCaptureItemInterop = new("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356");
+    private static readonly Guid IidIGraphicsCaptureItem = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
+    private static readonly Guid IidIDirect3DDxgiInterfaceAccess = new("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1");
+
     private readonly IntPtr _hwnd;
     private readonly int _fps;
     private readonly CancellationTokenSource _cts = new();
@@ -25,53 +32,141 @@ public sealed class WgcWindowCapture : IAsyncDisposable
     private ID3D11Device? _d3dDevice;
     private ID3D11DeviceContext? _d3dContext;
     private ID3D11Texture2D? _stagingTexture;
+    private int _stagingWidth;
+    private int _stagingHeight;
+    private IDirect3DDevice? _winrtDevice;
     private Direct3D11CaptureFramePool? _framePool;
     private GraphicsCaptureSession? _session;
     private NamedPipeServerStream? _pipeServer;
     private Task? _pumpTask;
 
     private readonly object _frameGate = new();
-    private byte[]? _latestFrame;
+    private byte[]? _frontFrame;
+    private byte[]? _backFrame;
     private int _width;
     private int _height;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public string PipePath { get; private set; } = string.Empty;
     public int Width => _width;
     public int Height => _height;
+    public int Fps => _fps;
 
     public event Action<string>? CaptureStopped;
 
     private WgcWindowCapture(IntPtr hwnd, int fps)
     {
         _hwnd = hwnd;
-        _fps = Math.Clamp(fps, 15, 60);
+        _fps = Math.Clamp(fps, 15, 144);
     }
 
-    public static WgcWindowCapture? TryStart(IntPtr hwnd, int fps)
+    public static WgcWindowCapture? TryStart(IntPtr hwnd, int fps) =>
+        TryStart(hwnd, fps, out _);
+
+    public static WgcWindowCapture? TryStart(IntPtr hwnd, int fps, out string? error)
     {
-        if (hwnd == IntPtr.Zero || !GraphicsCaptureSession.IsSupported())
+        error = null;
+        if (hwnd == IntPtr.Zero)
         {
+            error = "找不到目標遊戲視窗控制代碼 (HWND=0)。";
+            return null;
+        }
+
+        if (!GraphicsCaptureSession.IsSupported())
+        {
+            error = "目前 Windows 環境不支援 Windows.Graphics.Capture。";
             return null;
         }
 
         var instance = new WgcWindowCapture(hwnd, fps);
-        return instance.Initialize() ? instance : null;
+        if (instance.Initialize(out error))
+        {
+            return instance;
+        }
+
+        return null;
     }
 
-    private bool Initialize()
+    /// <summary>
+    /// Validates the hinted HWND or locates the largest visible top-level window owned by <paramref name="processId"/>.
+    /// Avoids tiny launcher/hidden helper windows so WGC targets the active game canvas cleanly.
+    /// </summary>
+    public static IntPtr ResolveBestWindowHandle(int? processId, IntPtr hintHwnd)
     {
+        if (IsCapturableWindow(hintHwnd))
+        {
+            return hintHwnd;
+        }
+
+        if (processId is not > 0)
+        {
+            return IntPtr.Zero;
+        }
+
+        var targetPid = (uint)processId.Value;
+        IntPtr bestHwnd = IntPtr.Zero;
+        long bestArea = 0;
+
+        EnumWindows((hwnd, _) =>
+        {
+            GetWindowThreadProcessId(hwnd, out var pid);
+            if (pid != targetPid || !IsCapturableWindow(hwnd))
+            {
+                return true;
+            }
+
+            if (GetClientRect(hwnd, out var rc))
+            {
+                var area = (long)Math.Max(0, rc.Right - rc.Left) * Math.Max(0, rc.Bottom - rc.Top);
+                if (area > bestArea)
+                {
+                    bestArea = area;
+                    bestHwnd = hwnd;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+
+        return bestHwnd;
+    }
+
+    private static bool IsCapturableWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd))
+        {
+            return false;
+        }
+
+        var exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+        if ((exStyle & WS_EX_TOOLWINDOW) != 0)
+        {
+            return false;
+        }
+
+        if (!GetClientRect(hwnd, out var rect))
+        {
+            return false;
+        }
+
+        return (rect.Right - rect.Left) >= 200 && (rect.Bottom - rect.Top) >= 150;
+    }
+
+    private bool Initialize(out string? error)
+    {
+        error = null;
         try
         {
             if (!GetClientRect(_hwnd, out var rect))
             {
+                error = "無法讀取目標遊戲視窗區域。";
                 return false;
             }
 
-            _width = Math.Max(2, (rect.Right - rect.Left) & ~1);
-            _height = Math.Max(2, (rect.Bottom - rect.Top) & ~1);
-            if (_width < 64 || _height < 64)
+            var initialW = Math.Max(2, (rect.Right - rect.Left) & ~1);
+            var initialH = Math.Max(2, (rect.Bottom - rect.Top) & ~1);
+            if (initialW < 64 || initialH < 64)
             {
+                error = $"目標視窗尺寸過小 ({initialW}x{initialH})，無法建立視窗擷取。";
                 return false;
             }
 
@@ -79,13 +174,14 @@ public sealed class WgcWindowCapture : IAsyncDisposable
                 null,
                 DriverType.Hardware,
                 DeviceCreationFlags.BgraSupport,
-                [FeatureLevel.Level_11_0],
+                [FeatureLevel.Level_11_0, FeatureLevel.Level_10_1, FeatureLevel.Level_10_0],
                 out _d3dDevice,
                 out _,
                 out _d3dContext);
 
             if (_d3dDevice is null || _d3dContext is null)
             {
+                error = "無法建立 Direct3D11 硬體裝置供 WGC 使用。";
                 return false;
             }
 
@@ -93,13 +189,20 @@ public sealed class WgcWindowCapture : IAsyncDisposable
             var hr = CreateDirect3D11DeviceFromDXGIDevice(dxgiDevice.NativePointer, out var winrtDevicePtr);
             if (hr != 0 || winrtDevicePtr == IntPtr.Zero)
             {
+                error = $"CreateDirect3D11DeviceFromDXGIDevice 失敗 (HRESULT=0x{hr:X8})。";
                 return false;
             }
 
-            var winrtDevice = MarshalInterface<IDirect3DDevice>.FromAbi(winrtDevicePtr);
-            Marshal.Release(winrtDevicePtr);
+            try
+            {
+                _winrtDevice = MarshalInterface<IDirect3DDevice>.FromAbi(winrtDevicePtr);
+            }
+            finally
+            {
+                Marshal.Release(winrtDevicePtr);
+            }
 
-            var item = CreateCaptureItemForWindow(_hwnd);
+            var item = CreateCaptureItemForWindow(_hwnd, out error);
             if (item is null)
             {
                 return false;
@@ -107,36 +210,38 @@ public sealed class WgcWindowCapture : IAsyncDisposable
 
             _width = Math.Max(2, item.Size.Width & ~1);
             _height = Math.Max(2, item.Size.Height & ~1);
-
-            _stagingTexture = _d3dDevice.CreateTexture2D(new Texture2DDescription
+            if (_width < 64 || _height < 64)
             {
-                Width = (uint)_width,
-                Height = (uint)_height,
-                MipLevels = 1,
-                ArraySize = 1,
-                Format = Format.B8G8R8A8_UNorm,
-                SampleDescription = new SampleDescription(1, 0),
-                Usage = ResourceUsage.Staging,
-                BindFlags = BindFlags.None,
-                CPUAccessFlags = CpuAccessFlags.Read,
-                MiscFlags = ResourceOptionFlags.None
-            });
+                _width = initialW;
+                _height = initialH;
+            }
+
+            _stagingWidth = _width;
+            _stagingHeight = _height;
+            _stagingTexture = CreateStagingTexture(_width, _height);
+
+            var frameBytes = _width * _height * 4;
+            _frontFrame = new byte[frameBytes];
+            _backFrame = new byte[frameBytes];
 
             var pipeName = $"owlrec_wgc_{Guid.NewGuid():N}";
             PipePath = $@"\\.\pipe\{pipeName}";
+            var pipeBufferBytes = Math.Clamp(frameBytes * 2, 2 * 1024 * 1024, 16 * 1024 * 1024);
             _pipeServer = new NamedPipeServerStream(
                 pipeName,
                 PipeDirection.Out,
                 1,
                 PipeTransmissionMode.Byte,
-                PipeOptions.Asynchronous);
+                PipeOptions.Asynchronous,
+                inBufferSize: 0,
+                outBufferSize: pipeBufferBytes);
 
             item.Closed += (_, _) => CaptureStopped?.Invoke("目標遊戲視窗已關閉");
 
             _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
-                winrtDevice,
+                _winrtDevice,
                 DirectXPixelFormat.B8G8R8A8UIntNormalized,
-                2,
+                3,
                 new Windows.Graphics.SizeInt32(_width, _height));
 
             _framePool.FrameArrived += OnFrameArrived;
@@ -144,19 +249,48 @@ public sealed class WgcWindowCapture : IAsyncDisposable
 
             if (ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "IsBorderRequired"))
             {
-                try { typeof(GraphicsCaptureSession).GetProperty("IsBorderRequired")?.SetValue(_session, false); } catch { }
+                try
+                {
+                    typeof(GraphicsCaptureSession).GetProperty("IsBorderRequired")?.SetValue(_session, false);
+                }
+                catch { }
+            }
+
+            if (ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "IsCursorCaptureEnabled"))
+            {
+                try { _session.IsCursorCaptureEnabled = true; } catch { }
             }
 
             _session.StartCapture();
-            _pumpTask = Task.Factory.StartNew(PumpLoopAsync, TaskCreationOptions.LongRunning).Unwrap();
+            _pumpTask = Task.Factory.StartNew(
+                () => PumpLoopAsync().GetAwaiter().GetResult(),
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            error ??= $"WGC 初始化異常：{ex.Message}";
             DisposeSync();
             return false;
         }
     }
+
+    private ID3D11Texture2D CreateStagingTexture(int width, int height) =>
+        _d3dDevice!.CreateTexture2D(new Texture2DDescription
+        {
+            Width = (uint)width,
+            Height = (uint)height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Staging,
+            BindFlags = BindFlags.None,
+            CPUAccessFlags = CpuAccessFlags.Read,
+            MiscFlags = ResourceOptionFlags.None
+        });
 
     private unsafe void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
     {
@@ -170,14 +304,33 @@ public sealed class WgcWindowCapture : IAsyncDisposable
             using var frame = sender.TryGetNextFrame();
             if (frame is null) return;
 
-            var access = frame.Surface.As<IDirect3DDxgiInterfaceAccess>();
-            var iid = typeof(ID3D11Texture2D).GUID;
-            var texPtr = access.GetInterface(ref iid);
-            if (texPtr == IntPtr.Zero) return;
+            var contentSize = frame.ContentSize;
+            if (contentSize.Width > 0 && contentSize.Height > 0 &&
+                (contentSize.Width != _stagingWidth || contentSize.Height != _stagingHeight))
+            {
+                var nextW = Math.Max(2, contentSize.Width & ~1);
+                var nextH = Math.Max(2, contentSize.Height & ~1);
+                _stagingWidth = nextW;
+                _stagingHeight = nextH;
+                _stagingTexture.Dispose();
+                _stagingTexture = CreateStagingTexture(nextW, nextH);
+                if (_winrtDevice is not null)
+                {
+                    _framePool?.Recreate(
+                        _winrtDevice,
+                        DirectXPixelFormat.B8G8R8A8UIntNormalized,
+                        3,
+                        new Windows.Graphics.SizeInt32(nextW, nextH));
+                }
+            }
 
-            using var srcTex = new ID3D11Texture2D(texPtr);
-            var copyW = Math.Min(_width, (int)srcTex.Description.Width);
-            var copyH = Math.Min(_height, (int)srcTex.Description.Height);
+            using var srcTex = TryGetD3D11TextureFromSurface(frame.Surface);
+            if (srcTex is null) return;
+
+            var srcDesc = srcTex.Description;
+            var copyW = Math.Min(_stagingWidth, (int)srcDesc.Width);
+            var copyH = Math.Min(_stagingHeight, (int)srcDesc.Height);
+            if (copyW <= 0 || copyH <= 0) return;
 
             _d3dContext.CopySubresourceRegion(
                 _stagingTexture,
@@ -189,26 +342,37 @@ public sealed class WgcWindowCapture : IAsyncDisposable
                 0,
                 new Vortice.Mathematics.Box(0, 0, 0, copyW, copyH, 1));
 
+            var targetBuf = _backFrame;
+            if (targetBuf is null) return;
+
             var mapped = _d3dContext.Map(_stagingTexture, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
             try
             {
-                var rowBytes = _width * 4;
-                var frameBytes = new byte[rowBytes * _height];
-                var srcBase = (byte*)mapped.DataPointer;
+                var pipeStride = _width * 4;
+                var drawW = Math.Min(_width, copyW);
+                var drawH = Math.Min(_height, copyH);
+                var drawBytes = drawW * 4;
 
-                for (var y = 0; y < _height; y++)
+                if (drawW < _width || drawH < _height)
                 {
-                    Marshal.Copy((IntPtr)(srcBase + (long)y * mapped.RowPitch), frameBytes, y * rowBytes, rowBytes);
+                    Array.Clear(targetBuf, 0, targetBuf.Length);
                 }
 
-                lock (_frameGate)
+                var srcBase = (byte*)mapped.DataPointer;
+                for (var y = 0; y < drawH; y++)
                 {
-                    _latestFrame = frameBytes;
+                    Marshal.Copy((IntPtr)(srcBase + (long)y * mapped.RowPitch), targetBuf, y * pipeStride, drawBytes);
                 }
             }
             finally
             {
                 _d3dContext.Unmap(_stagingTexture, 0);
+            }
+
+            lock (_frameGate)
+            {
+                _backFrame = _frontFrame;
+                _frontFrame = targetBuf;
             }
         }
         catch
@@ -231,41 +395,57 @@ public sealed class WgcWindowCapture : IAsyncDisposable
             return;
         }
 
-        var intervalMs = 1000.0 / _fps;
+        var intervalTicks = Stopwatch.Frequency / (double)_fps;
         var sw = Stopwatch.StartNew();
         long tick = 0;
-        var blankFrame = new byte[_width * _height * 4];
 
         while (!token.IsCancellationRequested && _pipeServer.IsConnected)
         {
-            tick++;
-            var targetMs = (long)(tick * intervalMs);
-            var waitMs = targetMs - sw.ElapsedMilliseconds;
-            if (waitMs > 1)
+            byte[]? frameToSend;
+            lock (_frameGate)
+            {
+                frameToSend = _frontFrame;
+            }
+
+            if (frameToSend is not null)
             {
                 try
                 {
-                    await Task.Delay((int)waitMs, token);
+                    await _pipeServer.WriteAsync(frameToSend.AsMemory(), token);
                 }
-                catch (OperationCanceledException)
+                catch
                 {
                     break;
                 }
             }
 
-            byte[] frameToSend;
-            lock (_frameGate)
+            tick++;
+            var targetTicks = (long)(tick * intervalTicks);
+            var remainingTicks = targetTicks - sw.ElapsedTicks;
+            if (remainingTicks > 0)
             {
-                frameToSend = _latestFrame ?? blankFrame;
-            }
+                var remainingMs = (int)(remainingTicks * 1000 / Stopwatch.Frequency);
+                if (remainingMs > 2)
+                {
+                    try
+                    {
+                        await Task.Delay(remainingMs - 1, token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                }
 
-            try
-            {
-                await _pipeServer.WriteAsync(frameToSend, token);
+                while (!token.IsCancellationRequested && sw.ElapsedTicks < targetTicks)
+                {
+                    Thread.SpinWait(20);
+                }
             }
-            catch
+            else if (-remainingTicks > intervalTicks * 3)
             {
-                break;
+                // Resync pace if blocked briefly so bursts do not flood downstream.
+                tick = (long)(sw.ElapsedTicks / intervalTicks);
             }
         }
     }
@@ -293,41 +473,109 @@ public sealed class WgcWindowCapture : IAsyncDisposable
         _cts.Dispose();
     }
 
-    private static GraphicsCaptureItem? CreateCaptureItemForWindow(IntPtr hwnd)
+    private static unsafe GraphicsCaptureItem? CreateCaptureItemForWindow(IntPtr hwnd, out string? error)
     {
-        var interop = GraphicsCaptureItem.As<IGraphicsCaptureItemInterop>();
-        var iid = new Guid("79C3F95B-31F7-4EC2-A464-632EF5D30760"); // IGraphicsCaptureItem
-        var ptr = interop.CreateForWindow(hwnd, ref iid);
-        if (ptr == IntPtr.Zero) return null;
+        error = null;
+        IntPtr hString = IntPtr.Zero;
+        IntPtr factoryPtr = IntPtr.Zero;
+        IntPtr itemPtr = IntPtr.Zero;
+
         try
         {
-            return MarshalInterface<GraphicsCaptureItem>.FromAbi(ptr);
+            const string className = "Windows.Graphics.Capture.GraphicsCaptureItem";
+            var hr = WindowsCreateString(className, (uint)className.Length, out hString);
+            if (hr != 0 || hString == IntPtr.Zero)
+            {
+                error = $"WindowsCreateString 失敗 (HRESULT=0x{hr:X8})。";
+                return null;
+            }
+
+            var iidInterop = IidIGraphicsCaptureItemInterop;
+            hr = RoGetActivationFactory(hString, ref iidInterop, out factoryPtr);
+            if (hr != 0 || factoryPtr == IntPtr.Zero)
+            {
+                error = $"RoGetActivationFactory(IGraphicsCaptureItemInterop) 失敗 (HRESULT=0x{hr:X8})。";
+                return null;
+            }
+
+            // IGraphicsCaptureItemInterop inherits IUnknown (slots 0..2); CreateForWindow is vtable slot 3.
+            var vtable = *(IntPtr**)factoryPtr;
+            var createForWindow = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, Guid*, IntPtr*, int>)vtable[3];
+            var iidItem = IidIGraphicsCaptureItem;
+            hr = createForWindow(factoryPtr, hwnd, &iidItem, &itemPtr);
+            if (hr != 0 || itemPtr == IntPtr.Zero)
+            {
+                error = $"CreateForWindow 失敗 (HRESULT=0x{hr:X8})。";
+                return null;
+            }
+
+            return MarshalInterface<GraphicsCaptureItem>.FromAbi(itemPtr);
         }
         finally
         {
-            Marshal.Release(ptr);
+            if (itemPtr != IntPtr.Zero) Marshal.Release(itemPtr);
+            if (factoryPtr != IntPtr.Zero) Marshal.Release(factoryPtr);
+            if (hString != IntPtr.Zero) WindowsDeleteString(hString);
         }
     }
 
-    [ComImport]
-    [System.Runtime.InteropServices.Guid("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IGraphicsCaptureItemInterop
+    private static unsafe ID3D11Texture2D? TryGetD3D11TextureFromSurface(IDirect3DSurface surface)
     {
-        IntPtr CreateForWindow(IntPtr window, ref Guid iid);
-        IntPtr CreateForMonitor(IntPtr monitor, ref Guid iid);
+        var surfacePtr = ((IWinRTObject)surface).NativeObject.ThisPtr;
+        if (surfacePtr == IntPtr.Zero) return null;
+
+        var iidAccess = IidIDirect3DDxgiInterfaceAccess;
+        var hr = Marshal.QueryInterface(surfacePtr, ref iidAccess, out var accessPtr);
+        if (hr != 0 || accessPtr == IntPtr.Zero) return null;
+
+        try
+        {
+            // IDirect3DDxgiInterfaceAccess::GetInterface is vtable slot 3.
+            var vtable = *(IntPtr**)accessPtr;
+            var getInterface = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, IntPtr*, int>)vtable[3];
+            var iidTex = typeof(ID3D11Texture2D).GUID;
+            IntPtr texPtr = IntPtr.Zero;
+            hr = getInterface(accessPtr, &iidTex, &texPtr);
+            if (hr != 0 || texPtr == IntPtr.Zero) return null;
+            return new ID3D11Texture2D(texPtr);
+        }
+        finally
+        {
+            Marshal.Release(accessPtr);
+        }
     }
 
-    [ComImport]
-    [System.Runtime.InteropServices.Guid("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IDirect3DDxgiInterfaceAccess
-    {
-        IntPtr GetInterface(ref Guid iid);
-    }
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("combase.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern int WindowsCreateString(string sourceString, uint length, out IntPtr hstring);
+
+    [DllImport("combase.dll", ExactSpelling = true)]
+    private static extern int WindowsDeleteString(IntPtr hstring);
+
+    [DllImport("combase.dll", ExactSpelling = true)]
+    private static extern int RoGetActivationFactory(IntPtr activatableClassId, ref Guid iid, out IntPtr factory);
 
     [DllImport("d3d11.dll", EntryPoint = "CreateDirect3D11DeviceFromDXGIDevice")]
     private static extern int CreateDirect3D11DeviceFromDXGIDevice(IntPtr dxgiDevice, out IntPtr graphicsDevice);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
 
     [DllImport("user32.dll")]
     private static extern bool GetClientRect(IntPtr hwnd, out RECT lpRect);

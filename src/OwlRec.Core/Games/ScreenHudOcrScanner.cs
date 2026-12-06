@@ -227,8 +227,14 @@ internal sealed class ScreenHudOcrScanner : IDisposable
         var ocrW = width;
         var ocrH = height;
 
-        // 2x upscale smaller HUD crops so 16-22px game fonts meet Windows OCR minimum height cleanly.
-        if (width < 1100 || height < 360)
+        // 3x upscale very compact HUD pills (e.g. 14px TFT stage/level tags); 2x upscale medium regions.
+        if (height < 120 && width < 640)
+        {
+            ocrW = width * 3;
+            ocrH = height * 3;
+            ocrBgra = UpscaleNxBgra(bgra, width, height, 3);
+        }
+        else if (width < 1100 || height < 360)
         {
             ocrW = width * 2;
             ocrH = height * 2;
@@ -236,7 +242,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
         }
 
         var text = await RecognizeBgraAsync(ocrBgra, ocrW, ocrH, ct);
-        if (CountNonWhitespace(text) >= 2)
+        if (CountNonWhitespace(text) >= 2 && (height >= 120 || ContainsDigitOrLetter(text)))
         {
             return text;
         }
@@ -247,6 +253,46 @@ internal sealed class ScreenHudOcrScanner : IDisposable
         if (string.IsNullOrWhiteSpace(contrastText)) return text;
         if (string.IsNullOrWhiteSpace(text)) return contrastText;
         return $"{text}\n{contrastText}";
+    }
+
+    private static bool ContainsDigitOrLetter(string? text) =>
+        !string.IsNullOrEmpty(text) && text.Any(char.IsLetterOrDigit);
+
+    private static byte[] UpscaleNxBgra(byte[] src, int srcW, int srcH, int factor)
+    {
+        var dstW = srcW * factor;
+        var dstH = srcH * factor;
+        var dst = new byte[dstW * dstH * 4];
+        var srcStride = srcW * 4;
+        var dstStride = dstW * 4;
+
+        for (var y = 0; y < srcH; y++)
+        {
+            var srcRow = y * srcStride;
+            for (var x = 0; x < srcW; x++)
+            {
+                var si = srcRow + x * 4;
+                var b = src[si];
+                var g = src[si + 1];
+                var r = src[si + 2];
+                var a = src[si + 3];
+
+                for (var dy = 0; dy < factor; dy++)
+                {
+                    var di = (y * factor + dy) * dstStride + x * factor * 4;
+                    for (var dx = 0; dx < factor; dx++)
+                    {
+                        var px = di + dx * 4;
+                        dst[px] = b;
+                        dst[px + 1] = g;
+                        dst[px + 2] = r;
+                        dst[px + 3] = a;
+                    }
+                }
+            }
+        }
+
+        return dst;
     }
 
     private async Task<string> RecognizeBgraAsync(byte[] bgra, int width, int height, CancellationToken ct)

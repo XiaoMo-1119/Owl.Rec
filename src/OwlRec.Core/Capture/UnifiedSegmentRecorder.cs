@@ -97,7 +97,8 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
                 _fullMatchPin = null;
             }
 
-            var canTryZeroCopy = settings.CaptureSource != CaptureSourceMode.GameWindowWgc &&
+            var canTryZeroCopy = (settings.CaptureSource != CaptureSourceMode.GameWindowWgc ||
+                                  (targetWindowHandle == IntPtr.Zero && targetProcessId is not > 0)) &&
                                  settings.Resolution != VideoResolutionPreset.P720 &&
                                  (_activeEncoder is "h264_nvenc" or "h264_amf" or "hevc_nvenc" or "hevc_amf");
 
@@ -147,18 +148,37 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
 
         var useWgc = !useGdigrabFallback &&
                      settings.CaptureSource == CaptureSourceMode.GameWindowWgc &&
-                     targetWindowHandle != IntPtr.Zero;
+                     (targetWindowHandle != IntPtr.Zero || resolvedPid is > 0);
 
         if (useWgc)
         {
-            _wgcCapture = WgcWindowCapture.TryStart(targetWindowHandle, settings.Fps);
-            if (_wgcCapture is null)
+            var resolvedHwnd = WgcWindowCapture.ResolveBestWindowHandle(resolvedPid, targetWindowHandle);
+            for (var attempt = 0; attempt < 4 && resolvedHwnd == IntPtr.Zero && resolvedPid is > 0; attempt++)
             {
-                useWgc = false;
+                await Task.Delay(250, ct);
+                resolvedHwnd = WgcWindowCapture.ResolveBestWindowHandle(resolvedPid, targetWindowHandle);
+            }
+
+            if (resolvedHwnd != IntPtr.Zero)
+            {
+                _wgcCapture = WgcWindowCapture.TryStart(resolvedHwnd, settings.Fps, out var wgcError);
+                if (_wgcCapture is null)
+                {
+                    if (!string.IsNullOrWhiteSpace(wgcError))
+                    {
+                        WriteDiagnosticLog($"WGC window capture failed ({wgcError}); falling back to DXGI monitor capture.");
+                    }
+                    useWgc = false;
+                }
+                else
+                {
+                    _wgcCapture.CaptureStopped += msg => RecorderError?.Invoke(msg);
+                }
             }
             else
             {
-                _wgcCapture.CaptureStopped += msg => RecorderError?.Invoke(msg);
+                WriteDiagnosticLog("WGC window capture could not resolve a visible game window (HWND=0); falling back to DXGI monitor capture.");
+                useWgc = false;
             }
         }
 
@@ -761,7 +781,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         string? videoFilter;
         if (wgc is not null)
         {
-            args.Add($"-f rawvideo -pix_fmt bgra -s {wgc.Width}x{wgc.Height} -r {fps} -i \"{wgc.PipePath}\"");
+            args.Add($"-f rawvideo -pix_fmt bgra -s {wgc.Width}x{wgc.Height} -r {wgc.Fps} -i \"{wgc.PipePath}\"");
             videoFilter = wgc.Width != targetW || wgc.Height != targetH
                 ? $"scale={targetW}:{targetH}:flags=fast_bilinear,format=nv12"
                 : "format=nv12";

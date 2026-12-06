@@ -350,9 +350,9 @@ public sealed class AppSettings
         return "en";
     }
 
-    public int SettingsSchemaVersion { get; set; } = 12;
+    public int SettingsSchemaVersion { get; set; } = 13;
     public string Language { get; set; } = DetectDefaultLanguage();
-    public CaptureSourceMode CaptureSource { get; set; } = CaptureSourceMode.AutoGameMonitorDxgi;
+    public CaptureSourceMode CaptureSource { get; set; } = CaptureSourceMode.GameWindowWgc;
     public int MonitorIndex { get; set; } = 0;
     public VideoResolutionPreset Resolution { get; set; } = VideoResolutionPreset.P1080;
     public int Fps { get; set; } = 60;
@@ -638,6 +638,16 @@ public sealed class AppSettings
             }
 
             SettingsSchemaVersion = 12;
+        }
+
+        if (SettingsSchemaVersion < 13)
+        {
+            if (CaptureSource == CaptureSourceMode.AutoGameMonitorDxgi)
+            {
+                CaptureSource = CaptureSourceMode.GameWindowWgc;
+            }
+
+            SettingsSchemaVersion = 13;
         }
 
         WindowWidth = WindowWidth is { } ww && double.IsFinite(ww) && ww > 0

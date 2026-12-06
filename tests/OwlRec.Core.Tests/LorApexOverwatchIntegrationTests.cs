@@ -329,6 +329,7 @@ public class LorApexOverwatchIntegrationTests
 
         var stage = parser.ParseHudText("Stage 2-1", t0);
         Assert.Contains(stage, e => e.EventType == TimelineEventType.Objective && e.Label == "Stage 2-1");
+        Assert.Contains(stage, e => e.EventType == TimelineEventType.Objective && e.Label == "增幅裝置 (Stage 2-1)");
 
         // Same stage repeated must be deduplicated
         Assert.Empty(parser.ParseHudText("2-1", t0.AddSeconds(2)));
@@ -340,13 +341,17 @@ public class LorApexOverwatchIntegrationTests
         var carousel = parser.ParseHudText("共同選秀 CAROUSEL", t0.AddSeconds(10));
         Assert.Contains(carousel, e => e.EventType == TimelineEventType.Objective && e.Label == "選秀");
 
-        var augment = parser.ParseHudText("選擇增幅裝置 AUGMENT", t0.AddSeconds(20));
+        // Explicit Augment banner inside the 30s cooldown from 2-1 is deduplicated
+        Assert.Empty(parser.ParseHudText("選擇增幅裝置 AUGMENT", t0.AddSeconds(20)));
+
+        // Explicit Augment banner outside the 30s cooldown triggers normally
+        var augment = parser.ParseHudText("選擇增幅裝置 AUGMENT", t0.AddSeconds(35));
         Assert.Contains(augment, e => e.EventType == TimelineEventType.Objective && e.Label == "增幅裝置");
 
-        var star3 = parser.ParseHudText("三星升級 Jinx ★★★", t0.AddSeconds(30));
+        var star3 = parser.ParseHudText("三星升級 Jinx ★★★", t0.AddSeconds(45));
         Assert.Contains(star3, e => e.EventType == TimelineEventType.Multikill && e.Label == "三星升級");
 
-        var win = parser.ParseHudText("回合勝利 ROUND WIN", t0.AddSeconds(40));
+        var win = parser.ParseHudText("回合勝利 ROUND WIN", t0.AddSeconds(55));
         Assert.Contains(win, e => e.EventType == TimelineEventType.Kill && e.Label == "回合勝利");
 
         var placement = parser.ParseHudText("第 2 名", t0.AddSeconds(120));

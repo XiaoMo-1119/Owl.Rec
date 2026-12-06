@@ -159,6 +159,58 @@ public class TftAndValorantIntegrationTests
     }
 
     [Fact]
+    public void TftEventParser_SupportsAllPlayersLevelFallbackAugmentStagesAndScoreboardHp()
+    {
+        var parser = new TftEventParser();
+        var t0 = DateTimeOffset.Parse("2026-12-06T02:00:00Z");
+
+        // activePlayer omits level and currentHealth, while allPlayers includes level
+        var startJson = """
+            {
+              "activePlayer": { "riotId": "Kaice#TW1", "riotIdGameName": "Kaice" },
+              "allPlayers": [
+                { "riotId": "Enemy#01", "riotIdGameName": "Enemy", "level": 4 },
+                { "riotId": "Kaice#TW1", "riotIdGameName": "Kaice", "level": 3 }
+              ],
+              "gameData": { "gameMode": "TFT", "gameTime": 20.0 }
+            }
+            """;
+        var frame1 = parser.ParseLiveClientJson(startJson, t0);
+        Assert.Empty(frame1!.Events!);
+
+        // Scoreboard HP baseline (2 frames)
+        Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionScoreboard, "Enemy 100\nKaice 100", t0.AddSeconds(21), elapsedSeconds: 21));
+        Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionScoreboard, "Enemy 100\nKaice 100", t0.AddSeconds(22), elapsedSeconds: 22));
+
+        // allPlayers level increases 3 -> 4
+        var lv4Json = """
+            {
+              "activePlayer": { "riotId": "Kaice#TW1", "riotIdGameName": "Kaice" },
+              "allPlayers": [
+                { "riotId": "Kaice#TW1", "riotIdGameName": "Kaice", "level": 4 }
+              ],
+              "gameData": { "gameMode": "TFT", "gameTime": 95.0 }
+            }
+            """;
+        var frame2 = parser.ParseLiveClientJson(lv4Json, t0.AddSeconds(95));
+        Assert.Contains(frame2!.Events!, e => e.EventType == TimelineEventType.Assist && e.Label == "升級 (Lv.4)");
+
+        // Stage 1-1 -> 1-3 -> 2-1 automatically emits deterministic Augment (Stage 2-1)
+        parser.ParseHudRegion(TftEventParser.RegionStage, "1-1", t0.AddSeconds(10), elapsedSeconds: 10);
+        parser.ParseHudRegion(TftEventParser.RegionStage, "1-1", t0.AddSeconds(11), elapsedSeconds: 11);
+        parser.ParseHudRegion(TftEventParser.RegionStage, "1-3", t0.AddSeconds(65), elapsedSeconds: 65);
+        parser.ParseHudRegion(TftEventParser.RegionStage, "1-3", t0.AddSeconds(66), elapsedSeconds: 66);
+        parser.ParseHudRegion(TftEventParser.RegionStage, "2-1", t0.AddSeconds(120), elapsedSeconds: 120);
+        var s21 = parser.ParseHudRegion(TftEventParser.RegionStage, "2-1", t0.AddSeconds(121), elapsedSeconds: 121);
+        Assert.Contains(s21, e => e.EventType == TimelineEventType.Objective && e.Label == "增幅裝置 (Stage 2-1)");
+
+        // Scoreboard HP drops 100 -> 86 (2-frame confirmation) -> emits Round Loss (-14 HP)
+        Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionScoreboard, "Kaice 86", t0.AddSeconds(150), elapsedSeconds: 150));
+        var sbLoss = parser.ParseHudRegion(TftEventParser.RegionScoreboard, "Kaice 86", t0.AddSeconds(151), elapsedSeconds: 151);
+        Assert.Contains(sbLoss, e => e.EventType == TimelineEventType.Death && e.Label == "回合失利 (-14 HP)");
+    }
+
+    [Fact]
     public void ValorantEventParser_ParsesLockfilePresenceRoundsOvertimeAndMatchEnd()
     {
         Assert.True(ValorantEventParser.TryParseLockfileContent("Riot Client:1234:54321:secretpass:https", out var port, out var pass, out var proto));

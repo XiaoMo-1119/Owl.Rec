@@ -28,7 +28,8 @@ public class SettingsAndAudioTests
         Assert.Equal(CloseWindowBehavior.Ask, s.CloseBehavior);
         Assert.False(s.Audio.CaptureGameAudioOnly);
         Assert.Equal("XiaoMo-1119/Owl.Rec", s.GitHubRepo);
-        Assert.Equal(12, s.SettingsSchemaVersion);
+        Assert.Equal(13, s.SettingsSchemaVersion);
+        Assert.Equal(CaptureSourceMode.GameWindowWgc, s.CaptureSource);
         Assert.False(s.OutputDirectoryIsCustom);
         Assert.Equal("rows", s.LibraryViewMode);
         Assert.False(s.DisclaimerAccepted);
@@ -73,7 +74,7 @@ public class SettingsAndAudioTests
         Assert.Equal("Ctrl+F4", s.Hotkeys.ToggleRecording);
         Assert.Equal("F9", s.Hotkeys.AddBookmark);
         Assert.Equal(AppSettings.GetDefaultOutputDirectory(), s.OutputDirectory);
-        Assert.Equal(12, s.SettingsSchemaVersion);
+        Assert.Equal(13, s.SettingsSchemaVersion);
     }
 
     [Fact]
@@ -101,7 +102,7 @@ public class SettingsAndAudioTests
         Assert.Equal("F10", s.Hotkeys.SaveReplay);
         Assert.Equal("F11", s.Hotkeys.ToggleRecording);
         Assert.Equal("F12", s.Hotkeys.AddBookmark);
-        Assert.Equal(12, s.SettingsSchemaVersion);
+        Assert.Equal(13, s.SettingsSchemaVersion);
 
         var lowZoom = new AppSettings { UiZoomPercent = 20 };
         lowZoom.Normalize();
@@ -520,7 +521,7 @@ public class SettingsAndAudioTests
 
         settings.Normalize();
 
-        Assert.Equal(12, settings.SettingsSchemaVersion);
+        Assert.Equal(13, settings.SettingsSchemaVersion);
         Assert.DoesNotContain(settings.GameProfiles, g => g.GameId is "auto_krita" or "steam_280680");
         Assert.Contains(settings.GameProfiles, g => g.GameId == "custom_krita_manual");
         Assert.Contains(settings.GameProfiles, g => g.GameId == "steam_1245620");
@@ -576,7 +577,7 @@ public class SettingsAndAudioTests
 
         settings.Normalize();
 
-        Assert.Equal(12, settings.SettingsSchemaVersion);
+        Assert.Equal(13, settings.SettingsSchemaVersion);
         Assert.False(settings.EnableDetectionToast);
         Assert.False(settings.EnableAutoEventToast);
         Assert.Equal(150, settings.NotificationScalePercent);
@@ -771,7 +772,7 @@ public class SettingsAndAudioTests
             OutputDirectory = oldPerUserVideos
         };
         migratedDefault.Normalize();
-        Assert.Equal(12, migratedDefault.SettingsSchemaVersion);
+        Assert.Equal(13, migratedDefault.SettingsSchemaVersion);
         Assert.False(migratedDefault.OutputDirectoryIsCustom);
         Assert.Equal(AppSettings.GetDefaultOutputDirectory(), migratedDefault.OutputDirectory);
 
@@ -830,7 +831,7 @@ public class SettingsAndAudioTests
     public void V11Migration_UpgradesDefaultPreRoll15To30AndPreservesCustomPreRoll()
     {
         var defaults = new AppSettings();
-        Assert.Equal(12, defaults.SettingsSchemaVersion);
+        Assert.Equal(13, defaults.SettingsSchemaVersion);
         Assert.Equal(30, Assert.Single(defaults.GameProfiles).PreRollSeconds);
         Assert.Equal(30, new EventCoalescer().PreRollSeconds);
 
@@ -846,7 +847,7 @@ public class SettingsAndAudioTests
 
         settings.Normalize();
 
-        Assert.Equal(12, settings.SettingsSchemaVersion);
+        Assert.Equal(13, settings.SettingsSchemaVersion);
         Assert.Equal(30, Assert.Single(settings.GameProfiles, g => g.GameId == "lol").PreRollSeconds);
         Assert.Equal(25, Assert.Single(settings.GameProfiles, g => g.GameId == "tft").PreRollSeconds);
     }
@@ -899,7 +900,12 @@ public class SettingsAndAudioTests
 
         s.Normalize();
 
-        Assert.Equal(12, s.SettingsSchemaVersion);
+        Assert.Equal(13, s.SettingsSchemaVersion);
+        Assert.Equal(CaptureSourceMode.GameWindowWgc, s.CaptureSource);
+        var customMon = new AppSettings { SettingsSchemaVersion = 12, CaptureSource = CaptureSourceMode.SpecificMonitorDxgi };
+        customMon.Normalize();
+        Assert.Equal(13, customMon.SettingsSchemaVersion);
+        Assert.Equal(CaptureSourceMode.SpecificMonitorDxgi, customMon.CaptureSource);
         Assert.Equal(600, s.WindowWidth);
         Assert.Equal(4320, s.WindowHeight);
         Assert.True(s.WindowMaximized);

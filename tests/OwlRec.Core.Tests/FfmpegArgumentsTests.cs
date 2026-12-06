@@ -127,6 +127,63 @@ public sealed class FfmpegArgumentsTests : IDisposable
         Assert.Contains("-tag:v hvc1", x265Args);
     }
 
+    [Fact]
+    public async Task WgcRawvideoPipeArgumentsEncodeValidSegmentsWithRealFfmpeg()
+    {
+        var loc = new FfmpegProvisioner(new AppPaths(_tempDir)).Resolve();
+        Assert.True(loc.IsReady);
+
+        var settings = new AppSettings
+        {
+            CaptureSource = CaptureSourceMode.GameWindowWgc,
+            Fps = 60,
+            Resolution = VideoResolutionPreset.P720,
+            VideoBitrateKbps = 6000
+        };
+
+        var available = await new EncoderProber().ProbeAvailableEncodersAsync(loc.FfmpegPath);
+        var encoder = EncoderProber.ResolveEncoder(EncoderPreference.Auto, VideoCodec.H264, available);
+
+        var rawArgs = UnifiedSegmentRecorder.BuildFfmpegArguments(
+            settings, encoder, 0, 1280, 720, null,
+            useZeroCopyGpu: false, useGdigrabFallback: false,
+            null, null, _tempDir);
+
+        // Verify simulated WGC rawvideo BGRA stream works seamlessly with real FFmpeg output arguments
+        var outputStartIdx = rawArgs.IndexOf("-vf", StringComparison.Ordinal);
+        Assert.True(outputStartIdx > 0);
+        var outputPart = rawArgs[outputStartIdx..].Replace("hwdownload,format=bgra,", string.Empty);
+
+        var testArgs =
+            "-y -hide_banner -loglevel error " +
+            "-f rawvideo -pix_fmt bgra -s 1280x720 -r 60 -i - " +
+            outputPart;
+
+        using var proc = Process.Start(new ProcessStartInfo
+        {
+            FileName = loc.FfmpegPath,
+            Arguments = testArgs,
+            RedirectStandardInput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        })!;
+
+        var singleFrame = new byte[1280 * 720 * 4];
+        for (var i = 0; i < 65; i++)
+        {
+            await proc.StandardInput.BaseStream.WriteAsync(singleFrame);
+        }
+        await proc.StandardInput.BaseStream.FlushAsync();
+        proc.StandardInput.Close();
+
+        var stderr = await proc.StandardError.ReadToEndAsync();
+        await proc.WaitForExitAsync();
+
+        Assert.True(proc.ExitCode == 0, $"FFmpeg WGC rawvideo exited with {proc.ExitCode}: {stderr}");
+        Assert.NotEmpty(Directory.GetFiles(_tempDir, "seg_*.ts"));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }

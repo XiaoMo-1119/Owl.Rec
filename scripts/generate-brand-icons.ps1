@@ -134,7 +134,28 @@ function New-RoundedRectPath([float]$x, [float]$y, [float]$w, [float]$h, [float]
     return $path
 }
 
-function New-AppTileIconBitmap([int]$size, [System.Drawing.Bitmap]$owlSource) {
+function Get-NonTransparentBounds([System.Drawing.Bitmap]$bmp) {
+    $minX = $bmp.Width
+    $minY = $bmp.Height
+    $maxX = -1
+    $maxY = -1
+    for ($y = 0; $y -lt $bmp.Height; $y++) {
+        for ($x = 0; $x -lt $bmp.Width; $x++) {
+            if ($bmp.GetPixel($x, $y).A -gt 8) {
+                if ($x -lt $minX) { $minX = $x }
+                if ($y -lt $minY) { $minY = $y }
+                if ($x -gt $maxX) { $maxX = $x }
+                if ($y -gt $maxY) { $maxY = $y }
+            }
+        }
+    }
+    if ($maxX -lt $minX -or $maxY -lt $minY) {
+        return [System.Drawing.Rectangle]::new(0, 0, $bmp.Width, $bmp.Height)
+    }
+    return [System.Drawing.Rectangle]::new($minX, $minY, $maxX - $minX + 1, $maxY - $minY + 1)
+}
+
+function New-AppTileIconBitmap([int]$size, [System.Drawing.Bitmap]$owlSource, [System.Drawing.Rectangle]$owlTrimRect) {
     $bmp = [System.Drawing.Bitmap]::new($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.Clear([System.Drawing.Color]::Transparent)
@@ -204,20 +225,31 @@ function New-AppTileIconBitmap([int]$size, [System.Drawing.Bitmap]$owlSource) {
         $tilePath.Dispose()
     }
 
-    # Composite the exact in-app pure-white owl PNG centered cleanly inside the dark-neon tile
-    $owlBox = 86.0 * $u
-    $owlMargin = ($size - $owlBox) / 2.0
-    $g.DrawImage($owlSource, [float]$owlMargin, [float]($owlMargin + 1.0 * $u), [float]$owlBox, [float]$owlBox)
+    # Composite trimmed exact in-app pure-white owl PNG at balanced fuller scale (~68-70% of tile)
+    $maxOwlDim = 82.0 * $u
+    $aspect = $owlTrimRect.Width / [double]$owlTrimRect.Height
+    if ($aspect -ge 1.0) {
+        $destW = $maxOwlDim
+        $destH = $maxOwlDim / $aspect
+    }
+    else {
+        $destH = $maxOwlDim
+        $destW = $maxOwlDim * $aspect
+    }
+    $destX = ($size - $destW) / 2.0
+    $destY = (($size - $destH) / 2.0) + (2.0 * $u)
+    $destRect = [System.Drawing.RectangleF]::new([float]$destX, [float]$destY, [float]$destW, [float]$destH)
+    $g.DrawImage($owlSource, $destRect, [System.Drawing.RectangleF]$owlTrimRect, [System.Drawing.GraphicsUnit]::Pixel)
 
-    # Subtle REC coral dot & soft glow at top-right
-    $dotCx = 101.0 * $u
-    $dotCy = 27.0 * $u
-    $haloR = [Math]::Max(2.2, 8.0 * $u)
+    # Subtle REC coral dot & soft glow tucked neatly at top-right
+    $dotCx = 104.0 * $u
+    $dotCy = 24.0 * $u
+    $haloR = [Math]::Max(2.0, 6.8 * $u)
     $haloBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(58, 0xFB, 0x71, 0x85))
     $g.FillEllipse($haloBrush, [float]($dotCx - $haloR), [float]($dotCy - $haloR), [float](2 * $haloR), [float](2 * $haloR))
     $haloBrush.Dispose()
 
-    $dotR = [Math]::Max(1.4, 4.5 * $u)
+    $dotR = [Math]::Max(1.3, 4.0 * $u)
     $dotBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 0xFB, 0x71, 0x85))
     $g.FillEllipse($dotBrush, [float]($dotCx - $dotR), [float]($dotCy - $dotR), [float](2 * $dotR), [float](2 * $dotR))
     $dotBrush.Dispose()
@@ -226,8 +258,8 @@ function New-AppTileIconBitmap([int]$size, [System.Drawing.Bitmap]$owlSource) {
     return $bmp
 }
 
-function Get-AppTilePngBytes([int]$sz, [System.Drawing.Bitmap]$owlSource) {
-    $bmp = New-AppTileIconBitmap $sz $owlSource
+function Get-AppTilePngBytes([int]$sz, [System.Drawing.Bitmap]$owlSource, [System.Drawing.Rectangle]$owlTrimRect) {
+    $bmp = New-AppTileIconBitmap $sz $owlSource $owlTrimRect
     $ms = [System.IO.MemoryStream]::new()
     try {
         $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
@@ -248,7 +280,8 @@ if (-not (Test-Path $frontendLogo)) {
 
 $owlSource = [System.Drawing.Bitmap]::FromFile($appLogo)
 try {
-    $docsBmp = New-AppTileIconBitmap 256 $owlSource
+    $owlTrimRect = Get-NonTransparentBounds $owlSource
+    $docsBmp = New-AppTileIconBitmap 256 $owlSource $owlTrimRect
     try {
         $docsBmp.Save($docsLogo, [System.Drawing.Imaging.ImageFormat]::Png)
     }
@@ -261,7 +294,7 @@ try {
     foreach ($sz in $icoSizes) {
         $frames += [pscustomobject]@{
             Size = $sz
-            Data = (Get-AppTilePngBytes $sz $owlSource)
+            Data = (Get-AppTilePngBytes $sz $owlSource $owlTrimRect)
         }
     }
 }
