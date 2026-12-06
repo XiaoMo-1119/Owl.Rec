@@ -169,14 +169,14 @@ export function VideoPlayer({
         className={`w-full h-full object-contain cursor-pointer ${isFullscreen ? 'max-h-screen' : 'max-h-[560px]'}`}
       />
 
-      {/* Center Play Overlay when Paused */}
+      {/* Center Play Overlay when Paused (Crisp blue-violet button without blur smear) */}
       {!playing && (
         <button
           onClick={togglePlay}
-          className="btn-press absolute w-14 h-14 rounded-full dpm-glass-popover border border-white/25 flex items-center justify-center text-[#FFD47D] shadow-2xl cursor-pointer hover:scale-105"
+          className="absolute w-14 h-14 rounded-full bg-gradient-to-br from-[#6366F1] via-[#7C6BF6] to-[#8B5CF6] border border-white/40 flex items-center justify-center text-white shadow-[0_10px_30px_rgba(99,102,241,0.55)] hover:brightness-110 active:brightness-95 transition-[filter,box-shadow] duration-150 cursor-pointer"
           title={t('player.play')}
         >
-          <Play className="w-6 h-6 fill-current ml-0.5" />
+          <Play className="w-6 h-6 fill-white stroke-white ml-0.5" strokeWidth={1.5} />
         </button>
       )}
 

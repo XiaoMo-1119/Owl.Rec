@@ -26,7 +26,7 @@ import type {
 
 export function App() {
   const [tab, setTab] = useState<NavTab>('library');
-  const [appVersion, setAppVersion] = useState('1.4.0');
+  const [appVersion, setAppVersion] = useState('1.5.0');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [status, setStatus] = useState<RecorderStatusSnapshot | null>(null);
   const [mediaBaseUrl, setMediaBaseUrl] = useState('');
@@ -95,7 +95,7 @@ export function App() {
 
       const key = e.key.toLowerCase();
       if (e.ctrlKey || e.metaKey) {
-        // Keep Ctrl+K (OWLREC search) and normal editing keys (C/V/X/A/Z/Y) inside inputs
+        // Keep Ctrl+K (Owl.Rec search) and normal editing keys (C/V/X/A/Z/Y) inside inputs
         const isEditingKey = ['c', 'v', 'x', 'a', 'z', 'y'].includes(key);
         if (key === 'k' || (isEditingKey && (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA'))) {
           return;
@@ -129,7 +129,7 @@ export function App() {
     void (async () => {
       const boot = await api.getBootstrap();
       if (!active) return;
-      setAppVersion(boot.appVersion || '1.4.0');
+      setAppVersion(boot.appVersion || '1.5.0');
       setSettings(boot.settings);
       setStatus(boot.status);
       setMediaBaseUrl(boot.mediaServerBaseUrl);
@@ -164,7 +164,7 @@ export function App() {
     const offUpdateAvail = bridge.on<UpdateCheckResult>('update:available', (res) => {
       setUpdateInfo(res);
       if (res.hasUpdate) {
-        notify(`發現新版本 OWLREC beta ${res.latestVersion}`);
+        notify(`發現新版本 Owl.Rec beta ${res.latestVersion}`);
       }
     });
     const offUpdateDl = bridge.on<DownloadProgress>('update:downloadProgress', (dp) => {
@@ -302,7 +302,7 @@ export function App() {
       } else if (res.hasUpdate) {
         notify(`發現新版本 beta ${res.latestVersion}`);
       } else {
-        notify(`OWLREC beta ${res.currentVersion} 已是最新版本`);
+        notify(`Owl.Rec beta ${res.currentVersion} 已是最新版本`);
       }
     } finally {
       setCheckingUpdates(false);
@@ -371,7 +371,7 @@ export function App() {
   if (!settings || !status) {
     return (
       <div className="h-full dpm-ambient-bg flex items-center justify-center text-xs text-[#9B9C9E]">
-        正在載入 OWLREC...
+        正在載入 Owl.Rec...
       </div>
     );
   }
@@ -407,6 +407,7 @@ export function App() {
           status={status}
           replayBufferSeconds={settings.replayBufferSeconds}
           searchQuery={searchQuery}
+          showSearch={tab !== 'games'}
           onSearchChange={(q) => {
             setSearchQuery(q);
             if (tab !== 'library' || selectedClip) {

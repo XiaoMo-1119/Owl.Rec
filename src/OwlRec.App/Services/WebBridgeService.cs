@@ -66,7 +66,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.4.0";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.5.0";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -340,7 +340,7 @@ public sealed class WebBridgeService
                 {
                     using var dlg = new System.Windows.Forms.FolderBrowserDialog
                     {
-                        Description = "選擇 OWLREC 錄影儲存資料夾",
+                        Description = "選擇 Owl.Rec 錄影儲存資料夾",
                         UseDescriptionForTitle = true
                     };
                     return dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK ? dlg.SelectedPath : null;

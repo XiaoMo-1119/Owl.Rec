@@ -21,6 +21,7 @@ public sealed class TftEventParser
     private static readonly Regex WinStreak = new(@"\bwin[\s_-]*streak\s*[:=]?\s*(\d+)\b", LogOptions);
     private static readonly Regex Stage = new(@"\b(?:stage|round)\s*[:=]?\s*(\d+\s*-\s*\d+)\b", LogOptions);
     private static readonly Regex ThreeStar = new(@"\b3[\s_-]*star\b|三星", LogOptions);
+    private static readonly Regex TwoStar = new(@"\b2[\s_-]*star\b|二星|兩星|两星", LogOptions);
     private static readonly Regex Objective = new(@"\b(carousel|augment)\b", LogOptions);
     private static readonly Regex RoundLoss = new(@"\bround[\s:_-]*(?:loss|lost|defeat)\b|\b(?:lost|lose)\s+(?:the\s+)?round\b", LogOptions);
     private static readonly Regex RoundWin = new(@"\bround[\s:_-]*(?:win|won|victory)\b|\bwon\s+(?:the\s+)?round\b|\bplayer[\s:_-]*eliminat(?:ed|ion)\b", LogOptions);
@@ -117,6 +118,8 @@ public sealed class TftEventParser
             return new DetectedGameEvent(Id, TimelineEventType.Multikill, $"{wins} 連勝", timestampUtc);
         if (ThreeStar.IsMatch(line))
             return new DetectedGameEvent(Id, TimelineEventType.Multikill, "三星升級", timestampUtc);
+        if (TwoStar.IsMatch(line))
+            return new DetectedGameEvent(Id, TimelineEventType.Multikill, "二星升級", timestampUtc);
         if (RoundLoss.IsMatch(line))
             return new DetectedGameEvent(Id, TimelineEventType.Death, "回合失利", timestampUtc);
         if (RoundWin.IsMatch(line))

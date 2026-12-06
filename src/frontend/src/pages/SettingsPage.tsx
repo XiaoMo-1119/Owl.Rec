@@ -222,7 +222,7 @@ export function SettingsPage({
   const activeMonitor = monitors.find((m) => m.index === settings.monitorIndex) ?? monitors[0];
   const recommendedBitrateKbps = getRecommendedBitrateKbps(settings.resolution, settings.fps, activeMonitor);
   const latestChangelog = changelog.length > 0 ? changelog[0] : null;
-  const fullReleasesUrl = `https://github.com/${settings.gitHubRepo || 'Kaice1119/OWLREC'}/releases`;
+  const fullReleasesUrl = `https://github.com/${settings.gitHubRepo || 'Kaice1119/Owl.Rec'}/releases`;
 
   return (
     <div className="h-full overflow-y-auto p-6 pb-14 space-y-6 max-w-4xl mx-auto">
@@ -298,8 +298,9 @@ export function SettingsPage({
             </div>
           </section>
 
+          {/* Startup Section */}
           <section className="dpm-glass neon-edge-bottom neon-edge-bottom--cyan rounded-md p-5 space-y-4 text-xs">
-            <h2 className="text-[11px] font-bold text-[#82DBF7] uppercase tracking-[0.08em]">{t('settings.startupNotify')}</h2>
+            <h2 className="text-[11px] font-bold text-[#82DBF7] uppercase tracking-[0.08em]">{t('settings.startupSection')}</h2>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <label className="flex items-center justify-between p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
@@ -332,9 +333,52 @@ export function SettingsPage({
                   className="w-4 h-4 accent-[#A6B0F2]"
                 />
               </label>
+            </div>
+          </section>
 
-              <label className="flex items-center justify-between p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
-                <div>
+          {/* Notifications & Sound Section */}
+          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--purple rounded-md p-5 space-y-4 text-xs">
+            <h2 className="text-[11px] font-bold text-[#DECCFB] uppercase tracking-[0.08em]">{t('settings.notifySection')}</h2>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <label className="flex items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+                <div className="min-w-0">
+                  <p className="font-semibold text-white">{t('settings.manualToast')}</p>
+                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.manualToastDesc')}</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.enableManualToastOverlay ?? settings.enableToastOverlay}
+                  onChange={(e) =>
+                    patch({
+                      enableManualToastOverlay: e.target.checked,
+                      enableToastOverlay: e.target.checked || (settings.enableAutoToastOverlay ?? true),
+                    })
+                  }
+                  className="w-4 h-4 accent-[#A6B0F2] shrink-0"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+                <div className="min-w-0">
+                  <p className="font-semibold text-white">{t('settings.autoToast')}</p>
+                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.autoToastDesc')}</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.enableAutoToastOverlay ?? settings.enableToastOverlay}
+                  onChange={(e) =>
+                    patch({
+                      enableAutoToastOverlay: e.target.checked,
+                      enableToastOverlay: (settings.enableManualToastOverlay ?? true) || e.target.checked,
+                    })
+                  }
+                  className="w-4 h-4 accent-[#A6B0F2] shrink-0"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+                <div className="min-w-0">
                   <p className="font-semibold text-white">{t('settings.soundFeedback')}</p>
                   <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.soundFeedbackDesc')}</p>
                 </div>
@@ -342,20 +386,7 @@ export function SettingsPage({
                   type="checkbox"
                   checked={settings.enableSoundFeedback}
                   onChange={(e) => patch({ enableSoundFeedback: e.target.checked })}
-                  className="w-4 h-4 accent-[#A6B0F2]"
-                />
-              </label>
-
-              <label className="flex items-center justify-between p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
-                <div>
-                  <p className="font-semibold text-white">{t('settings.toastOverlay')}</p>
-                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.toastOverlayDesc')}</p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.enableToastOverlay}
-                  onChange={(e) => patch({ enableToastOverlay: e.target.checked })}
-                  className="w-4 h-4 accent-[#A6B0F2]"
+                  className="w-4 h-4 accent-[#A6B0F2] shrink-0"
                 />
               </label>
             </div>
@@ -841,7 +872,7 @@ export function SettingsPage({
                 <span className="text-[#9B9C9E]">{t('settings.updateSource')}</span>
                 <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-[#0A0D16]/60 border border-white/[0.08] font-mono-stats text-[#9B9C9E] select-none cursor-not-allowed">
                   <Lock className="w-3.5 h-3.5 text-[#686B6E] shrink-0" />
-                  <span className="truncate">{settings.gitHubRepo || 'Kaice1119/OWLREC'}</span>
+                  <span className="truncate">{settings.gitHubRepo || 'Kaice1119/Owl.Rec'}</span>
                 </div>
               </div>
 

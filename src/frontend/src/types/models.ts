@@ -128,6 +128,8 @@ export interface AppSettings {
   startMinimizedToTray: boolean;
   enableSoundFeedback: boolean;
   enableToastOverlay: boolean;
+  enableManualToastOverlay: boolean;
+  enableAutoToastOverlay: boolean;
   autoDetectFullscreenGames: boolean;
   customFfmpegPath: string;
   gitHubRepo: string;

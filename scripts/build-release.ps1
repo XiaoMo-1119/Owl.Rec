@@ -8,14 +8,15 @@
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $frontendDir = Join-Path $repoRoot "src\frontend"
 $appProj = Join-Path $repoRoot "src\OwlRec.App\OwlRec.App.csproj"
-$distDir = Join-Path $repoRoot "dist\OWLREC"
+$distDir = Join-Path $repoRoot "dist\Owl.Rec"
 $releasesDir = Join-Path $repoRoot "dist\releases"
 $toolsDir = Join-Path $repoRoot "tools\ffmpeg"
-$issPath = Join-Path $repoRoot "installer\OWLREC.iss"
+$issPath = Join-Path $repoRoot "installer\Owl.Rec.iss"
 
 if ($Bump -ne "none") {
     & (Join-Path $PSScriptRoot "bump-version.ps1") -Type $Bump | Out-Null
@@ -35,14 +36,14 @@ foreach ($islName in @("ChineseTraditional.isl", "ChineseSimplified.isl")) {
 $appVersion = ($projXml.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
 if ([string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = "1.1.0" }
 
-Write-Host "[OWLREC] 目標版本：v$appVersion" -ForegroundColor Cyan
+Write-Host "[Owl.Rec] 目標版本：v$appVersion" -ForegroundColor Cyan
 
 if ((-not $SkipFfmpegDownload) -and (-not (Test-Path (Join-Path $toolsDir "ffmpeg.exe")))) {
-    Write-Host "[OWLREC] 準備 FFmpeg..." -ForegroundColor Cyan
+    Write-Host "[Owl.Rec] 準備 FFmpeg..." -ForegroundColor Cyan
     & (Join-Path $PSScriptRoot "setup-ffmpeg.ps1")
 }
 
-Write-Host "[OWLREC] 建置 React 前端..." -ForegroundColor Cyan
+Write-Host "[Owl.Rec] 建置 React 前端..." -ForegroundColor Cyan
 Push-Location $frontendDir
 try {
     if (-not (Test-Path "node_modules")) {
@@ -63,13 +64,13 @@ if (Test-Path $distDir) {
 New-Item -ItemType Directory -Force -Path $releasesDir | Out-Null
 
 if (-not $SkipRestore) {
-    Write-Host "[OWLREC] 還原 NuGet 套件 (win-x64)..." -ForegroundColor Cyan
+    Write-Host "[Owl.Rec] 還原 NuGet 套件 (win-x64)..." -ForegroundColor Cyan
     dotnet restore $appProj -r win-x64
     if ($LASTEXITCODE -ne 0) { throw "dotnet restore 失敗" }
 }
 
 $scFlag = if ($SelfContained) { "true" } else { "false" }
-Write-Host "[OWLREC] 發行 OWLREC (.NET 8 win-x64, SelfContained=$scFlag)..." -ForegroundColor Cyan
+Write-Host "[Owl.Rec] 發行 Owl.Rec (.NET 8 win-x64, SelfContained=$scFlag)..." -ForegroundColor Cyan
 $publishArgs = @(
     "publish", $appProj,
     "-c", "Release",
@@ -92,7 +93,7 @@ if (Test-Path $toolsDir) {
     Copy-Item -Path (Join-Path $toolsDir "*.exe") -Destination $distTools -Force -ErrorAction SilentlyContinue
 }
 
-# Create lightweight differential patch ZIP (only OWLREC app assemblies, Config, and wwwroot)
+# Create lightweight differential patch ZIP (only Owl.Rec app assemblies, Config, and wwwroot)
 $patchStage = Join-Path $releasesDir "_patch_stage"
 if (Test-Path $patchStage) { Remove-Item -Recurse -Force $patchStage }
 New-Item -ItemType Directory -Force -Path $patchStage | Out-Null
@@ -125,16 +126,16 @@ $manifestItems = Get-ChildItem -Path $patchStage -Recurse -File | ForEach-Object
 @{ version = $appVersion; files = $manifestItems } | ConvertTo-Json -Depth 4 |
     Set-Content -Path (Join-Path $patchStage "manifest.json") -Encoding UTF8
 
-$patchZipPath = Join-Path $releasesDir "OWLREC-v$appVersion-patch.zip"
+$patchZipPath = Join-Path $releasesDir "Owl.Rec-v$appVersion-patch.zip"
 if (Test-Path $patchZipPath) { Remove-Item -Force $patchZipPath }
-Write-Host "[OWLREC] 封裝輕量增量更新包：$patchZipPath" -ForegroundColor Cyan
+Write-Host "[Owl.Rec] 封裝輕量增量更新包：$patchZipPath" -ForegroundColor Cyan
 Compress-Archive -Path (Join-Path $patchStage "*") -DestinationPath $patchZipPath -CompressionLevel Optimal
 Remove-Item -Recurse -Force $patchStage
 
 # Create Portable ZIP
-$zipPath = Join-Path $releasesDir "OWLREC-v$appVersion-win-x64.zip"
+$zipPath = Join-Path $releasesDir "Owl.Rec-v$appVersion-win-x64.zip"
 if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
-Write-Host "[OWLREC] 封裝免安裝攜帶版 ZIP：$zipPath" -ForegroundColor Cyan
+Write-Host "[Owl.Rec] 封裝免安裝攜帶版 ZIP：$zipPath" -ForegroundColor Cyan
 Compress-Archive -Path (Join-Path $distDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
 
 # Compile Inno Setup Installer if ISCC.exe is installed
@@ -149,20 +150,20 @@ if (-not $SkipInstaller) {
 
     $iscc = $isccCandidates | Select-Object -First 1
     if ($iscc -and (Test-Path $issPath)) {
-        Write-Host "[OWLREC] 使用 Inno Setup 封裝多語系安裝檔 ($iscc)..." -ForegroundColor Cyan
+        Write-Host "[Owl.Rec] 使用 Inno Setup 封裝多語系安裝檔 ($iscc)..." -ForegroundColor Cyan
         & $iscc "/DMyAppVersion=$appVersion" $issPath
         if ($LASTEXITCODE -ne 0) { throw "Inno Setup 編譯失敗" }
-        $candidateSetup = Join-Path $releasesDir "OWLREC-v$appVersion-Setup.exe"
+        $candidateSetup = Join-Path $releasesDir "Owl.Rec-v$appVersion-Setup.exe"
         if (Test-Path $candidateSetup) { $setupPath = $candidateSetup }
     }
     else {
-        Write-Host "[OWLREC] 未偵測到 ISCC.exe，略過產生 Setup.exe 安裝檔。" -ForegroundColor Yellow
+        Write-Host "[Owl.Rec] 未偵測到 ISCC.exe，略過產生 Setup.exe 安裝檔。" -ForegroundColor Yellow
     }
 }
 
 Write-Host ""
 Write-Host "=========================================" -ForegroundColor Green
-Write-Host " OWLREC v$appVersion 封裝完成！" -ForegroundColor Green
+Write-Host " Owl.Rec v$appVersion 封裝完成！" -ForegroundColor Green
 Write-Host " 執行檔目錄：$distDir\OwlRec.exe" -ForegroundColor Green
 Write-Host " 增量更新包：$patchZipPath" -ForegroundColor Green
 Write-Host " 攜帶版 ZIP：$zipPath" -ForegroundColor Green

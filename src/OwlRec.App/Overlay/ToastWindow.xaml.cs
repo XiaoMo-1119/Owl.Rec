@@ -2,7 +2,11 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using MediaColor = System.Windows.Media.Color;
+using MediaColorConverter = System.Windows.Media.ColorConverter;
+using MediaPoint = System.Windows.Point;
 
 namespace OwlRec.App.Overlay;
 
@@ -18,11 +22,16 @@ public partial class ToastWindow : Window
     public ToastWindow()
     {
         InitializeComponent();
-        _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2600) };
+        _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2700) };
         _hideTimer.Tick += (_, _) =>
         {
             _hideTimer.Stop();
-            Hide();
+            var fadeOut = new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(200))
+            {
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+            };
+            fadeOut.Completed += (_, _) => Hide();
+            BeginAnimation(OpacityProperty, fadeOut);
         };
     }
 
@@ -46,16 +55,32 @@ public partial class ToastWindow : Window
             "record" => "#F03A38",
             "bookmark" => "#FFD47D",
             "error" => "#F03A38",
-            _ => "#A6B0F2"
+            _ => "#818CF8"
         };
-        AccentBar.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex));
+
+        var color = (MediaColor)MediaColorConverter.ConvertFromString(hex);
+        var accentBrush = new SolidColorBrush(color);
+        AccentBar.Background = accentBrush;
+        AccentGlowHalo.Background = accentBrush;
+        CardBorder.BorderBrush = new SolidColorBrush(MediaColor.FromArgb(95, color.R, color.G, color.B));
+        AccentWashOverlay.Background = new LinearGradientBrush(
+            MediaColor.FromArgb(145, color.R, color.G, color.B),
+            MediaColor.FromArgb(0, color.R, color.G, color.B),
+            new MediaPoint(0, 0.5),
+            new MediaPoint(0.7, 0.5));
 
         var workArea = SystemParameters.WorkArea;
-        Left = workArea.Right - Width - 14;
-        Top = workArea.Top + 14;
+        Left = workArea.Right - Width - 16;
+        Top = workArea.Top + 16;
 
         _hideTimer.Stop();
+        BeginAnimation(OpacityProperty, null);
+        Opacity = 0;
         Show();
+        BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(160))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+        });
         _hideTimer.Start();
     }
 

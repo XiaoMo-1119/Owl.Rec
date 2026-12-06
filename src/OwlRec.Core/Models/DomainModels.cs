@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using OwlRec.Core.Games;
 
 namespace OwlRec.Core.Models;
 
@@ -146,7 +148,7 @@ public sealed class GameEventFilter
 {
     public bool RecordKills { get; set; } = true;
     public bool RecordDeaths { get; set; } = true;
-    public bool RecordAssists { get; set; } = false;
+    public bool RecordAssists { get; set; } = true;
     public bool RecordMultikills { get; set; } = true;
     public bool RecordObjectives { get; set; } = true;
 
@@ -213,8 +215,29 @@ public sealed class AppSettings
     public static string GetDefaultOutputDirectory() =>
         Path.Combine(AppContext.BaseDirectory, "Videos");
 
-    public int SettingsSchemaVersion { get; set; } = 5;
-    public string Language { get; set; } = "zh-TW";
+    public static string DetectDefaultLanguage(CultureInfo? culture = null)
+    {
+        var name = (culture ?? CultureInfo.CurrentUICulture).Name;
+        if (string.IsNullOrWhiteSpace(name)) return "en";
+        if (name.StartsWith("zh-TW", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("zh-HK", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("zh-MO", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("zh-Hant", StringComparison.OrdinalIgnoreCase))
+        {
+            return "zh-TW";
+        }
+        if (name.StartsWith("zh-CN", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("zh-SG", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("zh-Hans", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, "zh", StringComparison.OrdinalIgnoreCase))
+        {
+            return "zh-CN";
+        }
+        return "en";
+    }
+
+    public int SettingsSchemaVersion { get; set; } = 6;
+    public string Language { get; set; } = DetectDefaultLanguage();
     public CaptureSourceMode CaptureSource { get; set; } = CaptureSourceMode.AutoGameMonitorDxgi;
     public int MonitorIndex { get; set; } = 0;
     public VideoResolutionPreset Resolution { get; set; } = VideoResolutionPreset.P1080;
@@ -231,9 +254,11 @@ public sealed class AppSettings
     public bool StartMinimizedToTray { get; set; } = true;
     public bool EnableSoundFeedback { get; set; } = true;
     public bool EnableToastOverlay { get; set; } = true;
+    public bool EnableManualToastOverlay { get; set; } = true;
+    public bool EnableAutoToastOverlay { get; set; } = true;
     public bool AutoDetectFullscreenGames { get; set; } = true;
     public string CustomFfmpegPath { get; set; } = string.Empty;
-    public string GitHubRepo { get; set; } = "Kaice1119/OWLREC";
+    public string GitHubRepo { get; set; } = "Kaice1119/Owl.Rec";
     public bool AutoCheckUpdates { get; set; } = true;
     public int UiZoomPercent { get; set; } = 100;
     public CloseWindowBehavior CloseBehavior { get; set; } = CloseWindowBehavior.Ask;
@@ -336,13 +361,47 @@ public sealed class AppSettings
             SettingsSchemaVersion = 5;
         }
 
+        if (SettingsSchemaVersion < 6)
+        {
+            EnableManualToastOverlay = EnableToastOverlay;
+            EnableAutoToastOverlay = EnableToastOverlay;
+
+            foreach (var lol in GameProfiles.Where(g => string.Equals(g.GameId, "lol", StringComparison.OrdinalIgnoreCase)))
+            {
+                lol.EventFilter ??= new GameEventFilter();
+                lol.EventFilter.RecordAssists = true;
+            }
+
+            // Clean up previously auto-scanned Steam non-game utility profiles while preserving manual custom_* entries.
+            GameProfiles.RemoveAll(g =>
+                g.GameId.StartsWith("steam_", StringComparison.OrdinalIgnoreCase) &&
+                SteamAppFilter.IsExcludedProfile(g.GameId, g.DisplayName));
+
+            SettingsSchemaVersion = 6;
+        }
+
+        EnableToastOverlay = EnableManualToastOverlay || EnableAutoToastOverlay;
+
+        // Migrate default install Videos folder from old Programs\OWLREC\Videos to Programs\Owl.Rec\Videos
+        var oldProgramsVideos = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Programs",
+            "OWLREC",
+            "Videos");
+        if (!string.IsNullOrWhiteSpace(OutputDirectory) &&
+            string.Equals(OutputDirectory.TrimEnd('\\', '/'), oldProgramsVideos.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase) &&
+            !Directory.Exists(oldProgramsVideos))
+        {
+            OutputDirectory = GetDefaultOutputDirectory();
+        }
+
         if (string.IsNullOrWhiteSpace(OutputDirectory))
         {
             OutputDirectory = GetDefaultOutputDirectory();
         }
 
         // Enforce locked release repository
-        GitHubRepo = "Kaice1119/OWLREC";
+        GitHubRepo = "Kaice1119/Owl.Rec";
 
         GameProfiles ??= [];
         foreach (var builtIn in GameProfile.CreateDefaultProfiles())

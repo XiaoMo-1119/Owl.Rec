@@ -1,6 +1,8 @@
 using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using OwlRec.Core.Games;
 using OwlRec.Core.Models;
 
 namespace OwlRec.App.Services;
@@ -30,21 +32,6 @@ public static class SteamGameScanner
 
 public static class GameLibraryScanner
 {
-    private static readonly HashSet<string> ExcludedAppIds = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "228980",  // Steamworks Common Redistributables
-        "1070560", // Steam Linux Runtime
-        "1391110", // Steam Linux Runtime - Soldier
-        "1628350", // Steam Linux Runtime - Sniper
-        "250820",  // SteamVR
-    };
-
-    private static readonly string[] ExcludedNameTokens =
-    [
-        "redistributable", "proton", "steam linux runtime", "steamvr",
-        "dedicated server", "soundtrack", "artbook", "mod tools", "sdk", "driver booster"
-    ];
-
     private static readonly string[] IgnoredExePrefixes =
     [
         "unins", "setup", "vcredist", "dxsetup", "dotnet", "crash",
@@ -133,7 +120,7 @@ public static class GameLibraryScanner
         return uniqueGames
             .OrderBy(g => g.AlreadyAdded)
             .ThenBy(g => g.Platform, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
 
@@ -158,7 +145,7 @@ public static class GameLibraryScanner
             {
                 RecordKills = true,
                 RecordDeaths = true,
-                RecordAssists = isDarktide,
+                RecordAssists = true,
                 RecordMultikills = true,
                 RecordObjectives = true
             },
@@ -175,7 +162,11 @@ public static class GameLibraryScanner
         HashSet<string> existingProcessNames)
     {
         var results = new List<DiscoveredGame>();
-        var libraryRoots = GetSteamLibraryRoots(driveFilter);
+        var allSteamRoots = GetSteamLibraryRoots(null);
+        var appTypes = SteamAppFilter.ReadAppTypes(allSteamRoots);
+        var libraryRoots = driveFilter is { Count: > 0 }
+            ? GetSteamLibraryRoots(driveFilter)
+            : allSteamRoots;
         if (libraryRoots.Count == 0) return results;
 
         var seenAppIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -192,7 +183,7 @@ public static class GameLibraryScanner
             {
                 try
                 {
-                    var text = File.ReadAllText(acfPath);
+                    var text = File.ReadAllText(acfPath, Encoding.UTF8);
                     var appId = MatchAcfValue(text, "appid");
                     var name = MatchAcfValue(text, "name");
                     var installDirName = MatchAcfValue(text, "installdir");
@@ -204,13 +195,8 @@ public static class GameLibraryScanner
                         continue;
                     }
 
-                    if (seenAppIds.Contains(appId) || ExcludedAppIds.Contains(appId))
-                    {
-                        continue;
-                    }
-
-                    if (ExcludedNameTokens.Any(tok => name.Contains(tok, StringComparison.OrdinalIgnoreCase) ||
-                                                      installDirName.Contains(tok, StringComparison.OrdinalIgnoreCase)))
+                    if (seenAppIds.Contains(appId) ||
+                        SteamAppFilter.IsNonGameApp(appId, name, installDirName, appTypes))
                     {
                         continue;
                     }
@@ -266,7 +252,7 @@ public static class GameLibraryScanner
                 {
                     try
                     {
-                        var content = File.ReadAllText(yaml);
+                        var content = File.ReadAllText(yaml, Encoding.UTF8);
                         var m = Regex.Match(content, @"product_install_full_path:\s*""?([^""\r\n]+)""?", RegexOptions.IgnoreCase);
                         if (m.Success)
                         {
@@ -536,7 +522,7 @@ public static class GameLibraryScanner
 
             try
             {
-                var content = File.ReadAllText(vdf);
+                var content = File.ReadAllText(vdf, Encoding.UTF8);
                 foreach (Match m in Regex.Matches(content, "\"path\"\\s+\"([^\"]+)\"", RegexOptions.IgnoreCase))
                 {
                     var lib = m.Groups[1].Value.Replace("\\\\", "\\");

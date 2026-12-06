@@ -22,13 +22,13 @@ public class GitHubUpdateServiceTests
     {
         var assets = new List<GitHubReleaseAsset>
         {
-            new("OWLREC-v1.1.0-win-x64.zip", "https://example.com/app.zip", 160_000_000),
-            new("OWLREC-v1.1.0-Setup.exe", "https://example.com/setup.exe", 115_000_000),
-            new("OWLREC-v1.1.0-patch.zip", "https://example.com/patch.zip", 2_500_000),
+            new("Owl.Rec-v1.5.0-win-x64.zip", "https://example.com/app.zip", 160_000_000),
+            new("Owl.Rec-v1.5.0-Setup.exe", "https://example.com/setup.exe", 115_000_000),
+            new("Owl.Rec-v1.5.0-patch.zip", "https://example.com/patch.zip", 2_500_000),
         };
 
-        Assert.Equal("OWLREC-v1.1.0-patch.zip", GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: true)?.Name);
-        Assert.Equal("OWLREC-v1.1.0-patch.zip", GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: false)?.Name);
+        Assert.Equal("Owl.Rec-v1.5.0-patch.zip", GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: true)?.Name);
+        Assert.Equal("Owl.Rec-v1.5.0-patch.zip", GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: false)?.Name);
     }
 
     [Fact]
@@ -36,15 +36,15 @@ public class GitHubUpdateServiceTests
     {
         var assets = new List<GitHubReleaseAsset>
         {
-            new("OWLREC-v1.1.0-win-x64.zip", "https://example.com/app.zip", 160_000_000),
-            new("OWLREC-v1.1.0-Setup.exe", "https://example.com/setup.exe", 115_000_000),
+            new("Owl.Rec-v1.5.0-win-x64.zip", "https://example.com/app.zip", 160_000_000),
+            new("Owl.Rec-v1.5.0-Setup.exe", "https://example.com/setup.exe", 115_000_000),
         };
 
         var installedPick = GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: true);
         var portablePick = GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: false);
 
-        Assert.Equal("OWLREC-v1.1.0-Setup.exe", installedPick?.Name);
-        Assert.Equal("OWLREC-v1.1.0-win-x64.zip", portablePick?.Name);
+        Assert.Equal("Owl.Rec-v1.5.0-Setup.exe", installedPick?.Name);
+        Assert.Equal("Owl.Rec-v1.5.0-win-x64.zip", portablePick?.Name);
     }
 
     [Fact]
@@ -52,10 +52,10 @@ public class GitHubUpdateServiceTests
     {
         var onlySetup = new List<GitHubReleaseAsset>
         {
-            new("OWLREC-v1.1.0-Setup.exe", "https://example.com/setup.exe", 115_000_000),
+            new("Owl.Rec-v1.5.0-Setup.exe", "https://example.com/setup.exe", 115_000_000),
         };
 
         var pick = GitHubUpdateService.SelectBestWindowsAsset(onlySetup, isInstalledViaSetup: false);
-        Assert.Equal("OWLREC-v1.1.0-Setup.exe", pick?.Name);
+        Assert.Equal("Owl.Rec-v1.5.0-Setup.exe", pick?.Name);
     }
 }

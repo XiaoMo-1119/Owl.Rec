@@ -61,16 +61,16 @@ export function Sidebar({
 
   return (
     <aside className="w-[228px] shrink-0 min-h-0 bg-[#0B0E17]/60 backdrop-blur-xl border-r border-white/[0.09] flex flex-col p-3 select-none">
-      {/* Pinned Enlarged OWLREC Brand Header + beta version */}
+      {/* Pinned Enlarged Owl.Rec Brand Header + beta version */}
       <div className="shrink-0 flex items-center gap-3 px-2 pt-1.5 pb-3 mb-3 border-b border-white/[0.08]">
         <img
           src="./owlrec-logo.png"
-          alt="OWLREC"
+          alt="Owl.Rec"
           className="w-11 h-11 object-contain shrink-0 drop-shadow-[0_0_12px_rgba(166,176,242,0.5)]"
         />
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <span className="text-[17px] font-extrabold tracking-[0.06em] text-white leading-none">OWLREC</span>
+            <span className="text-[17px] font-extrabold tracking-[0.04em] text-white leading-none">Owl.Rec</span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 mt-1">
             <p className="text-xs font-mono-stats text-[#82DBF7] font-bold">beta {appVersion}</p>
@@ -94,7 +94,7 @@ export function Sidebar({
           {/* Core Navigation */}
           <div className="space-y-1">
             <p className="px-2.5 text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">
-              OWLREC CORE
+              OWL.REC CORE
             </p>
             <button
               onClick={() => onSelectTab('library')}

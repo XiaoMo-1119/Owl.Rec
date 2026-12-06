@@ -89,7 +89,7 @@ public sealed class FfmpegProvisioner
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("OWLREC/1.0");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("Owl.Rec/1.5.0");
 
             var downloaded = false;
             Exception? lastError = null;

@@ -9,7 +9,7 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $appProj = Join-Path $repoRoot "src\OwlRec.App\OwlRec.App.csproj"
 $pkgJson = Join-Path $repoRoot "src\frontend\package.json"
-$issFile = Join-Path $repoRoot "installer\OWLREC.iss"
+$issFile = Join-Path $repoRoot "installer\Owl.Rec.iss"
 $bridgeCs = Join-Path $repoRoot "src\OwlRec.App\Services\WebBridgeService.cs"
 $appTsx = Join-Path $repoRoot "src\frontend\src\App.tsx"
 $bridgeTs = Join-Path $repoRoot "src\frontend\src\api\bridge.ts"
@@ -35,7 +35,7 @@ else {
     $nextVer = "$maj.$min.$pat"
 }
 
-Write-Host "[OWLREC] 版本迭代：$currentStr -> $nextVer ($Type)" -ForegroundColor Cyan
+Write-Host "[Owl.Rec] 版本迭代：$currentStr -> $nextVer ($Type)" -ForegroundColor Cyan
 
 function Update-TextFile([string]$path, [scriptblock]$replacer) {
     if (-not (Test-Path $path)) { return }

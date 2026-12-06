@@ -113,6 +113,16 @@ export function GameIcon({ gameId, size = 15, className = '' }: GameIconProps) {
     );
   }
 
+  if (gameId === 'generic') {
+    return (
+      <Gamepad2
+        size={size}
+        strokeWidth={2.1}
+        className={`shrink-0 text-[#A6B0F2] ${className}`}
+      />
+    );
+  }
+
   return (
     <span
       style={{ width: size, height: size }}

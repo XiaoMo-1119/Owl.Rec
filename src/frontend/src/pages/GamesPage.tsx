@@ -46,6 +46,10 @@ export function GamesPage({
   const scanBtnRef = useRef<HTMLButtonElement>(null);
   const scanMenuRef = useRef<HTMLDivElement>(null);
 
+  const [profileSearch, setProfileSearch] = useState('');
+  const [highlightedGameId, setHighlightedGameId] = useState<string | null>(null);
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
   const [scanModalOpen, setScanModalOpen] = useState(false);
   const [scanPlatform, setScanPlatform] = useState<'Steam' | 'Riot'>('Steam');
   const [drives, setDrives] = useState<DriveOption[]>([]);
@@ -107,7 +111,7 @@ export function GamesPage({
       eventFilter: {
         recordKills: true,
         recordDeaths: true,
-        recordAssists: false,
+        recordAssists: true,
         recordMultikills: true,
         recordObjectives: true,
       },
@@ -210,7 +214,7 @@ export function GamesPage({
         eventFilter: {
           recordKills: true,
           recordDeaths: true,
-          recordAssists: isDarktide,
+          recordAssists: true,
           recordMultikills: true,
           recordObjectives: true,
         },
@@ -241,15 +245,58 @@ export function GamesPage({
     }
   };
 
+  const filteredProfiles = useMemo(() => {
+    const q = profileSearch.trim().toLowerCase();
+    if (!q) return settings.gameProfiles;
+    return settings.gameProfiles.filter(
+      (p) =>
+        p.displayName.toLowerCase().includes(q) ||
+        p.gameId.toLowerCase().includes(q) ||
+        p.processNames.some((proc) => proc.toLowerCase().includes(q))
+    );
+  }, [settings.gameProfiles, profileSearch]);
+
+  const handleJumpToGame = (gameId: string) => {
+    setHighlightedGameId(gameId);
+    const el = cardRefs.current[gameId];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    window.setTimeout(() => {
+      setHighlightedGameId((cur) => (cur === gameId ? null : cur));
+    }, 1400);
+  };
+
   return (
-    <div className="h-full overflow-y-auto p-6 space-y-6 max-w-5xl mx-auto">
+    <div className="h-full overflow-y-auto p-6 space-y-5 max-w-5xl mx-auto">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
         <div>
           <h1 className="text-base font-bold text-white">{t('games.title')}</h1>
           <p className="text-xs text-[#9B9C9E] mt-0.5">{t('games.subtitle')}</p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Independent Local Search Box for Games Page */}
+          <div className="relative w-56">
+            <Search className="w-3.5 h-3.5 text-[#686B6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={profileSearch}
+              onChange={(e) => setProfileSearch(e.target.value)}
+              placeholder={t('games.searchPlaceholder')}
+              className="w-full h-8 pl-8 pr-7 rounded-md bg-white/[0.06] hover:bg-white/[0.09] focus:bg-white/[0.1] backdrop-blur-md border border-white/[0.11] focus:border-[#A6B0F2]/60 focus:outline-none text-xs text-white placeholder:text-[#9B9C9E] transition-colors"
+            />
+            {profileSearch && (
+              <button
+                type="button"
+                onClick={() => setProfileSearch('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[#9B9C9E] hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
           <div className="relative">
             <button
               ref={scanBtnRef}
@@ -323,10 +370,40 @@ export function GamesPage({
         />
       </label>
 
+      {/* Settings-style Quick-Jump Game Pill Bar (Icon + Game Name only) */}
+      {filteredProfiles.length > 0 && (
+        <div className="dpm-glass rounded-lg p-1.5 flex flex-wrap items-center gap-1">
+          {filteredProfiles.map((profile) => {
+            const active = highlightedGameId === profile.gameId;
+            return (
+              <button
+                key={`jump_${profile.gameId}`}
+                type="button"
+                onClick={() => handleJumpToGame(profile.gameId)}
+                className={`btn-press flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold cursor-pointer ${
+                  active
+                    ? 'bg-[#A6B0F2]/22 text-white border border-[#A6B0F2]/50 shadow-[0_0_12px_rgba(166,176,242,0.25)]'
+                    : 'text-[#CDCECF] hover:text-white hover:bg-white/[0.06] border border-transparent'
+                }`}
+              >
+                <GameIcon gameId={profile.gameId} size={profile.gameId === 'generic' ? 18 : 16} />
+                <span className="max-w-[160px] truncate">{profile.displayName}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div className="space-y-3">
-        {settings.gameProfiles.map((profile) => {
+        {filteredProfiles.length === 0 ? (
+          <div className="dpm-glass rounded-md p-8 text-center text-xs text-[#9B9C9E]">
+            {t('games.noMatch')}
+          </div>
+        ) : (
+        filteredProfiles.map((profile) => {
           const gid = profile.gameId.toLowerCase();
           const hasRichEvents = gid === 'lol' || gid === 'tft' || gid === 'riot_valorant';
+          const isHighlighted = highlightedGameId === profile.gameId;
           const neonEdge =
             gid === 'lol' || gid === 'tft'
               ? 'neon-edge-left--gold'
@@ -360,11 +437,16 @@ export function GamesPage({
           return (
             <div
               key={profile.gameId}
-              className={`dpm-glass neon-edge-left ${neonEdge} rounded-md p-4 space-y-3.5`}
+              ref={(el) => {
+                cardRefs.current[profile.gameId] = el;
+              }}
+              className={`dpm-glass neon-edge-left ${neonEdge} rounded-md p-4 space-y-3.5 transition-shadow duration-300 ${
+                isHighlighted ? 'ring-1 ring-[#A6B0F2]/70 shadow-[0_0_24px_rgba(166,176,242,0.22)]' : ''
+              }`}
             >
               <div className="flex items-start justify-between gap-4">
                 <div className="flex items-center gap-2.5 flex-wrap">
-                  <GameIcon gameId={profile.gameId} size={18} />
+                  <GameIcon gameId={profile.gameId} size={gid === 'generic' ? 26 : 20} />
                   <h2 className="text-sm font-bold text-white">{profile.displayName}</h2>
                   {gid === 'lol' && (
                     <span className="px-1.5 py-0.5 rounded bg-[#4AC97E]/15 text-[#4AC97E] border border-[#4AC97E]/30 text-[10px] font-mono-stats font-semibold">
@@ -517,7 +599,8 @@ export function GamesPage({
               )}
             </div>
           );
-        })}
+        })
+        )}
       </div>
 
       <div className="dpm-glass rounded-md px-4 py-3 flex items-center justify-between gap-4">
@@ -532,11 +615,11 @@ export function GamesPage({
         </div>
       </div>
 
-      {/* Multi-Platform & Multi-Drive Games Scanner Modal */}
+      {/* Multi-Platform & Multi-Drive Games Scanner Modal (Fixed Dimensions) */}
       {scanModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="modal-enter dpm-glass-modal neon-edge-bottom neon-edge-bottom--cyan w-full max-w-2xl rounded-xl p-5 space-y-4">
-            <div className="flex items-start justify-between gap-3">
+          <div className="modal-enter dpm-glass-modal neon-edge-bottom neon-edge-bottom--cyan w-full max-w-2xl h-[560px] max-h-[85vh] rounded-xl p-5 flex flex-col gap-3.5">
+            <div className="shrink-0 flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
                   <ScanSearch className="w-4 h-4 text-[#82DBF7]" />
@@ -553,7 +636,7 @@ export function GamesPage({
             </div>
 
             {/* Platform Switcher + Drive Selector + Search */}
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+            <div className="shrink-0 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
               <div className="md:col-span-4 flex items-center gap-1 p-1 rounded-md bg-[#0A0D16]/85 border border-white/[0.1]">
                 {(['Steam', 'Riot'] as const).map((plat) => (
                   <button
@@ -599,41 +682,51 @@ export function GamesPage({
               </div>
             </div>
 
-            {/* Select All Bar */}
-            {!scanningLibrary && selectableGames.length > 0 && (
-              <div className="flex items-center justify-between px-3 py-1.5 rounded-md bg-white/[0.04] border border-white/[0.08] text-xs">
-                <button
-                  type="button"
-                  onClick={handleTogglePickAll}
-                  className="btn-press inline-flex items-center gap-2 font-semibold text-white hover:text-[#82DBF7] cursor-pointer"
-                >
-                  <div
-                    className={`w-4 h-4 rounded flex items-center justify-center border ${
-                      isAllSelectablePicked
-                        ? 'bg-[#82DBF7] border-[#82DBF7] text-[#060708]'
-                        : 'border-white/30 text-transparent'
-                    }`}
+            {/* Constant-height Select All / Status Bar */}
+            <div className="shrink-0 h-9 flex items-center justify-between px-3 rounded-md bg-white/[0.04] border border-white/[0.08] text-xs">
+              {!scanningLibrary && selectableGames.length > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleTogglePickAll}
+                    className="btn-press inline-flex items-center gap-2 font-semibold text-white hover:text-[#82DBF7] cursor-pointer"
                   >
-                    <Check className="w-3 h-3 stroke-[3]" />
-                  </div>
-                  {isAllSelectablePicked
-                    ? t('steam.unselectAll')
-                    : t('steam.selectAll', { n: selectableGames.length })}
-                </button>
-                <span className="font-mono-stats text-[11px] text-[#9B9C9E]">
-                  {pickedGameIds.size} / {selectableGames.length}
+                    <div
+                      className={`w-4 h-4 rounded flex items-center justify-center border ${
+                        isAllSelectablePicked
+                          ? 'bg-[#82DBF7] border-[#82DBF7] text-[#060708]'
+                          : 'border-white/30 text-transparent'
+                      }`}
+                    >
+                      <Check className="w-3 h-3 stroke-[3]" />
+                    </div>
+                    {isAllSelectablePicked
+                      ? t('steam.unselectAll')
+                      : t('steam.selectAll', { n: selectableGames.length })}
+                  </button>
+                  <span className="font-mono-stats text-[11px] text-[#9B9C9E]">
+                    {pickedGameIds.size} / {selectableGames.length}
+                  </span>
+                </>
+              ) : (
+                <span className="text-[11px] text-[#686B6E]">
+                  {scanningLibrary
+                    ? t('steam.scanning')
+                    : `${scanPlatform} · ${filteredDiscoveredGames.length}`}
                 </span>
-              </div>
-            )}
+              )}
+            </div>
 
-            <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1">
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1">
               {scanningLibrary ? (
-                <div className="py-12 flex items-center justify-center gap-2 text-xs text-[#82DBF7]">
+                <div className="h-full flex items-center justify-center gap-2 text-xs text-[#82DBF7]">
                   <Loader2 className="w-4 h-4 animate-spin" />
                   {t('steam.scanning')}
                 </div>
               ) : filteredDiscoveredGames.length === 0 ? (
-                <p className="py-10 text-center text-xs text-[#686B6E]">{t('steam.none')}</p>
+                <div className="h-full flex items-center justify-center">
+                  <p className="text-center text-xs text-[#686B6E]">{t('steam.none')}</p>
+                </div>
               ) : (
                 filteredDiscoveredGames.map((g) => {
                   const picked = pickedGameIds.has(g.gameId);
@@ -693,7 +786,7 @@ export function GamesPage({
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-1 border-t border-white/[0.08]">
+            <div className="shrink-0 flex items-center justify-end gap-2 pt-2 border-t border-white/[0.08]">
               <button
                 onClick={() => setScanModalOpen(false)}
                 className="btn-press px-3 py-1.5 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-xs text-[#CDCECF] cursor-pointer"

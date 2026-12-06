@@ -1,4 +1,4 @@
-﻿; Inno Setup 6 Simplified Chinese Language File (OWLREC)
+﻿; Inno Setup 6 Simplified Chinese Language File (Owl.Rec)
 
 [LangOptions]
 LanguageName=简体中文
@@ -23,7 +23,7 @@ FinishedHeadingLabel=[name] 安装向导已完成
 FinishedLabel=安装程序已在您的计算机上安装完成 [name]。您可以通过快捷方式启动应用程序。
 
 [CustomMessages]
-UninstallApp=卸载 OWLREC
+UninstallApp=卸载 Owl.Rec
 LaunchProgram=立即启动 %1
 CreateDesktopIcon=创建桌面快捷方式(&D)
 AdditionalIcons=附加快捷方式：

@@ -8,6 +8,7 @@ interface TitleBarProps {
   status: RecorderStatusSnapshot;
   replayBufferSeconds: number;
   searchQuery: string;
+  showSearch?: boolean;
   onSearchChange: (q: string) => void;
   onRequestClose: () => void;
 }
@@ -16,6 +17,7 @@ export function TitleBar({
   status,
   replayBufferSeconds,
   searchQuery,
+  showSearch = true,
   onSearchChange,
   onRequestClose,
 }: TitleBarProps) {
@@ -86,21 +88,25 @@ export function TitleBar({
         </div>
       </div>
 
-      {/* Center: DPM-style Search Bar */}
-      <div data-no-drag className="flex-1 max-w-md relative">
-        <Search className="w-3.5 h-3.5 text-[#686B6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input
-          ref={searchInputRef}
-          type="text"
-          value={searchQuery}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder={t('title.searchPlaceholder')}
-          className="w-full h-8 pl-8 pr-14 rounded-lg bg-white/[0.06] hover:bg-white/[0.09] focus:bg-white/[0.1] backdrop-blur-md border border-white/[0.11] focus:border-[#A6B0F2]/60 focus:outline-none text-xs text-white placeholder:text-[#9B9C9E] transition-colors shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-        />
-        <kbd className="font-mono-stats text-[10px] text-[#9B9C9E] bg-[#0D0F10] border border-white/[0.08] rounded px-1.5 py-0.5 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
-          Ctrl+K
-        </kbd>
-      </div>
+      {/* Center: DPM-style Search Bar (hidden on Games page where local search lives) */}
+      {showSearch ? (
+        <div data-no-drag className="flex-1 max-w-md relative">
+          <Search className="w-3.5 h-3.5 text-[#686B6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder={t('title.searchPlaceholder')}
+            className="w-full h-8 pl-8 pr-14 rounded-lg bg-white/[0.06] hover:bg-white/[0.09] focus:bg-white/[0.1] backdrop-blur-md border border-white/[0.11] focus:border-[#A6B0F2]/60 focus:outline-none text-xs text-white placeholder:text-[#9B9C9E] transition-colors shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+          />
+          <kbd className="font-mono-stats text-[10px] text-[#9B9C9E] bg-[#0D0F10] border border-white/[0.08] rounded px-1.5 py-0.5 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
+            Ctrl+K
+          </kbd>
+        </div>
+      ) : (
+        <div className="flex-1" />
+      )}
 
       {/* Right: Clean Window Controls */}
       <div data-no-drag className="flex items-center gap-0.5 shrink-0">

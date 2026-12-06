@@ -134,13 +134,13 @@ public sealed class GitHubUpdateService
         string repo,
         CancellationToken ct = default)
     {
-        var safeRepo = string.IsNullOrWhiteSpace(repo) ? "Kaice1119/OWLREC" : repo.Trim().Trim('/');
+        var safeRepo = string.IsNullOrWhiteSpace(repo) ? "Kaice1119/Owl.Rec" : repo.Trim().Trim('/');
         var apiUrl = $"https://api.github.com/repos/{safeRepo}/releases/latest";
 
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd($"OWLREC/{NormalizeVersionString(currentVersion)}");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd($"Owl.Rec/{NormalizeVersionString(currentVersion)}");
             http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
             using var resp = await http.GetAsync(apiUrl, ct);
@@ -249,14 +249,14 @@ public sealed class GitHubUpdateService
         int limit = 1,
         CancellationToken ct = default)
     {
-        var safeRepo = string.IsNullOrWhiteSpace(repo) ? "Kaice1119/OWLREC" : repo.Trim().Trim('/');
+        var safeRepo = string.IsNullOrWhiteSpace(repo) ? "Kaice1119/Owl.Rec" : repo.Trim().Trim('/');
         var apiUrl = $"https://api.github.com/repos/{safeRepo}/releases?per_page={Math.Clamp(limit, 1, 20)}";
         var entries = new List<ReleaseChangelogEntry>();
 
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("OWLREC/1.1.0");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("Owl.Rec/1.5.0");
             http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
             using var resp = await http.GetAsync(apiUrl, ct);
@@ -315,7 +315,7 @@ public sealed class GitHubUpdateService
         var tmpPath = destPath + ".downloading";
 
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd($"OWLREC/{update.CurrentVersion}");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd($"Owl.Rec/{update.CurrentVersion}");
 
         using var resp = await http.GetAsync(update.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
         resp.EnsureSuccessStatusCode();
@@ -433,7 +433,8 @@ public sealed class GitHubUpdateService
         script.AppendLine("    [ShellIconRefresh]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)");
         script.AppendLine("} catch {}");
         script.AppendLine($"Start-Process -FilePath \"{exeToRestart}\"");
-        File.WriteAllText(psScriptPath, script.ToString(), new UTF8Encoding(false));
+        // Use UTF-8 with BOM so Windows PowerShell 5.1 decodes non-ASCII paths cleanly on any system locale.
+        File.WriteAllText(psScriptPath, script.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
         Process.Start(new ProcessStartInfo
         {

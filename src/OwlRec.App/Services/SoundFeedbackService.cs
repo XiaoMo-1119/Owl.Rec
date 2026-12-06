@@ -3,14 +3,31 @@ using System.Media;
 
 namespace OwlRec.App.Services;
 
+/// <summary>
+/// Synthesizes soft harmonic frosted-glass UI chime cues matched to Owl.Rec's visual palette.
+/// </summary>
 public sealed class SoundFeedbackService
 {
-    private readonly byte[] _saveChimeWav = BuildDualToneWav(784, 1046.5, 95, 130, 0.16);
-    private readonly byte[] _bookmarkWav = BuildDualToneWav(880, 1174.6, 55, 70, 0.12);
-    private readonly byte[] _errorWav = BuildDualToneWav(330, 260, 110, 140, 0.16);
+    // Ascending glass maj7/9 chime for saved clips (G5 -> B5 -> D6 -> F#6)
+    private readonly byte[] _saveChimeWav = BuildGlassChimeWav(
+        [(783.99, 0.00, 0.22, 0.14), (987.77, 0.045, 0.24, 0.13), (1174.66, 0.09, 0.28, 0.12), (1479.98, 0.135, 0.36, 0.10)]);
+
+    // Crisp airy double crystal ping for bookmarks/highlights (A5 -> E6)
+    private readonly byte[] _bookmarkWav = BuildGlassChimeWav(
+        [(880.00, 0.00, 0.16, 0.12), (1318.51, 0.05, 0.24, 0.11)]);
+
+    // Sleek indigo status chime for buffer / manual start (E5 -> B5)
+    private readonly byte[] _infoWav = BuildGlassChimeWav(
+        [(659.25, 0.00, 0.15, 0.10), (987.77, 0.055, 0.22, 0.09)]);
+
+    // Muted warm descending tone for warnings/errors
+    private readonly byte[] _errorWav = BuildGlassChimeWav(
+        [(392.00, 0.00, 0.15, 0.13), (293.66, 0.09, 0.24, 0.13)],
+        harmonicRatio: 0.12);
 
     public void PlaySaved() => PlayBytes(_saveChimeWav);
     public void PlayBookmark() => PlayBytes(_bookmarkWav);
+    public void PlayInfo() => PlayBytes(_infoWav);
     public void PlayError() => PlayBytes(_errorWav);
 
     private static void PlayBytes(byte[] wavData)
@@ -30,12 +47,13 @@ public sealed class SoundFeedbackService
         }
     }
 
-    private static byte[] BuildDualToneWav(double f1, double f2, int ms1, int ms2, double amp)
+    private static byte[] BuildGlassChimeWav(
+        (double FreqHz, double StartSec, double DurationSec, double Gain)[] notes,
+        double harmonicRatio = 0.28)
     {
-        const int sampleRate = 22050;
-        var n1 = sampleRate * ms1 / 1000;
-        var n2 = sampleRate * ms2 / 1000;
-        var totalSamples = n1 + n2;
+        const int sampleRate = 44100;
+        var totalSeconds = notes.Max(n => n.StartSec + n.DurationSec) + 0.04;
+        var totalSamples = (int)Math.Ceiling(totalSeconds * sampleRate);
         var dataBytes = totalSamples * 2;
 
         using var ms = new MemoryStream(44 + dataBytes);
@@ -57,14 +75,30 @@ public sealed class SoundFeedbackService
 
         for (var i = 0; i < totalSamples; i++)
         {
-            var isFirst = i < n1;
-            var freq = isFirst ? f1 : f2;
-            var localIdx = isFirst ? i : i - n1;
-            var localLen = isFirst ? n1 : n2;
+            var t = (double)i / sampleRate;
+            var mix = 0.0;
 
-            var env = Math.Sin(Math.PI * localIdx / Math.Max(1, localLen - 1));
-            var sample = Math.Sin(2 * Math.PI * freq * localIdx / sampleRate) * amp * env;
-            bw.Write((short)(Math.Clamp(sample, -1.0, 1.0) * short.MaxValue));
+            foreach (var note in notes)
+            {
+                var dt = t - note.StartSec;
+                if (dt < 0 || dt > note.DurationSec) continue;
+
+                // Soft 6ms attack + exponential tail decay for click-free glass resonance
+                var attack = Math.Min(1.0, dt / 0.006);
+                var tailFade = Math.Min(1.0, (note.DurationSec - dt) / 0.025);
+                var decay = Math.Exp(-7.5 * (dt / note.DurationSec));
+                var env = attack * decay * tailFade;
+
+                var fundamental = Math.Sin(2 * Math.PI * note.FreqHz * dt);
+                var octave = Math.Sin(2 * Math.PI * note.FreqHz * 2.0 * dt) * harmonicRatio;
+                var shimmer = Math.Sin(2 * Math.PI * note.FreqHz * 3.0 * dt) * (harmonicRatio * 0.25);
+
+                mix += (fundamental + octave + shimmer) * note.Gain * env;
+            }
+
+            // Soft tanh limiter to preserve warmth and prevent clipping
+            var limited = Math.Tanh(mix * 1.15) * 0.85;
+            bw.Write((short)(Math.Clamp(limited, -1.0, 1.0) * short.MaxValue));
         }
 
         return ms.ToArray();

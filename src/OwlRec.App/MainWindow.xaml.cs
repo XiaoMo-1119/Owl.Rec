@@ -229,15 +229,15 @@ public partial class MainWindow : Window
                 else
                 {
                     WebView.NavigateToString(
-                        "<html><body style='background:#0A0B0E;color:#F4F5F7;font-family:sans-serif;padding:40px'><h2>OWLREC 前端尚未建置</h2><p>請先執行 scripts/build-release.ps1 或 scripts/dev.ps1。</p></body></html>");
+                        "<html><body style='background:#0A0B0E;color:#F4F5F7;font-family:sans-serif;padding:40px'><h2>Owl.Rec 前端尚未建置</h2><p>請先執行 scripts/build-release.ps1 或 scripts/dev.ps1。</p></body></html>");
                 }
             }
         }
         catch (Exception ex)
         {
             System.Windows.MessageBox.Show(
-                $"OWLREC 初始化失敗：{ex.Message}\n請確認系統已安裝 Microsoft Edge WebView2 Runtime。",
-                "OWLREC",
+                $"Owl.Rec 初始化失敗：{ex.Message}\n請確認系統已安裝 Microsoft Edge WebView2 Runtime。",
+                "Owl.Rec",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
@@ -426,6 +426,7 @@ public partial class MainWindow : Window
     {
         var settings = _orchestrator.CurrentSettings;
         _hotkeys?.ApplySettings(settings.Hotkeys);
+        StartupManager.MigrateLegacyStartupKeyIfPresent(_orchestrator.CurrentSettings.StartMinimizedToTray);
         StartupManager.SetStartWithWindows(settings.StartWithWindows, settings.StartMinimizedToTray);
         _trayService.SetLanguage(settings.Language);
         ApplyZoomFactor(settings.UiZoomPercent, resizeWindow: true);
@@ -446,10 +447,15 @@ public partial class MainWindow : Window
         {
             if (toast.AccentKind == "error") _soundService.PlayError();
             else if (toast.AccentKind == "bookmark") _soundService.PlayBookmark();
-            else if (toast.AccentKind is "success" or "record") _soundService.PlaySaved();
+            else if (toast.AccentKind == "success") _soundService.PlaySaved();
+            else if (toast.AccentKind is "record" or "info") _soundService.PlayInfo();
         }
 
-        if (settings.EnableToastOverlay)
+        var showToast = toast.IsAutoEvent
+            ? settings.EnableAutoToastOverlay
+            : settings.EnableManualToastOverlay;
+
+        if (showToast)
         {
             Dispatcher.BeginInvoke(() =>
             {

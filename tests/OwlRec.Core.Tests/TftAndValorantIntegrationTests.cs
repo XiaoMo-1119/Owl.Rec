@@ -35,6 +35,14 @@ public class TftAndValorantIntegrationTests
         Assert.Equal(TimelineEventType.Objective, augment?.EventType);
         Assert.Equal("增幅裝置", augment?.Label);
 
+        var twoStar = parser.ParseLogLine("Upgraded unit to 2-star", t0.AddSeconds(180));
+        Assert.Equal(TimelineEventType.Multikill, twoStar?.EventType);
+        Assert.Equal("二星升級", twoStar?.Label);
+
+        var twoStarZh = parser.ParseLogLine("英雄已合成兩星", t0.AddSeconds(190));
+        Assert.Equal(TimelineEventType.Multikill, twoStarZh?.EventType);
+        Assert.Equal("二星升級", twoStarZh?.Label);
+
         var threeStar = parser.ParseLogLine("Upgraded unit to 3-star", t0.AddSeconds(300));
         Assert.Equal(TimelineEventType.Multikill, threeStar?.EventType);
         Assert.Equal("三星升級", threeStar?.Label);

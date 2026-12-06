@@ -6,7 +6,7 @@ using OwlRec.Core.Storage;
 
 namespace OwlRec.Core.Services;
 
-public sealed record ToastNotificationEvent(string Title, string Subtitle, string AccentKind);
+public sealed record ToastNotificationEvent(string Title, string Subtitle, string AccentKind, bool IsAutoEvent = false);
 
 public sealed class OwlRecOrchestrator : IAsyncDisposable
 {
@@ -104,6 +104,13 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
+        var legacyProgramsVideos = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Programs",
+            "OWLREC",
+            "Videos");
+        await _clipRepo.MigrateClipPathsPrefixAsync(legacyProgramsVideos, _settings.OutputDirectory, ct);
+
         _ffmpegLocation = _ffmpegProvisioner.Resolve(_settings.CustomFfmpegPath);
         if (_ffmpegLocation.IsReady)
         {
@@ -247,7 +254,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             if (saved is not null)
             {
-                await PersistAndNotifyClipAsync(saved, "已儲存完整錄影", ct);
+                await PersistAndNotifyClipAsync(saved, "已儲存完整錄影", ct, isAutoEvent: false);
             }
             else if (wasFullMatch)
             {
@@ -359,7 +366,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 "手動重播",
                 approxGameStart,
                 approxGameEnd,
-                ct);
+                ct,
+                isAutoEvent: false);
 
             if (stitched is not null)
             {
@@ -380,7 +388,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
         if (clip is not null)
         {
-            await PersistAndNotifyClipAsync(clip, $"已儲存前 {_settings.ReplayBufferSeconds} 秒", ct);
+            await PersistAndNotifyClipAsync(clip, $"已儲存前 {_settings.ReplayBufferSeconds} 秒", ct, isAutoEvent: false);
         }
         else
         {
@@ -429,7 +437,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             _coalescer.PushEvent(new DetectedGameEvent(gameId, eventType, label, now));
         }
 
-        ToastRequested?.Invoke(new ToastNotificationEvent($"偵測到事件：{label}", gameId, "bookmark"));
+        ToastRequested?.Invoke(new ToastNotificationEvent($"偵測到事件：{label}", gameId, "bookmark", IsAutoEvent: true));
     }
 
     public async Task<ClipRecord> TrimExistingClipAsync(
@@ -631,7 +639,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 ToastRequested?.Invoke(new ToastNotificationEvent(
                     $"偵測到 {game.Profile.DisplayName}",
                     launchMode == RecordingMode.FullMatch ? "已開始自動錄製對局" : $"重播緩衝已啟用 ({_settings.ReplayBufferSeconds}s)",
-                    "info"));
+                    "info",
+                    IsAutoEvent: true));
             }
 
             PublishStatus();
@@ -677,7 +686,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 var saved = await _recorder.StopAndFinalizeMatchAsync();
                 if (saved is not null)
                 {
-                    await PersistAndNotifyClipAsync(saved, "已儲存整場對局", CancellationToken.None);
+                    await PersistAndNotifyClipAsync(saved, "已儲存整場對局", CancellationToken.None, isAutoEvent: true);
                 }
             }
 
@@ -757,7 +766,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             ToastRequested?.Invoke(new ToastNotificationEvent(
                 $"{info.GameName} 對局開始",
                 info.TitleHint ?? "自動錄影中",
-                "record"));
+                "record",
+                IsAutoEvent: true));
             PublishStatus();
         }
         catch (Exception ex)
@@ -802,7 +812,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 var saved = await _recorder.FinalizeMatchAsync(result.TitleHint, result.Metadata, endUtc, keepBufferRunning);
                 if (saved is not null)
                 {
-                    await PersistAndNotifyClipAsync(saved, "已儲存對局錄影", CancellationToken.None);
+                    await PersistAndNotifyClipAsync(saved, "已儲存對局錄影", CancellationToken.None, isAutoEvent: true);
                 }
                 PublishStatus();
             }
@@ -911,6 +921,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             summary = "精彩時刻";
         }
 
+        var isManualBookmarkOnly = window.Events.Count > 0 &&
+                                   window.Events.All(e => e.EventType == TimelineEventType.Bookmark);
+
         await AppendWindowToMatchSessionAsync(
             window.StartUtc,
             window.EndUtc,
@@ -921,7 +934,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             summary,
             window.GameStartSeconds,
             window.GameEndSeconds,
-            CancellationToken.None);
+            CancellationToken.None,
+            isAutoEvent: !isManualBookmarkOnly);
     }
 
     private void StartNewHighlightSession(string gameId, string gameName, ClipMetadata? initialMeta, DateTimeOffset? matchStartUtc = null)
@@ -962,7 +976,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         string summaryLabel,
         double? gameStartSeconds,
         double? gameEndSeconds,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool isAutoEvent = true)
     {
         if (_activeHighlightSession is null ||
             !string.Equals(_activeHighlightSession.GameId, gameId, StringComparison.OrdinalIgnoreCase))
@@ -1101,7 +1116,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 Events = session.AllEvents.ToList()
             };
 
-            await PersistAndNotifyClipAsync(clip, $"已新增對局精華：{summaryLabel}", ct);
+            await PersistAndNotifyClipAsync(clip, $"已新增對局精華：{summaryLabel}", ct, isAutoEvent: isAutoEvent);
             return clip;
         }
         else
@@ -1124,7 +1139,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 ToastRequested?.Invoke(new ToastNotificationEvent(
                     $"已合併至同場時間軸 ({session.Chapters.Count})",
                     summaryLabel,
-                    "success"));
+                    "success",
+                    IsAutoEvent: isAutoEvent));
                 PublishStatus();
             }
             return updated;
@@ -1138,7 +1154,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         return string.IsNullOrWhiteSpace(cleaned) ? "Clip" : cleaned;
     }
 
-    private async Task PersistAndNotifyClipAsync(ClipRecord clip, string toastTitle, CancellationToken ct)
+    private async Task PersistAndNotifyClipAsync(ClipRecord clip, string toastTitle, CancellationToken ct, bool isAutoEvent = false)
     {
         await _clipRepo.InsertClipAsync(clip, ct);
 
@@ -1152,7 +1168,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
 
         ClipCreated?.Invoke(clip);
-        ToastRequested?.Invoke(new ToastNotificationEvent(toastTitle, clip.Title, "success"));
+        ToastRequested?.Invoke(new ToastNotificationEvent(toastTitle, clip.Title, "success", IsAutoEvent: isAutoEvent));
         PublishStatus();
     }
 

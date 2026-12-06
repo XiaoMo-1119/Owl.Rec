@@ -15,15 +15,18 @@ public class SettingsAndAudioTests
         var s = new AppSettings();
         s.Normalize();
 
-        Assert.Equal("zh-TW", s.Language);
+        Assert.Contains(s.Language, new[] { "zh-TW", "zh-CN", "en" });
         Assert.Equal("F8", s.Hotkeys.SaveReplay);
         Assert.Equal("Ctrl+F4", s.Hotkeys.ToggleRecording);
         Assert.Equal("F9", s.Hotkeys.AddBookmark);
         Assert.Equal(100, s.UiZoomPercent);
         Assert.Equal(CloseWindowBehavior.Ask, s.CloseBehavior);
         Assert.False(s.Audio.CaptureGameAudioOnly);
-        Assert.Equal("Kaice1119/OWLREC", s.GitHubRepo);
-        Assert.Equal(5, s.SettingsSchemaVersion);
+        Assert.Equal("Kaice1119/Owl.Rec", s.GitHubRepo);
+        Assert.Equal(6, s.SettingsSchemaVersion);
+        Assert.True(s.EnableManualToastOverlay);
+        Assert.True(s.EnableAutoToastOverlay);
+        Assert.True(new GameEventFilter().RecordAssists);
         Assert.EndsWith("Videos", s.OutputDirectory);
         Assert.DoesNotContain(s.GameProfiles, g => g.GameId == "lol");
         Assert.DoesNotContain(s.GameProfiles, g => g.GameId == "darktide");
@@ -53,12 +56,12 @@ public class SettingsAndAudioTests
         Assert.Equal(150, s.UiZoomPercent);
         Assert.Equal(144, s.Fps);
         Assert.Equal(80000, s.VideoBitrateKbps);
-        Assert.Equal("Kaice1119/OWLREC", s.GitHubRepo);
+        Assert.Equal("Kaice1119/Owl.Rec", s.GitHubRepo);
         Assert.Equal("F8", s.Hotkeys.SaveReplay);
         Assert.Equal("Ctrl+F4", s.Hotkeys.ToggleRecording);
         Assert.Equal("F9", s.Hotkeys.AddBookmark);
         Assert.Equal(AppSettings.GetDefaultOutputDirectory(), s.OutputDirectory);
-        Assert.Equal(5, s.SettingsSchemaVersion);
+        Assert.Equal(6, s.SettingsSchemaVersion);
     }
 
     [Fact]
@@ -86,7 +89,7 @@ public class SettingsAndAudioTests
         Assert.Equal("F10", s.Hotkeys.SaveReplay);
         Assert.Equal("F11", s.Hotkeys.ToggleRecording);
         Assert.Equal("F12", s.Hotkeys.AddBookmark);
-        Assert.Equal(5, s.SettingsSchemaVersion);
+        Assert.Equal(6, s.SettingsSchemaVersion);
 
         var lowZoom = new AppSettings { UiZoomPercent = 20 };
         lowZoom.Normalize();
@@ -190,6 +193,109 @@ public class SettingsAndAudioTests
         {
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { if (File.Exists(tempDb)) File.Delete(tempDb); } catch { }
+        }
+    }
+
+    [Theory]
+    [InlineData("en-US", "en")]
+    [InlineData("ja-JP", "en")]
+    [InlineData("zh-TW", "zh-TW")]
+    [InlineData("zh-HK", "zh-TW")]
+    [InlineData("zh-CN", "zh-CN")]
+    public void DetectDefaultLanguage_MapsSystemCultureCleanly(string cultureName, string expectedLang)
+    {
+        var culture = System.Globalization.CultureInfo.GetCultureInfo(cultureName);
+        Assert.Equal(expectedLang, AppSettings.DetectDefaultLanguage(culture));
+    }
+
+    [Fact]
+    public void Normalize_V6MigratesToastsLolAssistsAndCleansSteamUtilities()
+    {
+        var settings = new AppSettings
+        {
+            SettingsSchemaVersion = 5,
+            EnableToastOverlay = false,
+            GameProfiles =
+            [
+                new GameProfile
+                {
+                    GameId = "lol",
+                    DisplayName = "英雄聯盟",
+                    EventFilter = new GameEventFilter { RecordAssists = false }
+                },
+                new GameProfile { GameId = "steam_431960", DisplayName = "Wallpaper Engine" },
+                new GameProfile { GameId = "steam_365670", DisplayName = "Blender" },
+                new GameProfile { GameId = "custom_blender_manual", DisplayName = "Blender (Manual)" },
+                new GameProfile { GameId = "steam_1245620", DisplayName = "ELDEN RING" },
+            ]
+        };
+
+        settings.Normalize();
+
+        Assert.False(settings.EnableManualToastOverlay);
+        Assert.False(settings.EnableAutoToastOverlay);
+        var lol = Assert.Single(settings.GameProfiles, g => g.GameId == "lol");
+        Assert.True(lol.EventFilter.RecordAssists);
+        Assert.DoesNotContain(settings.GameProfiles, g => g.GameId is "steam_431960" or "steam_365670");
+        Assert.Contains(settings.GameProfiles, g => g.GameId == "custom_blender_manual");
+        Assert.Contains(settings.GameProfiles, g => g.GameId == "steam_1245620");
+    }
+
+    [Fact]
+    public void SteamAppFilter_ExcludesNonGamesAndReadsAppTypes()
+    {
+        var appTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["730"] = "game",
+            ["999000"] = "demo",
+            ["999001"] = "application",
+            ["999002"] = "tool"
+        };
+
+        Assert.True(SteamAppFilter.IsNonGameApp("431960", "Wallpaper Engine", "wallpaper_engine", appTypes));
+        Assert.True(SteamAppFilter.IsNonGameApp("999001", "Some Utility", "utility", appTypes));
+        Assert.True(SteamAppFilter.IsNonGameApp("999002", "Dev Tool", "devtool", appTypes));
+        Assert.False(SteamAppFilter.IsNonGameApp("999000", "Cool Game Demo", "cool_demo", appTypes));
+        Assert.False(SteamAppFilter.IsNonGameApp("730", "Counter-Strike 2", "Counter-Strike Global Offensive", appTypes));
+        Assert.False(SteamAppFilter.IsNonGameApp("323190", "Frostpunk", "Frostpunk", null));
+    }
+
+    [Fact]
+    public async Task MigrateClipPathsPrefixAsync_RewritesMigratedClipPaths()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"owlrec_mig_{Guid.NewGuid():N}");
+        var oldVideos = Path.Combine(root, "Programs", "OWLREC", "Videos");
+        var newVideos = Path.Combine(root, "Programs", "Owl.Rec", "Videos");
+        var gameDir = Path.Combine(newVideos, "League of Legends");
+        Directory.CreateDirectory(gameDir);
+
+        var migratedFile = Path.Combine(gameDir, "clip1.mp4");
+        await File.WriteAllBytesAsync(migratedFile, [1, 2, 3, 4]);
+
+        var dbPath = Path.Combine(root, "owlrec.db");
+        try
+        {
+            var repo = new SqliteClipRepository(dbPath);
+            var oldClipPath = Path.Combine(oldVideos, "League of Legends", "clip1.mp4");
+            await repo.InsertClipAsync(new ClipRecord
+            {
+                Id = "mig1",
+                GameId = "lol",
+                GameName = "英雄聯盟",
+                Title = "Migrated Clip",
+                FilePath = oldClipPath
+            });
+
+            var updated = await repo.MigrateClipPathsPrefixAsync(oldVideos, newVideos);
+            Assert.Equal(1, updated);
+
+            var reloaded = await repo.GetClipByIdAsync("mig1");
+            Assert.Equal(migratedFile, reloaded?.FilePath);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, recursive: true); } catch { }
         }
     }
 
