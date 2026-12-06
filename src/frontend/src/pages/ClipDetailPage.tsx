@@ -19,6 +19,7 @@ import { VideoPlayer } from '../components/VideoPlayer';
 import { useI18n } from '../i18n';
 import type { ClipRecord } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
+import { formatEventLabel } from '../utils/eventLabels';
 
 interface ClipDetailPageProps {
   clip: ClipRecord;
@@ -37,10 +38,11 @@ export function ClipDetailPage({
   onClipDeleted,
   onNotify,
 }: ClipDetailPageProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [duration, setDuration] = useState(Math.max(1, clip.durationSeconds));
   const [currentTime, setCurrentTime] = useState(0);
+  const [trimEnabled, setTrimEnabled] = useState(false);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(Math.max(1, clip.durationSeconds));
 
@@ -57,6 +59,7 @@ export function ClipDetailPage({
     setTitleDraft(clip.title);
     const dur = Math.max(1, clip.durationSeconds);
     setDuration(dur);
+    setTrimEnabled(false);
     setTrimStart(0);
     setTrimEnd(dur);
   }, [clip.id, clip.durationSeconds, clip.title]);
@@ -69,11 +72,13 @@ export function ClipDetailPage({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+      const target = e.target as HTMLElement | null;
+      if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA') return;
       const vid = videoRef.current;
       if (!vid) return;
 
       if (e.code === 'Space') {
+        if (target?.closest('button, a, select')) return;
         e.preventDefault();
         if (vid.paused) vid.play();
         else vid.pause();
@@ -83,16 +88,26 @@ export function ClipDetailPage({
       } else if (e.code === 'ArrowRight') {
         e.preventDefault();
         vid.currentTime = Math.min(duration, vid.currentTime + 5);
-      } else if (e.key.toLowerCase() === 'i') {
+      } else if (trimEnabled && e.key.toLowerCase() === 'i') {
         setTrimStart(Math.min(vid.currentTime, trimEnd - 0.5));
-      } else if (e.key.toLowerCase() === 'o') {
+      } else if (trimEnabled && e.key.toLowerCase() === 'o') {
         setTrimEnd(Math.max(vid.currentTime, trimStart + 0.5));
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [duration, trimStart, trimEnd]);
+  }, [duration, trimEnabled, trimStart, trimEnd]);
+
+  const handleToggleTrim = () => {
+    setTrimEnabled((prev) => {
+      if (prev) {
+        setTrimStart(0);
+        setTrimEnd(duration);
+      }
+      return !prev;
+    });
+  };
 
   const seekTo = (t: number) => {
     if (videoRef.current) {
@@ -261,6 +276,7 @@ export function ClipDetailPage({
             currentTime={currentTime}
             trimStart={trimStart}
             trimEnd={trimEnd}
+            trimEnabled={trimEnabled}
             events={clip.events}
             chapters={chapters}
             matchDurationSeconds={clip.metadata?.matchDurationSeconds}
@@ -269,12 +285,15 @@ export function ClipDetailPage({
               setTrimStart(s);
               setTrimEnd(e);
             }}
+            onToggleTrim={handleToggleTrim}
           />
 
           <div className="flex items-center gap-4 text-[11px] text-[#9B9C9E]">
             <span><kbd className="font-mono-stats text-white">Space</kbd> {t('clip.shortcutPlayPause')}</span>
             <span><kbd className="font-mono-stats text-white">← / →</kbd> ±5s</span>
-            <span><kbd className="font-mono-stats text-white">I / O</kbd> {t('clip.shortcutTrim')}</span>
+            {trimEnabled && (
+              <span><kbd className="font-mono-stats text-white">I / O</kbd> {t('clip.shortcutTrim')}</span>
+            )}
           </div>
         </div>
 
@@ -309,11 +328,18 @@ export function ClipDetailPage({
             </div>
 
             <button
-              onClick={() => handleTrim(true)}
+              onClick={() => {
+                if (!trimEnabled) {
+                  setTrimEnabled(true);
+                  onNotify(t('clip.enableTrimHint'));
+                  return;
+                }
+                void handleTrim(true);
+              }}
               className="btn-press dpm-glass w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-md hover:bg-white/[0.08] text-xs font-semibold text-[#E8E8E8] cursor-pointer"
             >
               <Scissors className="w-3.5 h-3.5 text-[#4AC97E]" />
-              {t('clip.losslessTrim')}
+              {trimEnabled ? t('clip.losslessTrim') : t('clip.trimBtn')}
             </button>
           </div>
 
@@ -366,7 +392,7 @@ export function ClipDetailPage({
                       className="text-left min-w-0 flex-1 cursor-pointer"
                     >
                       <p className="text-xs font-semibold text-white truncate hover:text-[#A6B0F2]">
-                        #{idx + 1} {ch.label}
+                        #{idx + 1} {formatEventLabel(ch.label, language)}
                       </p>
                       <p className="text-[10px] font-mono-stats text-[#9B9C9E]">
                         {formatDuration(ch.gameStartSeconds ?? ch.startSeconds)} - {formatDuration(ch.gameEndSeconds ?? ch.endSeconds)}
@@ -374,6 +400,7 @@ export function ClipDetailPage({
                     </button>
                     <button
                       onClick={() => {
+                        setTrimEnabled(true);
                         setTrimStart(ch.startSeconds);
                         setTrimEnd(Math.min(duration, ch.endSeconds));
                         seekTo(ch.startSeconds);
@@ -407,9 +434,9 @@ export function ClipDetailPage({
                       onClick={() => seekTo(Math.max(0, ev.offsetSeconds - 3))}
                       className="btn-press dpm-glass w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md hover:bg-white/[0.07] text-left cursor-pointer"
                     >
-                      <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${visual.textClass}`}>
+                      <span className={`inline-flex items-center gap-1.5 text-xs font-medium min-w-0 ${visual.textClass}`}>
                         <EventIcon eventType={ev.eventType} label={ev.label} size={13} />
-                        <span className="text-white">{ev.label}</span>
+                        <span className="text-white truncate">{formatEventLabel(ev.label, language)}</span>
                       </span>
                       <span className="text-[11px] font-mono-stats text-[#82DBF7]">
                         {formatDuration(ev.gameTimeSeconds ?? ev.offsetSeconds)}

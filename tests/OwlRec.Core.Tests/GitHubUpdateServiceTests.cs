@@ -18,16 +18,16 @@ public class GitHubUpdateServiceTests
     }
 
     [Fact]
-    public void SelectBestWindowsAsset_AlwaysPrefersSetupExeWhenAvailable()
+    public void SelectBestWindowsAsset_PrefersPatchZipWhenInstalledAndSetupOtherwise()
     {
         var assets = new List<GitHubReleaseAsset>
         {
             new("Owl.Rec-v2.0.0-win-x64.zip", "https://example.com/app.zip", 160_000_000),
             new("Owl.Rec-v2.0.0-Setup.exe", "https://example.com/setup.exe", 115_000_000),
-            new("Owl.Rec-v2.0.0-patch.zip", "https://example.com/patch.zip", 2_500_000),
+            new("Owl.Rec-v2.0.0-patch.zip", "https://example.com/patch.zip", 1_800_000),
         };
 
-        Assert.Equal("Owl.Rec-v2.0.0-Setup.exe", GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: true)?.Name);
+        Assert.Equal("Owl.Rec-v2.0.0-patch.zip", GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: true)?.Name);
         Assert.Equal("Owl.Rec-v2.0.0-Setup.exe", GitHubUpdateService.SelectBestWindowsAsset(assets, isInstalledViaSetup: false)?.Name);
     }
 

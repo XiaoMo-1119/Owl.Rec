@@ -1,7 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
+import { Scissors } from 'lucide-react';
 import { formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { HighlightChapter, TimelineEvent } from '../types/models';
+import { formatEventLabel } from '../utils/eventLabels';
 import { EventIcon, getEventVisual } from './EventIcon';
 
 interface EventTimelineProps {
@@ -9,11 +11,13 @@ interface EventTimelineProps {
   currentTime: number;
   trimStart: number;
   trimEnd: number;
+  trimEnabled: boolean;
   events: TimelineEvent[];
   chapters?: HighlightChapter[];
   matchDurationSeconds?: number | null;
   onSeek: (videoTime: number) => void;
   onTrimChange: (startVideoSec: number, endVideoSec: number) => void;
+  onToggleTrim: () => void;
 }
 
 function formatRulerTick(seconds: number): string {
@@ -30,13 +34,15 @@ export function EventTimeline({
   currentTime,
   trimStart,
   trimEnd,
+  trimEnabled,
   events,
   chapters = [],
   matchDurationSeconds,
   onSeek,
   onTrimChange,
+  onToggleTrim,
 }: EventTimelineProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const trackRef = useRef<HTMLDivElement>(null);
   const [hoveredEvent, setHoveredEvent] = useState<TimelineEvent | null>(null);
   const [instantTooltip, setInstantTooltip] = useState(false);
@@ -185,11 +191,20 @@ export function EventTimeline({
     return videoTimeToTimeline(ev.offsetSeconds);
   };
 
+  const tooltipPlacementStyle = (() => {
+    if (!hoveredEvent) return undefined;
+    const pct = Math.min(98.5, Math.max(1.5, (getEventTimelineSec(hoveredEvent) / timelineTotal) * 100));
+    if (pct < 30) return { left: '0px' };
+    if (pct > 70) return { right: '0px' };
+    return { left: `${pct}%`, transform: 'translateX(-50%)' };
+  })();
+
   return (
-    <div className="dpm-glass neon-edge-bottom neon-edge-bottom--violet rounded-md p-3.5 space-y-2 select-none">
-      {/* Top Status Strip: Playback vs In-Game Time */}
+    <div className="relative dpm-glass rounded-md px-3.5 py-2.5 space-y-1.5 select-none">
+      <div className="pointer-events-none absolute inset-0 rounded-md neon-edge-bottom neon-edge-bottom--violet" />
+      {/* Top Status Strip: Playback vs In-Game Time + On-Demand Trim Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-3 font-mono-stats">
+        <div className="flex items-center gap-2.5 font-mono-stats">
           {isInGameMapped ? (
             <>
               <span className="text-[#FFD47D] font-bold">
@@ -211,24 +226,41 @@ export function EventTimeline({
         </div>
 
         <div className="flex items-center gap-2 text-[11px] font-mono-stats text-[#9B9C9E]">
-          <span>
-            {t('clip.trimRange')} {formatDuration(trimStart)} - {formatDuration(trimEnd)}
-          </span>
-          <span className="px-1.5 py-0.5 rounded bg-[#0D0F10] text-[#FFD47D] border border-white/[0.08]">
-            {Math.max(0.5, trimEnd - trimStart).toFixed(1)}s
-          </span>
+          <button
+            type="button"
+            onClick={onToggleTrim}
+            className={`btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
+              trimEnabled
+                ? 'bg-[#FFD47D]/18 border-[#FFD47D]/55 text-[#FFD47D]'
+                : 'bg-white/[0.05] hover:bg-white/[0.09] border-white/[0.1] text-[#E8E8E8]'
+            }`}
+          >
+            <Scissors className="w-3 h-3" />
+            <span>{trimEnabled ? t('clip.trimExitBtn') : t('clip.trimBtn')}</span>
+          </button>
+
+          {trimEnabled && (
+            <>
+              <span>
+                {t('clip.trimRange')} {formatDuration(trimStart)} - {formatDuration(trimEnd)}
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-[#0D0F10] text-[#FFD47D] border border-white/[0.08]">
+                {Math.max(0.5, trimEnd - trimStart).toFixed(1)}s
+              </span>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Outplayed-Style Main Timeline Track + Ruler */}
-      <div className="pt-4">
+      {/* Compact Main Timeline Track + Ruler */}
+      <div className="pt-2">
         <div
           ref={trackRef}
           onClick={(e) => {
             const tSec = clientXToTimeline(e.clientX);
             onSeek(timelineToVideoTime(tSec));
           }}
-          className="relative h-[58px] rounded bg-[#0A0C0F] border border-white/[0.08] cursor-pointer overflow-visible"
+          className="relative h-[38px] rounded bg-[#0A0C0F] border border-white/[0.08] cursor-pointer overflow-visible"
         >
           {/* Recorded Highlight Blocks (brighter raised region inside dark match timeline) */}
           {isInGameMapped ? (
@@ -242,36 +274,38 @@ export function EventTimeline({
                 <div
                   key={ch.id}
                   style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                  className="absolute top-1.5 bottom-0 bg-white/[0.11] hover:bg-white/[0.15] border-t border-x border-white/[0.16] rounded-t-[3px] transition-colors"
-                  title={`精華 #${idx + 1}：${ch.label} (${formatDuration(ch.gameStartSeconds)} - ${formatDuration(ch.gameEndSeconds)})`}
+                  className="absolute top-1 bottom-0 bg-white/[0.11] hover:bg-white/[0.15] border-t border-x border-white/[0.16] rounded-t-[3px] transition-colors"
+                  title={`#${idx + 1} ${formatEventLabel(ch.label, language)} (${formatDuration(ch.gameStartSeconds)} - ${formatDuration(ch.gameEndSeconds)})`}
                 />
               );
             })
           ) : (
-            <div className="absolute inset-0 top-1.5 bg-white/[0.06] border-t border-white/[0.1]" />
+            <div className="absolute inset-0 top-1 bg-white/[0.06] border-t border-white/[0.1]" />
           )}
 
-          {/* Active Trim Selection Window */}
-          <div
-            style={{ left: `${trimStartPct}%`, width: `${Math.max(0, trimEndPct - trimStartPct)}%` }}
-            className="absolute top-0 bottom-0 bg-[#A6B0F2]/12 border-y border-[#A6B0F2]/40 pointer-events-none"
-          />
+          {/* Active Trim Selection Window & Handles (shown only when Trim mode is active) */}
+          {trimEnabled && (
+            <>
+              <div
+                style={{ left: `${trimStartPct}%`, width: `${Math.max(0, trimEndPct - trimStartPct)}%` }}
+                className="absolute top-0 bottom-0 bg-[#A6B0F2]/14 border-y border-[#A6B0F2]/45 pointer-events-none"
+              />
+              <div
+                onMouseDown={startDragHandle('start')}
+                style={{ left: `${trimStartPct}%` }}
+                className="absolute top-0 bottom-0 -translate-x-1/2 w-2 bg-[#FFD47D]/95 hover:bg-[#FFD47D] rounded-l cursor-ew-resize z-20"
+                title={t('clip.dragTrimStart')}
+              />
+              <div
+                onMouseDown={startDragHandle('end')}
+                style={{ left: `${trimEndPct}%` }}
+                className="absolute top-0 bottom-0 -translate-x-1/2 w-2 bg-[#FFD47D]/95 hover:bg-[#FFD47D] rounded-r cursor-ew-resize z-20"
+                title={t('clip.dragTrimEnd')}
+              />
+            </>
+          )}
 
-          {/* Trim Handles */}
-          <div
-            onMouseDown={startDragHandle('start')}
-            style={{ left: `${trimStartPct}%` }}
-            className="absolute top-0 bottom-0 -translate-x-1/2 w-2 bg-[#FFD47D]/90 hover:bg-[#FFD47D] rounded-l cursor-ew-resize z-20"
-            title={t('clip.dragTrimStart')}
-          />
-          <div
-            onMouseDown={startDragHandle('end')}
-            style={{ left: `${trimEndPct}%` }}
-            className="absolute top-0 bottom-0 -translate-x-1/2 w-2 bg-[#FFD47D]/90 hover:bg-[#FFD47D] rounded-r cursor-ew-resize z-20"
-            title={t('clip.dragTrimEnd')}
-          />
-
-          {/* Centered Event Icons inside Track */}
+          {/* Centered Event Icons inside Slim Track */}
           {events.map((ev) => {
             const evTimelineSec = getEventTimelineSec(ev);
             const leftPct = Math.min(98.5, Math.max(1.5, (evTimelineSec / timelineTotal) * 100));
@@ -286,44 +320,42 @@ export function EventTimeline({
                 onMouseEnter={() => handleMarkerEnter(ev)}
                 onMouseLeave={handleMarkerLeave}
                 style={{ left: `${leftPct}%`, color: visual.color }}
-                className="btn-press group/ev absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded flex items-center justify-center bg-[#131619]/90 hover:bg-[#1E232B] border border-white/[0.12] shadow-md cursor-pointer z-20"
+                className="btn-press group/ev absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-5 rounded flex items-center justify-center bg-[#131619]/90 hover:bg-[#1E232B] border border-white/[0.12] shadow cursor-pointer z-20"
               >
-                <EventIcon eventType={ev.eventType} label={ev.label} size={14} />
+                <EventIcon eventType={ev.eventType} label={ev.label} size={12} />
               </button>
             );
           })}
 
-          {/* Outplayed-style Callout Tooltip above Hovered Icon */}
-          {hoveredEvent && (
+          {/* Outplayed-style Edge-Clamped Callout Tooltip above Hovered Icon */}
+          {hoveredEvent && tooltipPlacementStyle && (
             <div
-              style={{
-                left: `${Math.min(90, Math.max(10, (getEventTimelineSec(hoveredEvent) / timelineTotal) * 100))}%`,
-              }}
-              className={`dpm-glass-popover absolute -top-9 -translate-x-1/2 px-2.5 py-1 rounded text-[11px] font-semibold text-white whitespace-nowrap pointer-events-none z-30 flex items-center gap-1.5 ${
+              style={tooltipPlacementStyle}
+              className={`dpm-glass-popover absolute bottom-full mb-1.5 px-2.5 py-1 rounded text-[11px] font-semibold text-white whitespace-nowrap pointer-events-none z-30 flex items-center gap-1.5 max-w-[280px] ${
                 instantTooltip ? 'duration-0' : 'transition-opacity duration-100'
               }`}
             >
-              <span style={{ color: getEventVisual(hoveredEvent.eventType, hoveredEvent.label).color }}>
+              <span style={{ color: getEventVisual(hoveredEvent.eventType, hoveredEvent.label).color }} className="shrink-0">
                 <EventIcon eventType={hoveredEvent.eventType} label={hoveredEvent.label} size={12} />
               </span>
-              <span>{hoveredEvent.label}</span>
-              <span className="font-mono-stats text-[#82DBF7]">
+              <span className="truncate">{formatEventLabel(hoveredEvent.label, language)}</span>
+              <span className="font-mono-stats text-[#82DBF7] shrink-0">
                 {formatDuration(getEventTimelineSec(hoveredEvent))}
               </span>
             </div>
           )}
 
-          {/* Crimson Playhead Needle + Bottom Marker (matching screenshot) */}
+          {/* Crimson Playhead Needle + Bottom Marker */}
           <div
             style={{ left: `${curPct}%` }}
             className="absolute top-0 bottom-0 -translate-x-1/2 w-[2px] bg-[#E51E52] pointer-events-none z-30"
           >
-            <div className="w-2.5 h-3 -ml-[4px] bg-[#E51E52] rounded-t-[2px] absolute -bottom-1.5 shadow-[0_0_8px_rgba(229,30,82,0.8)]" />
+            <div className="w-2.5 h-2.5 -ml-[4px] bg-[#E51E52] rounded-t-[2px] absolute -bottom-1 shadow-[0_0_8px_rgba(229,30,82,0.8)]" />
           </div>
         </div>
 
-        {/* Time Ruler Ticks & Labels */}
-        <div className="relative h-6 mt-0.5 border-t border-white/[0.12]">
+        {/* Compact Time Ruler Ticks & Labels */}
+        <div className="relative h-5 mt-0.5 border-t border-white/[0.12]">
           {ticks.map(({ sec, isMajor }) => {
             const leftPct = (sec / timelineTotal) * 100;
             if (leftPct > 98.5 && sec !== 0) return null;
@@ -333,9 +365,9 @@ export function EventTimeline({
                 style={{ left: `${leftPct}%` }}
                 className="absolute top-0 -translate-x-1/2 flex flex-col items-center pointer-events-none"
               >
-                <div className={`w-[1px] ${isMajor ? 'h-2 bg-white/40' : 'h-1 bg-white/15'}`} />
+                <div className={`w-[1px] ${isMajor ? 'h-1.5 bg-white/40' : 'h-1 bg-white/15'}`} />
                 {isMajor && (
-                  <span className="mt-0.5 text-[10px] font-mono-stats text-[#9B9C9E] whitespace-nowrap">
+                  <span className="mt-px text-[9.5px] font-mono-stats text-[#9B9C9E] whitespace-nowrap leading-none">
                     {formatRulerTick(sec)}
                   </span>
                 )}
@@ -355,7 +387,7 @@ export function EventTimeline({
               className="btn-press shrink-0 px-2 py-0.5 rounded bg-[#0D0F10] hover:bg-white/[0.06] border border-white/[0.08] text-[10px] text-[#CDCECF] flex items-center gap-1.5 cursor-pointer"
             >
               <span className="font-mono-stats text-[#A6B0F2]">#{idx + 1}</span>
-              <span className="truncate max-w-[140px]">{ch.label}</span>
+              <span className="truncate max-w-[140px]">{formatEventLabel(ch.label, language)}</span>
               <span className="font-mono-stats text-[#FFD47D]">
                 {formatDuration(ch.gameStartSeconds ?? ch.startSeconds)}
               </span>

@@ -40,7 +40,8 @@ public sealed record UpdateCheckResult(
     string? Error = null,
     bool IsPatchAsset = false,
     string? DeltaManifestUrl = null,
-    int DeltaChangedFileCount = 0
+    int DeltaChangedFileCount = 0,
+    string? FallbackInstallerUrl = null
 );
 
 public sealed class GitHubUpdateService
@@ -145,7 +146,11 @@ public sealed class GitHubUpdateService
     {
         var dir = baseDir ?? AppContext.BaseDirectory;
         if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return false;
-        if (!File.Exists(Path.Combine(dir, "OwlRec.dll"))) return false;
+        if (!File.Exists(Path.Combine(dir, "OwlRec.dll")) ||
+            !File.Exists(Path.Combine(dir, "coreclr.dll")))
+        {
+            return false;
+        }
 
         var probePath = Path.Combine(dir, $".owlrec-write-probe-{Guid.NewGuid():N}.tmp");
         try
@@ -210,18 +215,17 @@ public sealed class GitHubUpdateService
     {
         if (assets.Count == 0) return null;
 
-        // Prefer Setup installer .exe as fallback (releases ship installer-only .exe)
-        var setupExe = assets.FirstOrDefault(a =>
-            a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-            a.Name.Contains("setup", StringComparison.OrdinalIgnoreCase));
-
-        var anyExe = assets.FirstOrDefault(a => a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
-
         var patchZip = assets.FirstOrDefault(a =>
             a.Name.EndsWith("-patch.zip", StringComparison.OrdinalIgnoreCase))
             ?? assets.FirstOrDefault(a =>
                 a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
                 a.Name.Contains("patch", StringComparison.OrdinalIgnoreCase));
+
+        var setupExe = assets.FirstOrDefault(a =>
+            a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+            a.Name.Contains("setup", StringComparison.OrdinalIgnoreCase));
+
+        var anyExe = assets.FirstOrDefault(a => a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
 
         var portableZip = assets.FirstOrDefault(a =>
             a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
@@ -229,7 +233,7 @@ public sealed class GitHubUpdateService
             ?? assets.FirstOrDefault(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
 
         return isInstalledViaSetup
-            ? (setupExe ?? anyExe ?? patchZip ?? portableZip)
+            ? (patchZip ?? setupExe ?? anyExe ?? portableZip)
             : (setupExe ?? portableZip ?? anyExe ?? patchZip);
     }
 
@@ -309,11 +313,37 @@ public sealed class GitHubUpdateService
 
             var latestNorm = NormalizeVersionString(tagName);
             var hasUpdate = IsNewerVersion(currentVersion, tagName);
-            var best = SelectBestWindowsAsset(assets, IsInstalledViaSetup());
-            var setupBytes = best?.SizeBytes ?? 0;
+            var patchZipAsset = assets.FirstOrDefault(a =>
+                a.Name.EndsWith("-patch.zip", StringComparison.OrdinalIgnoreCase))
+                ?? assets.FirstOrDefault(a =>
+                    a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
+                    a.Name.Contains("patch", StringComparison.OrdinalIgnoreCase));
+            var setupExeAsset = assets.FirstOrDefault(a =>
+                a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                a.Name.Contains("setup", StringComparison.OrdinalIgnoreCase));
+            var setupBytes = setupExeAsset?.SizeBytes ?? 0;
 
             if (hasUpdate && CanApplyInPlaceDelta())
             {
+                if (patchZipAsset is not null)
+                {
+                    return new UpdateCheckResult(
+                        NormalizeVersionString(currentVersion),
+                        latestNorm,
+                        true,
+                        releaseName,
+                        body,
+                        htmlUrl,
+                        patchZipAsset.DownloadUrl,
+                        patchZipAsset.Name,
+                        patchZipAsset.SizeBytes,
+                        false,
+                        DateTimeOffset.UtcNow,
+                        null,
+                        IsPatchAsset: true,
+                        FallbackInstallerUrl: setupExeAsset?.DownloadUrl);
+                }
+
                 var manifestUrl = $"https://raw.githubusercontent.com/{safeRepo}/updates/manifest.json";
                 var deltaProbe = await TryProbeDeltaManifestAsync(http, manifestUrl, latestNorm, setupBytes, ct);
                 if (deltaProbe is not null)
@@ -333,10 +363,17 @@ public sealed class GitHubUpdateService
                         null,
                         IsPatchAsset: true,
                         DeltaManifestUrl: manifestUrl,
-                        DeltaChangedFileCount: deltaProbe.Value.ChangedCount);
+                        DeltaChangedFileCount: deltaProbe.Value.ChangedCount,
+                        FallbackInstallerUrl: setupExeAsset?.DownloadUrl);
                 }
             }
 
+            // Do not hand any patch zip to read-only installs that failed CanApplyInPlaceDelta().
+            var fallbackAssets = CanApplyInPlaceDelta()
+                ? assets
+                : assets.Where(a => !(a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
+                                      a.Name.Contains("patch", StringComparison.OrdinalIgnoreCase))).ToList();
+            var best = SelectBestWindowsAsset(fallbackAssets, IsInstalledViaSetup());
             var isInstaller = best?.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ?? false;
             var isPatch = best is not null &&
                           best.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
@@ -477,7 +514,23 @@ public sealed class GitHubUpdateService
     {
         if (update.IsPatchAsset && !string.IsNullOrWhiteSpace(update.DeltaManifestUrl))
         {
-            return await DownloadPerFileDeltaUpdateAsync(update, progress, ct);
+            try
+            {
+                return await DownloadPerFileDeltaUpdateAsync(update, progress, ct);
+            }
+            catch when (!ct.IsCancellationRequested && !string.IsNullOrWhiteSpace(update.FallbackInstallerUrl))
+            {
+                var fallback = update with
+                {
+                    DownloadUrl = update.FallbackInstallerUrl,
+                    AssetName = Path.GetFileName(new Uri(update.FallbackInstallerUrl).AbsolutePath),
+                    IsInstallerAsset = true,
+                    IsPatchAsset = false,
+                    DeltaManifestUrl = null,
+                    FallbackInstallerUrl = null
+                };
+                return await DownloadUpdateAssetAsync(fallback, progress, ct);
+            }
         }
 
         if (string.IsNullOrWhiteSpace(update.DownloadUrl) || string.IsNullOrWhiteSpace(update.AssetName))
@@ -485,8 +538,52 @@ public sealed class GitHubUpdateService
             throw new InvalidOperationException("找不到可下載的更新檔案。");
         }
 
+        try
+        {
+            var downloaded = await DownloadSingleAssetFileAsync(update, progress, ct);
+            if (update.IsPatchAsset && downloaded.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                var stagedDir = StagePatchOrZipUpdate(downloaded);
+                var manifestPath = Path.Combine(stagedDir, "manifest.json");
+                if (File.Exists(manifestPath))
+                {
+                    var manifestRaw = await File.ReadAllTextAsync(manifestPath, ct);
+                    var manifest = JsonSerializer.Deserialize<DeltaManifest>(manifestRaw, ManifestJsonOptions);
+                    if (manifest is { Files.Count: > 0 })
+                    {
+                        foreach (var f in manifest.Files)
+                        {
+                            if (!IsSafeRelativePath(f.Path)) throw new InvalidDataException($"不安全的套件路徑：{f.Path}");
+                            var full = Path.Combine(stagedDir, f.Path.Replace('/', Path.DirectorySeparatorChar));
+                            if (!File.Exists(full)) throw new FileNotFoundException("更新套件缺少檔案", f.Path);
+                        }
+                    }
+                }
+            }
+            return downloaded;
+        }
+        catch when (!ct.IsCancellationRequested && update.IsPatchAsset && !string.IsNullOrWhiteSpace(update.FallbackInstallerUrl))
+        {
+            var fallback = update with
+            {
+                DownloadUrl = update.FallbackInstallerUrl,
+                AssetName = Path.GetFileName(new Uri(update.FallbackInstallerUrl).AbsolutePath),
+                IsInstallerAsset = true,
+                IsPatchAsset = false,
+                DeltaManifestUrl = null,
+                FallbackInstallerUrl = null
+            };
+            return await DownloadSingleAssetFileAsync(fallback, progress, ct);
+        }
+    }
+
+    private async Task<string> DownloadSingleAssetFileAsync(
+        UpdateCheckResult update,
+        IProgress<DownloadProgress>? progress,
+        CancellationToken ct)
+    {
         Directory.CreateDirectory(_paths.UpdatesDir);
-        var safeFileName = Path.GetFileName(update.AssetName);
+        var safeFileName = Path.GetFileName(update.AssetName!);
         var destPath = Path.Combine(_paths.UpdatesDir, safeFileName);
         var tmpPath = destPath + ".downloading";
 
@@ -804,11 +901,24 @@ public sealed class GitHubUpdateService
             script.AppendLine("            Get-ChildItem -LiteralPath $dstWww -Recurse -File | ForEach-Object {");
             script.AppendLine("                Assert-NoReparseChain $dstRoot $_.FullName");
             script.AppendLine("                $relWww = $_.FullName.Substring($dstWww.Length).TrimStart('\\', '/')");
-            script.AppendLine("                if (-not (Test-Path -LiteralPath (Join-Path $srcWww $relWww))) { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }");
+            script.AppendLine("                if (-not (Test-Path -LiteralPath (Join-Path $srcWww $relWww))) {");
+            script.AppendLine("                    $bakWww = Join-Path $backupRoot (Join-Path 'wwwroot' $relWww)");
+            script.AppendLine("                    $bakWwwParent = Split-Path -Parent $bakWww");
+            script.AppendLine("                    if (-not (Test-Path -LiteralPath $bakWwwParent)) { New-Item -ItemType Directory -Force -Path $bakWwwParent | Out-Null }");
+            script.AppendLine("                    Move-Item -LiteralPath $_.FullName -Destination $bakWww -Force");
+            script.AppendLine("                    [void]$backedUp.Add([pscustomobject]@{ Dst = $_.FullName; Bak = $bakWww; Existed = $true })");
+            script.AppendLine("                }");
             script.AppendLine("            }");
             script.AppendLine("        }");
             script.AppendLine("    }");
         }
+        script.AppendLine("    try {");
+        script.AppendLine("        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ShellIconRefresh { [DllImport(\"shell32.dll\")] public static extern void SHChangeNotify(int eventId, int flags, IntPtr item1, IntPtr item2); }' -ErrorAction SilentlyContinue");
+        script.AppendLine("        [ShellIconRefresh]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)");
+        script.AppendLine("    } catch {}");
+        script.AppendLine("    $newProc = Start-Process -FilePath $exeToRestart -PassThru");
+        script.AppendLine("    Start-Sleep -Seconds 3");
+        script.AppendLine("    if ($null -ne $newProc -and $newProc.HasExited -and $newProc.ExitCode -ne 0) { throw \"Updated process exited unexpectedly with code $($newProc.ExitCode)\" }");
         script.AppendLine("    Remove-Item -LiteralPath $backupRoot -Recurse -Force -ErrorAction SilentlyContinue");
         script.AppendLine("    Remove-Item -LiteralPath $srcRoot -Recurse -Force -ErrorAction SilentlyContinue");
         script.AppendLine("}");
@@ -827,15 +937,9 @@ public sealed class GitHubUpdateService
         script.AppendLine("        } catch { $restoreFailed = $true }");
         script.AppendLine("    }");
         script.AppendLine("    if (-not $restoreFailed) { Remove-Item -LiteralPath $backupRoot -Recurse -Force -ErrorAction SilentlyContinue }");
-        script.AppendLine("    Start-Process -FilePath $exeToRestart");
+        script.AppendLine("    try { Start-Process -FilePath $exeToRestart } catch {}");
         script.AppendLine("    exit 1");
         script.AppendLine("}");
-        // Flush Windows Explorer icon cache so updated taskbar/desktop/shortcut icons appear immediately
-        script.AppendLine("try {");
-        script.AppendLine("    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ShellIconRefresh { [DllImport(\"shell32.dll\")] public static extern void SHChangeNotify(int eventId, int flags, IntPtr item1, IntPtr item2); }' -ErrorAction SilentlyContinue");
-        script.AppendLine("    [ShellIconRefresh]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)");
-        script.AppendLine("} catch {}");
-        script.AppendLine("Start-Process -FilePath $exeToRestart");
         // Use UTF-8 with BOM so Windows PowerShell 5.1 decodes non-ASCII paths cleanly on any system locale.
         File.WriteAllText(psScriptPath, script.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 

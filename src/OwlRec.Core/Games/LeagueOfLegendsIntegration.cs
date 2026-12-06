@@ -42,24 +42,28 @@ public sealed class LeagueEventParser
         string? championId = null;
         int kills = 0, deaths = 0, assists = 0;
 
+        var allPlayerIds = new HashSet<string>(activeIdentifiers, StringComparer.OrdinalIgnoreCase);
         if (root.TryGetProperty("allPlayers", out var allPlayers) && allPlayers.ValueKind == JsonValueKind.Array)
         {
             foreach (var p in allPlayers.EnumerateArray())
             {
-                var matches = IsSelfPlayer(p, activeIdentifiers);
-                if (!matches) continue;
+                TryAddName(p, "riotIdGameName", allPlayerIds);
+                TryAddName(p, "riotId", allPlayerIds);
+                TryAddName(p, "summonerName", allPlayerIds);
 
-                championName = p.TryGetProperty("championName", out var champEl) ? champEl.GetString() : null;
-                var rawChamp = p.TryGetProperty("rawChampionName", out var rawEl) ? rawEl.GetString() : null;
-                championId = ExtractChampionId(rawChamp, championName);
-
-                if (p.TryGetProperty("scores", out var scores))
+                if (string.IsNullOrEmpty(championName) && IsSelfPlayer(p, activeIdentifiers))
                 {
-                    kills = scores.TryGetProperty("kills", out var k) ? k.GetInt32() : 0;
-                    deaths = scores.TryGetProperty("deaths", out var d) ? d.GetInt32() : 0;
-                    assists = scores.TryGetProperty("assists", out var a) ? a.GetInt32() : 0;
+                    championName = p.TryGetProperty("championName", out var champEl) ? champEl.GetString() : null;
+                    var rawChamp = p.TryGetProperty("rawChampionName", out var rawEl) ? rawEl.GetString() : null;
+                    championId = ExtractChampionId(rawChamp, championName);
+
+                    if (p.TryGetProperty("scores", out var scores))
+                    {
+                        kills = scores.TryGetProperty("kills", out var k) ? k.GetInt32() : 0;
+                        deaths = scores.TryGetProperty("deaths", out var d) ? d.GetInt32() : 0;
+                        assists = scores.TryGetProperty("assists", out var a) ? a.GetInt32() : 0;
+                    }
                 }
-                break;
             }
         }
 
@@ -123,21 +127,26 @@ public sealed class LeagueEventParser
                         break;
 
                     case "ChampionKill":
-                        var killer = GetStr(ev, "KillerName");
-                        var victim = GetStr(ev, "VictimName");
+                        var rawKiller = GetStr(ev, "KillerName");
+                        var rawVictim = GetStr(ev, "VictimName");
+                        var killer = FormatEntityName(rawKiller, allPlayerIds);
+                        var victim = FormatEntityName(rawVictim, allPlayerIds);
                         var assisters = GetStrList(ev, "Assisters");
 
-                        if (MatchesSelf(killer, activeIdentifiers))
+                        if (MatchesSelf(rawKiller, activeIdentifiers))
                         {
-                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Kill, $"擊殺 {victim}", timestampUtc, metadata, eventGameTime));
+                            var killLabel = string.IsNullOrEmpty(victim) ? "擊殺" : $"擊殺 {victim}";
+                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Kill, killLabel, timestampUtc, metadata, eventGameTime));
                         }
-                        else if (MatchesSelf(victim, activeIdentifiers))
+                        else if (MatchesSelf(rawVictim, activeIdentifiers))
                         {
-                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Death, $"陣亡 ({killer})", timestampUtc, metadata, eventGameTime));
+                            var deathLabel = string.IsNullOrEmpty(killer) ? "陣亡" : $"陣亡 ({killer})";
+                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Death, deathLabel, timestampUtc, metadata, eventGameTime));
                         }
                         else if (assisters.Any(a => MatchesSelf(a, activeIdentifiers)))
                         {
-                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Assist, $"助攻 ({victim})", timestampUtc, metadata, eventGameTime));
+                            var assistLabel = string.IsNullOrEmpty(victim) ? "助攻" : $"助攻 ({victim})";
+                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Assist, assistLabel, timestampUtc, metadata, eventGameTime));
                         }
                         break;
 
@@ -199,7 +208,7 @@ public sealed class LeagueEventParser
         return new LeagueParsedFrame(matchActive, gameEnded, gameEndResult, metadata, newEvents);
     }
 
-    private static void TryAddName(JsonElement obj, string prop, HashSet<string> set)
+    private static void TryAddName(JsonElement obj, string prop, ISet<string> set)
     {
         if (obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String)
         {
@@ -216,14 +225,14 @@ public sealed class LeagueEventParser
         }
     }
 
-    private static bool IsSelfPlayer(JsonElement player, HashSet<string> selfIds)
+    private static bool IsSelfPlayer(JsonElement player, IReadOnlySet<string> selfIds)
     {
         return MatchesSelf(GetStr(player, "riotIdGameName"), selfIds) ||
                MatchesSelf(GetStr(player, "riotId"), selfIds) ||
                MatchesSelf(GetStr(player, "summonerName"), selfIds);
     }
 
-    private static bool MatchesSelf(string? candidate, HashSet<string> selfIds)
+    private static bool MatchesSelf(string? candidate, IReadOnlySet<string> selfIds)
     {
         if (string.IsNullOrWhiteSpace(candidate)) return false;
         if (selfIds.Contains(candidate)) return true;
@@ -251,6 +260,84 @@ public sealed class LeagueEventParser
         }
 
         return null;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex TurretP0Regex =
+        new(@"_P0(?:_|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static readonly System.Text.RegularExpressions.Regex InternalTurretRegex =
+        new(@"^(?:Turret_|(?:Order|Chaos)Turret(?:Shrine|_))",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static readonly System.Text.RegularExpressions.Regex InternalInhibRegex =
+        new(@"^(?:Barracks_|Inhibitor_|Inhib_)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static readonly System.Text.RegularExpressions.Regex InternalMinionRegex =
+        new(@"^(?:Minion_|(?:Order|Chaos|Super|Cannon)Minion(?:_|\d))",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static readonly System.Text.RegularExpressions.Regex InternalEntityIdRegex =
+        new(@"(?:^(?:Turret|Minion|SRU|HA_AP|TFT\d*|Barracks|Inhibitor|Inhib|Nexus|OrderTurret|ChaosTurret|Cherry|Strawberry|Kiwi|NPC|Monster|Creep)_|(?:_L\d+_P\d+|_\d{5,}))",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    public static string FormatEntityName(string? rawName, IReadOnlySet<string>? knownPlayerIds = null)
+    {
+        if (string.IsNullOrWhiteSpace(rawName)) return string.Empty;
+        var s = rawName.Trim();
+
+        if (knownPlayerIds is not null && MatchesSelf(s, knownPlayerIds))
+        {
+            return s;
+        }
+
+        if (InternalTurretRegex.IsMatch(s))
+        {
+            if (s.Contains("Shrine", StringComparison.OrdinalIgnoreCase) ||
+                s.Contains("Fountain", StringComparison.OrdinalIgnoreCase) ||
+                s.Contains("Obelisk", StringComparison.OrdinalIgnoreCase) ||
+                TurretP0Regex.IsMatch(s))
+            {
+                return "溫泉防禦塔";
+            }
+            return "防禦塔";
+        }
+
+        if (InternalMinionRegex.IsMatch(s))
+        {
+            return "小兵";
+        }
+
+        if (InternalInhibRegex.IsMatch(s))
+        {
+            return "兵營";
+        }
+
+        if (s.StartsWith("Nexus_", StringComparison.OrdinalIgnoreCase))
+        {
+            return "主堡";
+        }
+
+        if (s.StartsWith("SRU_", StringComparison.OrdinalIgnoreCase) ||
+            s.StartsWith("HA_AP_", StringComparison.OrdinalIgnoreCase))
+        {
+            if (s.Contains("Baron", StringComparison.OrdinalIgnoreCase)) return "巴龍";
+            if (s.Contains("Dragon", StringComparison.OrdinalIgnoreCase)) return "飛龍";
+            if (s.Contains("Herald", StringComparison.OrdinalIgnoreCase)) return "預示者";
+            if (s.Contains("Horde", StringComparison.OrdinalIgnoreCase)) return "虛空幼蟲";
+            if (s.Contains("Atakhan", StringComparison.OrdinalIgnoreCase)) return "亞塔坎";
+            if (s.Contains("Red", StringComparison.OrdinalIgnoreCase)) return "紅 Buff";
+            if (s.Contains("Blue", StringComparison.OrdinalIgnoreCase)) return "藍 Buff";
+            if (s.Contains("Rift", StringComparison.OrdinalIgnoreCase) && s.Contains("Crab", StringComparison.OrdinalIgnoreCase)) return "河道迅捷蟹";
+            return "野怪";
+        }
+
+        if (InternalEntityIdRegex.IsMatch(s))
+        {
+            return "中立單位";
+        }
+
+        return s;
     }
 
     private static string GetStr(JsonElement el, string prop)

@@ -123,48 +123,70 @@ $manifestJson = $deltaManifest | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText((Join-Path $updatesPayloadRoot "manifest.json"), $manifestJson, [System.Text.UTF8Encoding]::new($false))
 Write-Host "[Owl.Rec] 已生成增量更新清單：$updatesPayloadRoot\manifest.json ($($deltaItems.Count) 個檔案)" -ForegroundColor Cyan
 
-$patchZipPath = $null
+# Always generate lightweight incremental -patch.zip alongside Setup.exe on Releases
+$patchStage = Join-Path $releasesDir "_patch_stage"
+if (Test-Path $patchStage) { Remove-Item -Recurse -Force $patchStage }
+New-Item -ItemType Directory -Force -Path $patchStage | Out-Null
+
+# Include core OwlRec binaries + all non-.NET-BCL third-party managed/native runtime dependencies (~3-4 MB compressed)
+Get-ChildItem -Path $distDir -File | Where-Object {
+    $n = $_.Name
+    $n -like "OwlRec*" -or (
+        $n -notlike "System.*" -and
+        $n -notlike "Microsoft.CSharp*" -and
+        $n -notlike "Microsoft.VisualBasic*" -and
+        $n -notlike "Microsoft.Win32*" -and
+        $n -notlike "Microsoft.Windows.SDK*" -and
+        $n -notlike "Presentation*" -and
+        $n -notlike "ReachFramework*" -and
+        $n -notlike "UIAutomation*" -and
+        $n -notlike "WindowsBase*" -and
+        $n -notlike "WindowsForms*" -and
+        $n -notlike "Accessibility*" -and
+        $n -notlike "DirectWrite*" -and
+        $n -notlike "PenImc*" -and
+        $n -notlike "wpfgfx*" -and
+        $n -notlike "coreclr*" -and
+        $n -notlike "clr*" -and
+        $n -notlike "mscor*" -and
+        $n -notlike "netstandard*" -and
+        $n -notlike "host*" -and
+        $n -notlike "createdump*" -and
+        $n -notlike "api-ms-*" -and
+        $n -notlike "vcruntime*" -and
+        $n -notlike "D3DCompiler*" -and
+        $n -notlike "Microsoft.DiaSymReader*" -and
+        $n -notlike "*.xml" -and
+        $n -notlike "*.pdb"
+    )
+} | ForEach-Object {
+    Copy-Item -Path $_.FullName -Destination $patchStage -Force
+}
+foreach ($sub in @("Assets", "Config", "wwwroot")) {
+    $srcSub = Join-Path $distDir $sub
+    if (Test-Path $srcSub) {
+        Copy-Item -Path $srcSub -Destination (Join-Path $patchStage $sub) -Recurse -Force
+    }
+}
+
+$manifestItems = @(Get-ChildItem -Path $patchStage -Recurse -File | ForEach-Object {
+    [pscustomobject]@{
+        path = $_.FullName.Substring($patchStage.Length).TrimStart('\', '/').Replace('\', '/')
+        size = $_.Length
+        sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+    }
+})
+$patchManifestJson = @{ version = $appVersion; files = $manifestItems } | ConvertTo-Json -Depth 4
+[System.IO.File]::WriteAllText((Join-Path $patchStage "manifest.json"), $patchManifestJson, [System.Text.UTF8Encoding]::new($false))
+
+$patchZipPath = Join-Path $releasesDir "Owl.Rec-v$appVersion-patch.zip"
+if (Test-Path $patchZipPath) { Remove-Item -Force $patchZipPath }
+Write-Host "[Owl.Rec] 封裝輕量增量更新包：$patchZipPath" -ForegroundColor Cyan
+Compress-Archive -Path (Join-Path $patchStage "*") -DestinationPath $patchZipPath -CompressionLevel Optimal
+Remove-Item -Recurse -Force $patchStage
+
 $zipPath = $null
 if ($IncludeZip) {
-    # Optional ZIP outputs (skipped by default — releases ship Setup.exe only)
-    $patchStage = Join-Path $releasesDir "_patch_stage"
-    if (Test-Path $patchStage) { Remove-Item -Recurse -Force $patchStage }
-    New-Item -ItemType Directory -Force -Path $patchStage | Out-Null
-
-    $patchRootFiles = @(
-        "OwlRec.exe",
-        "OwlRec.dll",
-        "OwlRec.Core.dll",
-        "OwlRec.deps.json",
-        "OwlRec.runtimeconfig.json"
-    )
-    foreach ($f in $patchRootFiles) {
-        $src = Join-Path $distDir $f
-        if (Test-Path $src) { Copy-Item -Path $src -Destination $patchStage -Force }
-    }
-    foreach ($sub in @("Assets", "Config", "wwwroot")) {
-        $srcSub = Join-Path $distDir $sub
-        if (Test-Path $srcSub) {
-            Copy-Item -Path $srcSub -Destination (Join-Path $patchStage $sub) -Recurse -Force
-        }
-    }
-
-    $manifestItems = Get-ChildItem -Path $patchStage -Recurse -File | ForEach-Object {
-        [pscustomobject]@{
-            path = $_.FullName.Substring($patchStage.Length).TrimStart('\', '/').Replace('\', '/')
-            size = $_.Length
-            sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
-        }
-    }
-    @{ version = $appVersion; files = $manifestItems } | ConvertTo-Json -Depth 4 |
-        Set-Content -Path (Join-Path $patchStage "manifest.json") -Encoding UTF8
-
-    $patchZipPath = Join-Path $releasesDir "Owl.Rec-v$appVersion-patch.zip"
-    if (Test-Path $patchZipPath) { Remove-Item -Force $patchZipPath }
-    Write-Host "[Owl.Rec] 封裝輕量增量更新包：$patchZipPath" -ForegroundColor Cyan
-    Compress-Archive -Path (Join-Path $patchStage "*") -DestinationPath $patchZipPath -CompressionLevel Optimal
-    Remove-Item -Recurse -Force $patchStage
-
     $zipPath = Join-Path $releasesDir "Owl.Rec-v$appVersion-win-x64.zip"
     if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
     Write-Host "[Owl.Rec] 封裝免安裝攜帶版 ZIP：$zipPath" -ForegroundColor Cyan

@@ -25,6 +25,7 @@ import { GameIcon } from '../components/GameIcon';
 import { useI18n } from '../i18n';
 import type { ClipRecord, ClipType, DownloadProgress, GameProfile, RecorderStatusSnapshot } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
+import { formatEventLabel } from '../utils/eventLabels';
 
 export type LibraryFilterTab = ClipType | 'ALL' | 'FAVORITES' | 'TRASH';
 
@@ -109,7 +110,7 @@ function MatchRow({
   onRestoreClip?: (clip: ClipRecord) => void;
   onPermanentDeleteClip?: (clip: ClipRecord) => void;
 }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const daysLeft = (() => {
     if (!isTrashMode || !clip.deletedAtUtc) return trashRetentionDays;
     const elapsedDays = (Date.now() - new Date(clip.deletedAtUtc).getTime()) / 86400000;
@@ -271,7 +272,7 @@ function MatchRow({
               <span
                 key={`${sample.id}_${sample.eventType}`}
                 className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono-stats ${visual.bgClass} ${visual.textClass} ${visual.borderClass}`}
-                title={sample.label}
+                title={formatEventLabel(sample.label, language)}
               >
                 <EventIcon eventType={sample.eventType} label={sample.label} size={11} />
                 {count > 1 ? `x${count}` : visual.badgeText ?? ''}
@@ -1005,7 +1006,7 @@ export function LibraryPage({
       {/* Main Content */}
       <div className="flex-1 overflow-y-auto px-6 py-5">
         {clips.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center max-w-sm mx-auto space-y-2.5">
+          <div key={`${selectedType}-${selectedGame}-empty`} className="tab-fade h-full flex flex-col items-center justify-center text-center max-w-sm mx-auto space-y-2.5">
             <div className="w-12 h-12 rounded-lg dpm-glass flex items-center justify-center text-[#686B6E]">
               {isTrashMode ? <Trash2 className="w-5 h-5 text-[#F87171]" /> : <Film className="w-5 h-5" />}
             </div>
@@ -1017,7 +1018,7 @@ export function LibraryPage({
             </p>
           </div>
         ) : (
-          <div className="space-y-6 max-w-6xl mx-auto">
+          <div key={`${selectedType}-${selectedGame}-${viewMode}`} className="tab-fade space-y-6 max-w-6xl mx-auto">
             {sessionGroups.map((group) => (
               <section key={group.key} className="space-y-2.5">
                 <div className="flex items-center justify-between gap-3 px-0.5 pb-1.5 border-b border-white/[0.07]">

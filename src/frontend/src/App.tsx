@@ -43,7 +43,7 @@ function SidebarDivider({ collapsed, onToggle }: { collapsed: boolean; onToggle:
 
 export function App() {
   const [tab, setTab] = useState<NavTab>('library');
-  const [appVersion, setAppVersion] = useState('2.1.0');
+  const [appVersion, setAppVersion] = useState('2.1.1');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [status, setStatus] = useState<RecorderStatusSnapshot | null>(null);
   const [mediaBaseUrl, setMediaBaseUrl] = useState('');
@@ -187,7 +187,7 @@ export function App() {
     void (async () => {
       const boot = await api.getBootstrap();
       if (!active) return;
-      setAppVersion(boot.appVersion || '2.1.0');
+      setAppVersion(boot.appVersion || '2.1.1');
       setSettings(boot.settings);
       setStatus(boot.status);
       setMediaBaseUrl(boot.mediaServerBaseUrl);
@@ -550,7 +550,11 @@ export function App() {
             )}
 
             <div className="flex-1 min-h-0 overflow-hidden">
-              {tab === 'library' && selectedClip ? (
+              <div
+                key={tab === 'library' && selectedClip ? `clip-${selectedClip.id}` : tab}
+                className="page-enter h-full w-full"
+              >
+                {tab === 'library' && selectedClip ? (
                 <ClipDetailPage
                   clip={selectedClip}
                   mediaServerBaseUrl={mediaBaseUrl}
@@ -652,6 +656,7 @@ export function App() {
                   onRefreshChangelog={loadChangelog}
                 />
               ) : null}
+              </div>
             </div>
           </main>
         </div>

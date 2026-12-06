@@ -70,4 +70,46 @@ public sealed class LeagueEventParserTests
         var frame2 = parser.ParseAllGameData(SampleFixture, now.AddSeconds(1));
         Assert.Empty(frame2.NewEvents);
     }
+
+    [Theory]
+    [InlineData("Turret_TChaos_L1_P0_1017949901_0", "溫泉防禦塔")]
+    [InlineData("Turret_OrderTurretShrine_A", "溫泉防禦塔")]
+    [InlineData("Turret_T1_C_01_A", "防禦塔")]
+    [InlineData("Minion_T100L1S12N0001", "小兵")]
+    [InlineData("SRU_Baron12.1.1", "巴龍")]
+    [InlineData("SRU_Dragon_Fire6.1.1", "飛龍")]
+    [InlineData("SRU_RiftHerald1.1.1", "預示者")]
+    [InlineData("SRU_Razorbeak3.1.1", "野怪")]
+    [InlineData("Barracks_T1_R1", "兵營")]
+    [InlineData("Enemy", "Enemy")]
+    [InlineData("Player_99", "Player_99")]
+    [InlineData("ChaosTurretMain", "ChaosTurretMain")]
+    [InlineData("InhibitorFan", "InhibitorFan")]
+    public void FormatEntityName_TranslatesInternalRiotIdsCleanly(string raw, string expected)
+    {
+        Assert.Equal(expected, LeagueEventParser.FormatEntityName(raw));
+    }
+
+    [Fact]
+    public void ParsesNonChampionKillerAsFriendlyDeathLabel()
+    {
+        var json = """
+        {
+          "activePlayer": { "riotIdGameName": "Kaice" },
+          "allPlayers": [],
+          "gameData": { "gameMode": "CLASSIC", "gameTime": 21.0 },
+          "events": {
+            "Events": [
+              { "EventID": 10, "EventName": "ChampionKill", "EventTime": 21.0, "KillerName": "Turret_TChaos_L1_P0_1017949901_0", "VictimName": "Kaice", "Assisters": [] }
+            ]
+          }
+        }
+        """;
+
+        var parser = new LeagueEventParser();
+        var frame = parser.ParseAllGameData(json, DateTimeOffset.UtcNow);
+        var ev = Assert.Single(frame.NewEvents);
+        Assert.Equal(TimelineEventType.Death, ev.EventType);
+        Assert.Equal("陣亡 (溫泉防禦塔)", ev.Label);
+    }
 }

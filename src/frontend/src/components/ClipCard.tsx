@@ -3,6 +3,7 @@ import { formatBytes, formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { ClipRecord, TimelineEvent } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
+import { formatEventLabel } from '../utils/eventLabels';
 import { EventIcon, getEventVisual } from './EventIcon';
 import { GameIcon } from './GameIcon';
 
@@ -246,7 +247,7 @@ export function ClipCard({
                 <span
                   key={`${sample.id}_${sample.eventType}`}
                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono-stats ${visual.bgClass} ${visual.textClass} ${visual.borderClass}`}
-                  title={sample.label}
+                  title={formatEventLabel(sample.label, language)}
                 >
                   <EventIcon eventType={sample.eventType} label={sample.label} size={11} />
                   {count > 1 ? `x${count}` : visual.badgeText ?? ''}

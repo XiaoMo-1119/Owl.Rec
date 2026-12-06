@@ -233,6 +233,14 @@
     animation: modalEnter 180ms var(--ease-out) forwards;
   }
 
+  .page-enter {
+    animation: pageEnter 135ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .tab-fade {
+    animation: tabFade 110ms ease-out both;
+  }
+
   .clip-card {
     transition: transform 160ms var(--ease-out), border-color 160ms ease, background-color 160ms ease;
   }
@@ -253,6 +261,24 @@
   }
 }
 
+@keyframes pageEnter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes tabFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @media (hover: hover) and (pointer: fine) {
   .clip-card:hover {
     transform: translateY(-1px);
@@ -268,7 +294,9 @@
   .btn-press,
   .clip-card,
   .clip-thumb-img,
-  .modal-enter {
+  .modal-enter,
+  .page-enter,
+  .tab-fade {
     transition-duration: 0ms !important;
     animation-duration: 0ms !important;
     transform: none !important;
