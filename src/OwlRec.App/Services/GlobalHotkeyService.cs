@@ -20,10 +20,12 @@ public sealed class GlobalHotkeyService : IDisposable
     private const int IdModeChoice2 = 9102;
     private const int IdModeChoice3 = 9103;
     private const int IdModeChoice4 = 9104;
+    private const int IdModeChoice5 = 9105;
     private const int IdModeNum1 = 9111;
     private const int IdModeNum2 = 9112;
     private const int IdModeNum3 = 9113;
     private const int IdModeNum4 = 9114;
+    private const int IdModeNum5 = 9115;
     private const int IdModeConfirm = 9120;
 
     private const int VK_RETURN = 0x0D;
@@ -34,16 +36,18 @@ public sealed class GlobalHotkeyService : IDisposable
     private const int VK_2 = 0x32;
     private const int VK_3 = 0x33;
     private const int VK_4 = 0x34;
+    private const int VK_5 = 0x35;
     private const int VK_NUMPAD1 = 0x61;
     private const int VK_NUMPAD2 = 0x62;
     private const int VK_NUMPAD3 = 0x63;
     private const int VK_NUMPAD4 = 0x64;
+    private const int VK_NUMPAD5 = 0x65;
 
     private readonly IntPtr _hwnd;
     private readonly HwndSource _source;
     private readonly DispatcherTimer _modePickerPollTimer;
-    private readonly bool[] _prevChoiceDown = new bool[5];
-    private readonly long[] _lastChoiceTick = new long[5];
+    private readonly bool[] _prevChoiceDown = new bool[6];
+    private readonly long[] _lastChoiceTick = new long[6];
     private bool _prevConfirmDown;
     private long _lastConfirmTick;
     private bool _modePickerActive;
@@ -82,7 +86,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
         // Seed initial key states so chords already held before opening never trigger falsely.
         var comboMod = IsVkDown(VK_CONTROL) && !IsVkDown(VK_MENU) && !IsVkDown(VK_SHIFT);
-        for (int choice = 1; choice <= 4; choice++)
+        for (int choice = 1; choice <= 5; choice++)
         {
             var topState = GetAsyncKeyState(VK_1 + (choice - 1));
             var numState = GetAsyncKeyState(VK_NUMPAD1 + (choice - 1));
@@ -97,10 +101,12 @@ public sealed class GlobalHotkeyService : IDisposable
             (IdModeChoice2, VK_2),
             (IdModeChoice3, VK_3),
             (IdModeChoice4, VK_4),
+            (IdModeChoice5, VK_5),
             (IdModeNum1, VK_NUMPAD1),
             (IdModeNum2, VK_NUMPAD2),
             (IdModeNum3, VK_NUMPAD3),
             (IdModeNum4, VK_NUMPAD4),
+            (IdModeNum5, VK_NUMPAD5),
             (IdModeConfirm, VK_RETURN)
         ];
 
@@ -125,10 +131,12 @@ public sealed class GlobalHotkeyService : IDisposable
         UnregisterHotKey(_hwnd, IdModeChoice2);
         UnregisterHotKey(_hwnd, IdModeChoice3);
         UnregisterHotKey(_hwnd, IdModeChoice4);
+        UnregisterHotKey(_hwnd, IdModeChoice5);
         UnregisterHotKey(_hwnd, IdModeNum1);
         UnregisterHotKey(_hwnd, IdModeNum2);
         UnregisterHotKey(_hwnd, IdModeNum3);
         UnregisterHotKey(_hwnd, IdModeNum4);
+        UnregisterHotKey(_hwnd, IdModeNum5);
         UnregisterHotKey(_hwnd, IdModeConfirm);
     }
 
@@ -141,7 +149,7 @@ public sealed class GlobalHotkeyService : IDisposable
         var shiftDown = IsVkDown(VK_SHIFT);
         var comboMod = ctrlDown && !altDown && !shiftDown;
 
-        for (int choice = 1; choice <= 4; choice++)
+        for (int choice = 1; choice <= 5; choice++)
         {
             var isDown = comboMod && (IsVkDown(VK_1 + (choice - 1)) || IsVkDown(VK_NUMPAD1 + (choice - 1)));
             var rising = isDown && !_prevChoiceDown[choice];
@@ -164,7 +172,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
     private void EmitModeChoiceDebounced(int choice)
     {
-        if (!_modePickerActive || choice is < 1 or > 4) return;
+        if (!_modePickerActive || choice is < 1 or > 5) return;
         var now = Environment.TickCount64;
         if (now - _lastChoiceTick[choice] < 160) return;
         _lastChoiceTick[choice] = now;
@@ -221,6 +229,7 @@ public sealed class GlobalHotkeyService : IDisposable
                 case IdModeChoice2:
                 case IdModeChoice3:
                 case IdModeChoice4:
+                case IdModeChoice5:
                     EmitModeChoiceDebounced(wParam.ToInt32() - 9100);
                     handled = true;
                     break;
@@ -228,6 +237,7 @@ public sealed class GlobalHotkeyService : IDisposable
                 case IdModeNum2:
                 case IdModeNum3:
                 case IdModeNum4:
+                case IdModeNum5:
                     EmitModeChoiceDebounced(wParam.ToInt32() - 9110);
                     handled = true;
                     break;

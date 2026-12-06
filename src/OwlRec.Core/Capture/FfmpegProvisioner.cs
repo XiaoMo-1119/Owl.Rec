@@ -115,19 +115,16 @@ public sealed class FfmpegProvisioner
                 throw new InvalidOperationException($"下載 FFmpeg 失敗：{lastError?.Message}", lastError);
             }
 
-            progress?.Report(new DownloadProgress(92, 0, null, "正在解壓縮 ffmpeg.exe 與 ffprobe.exe..."));
+            progress?.Report(new DownloadProgress(92, 0, null, "正在解壓縮 ffmpeg.exe..."));
 
             var targetDir = _paths.BundledFfmpegDir;
             Directory.CreateDirectory(targetDir);
             var targetFfmpeg = Path.Combine(targetDir, "ffmpeg.exe");
-            var targetFfprobe = Path.Combine(targetDir, "ffprobe.exe");
 
             using (var archive = ZipFile.OpenRead(zipPath))
             {
                 var ffmpegEntry = archive.Entries.FirstOrDefault(e =>
                     e.Name.Equals("ffmpeg.exe", StringComparison.OrdinalIgnoreCase));
-                var ffprobeEntry = archive.Entries.FirstOrDefault(e =>
-                    e.Name.Equals("ffprobe.exe", StringComparison.OrdinalIgnoreCase));
 
                 if (ffmpegEntry is null)
                 {
@@ -135,7 +132,6 @@ public sealed class FfmpegProvisioner
                 }
 
                 ffmpegEntry.ExtractToFile(targetFfmpeg, overwrite: true);
-                ffprobeEntry?.ExtractToFile(targetFfprobe, overwrite: true);
             }
 
             progress?.Report(new DownloadProgress(98, 0, null, "正在驗證 FFmpeg 執行檔..."));
@@ -146,7 +142,7 @@ public sealed class FfmpegProvisioner
             }
 
             progress?.Report(new DownloadProgress(100, 0, null, "FFmpeg 安裝完成"));
-            return new FfmpegLocation(true, targetFfmpeg, File.Exists(targetFfprobe) ? targetFfprobe : string.Empty);
+            return new FfmpegLocation(true, targetFfmpeg, string.Empty);
         }
         finally
         {

@@ -5,12 +5,12 @@
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <UseWPF>true</UseWPF>
-    <UseWindowsForms>true</UseWindowsForms>
+    <SatelliteResourceLanguages>zh-Hant;zh-Hans</SatelliteResourceLanguages>
     <AssemblyName>OwlRec</AssemblyName>
     <RootNamespace>OwlRec.App</RootNamespace>
-    <Version>2.5.1</Version>
-    <AssemblyVersion>2.5.1.0</AssemblyVersion>
-    <FileVersion>2.5.1.0</FileVersion>
+    <Version>2.6.0</Version>
+    <AssemblyVersion>2.6.0.0</AssemblyVersion>
+    <FileVersion>2.6.0.0</FileVersion>
     <Product>Owl.Rec</Product>
     <Company>XiaoMo</Company>
     <ApplicationIcon>Assets\owlrec.ico</ApplicationIcon>

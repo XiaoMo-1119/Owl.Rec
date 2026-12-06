@@ -26,6 +26,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { api, formatDuration } from '../api/bridge';
+import { EditableNumberValue } from '../components/EditableNumberValue';
 import { GameIcon } from '../components/GameIcon';
 import { SelectDropdown } from '../components/SelectDropdown';
 import { useI18n } from '../i18n';
@@ -952,6 +953,20 @@ export function EditorPage({
                 }}
                 className="w-16 accent-[#A6B0F2] cursor-pointer"
               />
+              <EditableNumberValue
+                value={Math.round((muted ? 0 : volume) * 100)}
+                min={0}
+                max={100}
+                suffix="%"
+                className="text-[11px] text-[#82DBF7] w-10 text-right"
+                inputClassName="w-10"
+                onCommit={(pct) => {
+                  const v = pct / 100;
+                  setVolume(v);
+                  setMuted(v === 0);
+                  if (videoRef.current) videoRef.current.volume = v;
+                }}
+              />
               <button
                 type="button"
                 onClick={() => void toggleFullscreen()}
@@ -1031,6 +1046,15 @@ export function EditorPage({
               value={pxPerSec}
               onChange={(e) => setPxPerSec(Number(e.target.value))}
               className="w-20 accent-[#A6B0F2] cursor-pointer"
+            />
+            <EditableNumberValue
+              value={pxPerSec}
+              min={8}
+              max={48}
+              suffix="px"
+              className="text-[11px] text-[#9B9C9E] w-9 text-right"
+              inputClassName="w-9"
+              onCommit={(val) => setPxPerSec(val)}
             />
             <button
               type="button"

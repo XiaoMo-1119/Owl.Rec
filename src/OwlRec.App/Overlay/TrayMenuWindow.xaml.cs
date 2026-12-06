@@ -35,7 +35,8 @@ public partial class TrayMenuWindow : Window
         bool isManualRecording)
     {
         var isRecording = state is OwlRec.Core.Models.RecorderState.Buffering or OwlRec.Core.Models.RecorderState.RecordingMatch;
-        var isFullMatchOrScreen = isManualRecording || (state == OwlRec.Core.Models.RecorderState.RecordingMatch && recordingMode == OwlRec.Core.Models.RecordingMode.FullMatch);
+        var isFullMatchOrScreen = isManualRecording || (state == OwlRec.Core.Models.RecorderState.RecordingMatch &&
+            recordingMode is OwlRec.Core.Models.RecordingMode.FullMatch or OwlRec.Core.Models.RecordingMode.FullGame);
         StatusText.Text = statusLabel;
         StatusDot.Fill = new SolidColorBrush(
             state == OwlRec.Core.Models.RecorderState.RecordingMatch

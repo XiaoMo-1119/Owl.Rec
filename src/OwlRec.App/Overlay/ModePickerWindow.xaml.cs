@@ -20,6 +20,7 @@ public partial class ModePickerWindow : Window
     private const int MA_NOACTIVATE = 3;
 
     private bool _supportsAutoEvents;
+    private bool _supportsMatchBoundaries;
     private string _language = "zh-TW";
     private int? _selectedChoice;
     private int? _hoveredChoice;
@@ -72,18 +73,19 @@ public partial class ModePickerWindow : Window
             13);
     }
 
-    public void ShowPrompt(string gameName, bool supportsAutoEvents, string language)
+    public void ShowPrompt(string gameName, bool supportsAutoEvents, bool supportsMatchBoundaries, string language)
     {
         _supportsAutoEvents = supportsAutoEvents;
+        _supportsMatchBoundaries = supportsMatchBoundaries || supportsAutoEvents;
         _language = language;
         _selectedChoice = null;
 
         GameTitleText.Text = gameName;
         PromptHintText.Text = language switch
         {
-            "zh-CN" => "按 Ctrl+1~4 或鼠标点击选择，再按 Ctrl+Enter 或点确认（未确认前不会消失）",
-            "en" => "Press Ctrl+1~4 or click a mode, then press Ctrl+Enter or click confirm",
-            _ => "按 Ctrl+1~4 或滑鼠點擊選擇，再按 Ctrl+Enter 或點確認（確認前不會自動消失）"
+            "zh-CN" => "按 Ctrl+1~5 或鼠标点击选择，再按 Ctrl+Enter 或点确认（未确认前不会消失）",
+            "en" => "Press Ctrl+1~5 or click a mode, then press Ctrl+Enter or click confirm",
+            _ => "按 Ctrl+1~5 或滑鼠點擊選擇，再按 Ctrl+Enter 或點確認（確認前不會自動消失）"
         };
 
         Opt1Text.Text = language switch
@@ -92,25 +94,38 @@ public partial class ModePickerWindow : Window
             "en" => "Replay + Auto Highlights",
             _ => "重播 + 事件精華"
         };
-        Opt1UnsupportedText.Text = language switch
+        var unsupportedText = language switch
         {
             "zh-CN" => "暂不支持",
             "en" => "Unsupported",
             _ => "暫不支援"
         };
+        Opt1UnsupportedText.Text = unsupportedText;
+        Opt2UnsupportedText.Text = language switch
+        {
+            "zh-CN" => "无对局边界",
+            "en" => "No match detect",
+            _ => "無對局偵測"
+        };
         Opt2Text.Text = language switch
         {
-            "zh-CN" => "整场对局录制",
-            "en" => "Full Match Recording",
-            _ => "整場對局錄影"
+            "zh-CN" => "完整对局",
+            "en" => "Full Match",
+            _ => "完整對局"
         };
         Opt3Text.Text = language switch
+        {
+            "zh-CN" => "完整游戏",
+            "en" => "Full Game",
+            _ => "完整遊戲"
+        };
+        Opt4Text.Text = language switch
         {
             "zh-CN" => "仅手动录制",
             "en" => "Manual Only",
             _ => "僅手動錄影"
         };
-        Opt4Text.Text = language switch
+        Opt5Text.Text = language switch
         {
             "zh-CN" => "停用",
             "en" => "Disabled",
@@ -127,12 +142,17 @@ public partial class ModePickerWindow : Window
         Opt2SelectedText.Text = selectedLabel;
         Opt3SelectedText.Text = selectedLabel;
         Opt4SelectedText.Text = selectedLabel;
+        Opt5SelectedText.Text = selectedLabel;
 
         _hoveredChoice = null;
         _hoverConfirm = false;
-        Opt1Border.Opacity = supportsAutoEvents ? 1.0 : 0.42;
-        Opt1Border.Cursor = supportsAutoEvents ? Cursors.Hand : Cursors.Arrow;
-        Opt1UnsupportedBadge.Visibility = supportsAutoEvents ? Visibility.Collapsed : Visibility.Visible;
+        Opt1Border.Opacity = _supportsAutoEvents ? 1.0 : 0.42;
+        Opt1Border.Cursor = _supportsAutoEvents ? Cursors.Hand : Cursors.Arrow;
+        Opt1UnsupportedBadge.Visibility = _supportsAutoEvents ? Visibility.Collapsed : Visibility.Visible;
+
+        Opt2Border.Opacity = _supportsMatchBoundaries ? 1.0 : 0.42;
+        Opt2Border.Cursor = _supportsMatchBoundaries ? Cursors.Hand : Cursors.Arrow;
+        Opt2UnsupportedBadge.Visibility = _supportsMatchBoundaries ? Visibility.Collapsed : Visibility.Visible;
 
         RefreshSelectionVisuals();
 
@@ -153,8 +173,9 @@ public partial class ModePickerWindow : Window
     public bool SelectChoice(int choice)
     {
         if (!IsVisible) return false;
-        if (choice is < 1 or > 4) return false;
+        if (choice is < 1 or > 5) return false;
         if (choice == 1 && !_supportsAutoEvents) return false;
+        if (choice == 2 && !_supportsMatchBoundaries) return false;
 
         _selectedChoice = choice;
         RefreshSelectionVisuals();
@@ -170,9 +191,9 @@ public partial class ModePickerWindow : Window
         ConfirmActionText.Foreground = CreateBrush(0xFF, 0xFE, 0xF3, 0xC7);
         ConfirmActionText.Text = _language switch
         {
-            "zh-CN" => "请先按 Ctrl+1~4 或鼠标点击选择一个模式，再确认！",
-            "en" => "Press Ctrl+1~4 or click a mode first before confirming!",
-            _ => "請先按 Ctrl+1~4 或滑鼠點擊選擇模式後再確認！"
+            "zh-CN" => "请先按 Ctrl+1~5 或鼠标点击选择一个模式，再确认！",
+            "en" => "Press Ctrl+1~5 or click a mode first before confirming!",
+            _ => "請先按 Ctrl+1~5 或滑鼠點擊選擇模式後再確認！"
         };
     }
 
@@ -195,6 +216,7 @@ public partial class ModePickerWindow : Window
         if (sender is FrameworkElement fe && int.TryParse(fe.Tag?.ToString(), out var choice))
         {
             if (choice == 1 && !_supportsAutoEvents) return;
+            if (choice == 2 && !_supportsMatchBoundaries) return;
             _hoveredChoice = choice;
             RefreshSelectionVisuals();
         }
@@ -265,7 +287,7 @@ public partial class ModePickerWindow : Window
             Opt2Border,
             Opt2SelectedBadge,
             _selectedChoice == 2,
-            _hoveredChoice == 2,
+            _hoveredChoice == 2 && _supportsMatchBoundaries,
             activeBg: CreateBrush(0x30, 0x82, 0xDB, 0xF7),
             activeBorder: CreateBrush(0xFF, 0x82, 0xDB, 0xF7),
             hoverBg: CreateBrush(0x20, 0x82, 0xDB, 0xF7),
@@ -278,10 +300,10 @@ public partial class ModePickerWindow : Window
             Opt3SelectedBadge,
             _selectedChoice == 3,
             _hoveredChoice == 3,
-            activeBg: CreateBrush(0x2E, 0xFF, 0xD4, 0x7D),
-            activeBorder: CreateBrush(0xFF, 0xFF, 0xD4, 0x7D),
-            hoverBg: CreateBrush(0x1E, 0xFF, 0xD4, 0x7D),
-            hoverBorder: CreateBrush(0x68, 0xFF, 0xD4, 0x7D),
+            activeBg: CreateBrush(0x2E, 0x4A, 0xC9, 0x7E),
+            activeBorder: CreateBrush(0xFF, 0x4A, 0xC9, 0x7E),
+            hoverBg: CreateBrush(0x1E, 0x4A, 0xC9, 0x7E),
+            hoverBorder: CreateBrush(0x68, 0x4A, 0xC9, 0x7E),
             defaultBg: CreateBrush(0x14, 0xFF, 0xFF, 0xFF),
             defaultBorder: CreateBrush(0x24, 0xFF, 0xFF, 0xFF));
 
@@ -290,6 +312,18 @@ public partial class ModePickerWindow : Window
             Opt4SelectedBadge,
             _selectedChoice == 4,
             _hoveredChoice == 4,
+            activeBg: CreateBrush(0x2E, 0xFF, 0xD4, 0x7D),
+            activeBorder: CreateBrush(0xFF, 0xFF, 0xD4, 0x7D),
+            hoverBg: CreateBrush(0x1E, 0xFF, 0xD4, 0x7D),
+            hoverBorder: CreateBrush(0x68, 0xFF, 0xD4, 0x7D),
+            defaultBg: CreateBrush(0x14, 0xFF, 0xFF, 0xFF),
+            defaultBorder: CreateBrush(0x24, 0xFF, 0xFF, 0xFF));
+
+        ApplyOptionVisual(
+            Opt5Border,
+            Opt5SelectedBadge,
+            _selectedChoice == 5,
+            _hoveredChoice == 5,
             activeBg: CreateBrush(0x2C, 0x94, 0xA3, 0xB8),
             activeBorder: CreateBrush(0xFF, 0xCB, 0xD5, 0xE1),
             hoverBg: CreateBrush(0x1C, 0x94, 0xA3, 0xB8),
@@ -304,7 +338,8 @@ public partial class ModePickerWindow : Window
                 1 => Opt1Text.Text,
                 2 => Opt2Text.Text,
                 3 => Opt3Text.Text,
-                _ => Opt4Text.Text
+                4 => Opt4Text.Text,
+                _ => Opt5Text.Text
             };
 
             ConfirmBarBorder.Background = _hoverConfirm ? CreateBrush(0x42, 0x4A, 0xC9, 0x7E) : CreateBrush(0x2E, 0x4A, 0xC9, 0x7E);
@@ -330,9 +365,9 @@ public partial class ModePickerWindow : Window
             ConfirmActionText.Foreground = CreateBrush(0xFF, 0x94, 0xA3, 0xB8);
             ConfirmActionText.Text = _language switch
             {
-                "zh-CN" => "请先按 Ctrl+1~4 或点击选择录制模式",
-                "en" => "Press Ctrl+1~4 or click a mode first",
-                _ => "請先按 Ctrl+1~4 或滑鼠點擊選擇錄影模式"
+                "zh-CN" => "请先按 Ctrl+1~5 或点击选择录制模式",
+                "en" => "Press Ctrl+1~5 or click a mode first",
+                _ => "請先按 Ctrl+1~5 或滑鼠點擊選擇錄影模式"
             };
         }
     }

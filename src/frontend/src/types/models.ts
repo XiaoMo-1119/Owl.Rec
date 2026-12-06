@@ -1,4 +1,4 @@
-export type RecordingMode = 'Disabled' | 'ReplayBufferAndHighlights' | 'FullMatch' | 'ManualOnly';
+export type RecordingMode = 'Disabled' | 'ReplayBufferAndHighlights' | 'FullMatch' | 'FullGame' | 'ManualOnly';
 export type VideoCodec = 'H264' | 'H265';
 export type CaptureSourceMode = 'AutoGameMonitorDxgi' | 'SpecificMonitorDxgi' | 'GameWindowWgc';
 export type AudioTrackMode = 'SingleMixed' | 'DualTrack';
@@ -151,6 +151,9 @@ export interface AppSettings {
   libraryViewMode: 'rows' | 'grid';
   disclaimerAccepted: boolean;
   closeBehavior: CloseWindowBehavior;
+  windowWidth?: number | null;
+  windowHeight?: number | null;
+  windowMaximized?: boolean;
   lastAutoScannedVersion?: string;
   gameProfiles: GameProfile[];
 }

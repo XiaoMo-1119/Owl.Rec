@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "2.5.1"
+  #define MyAppVersion "2.6.0"
 #endif
 
 [Setup]
@@ -20,7 +20,8 @@ OutputDir=..\dist\releases
 OutputBaseFilename=Owl.Rec-v{#MyAppVersion}-Setup
 SetupIconFile=..\src\OwlRec.App\Assets\owlrec.ico
 UninstallDisplayIcon={app}\OwlRec.exe
-Compression=lzma2/max
+Compression=lzma2/ultra64
+LZMAUseSeparateProcess=yes
 SolidCompression=yes
 WizardStyle=modern
 ShowLanguageDialog=yes
@@ -47,6 +48,20 @@ Source: "..\dist\Owl.Rec\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdi
 [Dirs]
 Name: "{app}\Videos"; Permissions: users-modify
 Name: "{app}\tools\ffmpeg"; Permissions: users-modify
+
+[InstallDelete]
+Type: files; Name: "{app}\tools\ffmpeg\ffprobe.exe"
+Type: filesandordirs; Name: "{app}\cs"
+Type: filesandordirs; Name: "{app}\de"
+Type: filesandordirs; Name: "{app}\es"
+Type: filesandordirs; Name: "{app}\fr"
+Type: filesandordirs; Name: "{app}\it"
+Type: filesandordirs; Name: "{app}\ja"
+Type: filesandordirs; Name: "{app}\ko"
+Type: filesandordirs; Name: "{app}\pl"
+Type: filesandordirs; Name: "{app}\pt-BR"
+Type: filesandordirs; Name: "{app}\ru"
+Type: filesandordirs; Name: "{app}\tr"
 
 [Icons]
 Name: "{group}\Owl.Rec"; Filename: "{app}\OwlRec.exe"; IconFilename: "{app}\OwlRec.exe"

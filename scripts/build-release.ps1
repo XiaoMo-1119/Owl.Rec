@@ -80,6 +80,8 @@ $publishArgs = @(
     "--no-restore",
     "-m:1",
     "-p:UseSharedCompilation=false",
+    "-p:DebugType=none",
+    "-p:DebugSymbols=false",
     "-o", $distDir
 )
 if ($SelfContained) {
@@ -88,10 +90,10 @@ if ($SelfContained) {
 & dotnet @publishArgs
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失敗" }
 
-if (Test-Path $toolsDir) {
+if (Test-Path (Join-Path $toolsDir "ffmpeg.exe")) {
     $distTools = Join-Path $distDir "tools\ffmpeg"
     New-Item -ItemType Directory -Force -Path $distTools | Out-Null
-    Copy-Item -Path (Join-Path $toolsDir "*.exe") -Destination $distTools -Force -ErrorAction SilentlyContinue
+    Copy-Item -Path (Join-Path $toolsDir "ffmpeg.exe") -Destination (Join-Path $distTools "ffmpeg.exe") -Force
 }
 
 # Always stage full non-ffmpeg app payload for the dedicated `updates` branch so BOTH

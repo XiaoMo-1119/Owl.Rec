@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, Trash2, FileSearch, Terminal, Radio, ScanSearch, Search, Check, Loader2, X, ChevronDown, HardDrive, ChevronsRight, ChevronsDown, RefreshCw, ArrowUp } from 'lucide-react';
 import { api } from '../api/bridge';
+import { EditableNumberValue } from '../components/EditableNumberValue';
 import { GameIcon } from '../components/GameIcon';
 import { SelectDropdown } from '../components/SelectDropdown';
 import { useI18n } from '../i18n';
@@ -38,6 +39,7 @@ export function GamesPage({
   const modeOptions: { value: RecordingMode; label: string; desc: string }[] = [
     { value: 'ReplayBufferAndHighlights', label: t('games.mode.highlights'), desc: t('games.mode.highlightsDesc') },
     { value: 'FullMatch', label: t('games.mode.fullMatch'), desc: t('games.mode.fullMatchDesc') },
+    { value: 'FullGame', label: t('games.mode.fullGame'), desc: t('games.mode.fullGameDesc') },
     { value: 'ManualOnly', label: t('games.mode.manualOnly'), desc: t('games.mode.manualOnlyDesc') },
     { value: 'Disabled', label: t('games.mode.disabled'), desc: t('games.mode.disabledDesc') },
   ];
@@ -121,6 +123,12 @@ export function GamesPage({
         ? { id: 'apex_legends', name: 'Apex Legends', procs: ['r5apex', 'r5apex_dx12'], supportsAuto: true }
         : lowerBase === 'overwatch'
         ? { id: 'overwatch2', name: '鬥陣特攻 2 (Overwatch 2)', procs: ['Overwatch'], supportsAuto: true }
+        : lowerBase === 'cs2'
+        ? { id: 'cs2', name: 'Counter-Strike 2', procs: ['cs2'], supportsAuto: true }
+        : lowerBase === 'tslgame'
+        ? { id: 'pubg', name: 'PUBG: BATTLEGROUNDS', procs: ['TslGame'], supportsAuto: true }
+        : lowerBase === 'rainbowsix' || lowerBase === 'rainbowsix_dx11' || lowerBase === 'rainbowsix_vulkan'
+        ? { id: 'r6_siege', name: 'Rainbow Six Siege', procs: ['RainbowSix', 'RainbowSix_DX11', 'RainbowSix_Vulkan'], supportsAuto: true }
         : null;
 
     if (canonical) {
@@ -148,7 +156,7 @@ export function GamesPage({
       gameId: id,
       displayName: canonical ? canonical.name : baseName,
       processNames: canonical ? canonical.procs : [baseName],
-      recordingMode: canonical?.supportsAuto ? 'ReplayBufferAndHighlights' : 'FullMatch',
+      recordingMode: canonical?.supportsAuto ? 'ReplayBufferAndHighlights' : 'FullGame',
       isBuiltIn: false,
       modeConfirmed: false,
       eventFilter: {
@@ -266,8 +274,11 @@ export function GamesPage({
       const isLor = g.gameId === 'riot_lor';
       const isApex = g.gameId === 'apex_legends';
       const isOw2 = g.gameId === 'overwatch2';
+      const isCs2 = g.gameId === 'cs2';
+      const isPubg = g.gameId === 'pubg';
+      const isR6 = g.gameId === 'r6_siege';
       const isDarktide = g.gameId === 'darktide';
-      const supportsAuto = isLol || isTft || isVal || isLor || isApex || isOw2;
+      const supportsAuto = isLol || isTft || isVal || isLor || isApex || isOw2 || isCs2 || isPubg || isR6;
       return {
         gameId: g.gameId,
         displayName: isLol
@@ -282,9 +293,19 @@ export function GamesPage({
           ? 'Apex Legends'
           : isOw2
           ? '鬥陣特攻 2 (Overwatch 2)'
+          : isCs2
+          ? 'Counter-Strike 2'
+          : isPubg
+          ? 'PUBG: BATTLEGROUNDS'
+          : isR6
+          ? 'Rainbow Six Siege'
           : g.name,
-        processNames: isApex ? ['r5apex', 'r5apex_dx12'] : [g.processName],
-        recordingMode: supportsAuto ? 'ReplayBufferAndHighlights' : 'FullMatch',
+        processNames: isApex
+          ? ['r5apex', 'r5apex_dx12']
+          : isR6
+          ? ['RainbowSix', 'RainbowSix_DX11', 'RainbowSix_Vulkan']
+          : [g.processName],
+        recordingMode: supportsAuto ? 'ReplayBufferAndHighlights' : isDarktide ? 'FullMatch' : 'FullGame',
         isBuiltIn: false,
         modeConfirmed: false,
         eventFilter: {
@@ -520,14 +541,17 @@ export function GamesPage({
             gid === 'riot_valorant' ||
             gid === 'riot_lor' ||
             gid === 'apex_legends' ||
-            gid === 'overwatch2';
+            gid === 'overwatch2' ||
+            gid === 'cs2' ||
+            gid === 'pubg' ||
+            gid === 'r6_siege';
           const isHighlighted = highlightedGameId === profile.gameId;
           const neonEdge =
-            gid === 'lol' || gid === 'tft'
+            gid === 'lol' || gid === 'tft' || gid === 'cs2' || gid === 'pubg'
               ? 'neon-edge-left--gold'
               : gid === 'riot_valorant' || gid === 'apex_legends'
               ? 'neon-edge-left--loss'
-              : gid === 'darktide' || gid === 'riot_lor'
+              : gid === 'darktide' || gid === 'riot_lor' || gid === 'r6_siege'
               ? 'neon-edge-left--cyan'
               : gid === 'overwatch2'
               ? 'neon-edge-left--gold'
@@ -570,6 +594,30 @@ export function GamesPage({
                   ['recordDeaths', t('games.ow2.deaths')],
                   ['recordAssists', t('games.ow2.assists')],
                 ]
+              : gid === 'cs2'
+              ? [
+                  ['recordKills', t('games.cs2.kills')],
+                  ['recordMultikills', t('games.cs2.multikills')],
+                  ['recordObjectives', t('games.cs2.objectives')],
+                  ['recordDeaths', t('games.cs2.deaths')],
+                  ['recordAssists', t('games.cs2.assists')],
+                ]
+              : gid === 'pubg'
+              ? [
+                  ['recordKills', t('games.pubg.kills')],
+                  ['recordMultikills', t('games.pubg.multikills')],
+                  ['recordObjectives', t('games.pubg.objectives')],
+                  ['recordDeaths', t('games.pubg.deaths')],
+                  ['recordAssists', t('games.pubg.assists')],
+                ]
+              : gid === 'r6_siege'
+              ? [
+                  ['recordKills', t('games.r6.kills')],
+                  ['recordMultikills', t('games.r6.multikills')],
+                  ['recordObjectives', t('games.r6.objectives')],
+                  ['recordDeaths', t('games.r6.deaths')],
+                  ['recordAssists', t('games.r6.assists')],
+                ]
               : [
                   ['recordKills', t('games.evt.kills')],
                   ['recordMultikills', t('games.evt.multikills')],
@@ -598,7 +646,7 @@ export function GamesPage({
                   )}
                   {gid === 'tft' && (
                     <span className="px-1.5 py-0.5 rounded bg-[#FFD47D]/15 text-[#FFD47D] border border-[#FFD47D]/30 text-[10px] font-mono-stats font-semibold">
-                      Live Client :2999 + Logs
+                      Live Client :2999 + HUD OCR
                     </span>
                   )}
                   {gid === 'riot_valorant' && (
@@ -621,6 +669,21 @@ export function GamesPage({
                       HUD OCR + Workshop
                     </span>
                   )}
+                  {gid === 'cs2' && (
+                    <span className="px-1.5 py-0.5 rounded bg-[#F59E0B]/15 text-[#FBBF24] border border-[#F59E0B]/30 text-[10px] font-mono-stats font-semibold">
+                      Valve GSI + HUD OCR
+                    </span>
+                  )}
+                  {gid === 'pubg' && (
+                    <span className="px-1.5 py-0.5 rounded bg-[#FACC15]/15 text-[#FEF08A] border border-[#FACC15]/30 text-[10px] font-mono-stats font-semibold">
+                      HUD OCR
+                    </span>
+                  )}
+                  {gid === 'r6_siege' && (
+                    <span className="px-1.5 py-0.5 rounded bg-[#38BDF8]/15 text-[#7DD3FC] border border-[#38BDF8]/30 text-[10px] font-mono-stats font-semibold">
+                      HUD OCR
+                    </span>
+                  )}
                   {gid === 'darktide' && (
                     <span className="px-1.5 py-0.5 rounded bg-[#82DBF7]/15 text-[#82DBF7] border border-[#82DBF7]/30 text-[10px] font-mono-stats font-semibold">
                       console_logs
@@ -641,16 +704,23 @@ export function GamesPage({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
                 {modeOptions.map((opt) => {
-                  const unsupported = opt.value === 'ReplayBufferAndHighlights' && !hasRichEvents;
+                  const hasMatchBoundaries = hasRichEvents || gid === 'darktide';
+                  const unsupported =
+                    (opt.value === 'ReplayBufferAndHighlights' && !hasRichEvents) ||
+                    (opt.value === 'FullMatch' && !hasMatchBoundaries);
                   const active = profile.recordingMode === opt.value && !unsupported;
+                  const unsupportedTip =
+                    opt.value === 'ReplayBufferAndHighlights'
+                      ? t('games.mode.highlightsUnsupported')
+                      : t('games.mode.fullMatchUnsupported');
                   return (
                     <button
                       key={opt.value}
                       type="button"
                       disabled={unsupported}
-                      title={unsupported ? t('games.mode.highlightsUnsupported') : undefined}
+                      title={unsupported ? unsupportedTip : undefined}
                       onClick={() =>
                         updateProfile(profile.gameId, (p) => ({
                           ...p,
@@ -668,7 +738,7 @@ export function GamesPage({
                     >
                       <p className="text-xs font-semibold">{opt.label}</p>
                       <p className="text-[11px] text-[#686B6E] mt-0.5">
-                        {unsupported ? t('games.mode.highlightsUnsupported') : opt.desc}
+                        {unsupported ? unsupportedTip : opt.desc}
                       </p>
                     </button>
                   );
@@ -700,11 +770,17 @@ export function GamesPage({
 
                   {profile.recordingMode === 'ReplayBufferAndHighlights' && (
                     <div className="flex flex-wrap items-center gap-6 text-xs text-[#CDCECF]">
-                      <label className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-2 shrink-0">
                         <span className="shrink-0">{t('games.preRoll')}</span>
-                        <span className="inline-block w-11 text-right font-mono-stats tabular-nums text-[#FFD47D] shrink-0">
-                          {profile.preRollSeconds}s
-                        </span>
+                        <EditableNumberValue
+                          value={profile.preRollSeconds}
+                          min={5}
+                          max={180}
+                          suffix="s"
+                          className="w-12 text-right text-[#FFD47D] shrink-0"
+                          inputClassName="w-11"
+                          onCommit={(val) => updateProfile(profile.gameId, (p) => ({ ...p, preRollSeconds: val }))}
+                        />
                         <input
                           type="range"
                           min={5}
@@ -716,12 +792,18 @@ export function GamesPage({
                           }}
                           className="w-28 shrink-0 accent-[#A6B0F2]"
                         />
-                      </label>
-                      <label className="flex items-center gap-2 shrink-0">
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
                         <span className="shrink-0">{t('games.postRoll')}</span>
-                        <span className="inline-block w-11 text-right font-mono-stats tabular-nums text-[#FFD47D] shrink-0">
-                          {profile.postRollSeconds}s
-                        </span>
+                        <EditableNumberValue
+                          value={profile.postRollSeconds}
+                          min={3}
+                          max={180}
+                          suffix="s"
+                          className="w-12 text-right text-[#FFD47D] shrink-0"
+                          inputClassName="w-11"
+                          onCommit={(val) => updateProfile(profile.gameId, (p) => ({ ...p, postRollSeconds: val }))}
+                        />
                         <input
                           type="range"
                           min={3}
@@ -733,22 +815,30 @@ export function GamesPage({
                           }}
                           className="w-28 shrink-0 accent-[#A6B0F2]"
                         />
-                      </label>
+                      </div>
                     </div>
                   )}
                 </div>
               )}
 
-              {(gid === 'riot_lor' || gid === 'apex_legends' || gid === 'overwatch2') &&
+              {(gid === 'tft' || gid === 'riot_lor' || gid === 'apex_legends' || gid === 'overwatch2' || gid === 'cs2' || gid === 'pubg' || gid === 'r6_siege') &&
                 profile.recordingMode !== 'Disabled' && (
                   <p className="text-[11px] text-[#9B9C9E] flex items-center gap-1.5 pt-1 border-t border-white/[0.06]">
                     <Terminal className="w-3.5 h-3.5 text-[#82DBF7] shrink-0" />
                     <span>
-                      {gid === 'riot_lor'
+                      {gid === 'tft'
+                        ? t('games.tft.hint')
+                        : gid === 'riot_lor'
                         ? t('games.lor.hint')
                         : gid === 'apex_legends'
                         ? t('games.apex.hint')
-                        : t('games.ow2.hint')}
+                        : gid === 'overwatch2'
+                        ? t('games.ow2.hint')
+                        : gid === 'cs2'
+                        ? t('games.cs2.hint')
+                        : gid === 'pubg'
+                        ? t('games.pubg.hint')
+                        : t('games.r6.hint')}
                     </span>
                   </p>
                 )}

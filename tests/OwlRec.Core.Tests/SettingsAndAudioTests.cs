@@ -28,7 +28,7 @@ public class SettingsAndAudioTests
         Assert.Equal(CloseWindowBehavior.Ask, s.CloseBehavior);
         Assert.False(s.Audio.CaptureGameAudioOnly);
         Assert.Equal("XiaoMo-1119/Owl.Rec", s.GitHubRepo);
-        Assert.Equal(11, s.SettingsSchemaVersion);
+        Assert.Equal(12, s.SettingsSchemaVersion);
         Assert.False(s.OutputDirectoryIsCustom);
         Assert.Equal("rows", s.LibraryViewMode);
         Assert.False(s.DisclaimerAccepted);
@@ -73,7 +73,7 @@ public class SettingsAndAudioTests
         Assert.Equal("Ctrl+F4", s.Hotkeys.ToggleRecording);
         Assert.Equal("F9", s.Hotkeys.AddBookmark);
         Assert.Equal(AppSettings.GetDefaultOutputDirectory(), s.OutputDirectory);
-        Assert.Equal(11, s.SettingsSchemaVersion);
+        Assert.Equal(12, s.SettingsSchemaVersion);
     }
 
     [Fact]
@@ -101,7 +101,7 @@ public class SettingsAndAudioTests
         Assert.Equal("F10", s.Hotkeys.SaveReplay);
         Assert.Equal("F11", s.Hotkeys.ToggleRecording);
         Assert.Equal("F12", s.Hotkeys.AddBookmark);
-        Assert.Equal(11, s.SettingsSchemaVersion);
+        Assert.Equal(12, s.SettingsSchemaVersion);
 
         var lowZoom = new AppSettings { UiZoomPercent = 20 };
         lowZoom.Normalize();
@@ -434,7 +434,7 @@ public class SettingsAndAudioTests
             GameProfiles =
             [
                 new GameProfile { GameId = "lol", DisplayName = "LoL", RecordingMode = RecordingMode.ReplayBufferAndHighlights },
-                new GameProfile { GameId = "steam_730", DisplayName = "CS2", RecordingMode = RecordingMode.ReplayBufferAndHighlights },
+                new GameProfile { GameId = "steam_1245620", DisplayName = "ELDEN RING", RecordingMode = RecordingMode.ReplayBufferAndHighlights },
                 new GameProfile { GameId = "generic", DisplayName = "通用遊戲", RecordingMode = RecordingMode.ReplayBufferAndHighlights, IsBuiltIn = true },
             ]
         };
@@ -457,8 +457,8 @@ public class SettingsAndAudioTests
         s.Normalize();
         Assert.Equal(0.8, s.SoundFeedbackVolume);
         Assert.Equal(RecordingMode.ReplayBufferAndHighlights, s.GameProfiles.First(g => g.GameId == "lol").RecordingMode);
-        Assert.Equal(RecordingMode.FullMatch, s.GameProfiles.First(g => g.GameId == "steam_730").RecordingMode);
-        Assert.Equal(RecordingMode.FullMatch, s.GameProfiles.First(g => g.GameId == "generic").RecordingMode);
+        Assert.Equal(RecordingMode.FullGame, s.GameProfiles.First(g => g.GameId == "steam_1245620").RecordingMode);
+        Assert.Equal(RecordingMode.FullGame, s.GameProfiles.First(g => g.GameId == "generic").RecordingMode);
     }
 
     [Fact]
@@ -520,7 +520,7 @@ public class SettingsAndAudioTests
 
         settings.Normalize();
 
-        Assert.Equal(11, settings.SettingsSchemaVersion);
+        Assert.Equal(12, settings.SettingsSchemaVersion);
         Assert.DoesNotContain(settings.GameProfiles, g => g.GameId is "auto_krita" or "steam_280680");
         Assert.Contains(settings.GameProfiles, g => g.GameId == "custom_krita_manual");
         Assert.Contains(settings.GameProfiles, g => g.GameId == "steam_1245620");
@@ -576,7 +576,7 @@ public class SettingsAndAudioTests
 
         settings.Normalize();
 
-        Assert.Equal(11, settings.SettingsSchemaVersion);
+        Assert.Equal(12, settings.SettingsSchemaVersion);
         Assert.False(settings.EnableDetectionToast);
         Assert.False(settings.EnableAutoEventToast);
         Assert.Equal(150, settings.NotificationScalePercent);
@@ -672,9 +672,9 @@ public class SettingsAndAudioTests
             s.MaxStorageGb = 120;
             s.GameProfiles.Add(new GameProfile
             {
-                GameId = "steam_730",
-                DisplayName = "CS2",
-                ProcessNames = ["cs2"],
+                GameId = "steam_1245620",
+                DisplayName = "ELDEN RING",
+                ProcessNames = ["eldenring"],
                 RecordingMode = RecordingMode.FullMatch,
                 ModeConfirmed = true
             });
@@ -687,14 +687,14 @@ public class SettingsAndAudioTests
             Assert.Equal(120, afterGeneral.Fps);
             Assert.True(afterGeneral.Audio.CaptureGameAndDiscordAudio);
             Assert.Equal(120, afterGeneral.MaxStorageGb);
-            Assert.Contains(afterGeneral.GameProfiles, g => g.GameId == "steam_730" && g.ModeConfirmed);
+            Assert.Contains(afterGeneral.GameProfiles, g => g.GameId == "steam_1245620" && g.ModeConfirmed);
 
             // Reset ONLY Recording -> keeps Storage & GameProfiles
             var afterRec = await orchestrator.ResetSettingsSectionAsync("recording");
             Assert.Equal(60, afterRec.Fps);
             Assert.False(afterRec.Audio.CaptureGameAndDiscordAudio);
             Assert.Equal(120, afterRec.MaxStorageGb);
-            Assert.Contains(afterRec.GameProfiles, g => g.GameId == "steam_730" && g.ModeConfirmed);
+            Assert.Contains(afterRec.GameProfiles, g => g.GameId == "steam_1245620" && g.ModeConfirmed);
 
             // Canonical LoL resolution via ResolveOrRegisterProfile supports AutoEvents
             var genericIncoming = new GameProfile { GameId = "generic", DisplayName = "League of Legends", ProcessNames = ["League of Legends"] };
@@ -708,7 +708,7 @@ public class SettingsAndAudioTests
             // Full reset via "system" resets everything while preserving DisclaimerAccepted
             var afterSystem = await orchestrator.ResetSettingsSectionAsync("system");
             Assert.Equal(30.0, afterSystem.MaxStorageGb);
-            Assert.DoesNotContain(afterSystem.GameProfiles, g => g.GameId == "steam_730");
+            Assert.DoesNotContain(afterSystem.GameProfiles, g => g.GameId == "steam_1245620");
             Assert.True(afterSystem.DisclaimerAccepted);
         }
         finally
@@ -771,7 +771,7 @@ public class SettingsAndAudioTests
             OutputDirectory = oldPerUserVideos
         };
         migratedDefault.Normalize();
-        Assert.Equal(11, migratedDefault.SettingsSchemaVersion);
+        Assert.Equal(12, migratedDefault.SettingsSchemaVersion);
         Assert.False(migratedDefault.OutputDirectoryIsCustom);
         Assert.Equal(AppSettings.GetDefaultOutputDirectory(), migratedDefault.OutputDirectory);
 
@@ -830,7 +830,7 @@ public class SettingsAndAudioTests
     public void V11Migration_UpgradesDefaultPreRoll15To30AndPreservesCustomPreRoll()
     {
         var defaults = new AppSettings();
-        Assert.Equal(11, defaults.SettingsSchemaVersion);
+        Assert.Equal(12, defaults.SettingsSchemaVersion);
         Assert.Equal(30, Assert.Single(defaults.GameProfiles).PreRollSeconds);
         Assert.Equal(30, new EventCoalescer().PreRollSeconds);
 
@@ -846,7 +846,7 @@ public class SettingsAndAudioTests
 
         settings.Normalize();
 
-        Assert.Equal(11, settings.SettingsSchemaVersion);
+        Assert.Equal(12, settings.SettingsSchemaVersion);
         Assert.Equal(30, Assert.Single(settings.GameProfiles, g => g.GameId == "lol").PreRollSeconds);
         Assert.Equal(25, Assert.Single(settings.GameProfiles, g => g.GameId == "tft").PreRollSeconds);
     }
@@ -877,5 +877,68 @@ public class SettingsAndAudioTests
         var over = Assert.Single(settings.GameProfiles, g => g.GameId == "over");
         Assert.Equal(180, over.PreRollSeconds);
         Assert.Equal(180, over.PostRollSeconds);
+    }
+
+    [Fact]
+    public async Task V12Migration_WindowBounds_And_FfmpegFallbackProbing_WorkCleanly()
+    {
+        var s = new AppSettings
+        {
+            SettingsSchemaVersion = 11,
+            WindowWidth = 200,
+            WindowHeight = 99999,
+            WindowMaximized = true,
+            GameProfiles =
+            [
+                new GameProfile { GameId = "lol", DisplayName = "LoL", RecordingMode = RecordingMode.FullMatch },
+                new GameProfile { GameId = "darktide", DisplayName = "Darktide", RecordingMode = RecordingMode.FullMatch },
+                new GameProfile { GameId = "steam_1245620", DisplayName = "ELDEN RING", RecordingMode = RecordingMode.FullMatch },
+                new GameProfile { GameId = "generic", DisplayName = "Generic", RecordingMode = RecordingMode.FullMatch },
+            ]
+        };
+
+        s.Normalize();
+
+        Assert.Equal(12, s.SettingsSchemaVersion);
+        Assert.Equal(600, s.WindowWidth);
+        Assert.Equal(4320, s.WindowHeight);
+        Assert.True(s.WindowMaximized);
+        Assert.Equal(RecordingMode.FullMatch, s.GameProfiles.First(g => g.GameId == "lol").RecordingMode);
+        Assert.Equal(RecordingMode.FullMatch, s.GameProfiles.First(g => g.GameId == "darktide").RecordingMode);
+        Assert.Equal(RecordingMode.FullGame, s.GameProfiles.First(g => g.GameId == "steam_1245620").RecordingMode);
+        Assert.Equal(RecordingMode.FullGame, s.GameProfiles.First(g => g.GameId == "generic").RecordingMode);
+
+        // FFmpeg stderr duration & HEVC parsing fallback without ffprobe.exe
+        const string sampleStderr = """
+            Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':
+              Duration: 00:02:15.42, start: 0.000000, bitrate: 12000 kb/s
+              Stream #0:0[0x1](und): Video: hevc (Main) (hvc1 / 0x31637668), yuv420p(tv), 1920x1080, 60 fps
+            """;
+        Assert.Equal(135.42, ClipExporter.ParseDurationFromFfmpegStderr(sampleStderr), 2);
+        Assert.True(ClipExporter.ParseIsHevcFromFfmpegStderr(sampleStderr));
+        Assert.False(ClipExporter.ParseIsHevcFromFfmpegStderr("Stream #0:0: Video: h264 (High), yuv420p"));
+
+        // SaveSettingsAsync must preserve user window bounds while SaveWindowBounds persists them
+        var root = Path.Combine(Path.GetTempPath(), $"owlrec_win_{Guid.NewGuid():N}");
+        try
+        {
+            await using var orchestrator = new OwlRec.Core.Services.OwlRecOrchestrator(new AppPaths(root));
+            orchestrator.SaveWindowBounds(1600, 920, maximized: true);
+            var incomingFromUi = new AppSettings { UiZoomPercent = 125 };
+            var saved = await orchestrator.SaveSettingsAsync(incomingFromUi);
+            Assert.Equal(1600, saved.WindowWidth);
+            Assert.Equal(920, saved.WindowHeight);
+            Assert.True(saved.WindowMaximized);
+
+            var reloaded = new SettingsStore(new AppPaths(root)).Load();
+            Assert.Equal(1600, reloaded.WindowWidth);
+            Assert.Equal(920, reloaded.WindowHeight);
+            Assert.True(reloaded.WindowMaximized);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
     }
 }

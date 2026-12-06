@@ -123,7 +123,7 @@
                                                TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                                 <TextBlock x:Name="PromptHintText"
-                                           Text="先按 Ctrl+1~4 選擇模式，再按 Ctrl+Enter 確認"
+                                           Text="先按 Ctrl+1~5 選擇模式，再按 Ctrl+Enter 確認"
                                            FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI, Meiryo UI"
                                            FontSize="11.5"
                                            Foreground="#AEB8CE"
@@ -187,14 +187,19 @@
                                 <Border CornerRadius="5" Background="#2482DBF7" BorderBrush="#5C82DBF7" BorderThickness="1" Padding="7,2" Margin="0,0,10,0">
                                     <TextBlock Text="Ctrl+2" FontFamily="Consolas, Segoe UI" FontSize="11.5" FontWeight="Bold" Foreground="#82DBF7" />
                                 </Border>
-                                <TextBlock x:Name="Opt2Text" Grid.Column="1" Text="整場對局錄影" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
-                                <Border x:Name="Opt2SelectedBadge" Grid.Column="2" CornerRadius="4" Background="#3282DBF7" BorderBrush="#FF82DBF7" BorderThickness="1" Padding="7,2" Visibility="Collapsed">
-                                    <TextBlock x:Name="Opt2SelectedText" Text="✓ 已選擇" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="10.5" FontWeight="Bold" Foreground="#E0F7FE" />
-                                </Border>
+                                <TextBlock x:Name="Opt2Text" Grid.Column="1" Text="完整對局" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border x:Name="Opt2SelectedBadge" CornerRadius="4" Background="#3282DBF7" BorderBrush="#FF82DBF7" BorderThickness="1" Padding="7,2" Visibility="Collapsed">
+                                        <TextBlock x:Name="Opt2SelectedText" Text="✓ 已選擇" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="10.5" FontWeight="Bold" Foreground="#E0F7FE" />
+                                    </Border>
+                                    <Border x:Name="Opt2UnsupportedBadge" CornerRadius="4" Background="#22FFFFFF" Padding="6,2" Visibility="Collapsed">
+                                        <TextBlock x:Name="Opt2UnsupportedText" Text="不支援" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="10" Foreground="#94A3B8" />
+                                    </Border>
+                                </StackPanel>
                             </Grid>
                         </Border>
 
-                        <!-- Option 3: Manual Only -->
+                        <!-- Option 3: Full Game -->
                         <Border x:Name="Opt3Border"
                                 Tag="3"
                                 Cursor="Hand"
@@ -213,19 +218,48 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <Border CornerRadius="5" Background="#24FFD47D" BorderBrush="#5CFFD47D" BorderThickness="1" Padding="7,2" Margin="0,0,10,0">
-                                    <TextBlock Text="Ctrl+3" FontFamily="Consolas, Segoe UI" FontSize="11.5" FontWeight="Bold" Foreground="#FFD47D" />
+                                <Border CornerRadius="5" Background="#244AC97E" BorderBrush="#5C4AC97E" BorderThickness="1" Padding="7,2" Margin="0,0,10,0">
+                                    <TextBlock Text="Ctrl+3" FontFamily="Consolas, Segoe UI" FontSize="11.5" FontWeight="Bold" Foreground="#4AC97E" />
                                 </Border>
-                                <TextBlock x:Name="Opt3Text" Grid.Column="1" Text="僅手動錄影" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
-                                <Border x:Name="Opt3SelectedBadge" Grid.Column="2" CornerRadius="4" Background="#32FFD47D" BorderBrush="#FFFFD47D" BorderThickness="1" Padding="7,2" Visibility="Collapsed">
-                                    <TextBlock x:Name="Opt3SelectedText" Text="✓ 已選擇" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="10.5" FontWeight="Bold" Foreground="#FEF3C7" />
+                                <TextBlock x:Name="Opt3Text" Grid.Column="1" Text="完整遊戲" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                                <Border x:Name="Opt3SelectedBadge" Grid.Column="2" CornerRadius="4" Background="#324AC97E" BorderBrush="#FF4AC97E" BorderThickness="1" Padding="7,2" Visibility="Collapsed">
+                                    <TextBlock x:Name="Opt3SelectedText" Text="✓ 已選擇" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="10.5" FontWeight="Bold" Foreground="#DCFCE7" />
                                 </Border>
                             </Grid>
                         </Border>
 
-                        <!-- Option 4: Disabled -->
+                        <!-- Option 4: Manual Only -->
                         <Border x:Name="Opt4Border"
                                 Tag="4"
+                                Cursor="Hand"
+                                MouseLeftButtonUp="OnOptionClick"
+                                MouseEnter="OnOptionMouseEnter"
+                                MouseLeave="OnOptionMouseLeave"
+                                CornerRadius="8"
+                                Background="#14FFFFFF"
+                                BorderBrush="#24FFFFFF"
+                                BorderThickness="1"
+                                Padding="10,7"
+                                Margin="0,0,0,6">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border CornerRadius="5" Background="#24FFD47D" BorderBrush="#5CFFD47D" BorderThickness="1" Padding="7,2" Margin="0,0,10,0">
+                                    <TextBlock Text="Ctrl+4" FontFamily="Consolas, Segoe UI" FontSize="11.5" FontWeight="Bold" Foreground="#FFD47D" />
+                                </Border>
+                                <TextBlock x:Name="Opt4Text" Grid.Column="1" Text="僅手動錄影" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                                <Border x:Name="Opt4SelectedBadge" Grid.Column="2" CornerRadius="4" Background="#32FFD47D" BorderBrush="#FFFFD47D" BorderThickness="1" Padding="7,2" Visibility="Collapsed">
+                                    <TextBlock x:Name="Opt4SelectedText" Text="✓ 已選擇" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="10.5" FontWeight="Bold" Foreground="#FEF3C7" />
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- Option 5: Disabled -->
+                        <Border x:Name="Opt5Border"
+                                Tag="5"
                                 Cursor="Hand"
                                 MouseLeftButtonUp="OnOptionClick"
                                 MouseEnter="OnOptionMouseEnter"
@@ -243,11 +277,11 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <Border CornerRadius="5" Background="#1EFFFFFF" BorderBrush="#3CFFFFFF" BorderThickness="1" Padding="7,2" Margin="0,0,10,0">
-                                    <TextBlock Text="Ctrl+4" FontFamily="Consolas, Segoe UI" FontSize="11.5" FontWeight="Bold" Foreground="#CBD5E1" />
+                                    <TextBlock Text="Ctrl+5" FontFamily="Consolas, Segoe UI" FontSize="11.5" FontWeight="Bold" Foreground="#CBD5E1" />
                                 </Border>
-                                <TextBlock x:Name="Opt4Text" Grid.Column="1" Text="停用" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold" Foreground="#CBD5E1" VerticalAlignment="Center" />
-                                <Border x:Name="Opt4SelectedBadge" Grid.Column="2" CornerRadius="4" Background="#3094A3B8" BorderBrush="#FFCBD5E1" BorderThickness="1" Padding="7,2" Visibility="Collapsed">
-                                    <TextBlock x:Name="Opt4SelectedText" Text="✓ 已選擇" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="10.5" FontWeight="Bold" Foreground="#F8FAFC" />
+                                <TextBlock x:Name="Opt5Text" Grid.Column="1" Text="停用" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold" Foreground="#CBD5E1" VerticalAlignment="Center" />
+                                <Border x:Name="Opt5SelectedBadge" Grid.Column="2" CornerRadius="4" Background="#3094A3B8" BorderBrush="#FFCBD5E1" BorderThickness="1" Padding="7,2" Visibility="Collapsed">
+                                    <TextBlock x:Name="Opt5SelectedText" Text="✓ 已選擇" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="10.5" FontWeight="Bold" Foreground="#F8FAFC" />
                                 </Border>
                             </Grid>
                         </Border>
@@ -284,7 +318,7 @@
                                 </Border>
                                 <TextBlock x:Name="ConfirmActionText"
                                            Grid.Column="1"
-                                           Text="請先按 Ctrl+1~4 選擇錄影模式"
+                                           Text="請先按 Ctrl+1~5 選擇錄影模式"
                                            FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI"
                                            FontSize="11.5"
                                            FontWeight="SemiBold"

@@ -45,6 +45,9 @@ public partial class MainWindow : Window
     private int _lastAppliedZoomPercent = 100;
     private Task? _backendInitTask;
     private bool _hotkeysInitialized;
+    private bool _windowBoundsReady;
+    private bool _restoreMaximizedOnLoad;
+    private readonly System.Windows.Threading.DispatcherTimer _windowBoundsSaveTimer;
 
     public MainWindow(AppPaths paths, bool startMinimized)
     {
@@ -52,6 +55,13 @@ public partial class MainWindow : Window
 
         _paths = paths;
         _orchestrator = new OwlRecOrchestrator(_paths);
+        _lastAppliedZoomPercent = _orchestrator.CurrentSettings.UiZoomPercent;
+        _windowBoundsSaveTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(400)
+        };
+        _windowBoundsSaveTimer.Tick += (_, _) => PersistWindowBoundsNow();
+        RestoreSavedWindowBounds(startMinimized);
         _iconExtractor = new GameIconExtractor(_paths);
         _updateService = new GitHubUpdateService(_paths);
         _mediaServer = new LocalMediaServer(_orchestrator.Repository, _orchestrator, _iconExtractor);
@@ -132,7 +142,55 @@ public partial class MainWindow : Window
         }
 
         StateChanged += OnWindowStateChanged;
+        SizeChanged += OnWindowSizeChanged;
         Loaded += OnLoaded;
+    }
+
+    private void RestoreSavedWindowBounds(bool startMinimized)
+    {
+        var settings = _orchestrator.CurrentSettings;
+        var workArea = SystemParameters.WorkArea;
+        if (settings.WindowWidth is { } w && w > 0)
+        {
+            Width = Math.Clamp(w, MinWidth, Math.Max(MinWidth, workArea.Width));
+        }
+        if (settings.WindowHeight is { } h && h > 0)
+        {
+            Height = Math.Clamp(h, MinHeight, Math.Max(MinHeight, workArea.Height));
+        }
+        _restoreMaximizedOnLoad = !startMinimized && settings.WindowMaximized;
+    }
+
+    private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        ScheduleWindowBoundsSave();
+    }
+
+    private void ScheduleWindowBoundsSave()
+    {
+        if (!_windowBoundsReady || _isWebFullscreen || _isExiting || WindowState == WindowState.Minimized) return;
+        _windowBoundsSaveTimer.Stop();
+        _windowBoundsSaveTimer.Start();
+    }
+
+    private void PersistWindowBoundsNow()
+    {
+        _windowBoundsSaveTimer.Stop();
+        if (!_windowBoundsReady || _isWebFullscreen) return;
+
+        var isMaximized = WindowState == WindowState.Maximized;
+        var bounds = isMaximized
+            ? RestoreBounds
+            : new Rect(Left, Top, ActualWidth > 0 ? ActualWidth : Width, ActualHeight > 0 ? ActualHeight : Height);
+
+        if (bounds.Width >= MinWidth && bounds.Height >= MinHeight)
+        {
+            _orchestrator.SaveWindowBounds(bounds.Width, bounds.Height, isMaximized);
+        }
+        else if (Width >= MinWidth && Height >= MinHeight)
+        {
+            _orchestrator.SaveWindowBounds(Width, Height, isMaximized);
+        }
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -244,6 +302,7 @@ public partial class MainWindow : Window
         RootBorder.Padding = new Thickness(0);
         RootBorder.BorderThickness = new Thickness(0);
         ApplyDwmWindowStyle();
+        ScheduleWindowBoundsSave();
     }
 
     public void BeginWindowDrag()
@@ -320,7 +379,13 @@ public partial class MainWindow : Window
             WebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
 #endif
             WebView.CoreWebView2.ContainsFullScreenElementChanged += OnWebViewFullScreenChanged;
-            ApplyZoomFactor(_orchestrator.CurrentSettings.UiZoomPercent, resizeWindow: _orchestrator.CurrentSettings.UiZoomPercent != 100);
+            ApplyZoomFactor(_orchestrator.CurrentSettings.UiZoomPercent, resizeWindow: false);
+            if (_restoreMaximizedOnLoad)
+            {
+                _restoreMaximizedOnLoad = false;
+                WindowState = WindowState.Maximized;
+            }
+            _windowBoundsReady = true;
             _bridge.Attach(WebView.CoreWebView2);
 
             var devUrl = Environment.GetEnvironmentVariable("OWLREC_DEV_URL");
@@ -470,6 +535,7 @@ public partial class MainWindow : Window
             Top = Math.Clamp(centerY - targetH / 2.0, work.Top + 8, Math.Max(work.Top + 8, work.Bottom - targetH - 8));
             Width = targetW;
             Height = targetH;
+            ScheduleWindowBoundsSave();
         }
 
         _lastAppliedZoomPercent = clamped;
@@ -587,7 +653,11 @@ public partial class MainWindow : Window
         {
             EnsureHotkeysInitialized();
             _hotkeys?.RegisterModePickerHotkeys();
-            _modePickerWindow.ShowPrompt(prompt.GameName, prompt.SupportsAutoEvents, _orchestrator.CurrentSettings.Language);
+            _modePickerWindow.ShowPrompt(
+                prompt.GameName,
+                prompt.SupportsAutoEvents,
+                prompt.SupportsMatchBoundaries,
+                _orchestrator.CurrentSettings.Language);
         });
     }
 
@@ -626,6 +696,7 @@ public partial class MainWindow : Window
     {
         if (!_isExiting)
         {
+            PersistWindowBoundsNow();
             e.Cancel = true;
             switch (_orchestrator.CurrentSettings.CloseBehavior)
             {
@@ -647,6 +718,7 @@ public partial class MainWindow : Window
 
     private async void ExitApplication()
     {
+        PersistWindowBoundsNow();
         _isExiting = true;
         _hwndSource?.RemoveHook(WindowProcHook);
         _hotkeys?.Dispose();

@@ -11,6 +11,7 @@ public enum RecordingMode
     Disabled,
     ReplayBufferAndHighlights,
     FullMatch,
+    FullGame,
     ManualOnly
 }
 
@@ -194,7 +195,10 @@ public sealed class GameProfile
                gameId.Equals("riot_valorant", StringComparison.OrdinalIgnoreCase) ||
                gameId.Equals("riot_lor", StringComparison.OrdinalIgnoreCase) ||
                gameId.Equals("apex_legends", StringComparison.OrdinalIgnoreCase) ||
-               gameId.Equals("overwatch2", StringComparison.OrdinalIgnoreCase);
+               gameId.Equals("overwatch2", StringComparison.OrdinalIgnoreCase) ||
+               gameId.Equals("cs2", StringComparison.OrdinalIgnoreCase) ||
+               gameId.Equals("pubg", StringComparison.OrdinalIgnoreCase) ||
+               gameId.Equals("r6_siege", StringComparison.OrdinalIgnoreCase);
     }
 
     public static bool SupportsAutoEvents(GameProfile? profile)
@@ -203,6 +207,19 @@ public sealed class GameProfile
         if (SupportsAutoEvents(profile.GameId)) return true;
         if (TryResolveCanonicalGame(null, profile.ExecutablePath) is not null) return true;
         return profile.ProcessNames.Any(p => TryResolveCanonicalGame(p, null) is not null);
+    }
+
+    public static bool SupportsMatchBoundaries(string? gameId)
+    {
+        if (string.IsNullOrWhiteSpace(gameId)) return false;
+        return SupportsAutoEvents(gameId) ||
+               gameId.Equals("darktide", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool SupportsMatchBoundaries(GameProfile? profile)
+    {
+        if (profile is null) return false;
+        return SupportsMatchBoundaries(profile.GameId) || SupportsAutoEvents(profile);
     }
 
     public static (string GameId, string DisplayName, string[] CanonicalProcesses)? TryResolveCanonicalGame(
@@ -238,6 +255,20 @@ public sealed class GameProfile
             {
                 return ("overwatch2", "鬥陣特攻 2 (Overwatch 2)", ["Overwatch"]);
             }
+            if (clean.Equals("cs2", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("cs2", "Counter-Strike 2", ["cs2"]);
+            }
+            if (clean.Equals("TslGame", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("pubg", "PUBG: BATTLEGROUNDS", ["TslGame"]);
+            }
+            if (clean.Equals("RainbowSix", StringComparison.OrdinalIgnoreCase) ||
+                clean.Equals("RainbowSix_DX11", StringComparison.OrdinalIgnoreCase) ||
+                clean.Equals("RainbowSix_Vulkan", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("r6_siege", "Rainbow Six Siege", ["RainbowSix", "RainbowSix_DX11", "RainbowSix_Vulkan"]);
+            }
         }
 
         return null;
@@ -263,7 +294,7 @@ public sealed class GameProfile
             GameId = "generic",
             DisplayName = "通用遊戲",
             ProcessNames = [],
-            RecordingMode = RecordingMode.FullMatch,
+            RecordingMode = RecordingMode.FullGame,
             IsBuiltIn = true,
             ModeConfirmed = true,
             EventFilter = new GameEventFilter(),
@@ -319,7 +350,7 @@ public sealed class AppSettings
         return "en";
     }
 
-    public int SettingsSchemaVersion { get; set; } = 11;
+    public int SettingsSchemaVersion { get; set; } = 12;
     public string Language { get; set; } = DetectDefaultLanguage();
     public CaptureSourceMode CaptureSource { get; set; } = CaptureSourceMode.AutoGameMonitorDxgi;
     public int MonitorIndex { get; set; } = 0;
@@ -355,6 +386,9 @@ public sealed class AppSettings
     public string LibraryViewMode { get; set; } = "rows";
     public bool DisclaimerAccepted { get; set; } = false;
     public CloseWindowBehavior CloseBehavior { get; set; } = CloseWindowBehavior.Ask;
+    public double? WindowWidth { get; set; }
+    public double? WindowHeight { get; set; }
+    public bool WindowMaximized { get; set; }
     public string LastAutoScannedVersion { get; set; } = string.Empty;
     public List<GameProfile> GameProfiles { get; set; } = GameProfile.CreateDefaultProfiles();
 
@@ -592,6 +626,27 @@ public sealed class AppSettings
             SettingsSchemaVersion = 11;
         }
 
+        if (SettingsSchemaVersion < 12)
+        {
+            foreach (var profile in GameProfiles)
+            {
+                if (!GameProfile.SupportsMatchBoundaries(profile) &&
+                    profile.RecordingMode == RecordingMode.FullMatch)
+                {
+                    profile.RecordingMode = RecordingMode.FullGame;
+                }
+            }
+
+            SettingsSchemaVersion = 12;
+        }
+
+        WindowWidth = WindowWidth is { } ww && double.IsFinite(ww) && ww > 0
+            ? Math.Clamp(ww, 600, 7680)
+            : null;
+        WindowHeight = WindowHeight is { } wh && double.IsFinite(wh) && wh > 0
+            ? Math.Clamp(wh, 400, 4320)
+            : null;
+
         NotificationScalePercent = Math.Clamp((int)(Math.Round(NotificationScalePercent / 25.0) * 25), 50, 300);
         EnableAutoToastOverlay = EnableDetectionToast || EnableAutoEventToast;
         EnableToastOverlay = EnableManualToastOverlay || EnableAutoToastOverlay;
@@ -625,7 +680,14 @@ public sealed class AppSettings
             if (!GameProfile.SupportsAutoEvents(profile) &&
                 profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights)
             {
-                profile.RecordingMode = RecordingMode.FullMatch;
+                profile.RecordingMode = GameProfile.SupportsMatchBoundaries(profile)
+                    ? RecordingMode.FullMatch
+                    : RecordingMode.FullGame;
+            }
+            if (!GameProfile.SupportsMatchBoundaries(profile) &&
+                profile.RecordingMode == RecordingMode.FullMatch)
+            {
+                profile.RecordingMode = RecordingMode.FullGame;
             }
         }
     }
@@ -649,16 +711,22 @@ public sealed class AppSettings
             ("riot_valorant", "特戰英豪 (VALORANT)", ["VALORANT-Win64-Shipping"], ["auto_valorant"]),
             ("riot_lor", "符文大地傳說 (LoR)", ["LoR"], ["auto_lor", "lor"]),
             ("apex_legends", "Apex Legends", ["r5apex", "r5apex_dx12"], ["steam_1172470", "auto_r5apex", "auto_r5apex_dx12"]),
-            ("overwatch2", "鬥陣特攻 2 (Overwatch 2)", ["Overwatch"], ["steam_2357570", "auto_overwatch"])
+            ("overwatch2", "鬥陣特攻 2 (Overwatch 2)", ["Overwatch"], ["steam_2357570", "auto_overwatch"]),
+            ("cs2", "Counter-Strike 2", ["cs2"], ["steam_730", "auto_cs2"]),
+            ("pubg", "PUBG: BATTLEGROUNDS", ["TslGame"], ["steam_578080", "auto_tslgame"]),
+            ("r6_siege", "Rainbow Six Siege", ["RainbowSix", "RainbowSix_DX11", "RainbowSix_Vulkan"], ["steam_359550", "auto_rainbowsix", "auto_rainbowsix_dx11", "auto_rainbowsix_vulkan"])
         ];
+
+        var canonicalIds = canonicalSpecs.Select(c => c.Id).ToHashSet(comparer);
 
         foreach (var (canonId, canonDisplay, canonProcs, extraPrefixes) in canonicalSpecs)
         {
             var matches = GameProfiles.Where(g =>
                 string.Equals(g.GameId, canonId, comp) ||
-                extraPrefixes.Any(prefix => string.Equals(g.GameId, prefix, comp) || g.GameId.StartsWith(prefix + "_", comp)) ||
-                string.Equals(GameProfile.TryResolveCanonicalGame(null, g.ExecutablePath)?.GameId, canonId, comp) ||
-                g.ProcessNames.Any(pn => string.Equals(GameProfile.TryResolveCanonicalGame(pn, null)?.GameId, canonId, comp)))
+                (!canonicalIds.Contains(g.GameId) &&
+                 (extraPrefixes.Any(prefix => string.Equals(g.GameId, prefix, comp) || g.GameId.StartsWith(prefix + "_", comp)) ||
+                  string.Equals(GameProfile.TryResolveCanonicalGame(null, g.ExecutablePath)?.GameId, canonId, comp) ||
+                  g.ProcessNames.Any(pn => string.Equals(GameProfile.TryResolveCanonicalGame(pn, null)?.GameId, canonId, comp)))))
                 .ToList();
 
             if (matches.Count == 0) continue;
@@ -735,7 +803,7 @@ public sealed record DownloadProgress(double Percent, long BytesReceived, long? 
 
 public sealed record DarktideDiagnosticEntry(DateTimeOffset TimestampUtc, string Line, string MatchedRule, string Action);
 
-public sealed record GameModePromptEvent(string GameId, string GameName, bool SupportsAutoEvents);
+public sealed record GameModePromptEvent(string GameId, string GameName, bool SupportsAutoEvents, bool SupportsMatchBoundaries = false);
 
 public sealed class ClipQueryFilter
 {

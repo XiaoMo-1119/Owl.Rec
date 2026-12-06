@@ -104,30 +104,94 @@ public sealed class ClipExporter
 
     public async Task<double> ProbeDurationSecondsAsync(string videoPath, CancellationToken ct = default)
     {
-        if (!File.Exists(_ffprobePath))
+        if (!File.Exists(videoPath))
         {
             return 0;
         }
 
-        var psi = new ProcessStartInfo
+        if (File.Exists(_ffprobePath))
         {
-            FileName = _ffprobePath,
-            Arguments = $"-v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 \"{videoPath}\"",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
+            var psi = new ProcessStartInfo
+            {
+                FileName = _ffprobePath,
+                Arguments = $"-v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 \"{videoPath}\"",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
 
-        using var proc = Process.Start(psi);
-        if (proc is null) return 0;
+            using var proc = Process.Start(psi);
+            if (proc is not null)
+            {
+                var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
+                await proc.WaitForExitAsync(ct);
+                if (double.TryParse(stdout.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
+                {
+                    return seconds;
+                }
+            }
+        }
 
-        var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
-        await proc.WaitForExitAsync(ct);
+        if (File.Exists(_ffmpegPath))
+        {
+            var stderr = await ProbeViaFfmpegStderrAsync(videoPath, ct);
+            return ParseDurationFromFfmpegStderr(stderr);
+        }
 
-        return double.TryParse(stdout.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
-            ? seconds
-            : 0;
+        return 0;
+    }
+
+    internal static double ParseDurationFromFfmpegStderr(string? stderr)
+    {
+        if (string.IsNullOrWhiteSpace(stderr)) return 0;
+        var m = System.Text.RegularExpressions.Regex.Match(
+            stderr,
+            @"Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        if (!m.Success) return 0;
+
+        if (double.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var hours) &&
+            double.TryParse(m.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes) &&
+            double.TryParse(m.Groups[3].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
+        {
+            return hours * 3600 + minutes * 60 + seconds;
+        }
+        return 0;
+    }
+
+    internal static bool ParseIsHevcFromFfmpegStderr(string? stderr)
+    {
+        if (string.IsNullOrWhiteSpace(stderr)) return false;
+        return System.Text.RegularExpressions.Regex.IsMatch(
+            stderr,
+            @"Stream\s+#\d+:\d+.*Video:\s*hevc\b",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    }
+
+    private async Task<string> ProbeViaFfmpegStderrAsync(string videoPath, CancellationToken ct)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = _ffmpegPath,
+                Arguments = $"-hide_banner -i \"{videoPath}\"",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using var proc = Process.Start(psi);
+            if (proc is null) return string.Empty;
+            var stderr = await proc.StandardError.ReadToEndAsync(ct);
+            await proc.WaitForExitAsync(ct);
+            return stderr;
+        }
+        catch
+        {
+            return string.Empty;
+        }
     }
 
     public async Task TrimClipAsync(
@@ -264,28 +328,41 @@ public sealed class ClipExporter
 
     public async Task<bool> ProbeIsHevcAsync(string videoPath, CancellationToken ct = default)
     {
-        if (!File.Exists(videoPath) || !File.Exists(_ffprobePath))
+        if (!File.Exists(videoPath))
         {
             return false;
         }
 
         try
         {
-            var psi = new ProcessStartInfo
+            if (File.Exists(_ffprobePath))
             {
-                FileName = _ffprobePath,
-                Arguments = $"-v error -select_streams v:0 -show_entries stream=codec_name -of default=noprint_wrappers=1:nokey=1 \"{videoPath}\"",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
+                var psi = new ProcessStartInfo
+                {
+                    FileName = _ffprobePath,
+                    Arguments = $"-v error -select_streams v:0 -show_entries stream=codec_name -of default=noprint_wrappers=1:nokey=1 \"{videoPath}\"",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
 
-            using var proc = Process.Start(psi);
-            if (proc is null) return false;
-            var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
-            await proc.WaitForExitAsync(ct);
-            return stdout.Trim().Contains("hevc", StringComparison.OrdinalIgnoreCase);
+                using var proc = Process.Start(psi);
+                if (proc is not null)
+                {
+                    var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
+                    await proc.WaitForExitAsync(ct);
+                    return stdout.Trim().Contains("hevc", StringComparison.OrdinalIgnoreCase);
+                }
+            }
+
+            if (File.Exists(_ffmpegPath))
+            {
+                var stderr = await ProbeViaFfmpegStderrAsync(videoPath, ct);
+                return ParseIsHevcFromFfmpegStderr(stderr);
+            }
+
+            return false;
         }
         catch
         {

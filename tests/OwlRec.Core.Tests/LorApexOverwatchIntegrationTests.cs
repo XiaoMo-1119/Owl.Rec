@@ -300,4 +300,112 @@ public class LorApexOverwatchIntegrationTests
             try { Directory.Delete(root, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void LeagueEventParser_DetectsTftGameModeWithoutEmittingLolEvents()
+    {
+        var parser = new LeagueEventParser();
+        var t0 = DateTimeOffset.Parse("2026-12-06T04:00:00Z");
+
+        var tftJson = """
+            {
+              "gameData": { "gameMode": "TFT", "gameTime": 145.5 },
+              "events": { "Events": [ { "EventID": 0, "EventName": "GameStart", "EventTime": 0.0 } ] }
+            }
+            """;
+
+        var frame = parser.ParseAllGameData(tftJson, t0);
+        Assert.True(frame.IsTftMode);
+        Assert.False(frame.MatchActive);
+        Assert.Empty(frame.NewEvents);
+        Assert.Equal("TFT", frame.Metadata.GameMode);
+    }
+
+    [Fact]
+    public void TftEventParser_ParseHudText_DetectsStagesCarouselAugmentsStarsAndPlacementWithDedup()
+    {
+        var parser = new TftEventParser();
+        var t0 = DateTimeOffset.Parse("2026-12-06T05:00:00Z");
+
+        var stage = parser.ParseHudText("Stage 2-1", t0);
+        Assert.Contains(stage, e => e.EventType == TimelineEventType.Objective && e.Label == "Stage 2-1");
+
+        // Same stage repeated must be deduplicated
+        Assert.Empty(parser.ParseHudText("2-1", t0.AddSeconds(2)));
+
+        // Stage change triggers new event
+        var stage2 = parser.ParseHudText("2-2", t0.AddSeconds(3));
+        Assert.Contains(stage2, e => e.Label == "Stage 2-2");
+
+        var carousel = parser.ParseHudText("共同選秀 CAROUSEL", t0.AddSeconds(10));
+        Assert.Contains(carousel, e => e.EventType == TimelineEventType.Objective && e.Label == "選秀");
+
+        var augment = parser.ParseHudText("選擇增幅裝置 AUGMENT", t0.AddSeconds(20));
+        Assert.Contains(augment, e => e.EventType == TimelineEventType.Objective && e.Label == "增幅裝置");
+
+        var star3 = parser.ParseHudText("三星升級 Jinx ★★★", t0.AddSeconds(30));
+        Assert.Contains(star3, e => e.EventType == TimelineEventType.Multikill && e.Label == "三星升級");
+
+        var win = parser.ParseHudText("回合勝利 ROUND WIN", t0.AddSeconds(40));
+        Assert.Contains(win, e => e.EventType == TimelineEventType.Kill && e.Label == "回合勝利");
+
+        var placement = parser.ParseHudText("第 2 名", t0.AddSeconds(120));
+        var ended = Assert.Single(placement);
+        Assert.Equal(TimelineEventType.MissionEnd, ended.EventType);
+        Assert.Equal("Win", ended.MetadataSnapshot?.Result);
+        Assert.Contains("第 2 名", ended.Label);
+    }
+
+    [Fact]
+    public void NormalizeAndDetection_KeepTftSeparateAndProbeLolWhenOnlyTftIsEnabled()
+    {
+        var settings = new AppSettings
+        {
+            GameProfiles =
+            [
+                new GameProfile
+                {
+                    GameId = "lol",
+                    DisplayName = "英雄聯盟",
+                    ProcessNames = ["League of Legends"],
+                    ExecutablePath = @"D:\Riot Games\League of Legends\Game\League of Legends.exe",
+                    RecordingMode = RecordingMode.Disabled,
+                    ModeConfirmed = true
+                },
+                new GameProfile
+                {
+                    GameId = "tft",
+                    DisplayName = "聯盟戰棋",
+                    ProcessNames = ["TFTClient-Win64-Shipping"],
+                    ExecutablePath = @"D:\Riot Games\League of Legends\Game\League of Legends.exe",
+                    RecordingMode = RecordingMode.ReplayBufferAndHighlights,
+                    ModeConfirmed = true
+                }
+            ]
+        };
+
+        settings.Normalize();
+
+        var lol = Assert.Single(settings.GameProfiles, g => g.GameId == "lol");
+        var tft = Assert.Single(settings.GameProfiles, g => g.GameId == "tft");
+        Assert.Equal(RecordingMode.Disabled, lol.RecordingMode);
+        Assert.Equal(RecordingMode.ReplayBufferAndHighlights, tft.RecordingMode);
+
+        // Even when LoL is Disabled, League of Legends.exe must still be surfaced for TFT probing when TFT is enabled.
+        int pendingPid = 0, pendingHits = 0;
+        IReadOnlyList<GameDetectionManager.ProcessSnapshot> snapshots =
+        [
+            new(4242, "League of Legends", new IntPtr(99), @"D:\Riot Games\League of Legends\Game\League of Legends.exe")
+        ];
+        var detectedWithTftEnabled = GameDetectionManager.DetectFromSnapshots(
+            settings, snapshots, sticky: null, new IntPtr(99), fgFullscreenPid: 4242, ref pendingPid, ref pendingHits);
+        Assert.NotNull(detectedWithTftEnabled);
+        Assert.Equal("lol", detectedWithTftEnabled!.Profile.GameId);
+
+        // When BOTH LoL and TFT are Disabled, League of Legends.exe is ignored cleanly.
+        tft.RecordingMode = RecordingMode.Disabled;
+        var detectedBothDisabled = GameDetectionManager.DetectFromSnapshots(
+            settings, snapshots, sticky: null, new IntPtr(99), fgFullscreenPid: 4242, ref pendingPid, ref pendingHits);
+        Assert.Null(detectedBothDisabled);
+    }
 }

@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, formatBytes } from '../api/bridge';
+import { EditableNumberValue } from '../components/EditableNumberValue';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import { SelectDropdown } from '../components/SelectDropdown';
 import { useI18n } from '../i18n';
@@ -516,9 +517,23 @@ export function SettingsPage({
                       {t('settings.soundVolume')}
                     </label>
                     <div className="flex items-center gap-2">
-                      <span className="font-mono-stats text-[#82DBF7] font-semibold">
-                        {soundVolDraft}%
-                      </span>
+                      <EditableNumberValue
+                        value={soundVolDraft}
+                        min={0}
+                        max={100}
+                        suffix="%"
+                        disabled={!settings.enableSoundFeedback}
+                        className="text-[#82DBF7] font-semibold"
+                        inputClassName="w-11"
+                        onCommit={(nextPct) => {
+                          setSoundVolDraft(nextPct);
+                          const nextVol = Math.max(0, Math.min(1, nextPct / 100));
+                          patch({ soundFeedbackVolume: nextVol });
+                          if (settings.enableSoundFeedback) {
+                            void api.previewSound(nextVol);
+                          }
+                        }}
+                      />
                       <button
                         type="button"
                         disabled={!settings.enableSoundFeedback}
@@ -673,7 +688,16 @@ export function SettingsPage({
                 <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5 md:col-span-2">
                   <div className="flex justify-between">
                     <span className="text-[#9B9C9E]">{t('settings.bitrate')}</span>
-                    <span className="font-mono-stats text-[#FFD47D]">{(settings.videoBitrateKbps / 1000).toFixed(1)} Mbps</span>
+                    <EditableNumberValue
+                      value={settings.videoBitrateKbps / 1000}
+                      min={4}
+                      max={80}
+                      decimals={1}
+                      suffix=" Mbps"
+                      className="text-[#FFD47D]"
+                      inputClassName="w-12"
+                      onCommit={(mbps) => patch({ videoBitrateKbps: Math.round(mbps * 1000) })}
+                    />
                   </div>
                   <input
                     type="range"
@@ -707,9 +731,15 @@ export function SettingsPage({
                   <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09]">
                     <div className="flex justify-between text-xs mb-1.5">
                       <span className="text-[#9B9C9E]">{t('settings.replayPre')}</span>
-                      <span className="font-mono-stats text-[#4AC97E] font-bold">
-                        {settings.replayBufferSeconds} {t('settings.seconds')}
-                      </span>
+                      <EditableNumberValue
+                        value={settings.replayBufferSeconds}
+                        min={5}
+                        max={300}
+                        suffix={` ${t('settings.seconds')}`}
+                        className="text-[#4AC97E] font-bold"
+                        inputClassName="w-12"
+                        onCommit={(val) => patch({ replayBufferSeconds: val })}
+                      />
                     </div>
                     <input
                       type="range"
@@ -725,9 +755,15 @@ export function SettingsPage({
                   <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09]">
                     <div className="flex justify-between text-xs mb-1.5">
                       <span className="text-[#9B9C9E]">{t('settings.replayPost')}</span>
-                      <span className="font-mono-stats text-[#82DBF7] font-bold">
-                        {settings.replayPostSeconds ?? 5} {t('settings.seconds')}
-                      </span>
+                      <EditableNumberValue
+                        value={settings.replayPostSeconds ?? 5}
+                        min={0}
+                        max={300}
+                        suffix={` ${t('settings.seconds')}`}
+                        className="text-[#82DBF7] font-bold"
+                        inputClassName="w-12"
+                        onCommit={(val) => patch({ replayPostSeconds: val })}
+                      />
                     </div>
                     <input
                       type="range"
@@ -841,7 +877,15 @@ export function SettingsPage({
                       }}
                       className="flex-1 accent-[#A6B0F2]"
                     />
-                    <span className="font-mono-stats w-10 text-right text-[#82DBF7]">{Math.round(settings.audio.systemVolume * 100)}%</span>
+                    <EditableNumberValue
+                      value={Math.round(settings.audio.systemVolume * 100)}
+                      min={0}
+                      max={150}
+                      suffix="%"
+                      className="w-11 text-right text-[#82DBF7]"
+                      inputClassName="w-11"
+                      onCommit={(pct) => patchAudio((audio) => ({ ...audio, systemVolume: pct / 100 }))}
+                    />
                   </div>
                 </div>
 
@@ -883,7 +927,15 @@ export function SettingsPage({
                       }}
                       className="flex-1 accent-[#A6B0F2]"
                     />
-                    <span className="font-mono-stats w-10 text-right text-[#82DBF7]">{Math.round(settings.audio.microphoneVolume * 100)}%</span>
+                    <EditableNumberValue
+                      value={Math.round(settings.audio.microphoneVolume * 100)}
+                      min={0}
+                      max={150}
+                      suffix="%"
+                      className="w-11 text-right text-[#82DBF7]"
+                      inputClassName="w-11"
+                      onCommit={(pct) => patchAudio((audio) => ({ ...audio, microphoneVolume: pct / 100 }))}
+                    />
                   </div>
                 </div>
               </div>
@@ -990,7 +1042,15 @@ export function SettingsPage({
               <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] flex flex-col justify-center">
                 <div className="flex justify-between mb-1">
                   <span className="text-[#9B9C9E]">{t('settings.maxStorage')}</span>
-                  <span className="font-mono-stats text-[#82DBF7]">{settings.maxStorageGb} GB</span>
+                  <EditableNumberValue
+                    value={settings.maxStorageGb}
+                    min={5}
+                    max={500}
+                    suffix=" GB"
+                    className="text-[#82DBF7]"
+                    inputClassName="w-14"
+                    onCommit={(val) => patch({ maxStorageGb: val })}
+                  />
                 </div>
                 <input
                   type="range"

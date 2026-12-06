@@ -86,7 +86,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
                 _sessionEvents.Clear();
             }
 
-            if (mode == RecordingMode.FullMatch)
+            if (mode is RecordingMode.FullMatch or RecordingMode.FullGame)
             {
                 _fullMatchStartUtc = DateTimeOffset.UtcNow;
                 _fullMatchPin = _ringBuffer.PinFrom(_fullMatchStartUtc.Value);
@@ -473,6 +473,20 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         CancellationToken ct = default) =>
         await FinalizeMatchAsync(overrideTitle, matchMetadata, null, keepBufferRunning: false, ct);
 
+    internal async Task StopAndDiscardAsync(CancellationToken ct = default)
+    {
+        await _lifecycleGate.WaitAsync(ct);
+        try
+        {
+            await StopInternalAsync();
+            _currentMode = RecordingMode.ReplayBufferAndHighlights;
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
     internal async Task<ClipRecord?> FinalizeMatchAsync(
         string? overrideTitle, ClipMetadata? matchMetadata, DateTimeOffset? matchEndUtc,
         bool keepBufferRunning, CancellationToken ct = default)
@@ -480,7 +494,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         await _lifecycleGate.WaitAsync(ct);
         try
         {
-            var wasFullMatch = _currentMode == RecordingMode.FullMatch && _fullMatchStartUtc.HasValue;
+            var wasFullMatch = _currentMode is RecordingMode.FullMatch or RecordingMode.FullGame && _fullMatchStartUtc.HasValue;
             var matchStart = _fullMatchStartUtc ?? DateTimeOffset.UtcNow;
             var gameId = _currentGameId;
             var gameName = _currentGameName;
@@ -661,7 +675,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
                     }
                 }
 
-                if (_currentMode != RecordingMode.FullMatch)
+                if (_currentMode is not (RecordingMode.FullMatch or RecordingMode.FullGame))
                 {
                     _ringBuffer.PruneExpiredSegments(DateTimeOffset.UtcNow, retention);
                 }

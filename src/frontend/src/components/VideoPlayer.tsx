@@ -13,6 +13,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { formatDuration } from '../api/bridge';
+import { EditableNumberValue } from '../components/EditableNumberValue';
 import { useI18n } from '../i18n';
 
 interface VideoPlayerProps {
@@ -328,6 +329,15 @@ export function VideoPlayer({
                 value={muted ? 0 : volume}
                 onChange={(e) => handleVolumeChange(Number(e.target.value))}
                 className="w-16 accent-[#A6B0F2] cursor-pointer"
+              />
+              <EditableNumberValue
+                value={Math.round((muted ? 0 : volume) * 100)}
+                min={0}
+                max={100}
+                suffix="%"
+                className="text-[11px] text-[#82DBF7] w-10 text-right"
+                inputClassName="w-10"
+                onCommit={(pct) => handleVolumeChange(pct / 100)}
               />
             </div>
 

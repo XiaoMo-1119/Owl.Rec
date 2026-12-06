@@ -79,7 +79,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.5.1";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.6.0";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -457,12 +457,11 @@ public sealed class WebBridgeService
             {
                 return await _window.Dispatcher.InvokeAsync(() =>
                 {
-                    using var dlg = new System.Windows.Forms.FolderBrowserDialog
+                    var dlg = new Microsoft.Win32.OpenFolderDialog
                     {
-                        Description = "選擇 Owl.Rec 錄影儲存資料夾",
-                        UseDescriptionForTitle = true
+                        Title = "選擇 Owl.Rec 錄影儲存資料夾"
                     };
-                    return dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK ? dlg.SelectedPath : null;
+                    return dlg.ShowDialog(_window) == true ? dlg.FolderName : null;
                 });
             }
 

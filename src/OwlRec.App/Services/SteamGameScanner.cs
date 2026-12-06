@@ -38,7 +38,9 @@ public static class GameLibraryScanner
         "unitycrashhandler", "easyanticheat", "battleye", "installscript",
         "vc_redist", "ndp", "directx", "ue4prereq", "ueprereq", "prereq",
         "riotclient",
-        "start_protected_game"
+        "start_protected_game",
+        "execpubg",
+        "beservice"
     ];
 
     public static List<DriveOption> GetAvailableDrives()
@@ -141,12 +143,22 @@ public static class GameLibraryScanner
                 "lol" => "英雄聯盟",
                 "apex_legends" => "Apex Legends",
                 "overwatch2" => "鬥陣特攻 2 (Overwatch 2)",
+                "cs2" => "Counter-Strike 2",
+                "pubg" => "PUBG: BATTLEGROUNDS",
+                "r6_siege" => "Rainbow Six Siege",
                 _ => game.Name
             },
-            ProcessNames = game.GameId.Equals("apex_legends", StringComparison.OrdinalIgnoreCase)
-                ? ["r5apex", "r5apex_dx12"]
-                : [game.ProcessName],
-            RecordingMode = supportsAuto ? RecordingMode.ReplayBufferAndHighlights : RecordingMode.FullMatch,
+            ProcessNames = game.GameId.ToLowerInvariant() switch
+            {
+                "apex_legends" => ["r5apex", "r5apex_dx12"],
+                "r6_siege" => ["RainbowSix", "RainbowSix_DX11", "RainbowSix_Vulkan"],
+                _ => [game.ProcessName]
+            },
+            RecordingMode = supportsAuto
+                ? RecordingMode.ReplayBufferAndHighlights
+                : isDarktide
+                    ? RecordingMode.FullMatch
+                    : RecordingMode.FullGame,
             IsBuiltIn = false,
             ModeConfirmed = false,
             EventFilter = new GameEventFilter
@@ -221,6 +233,9 @@ public static class GameLibraryScanner
                         "1361210" => "darktide",
                         "1172470" => "apex_legends",
                         "2357570" => "overwatch2",
+                        "730" => "cs2",
+                        "578080" => "pubg",
+                        "359550" => "r6_siege",
                         _ => $"steam_{appId}"
                     };
                     var alreadyAdded = IsAlreadyAdded(gameId, exePath, procName, existingProfiles, existingExePaths, existingProcessNames);
@@ -570,7 +585,7 @@ public static class GameLibraryScanner
         return m.Success ? m.Groups[1].Value.Trim() : null;
     }
 
-    private static string? FindBestGameExecutable(string gameDir, string installDirName, string gameName, int maxDepth = 2, bool riot = false)
+    private static string? FindBestGameExecutable(string gameDir, string installDirName, string gameName, int maxDepth = 3, bool riot = false)
     {
         var candidates = new List<(string Path, long Size, int Score)>();
 
@@ -581,6 +596,9 @@ public static class GameLibraryScanner
             {
                 var fileName = Path.GetFileNameWithoutExtension(exe);
                 if (fileName.Contains("crash", StringComparison.OrdinalIgnoreCase) ||
+                    fileName.EndsWith("_BE", StringComparison.OrdinalIgnoreCase) ||
+                    fileName.EndsWith("_UC", StringComparison.OrdinalIgnoreCase) ||
+                    fileName.EndsWith("_ZK", StringComparison.OrdinalIgnoreCase) ||
                     IgnoredExePrefixes.Any(p => fileName.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;

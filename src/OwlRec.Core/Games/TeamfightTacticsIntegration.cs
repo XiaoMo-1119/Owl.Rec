@@ -27,6 +27,18 @@ public sealed class TftEventParser
     private static readonly Regex RoundWin = new(@"\bround[\s:_-]*(?:win|won|victory)\b|\bwon\s+(?:the\s+)?round\b|\bplayer[\s:_-]*eliminat(?:ed|ion)\b", LogOptions);
     private static readonly Regex GameStart = new(@"\b(?:game|match)[\s:_-]*start(?:ed)?\b", LogOptions);
 
+    private static readonly Regex HudStage = new(@"\b([1-8]-[1-7])\b", LogOptions);
+    private static readonly Regex HudCarousel = new(@"\bCAROUSEL\b|共同[選选]秀|[選选]秀", LogOptions);
+    private static readonly Regex HudAugment = new(@"\bAUGMENT\b|增幅[裝装]置|海克斯[強强]化|[強强]化符文|[選选][擇择](?:海克斯|增幅|符文)", LogOptions);
+    private static readonly Regex HudThreeStar = new(@"\b3[\s_-]*STAR\b|三星|★★★", LogOptions);
+    private static readonly Regex HudTwoStar = new(@"\b2[\s_-]*STAR\b|二星|兩星|两星", LogOptions);
+    private static readonly Regex HudWinStreak = new(@"(\d+)\s*(?:WIN[\s_-]*STREAK|[連连][勝胜])|(?:[連连][勝胜]|WIN[\s_-]*STREAK)\s*[:：]?\s*(\d+)", LogOptions);
+    private static readonly Regex HudPlacementRank = new(@"\b([1-8])(?:ST|ND|RD|TH)\b(?:\s*PLACE)?|第\s*([1-8一二三四五六七八])\s*名", LogOptions);
+    private static readonly Regex HudRoundLoss = new(@"\b(?:ROUND[\s_-]*LOSS|DEFEAT|YOU\s+WERE\s+ELIMINATED|ELIMINATED)\b|回合失利|[敗败]北|失[敗败]|已被淘汰", LogOptions);
+    private static readonly Regex HudRoundWin = new(@"\b(?:ROUND[\s_-]*WIN|VICTORY)\b|回合[勝胜]利|[勝胜]利", LogOptions);
+
+    private readonly Dictionary<string, DateTimeOffset> _hudCooldowns = new(StringComparer.OrdinalIgnoreCase);
+    private string? _lastStageSeen;
     private double? _lastGameTime;
     private bool _started;
     private bool _ended;
@@ -139,18 +151,124 @@ public sealed class TftEventParser
             ? new DetectedGameEvent(Id, TimelineEventType.MissionStart, "對局開始", timestampUtc)
             : null;
     }
+
+    public IReadOnlyList<DetectedGameEvent> ParseHudText(string text, DateTimeOffset timestampUtc)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return [];
+        var events = new List<DetectedGameEvent>();
+
+        var rankMatch = HudPlacementRank.Match(text);
+        if (rankMatch.Success && AllowHudEvent("placement", timestampUtc, 30))
+        {
+            var rawRank = rankMatch.Groups[1].Success ? rankMatch.Groups[1].Value : rankMatch.Groups[2].Value;
+            var rank = rawRank switch
+            {
+                "一" => 1,
+                "二" => 2,
+                "三" => 3,
+                "四" => 4,
+                "五" => 5,
+                "六" => 6,
+                "七" => 7,
+                "八" => 8,
+                _ => int.TryParse(rawRank, out var n) ? n : 0
+            };
+            if (rank is >= 1 and <= 8)
+            {
+                var label = rank <= 4 ? $"第 {rank} 名 · 前四勝出" : $"第 {rank} 名";
+                var metadata = new ClipMetadata { Result = rank <= 4 ? "Win" : "Lose" };
+                events.Add(new DetectedGameEvent(Id, TimelineEventType.MissionEnd, label, timestampUtc, metadata));
+                return events;
+            }
+        }
+
+        var streakMatch = HudWinStreak.Match(text);
+        if (streakMatch.Success)
+        {
+            var digits = streakMatch.Groups[1].Success ? streakMatch.Groups[1].Value : streakMatch.Groups[2].Value;
+            if (int.TryParse(digits, out var streak) && streak >= 5 && AllowHudEvent("streak", timestampUtc, 25))
+            {
+                events.Add(new DetectedGameEvent(Id, TimelineEventType.Multikill, $"{streak} 連勝", timestampUtc));
+            }
+        }
+
+        if (HudThreeStar.IsMatch(text) && AllowHudEvent("3star", timestampUtc, 12))
+        {
+            events.Add(new DetectedGameEvent(Id, TimelineEventType.Multikill, "三星升級", timestampUtc));
+        }
+        else if (HudTwoStar.IsMatch(text) && AllowHudEvent("2star", timestampUtc, 10))
+        {
+            events.Add(new DetectedGameEvent(Id, TimelineEventType.Multikill, "二星升級", timestampUtc));
+        }
+
+        if (HudCarousel.IsMatch(text) && AllowHudEvent("carousel", timestampUtc, 35))
+        {
+            events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, "選秀", timestampUtc));
+        }
+
+        if (HudAugment.IsMatch(text) && AllowHudEvent("augment", timestampUtc, 30))
+        {
+            events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, "增幅裝置", timestampUtc));
+        }
+
+        var stageMatch = HudStage.Match(text);
+        if (stageMatch.Success)
+        {
+            var stage = stageMatch.Groups[1].Value;
+            if (!string.Equals(stage, _lastStageSeen, StringComparison.OrdinalIgnoreCase) &&
+                AllowHudEvent($"stage:{stage}", timestampUtc, 25))
+            {
+                _lastStageSeen = stage;
+                events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, $"Stage {stage}", timestampUtc));
+            }
+        }
+
+        if (HudRoundLoss.IsMatch(text))
+        {
+            if (AllowHudEvent("round", timestampUtc, 15))
+            {
+                events.Add(new DetectedGameEvent(Id, TimelineEventType.Death, "回合失利", timestampUtc));
+            }
+        }
+        else if (HudRoundWin.IsMatch(text) && AllowHudEvent("round", timestampUtc, 15))
+        {
+            events.Add(new DetectedGameEvent(Id, TimelineEventType.Kill, "回合勝利", timestampUtc));
+        }
+
+        return events;
+    }
+
+    private bool AllowHudEvent(string key, DateTimeOffset now, double cooldownSeconds)
+    {
+        if (_hudCooldowns.TryGetValue(key, out var last) && (now - last).TotalSeconds < cooldownSeconds)
+        {
+            return false;
+        }
+        _hudCooldowns[key] = now;
+        return true;
+    }
 }
 
 public sealed class TeamfightTacticsIntegration : IGameIntegration
 {
     private const string Endpoint = "https://127.0.0.1:2999/liveclientdata/allgamedata";
+    private static readonly IReadOnlyList<NormalizedRect> HudRegions =
+    [
+        new NormalizedRect(0.30, 0.01, 0.40, 0.14), // Top-center Stage / Carousel / Augment header
+        new NormalizedRect(0.24, 0.16, 0.52, 0.34), // Center-upper Victory / Defeat / Elimination / Placement banners
+        new NormalizedRect(0.68, 0.20, 0.30, 0.36)  // Mid-right star-up & streak feed
+    ];
+
+    private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly HttpClient _http = RiotLocalClient.CreateHttpClient();
     private readonly RiotMonitoringTask _monitor = new();
+    private readonly ScreenHudOcrScanner _ocr = new(regionCount: 3);
     private TftEventParser _parser = new();
     private DateTimeOffset? _matchStartUtc;
     private ClipMetadata? _metadata;
     private MatchResultInfo? _pendingEnd;
     private bool _matchEnded;
+    private bool _disposed;
 
     public string GameId => TftEventParser.Id;
     public event Action<MatchInfo>? MatchStarted;
@@ -162,16 +280,47 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
 
     internal async Task StartMonitoringAsync(int processId, string? executablePath, CancellationToken ct = default)
     {
-        await StopMonitoringAsync();
-        _parser = new TftEventParser();
-        _metadata = null;
-        _matchEnded = false;
-        _monitor.Start(token => PollAsync(GetLogDirectories(executablePath), new RiotLogTail(processId), token), ct);
+        await _lifecycleGate.WaitAsync(ct);
+        try
+        {
+            if (_disposed) return;
+            await StopMonitoringCoreAsync();
+            _parser = new TftEventParser();
+            _ocr.Reset();
+            _metadata = null;
+            _matchEnded = false;
+            _monitor.Start(token => PollAsync(processId, GetLogDirectories(executablePath), new RiotLogTail(processId), token), ct);
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
     }
 
     public async Task StopMonitoringAsync()
     {
-        await _monitor.StopAsync();
+        await _lifecycleGate.WaitAsync();
+        try
+        {
+            await StopMonitoringCoreAsync();
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    private async Task StopMonitoringCoreAsync()
+    {
+        try
+        {
+            await _monitor.StopAsync();
+        }
+        finally
+        {
+            _ocr.ReleaseCaptureResources();
+        }
+
         if (_matchStartUtc.HasValue)
         {
             var now = DateTimeOffset.UtcNow;
@@ -181,7 +330,7 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
         }
     }
 
-    private async Task PollAsync(IReadOnlyList<string> logDirectories, RiotLogTail tail, CancellationToken ct)
+    private async Task PollAsync(int processId, IReadOnlyList<string> logDirectories, RiotLogTail tail, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -207,6 +356,20 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
 
             await tail.ReadNewLinesAsync(FindLatestLog(logDirectories), HandleLogLine, ct);
+
+            try
+            {
+                var hudTexts = await _ocr.ScanProcessRegionsAsync(processId, HudRegions, ct);
+                foreach (var hudText in hudTexts)
+                {
+                    foreach (var hudEv in _parser.ParseHudText(hudText, DateTimeOffset.UtcNow))
+                    {
+                        EmitDetectedEvent(hudEv);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+
             // Give the log a moment to supply a placement after the live client announces GameEnd.
             if (_pendingEnd is { } end && DateTimeOffset.UtcNow >= end.TimestampUtc.AddSeconds(4))
             {
@@ -215,7 +378,14 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
                 CompleteMatch(end);
             }
 
-            await Task.Delay(750, ct);
+            try
+            {
+                await Task.Delay(650, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
         }
     }
 
@@ -224,6 +394,12 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
         var now = DateTimeOffset.UtcNow;
         var detected = _parser.ParseLogLine(line, now);
         if (detected is null) return;
+        EmitDetectedEvent(detected);
+    }
+
+    private void EmitDetectedEvent(DetectedGameEvent detected)
+    {
+        var now = detected.TimestampUtc;
         if (_matchEnded && detected.EventType != TimelineEventType.MissionStart && detected.Label != "Stage 1-1") return;
         if (detected.EventType == TimelineEventType.MissionStart && _matchStartUtc.HasValue) return;
 
@@ -289,9 +465,14 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
         var install = Path.GetDirectoryName(executablePath);
         for (var depth = 0; depth <= 4 && !string.IsNullOrEmpty(install); depth++)
         {
+            directories.Add(Path.Combine(install, "Logs", "GameLogs"));
             directories.Add(Path.Combine(install, "Saved", "Logs"));
             directories.Add(Path.Combine(install, "Logs"));
-            if (Path.GetFileName(install).Equals("Teamfight Tactics", StringComparison.OrdinalIgnoreCase)) break;
+            if (Path.GetFileName(install).Equals("Teamfight Tactics", StringComparison.OrdinalIgnoreCase) ||
+                Path.GetFileName(install).Equals("League of Legends", StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
             install = Path.GetDirectoryName(install);
         }
 
@@ -303,9 +484,12 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
         FileInfo? newest = null;
         foreach (var directory in directories)
         {
+            if (!Directory.Exists(directory)) continue;
             try
             {
-                foreach (var file in new DirectoryInfo(directory).EnumerateFiles("*.log"))
+                var dirInfo = new DirectoryInfo(directory);
+                foreach (var file in dirInfo.EnumerateFiles("*.log", SearchOption.TopDirectoryOnly)
+                    .Concat(dirInfo.EnumerateFiles("*r3dlog.txt", SearchOption.AllDirectories)))
                 {
                     if (newest is null || file.LastWriteTimeUtc > newest.LastWriteTimeUtc ||
                         (file.LastWriteTimeUtc == newest.LastWriteTimeUtc && file.CreationTimeUtc > newest.CreationTimeUtc))
@@ -320,8 +504,26 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
 
     public async ValueTask DisposeAsync()
     {
-        await StopMonitoringAsync();
-        _http.Dispose();
+        await _lifecycleGate.WaitAsync();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            try
+            {
+                await StopMonitoringCoreAsync();
+            }
+            finally
+            {
+                _ocr.Dispose();
+                _http.Dispose();
+            }
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+            _lifecycleGate.Dispose();
+        }
     }
 }
 

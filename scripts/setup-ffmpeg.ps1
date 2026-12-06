@@ -9,7 +9,7 @@ $toolsDir = Join-Path $repoRoot "tools\ffmpeg"
 $ffmpegExe = Join-Path $toolsDir "ffmpeg.exe"
 $ffprobeExe = Join-Path $toolsDir "ffprobe.exe"
 
-if ((-not $Force) -and (Test-Path $ffmpegExe) -and (Test-Path $ffprobeExe)) {
+if ((-not $Force) -and (Test-Path $ffmpegExe)) {
     Write-Host "[OWLREC] FFmpeg 已存在於 $toolsDir" -ForegroundColor Green
     & $ffmpegExe -version | Select-Object -First 2
     exit 0
@@ -47,21 +47,17 @@ if (-not $downloaded) {
 }
 
 try {
-    Write-Host "[OWLREC] 正在解壓縮 ffmpeg.exe 與 ffprobe.exe..." -ForegroundColor Cyan
+    Write-Host "[OWLREC] 正在解壓縮 ffmpeg.exe..." -ForegroundColor Cyan
     $extractDir = Join-Path $tempDir "extracted"
     Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
 
     $foundFfmpeg = Get-ChildItem -Path $extractDir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
-    $foundFfprobe = Get-ChildItem -Path $extractDir -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
 
     if (-not $foundFfmpeg) {
         throw "壓縮檔內找不到 ffmpeg.exe"
     }
 
     Copy-Item -Path $foundFfmpeg.FullName -Destination $ffmpegExe -Force
-    if ($foundFfprobe) {
-        Copy-Item -Path $foundFfprobe.FullName -Destination $ffprobeExe -Force
-    }
 
     Write-Host "[OWLREC] FFmpeg 安裝完成：$ffmpegExe" -ForegroundColor Green
     & $ffmpegExe -version | Select-Object -First 2

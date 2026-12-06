@@ -9,7 +9,8 @@ public sealed record LeagueParsedFrame(
     bool GameEnded,
     string? GameEndResult,
     ClipMetadata Metadata,
-    List<DetectedGameEvent> NewEvents
+    List<DetectedGameEvent> NewEvents,
+    bool IsTftMode = false
 );
 
 public sealed class LeagueEventParser
@@ -81,6 +82,9 @@ public sealed class LeagueEventParser
             }
         }
 
+        var isTft = !string.IsNullOrWhiteSpace(gameMode) &&
+                    gameMode.StartsWith("TFT", StringComparison.OrdinalIgnoreCase);
+
         var metadata = new ClipMetadata
         {
             ChampionName = championName,
@@ -91,6 +95,11 @@ public sealed class LeagueEventParser
             GameMode = gameMode,
             MatchDurationSeconds = currentGameTime
         };
+
+        if (isTft)
+        {
+            return new LeagueParsedFrame(false, false, null, metadata, [], IsTftMode: true);
+        }
 
         var newEvents = new List<DetectedGameEvent>();
         var gameEnded = false;
@@ -372,12 +381,15 @@ public sealed class LeagueOfLegendsIntegration : IGameIntegration
     private CancellationTokenSource? _cts;
     private Task? _pollTask;
     private bool _inMatch;
+    private bool _probeTftOnly;
+    private bool _tftDetected;
     private ClipMetadata? _latestMetadata;
 
     public string GameId => "lol";
     public event Action<MatchInfo>? MatchStarted;
     public event Action<MatchResultInfo>? MatchEnded;
     public event Action<DetectedGameEvent>? GameEventDetected;
+    public event Action<string?>? TftModeDetected;
 
     public LeagueOfLegendsIntegration()
     {
@@ -391,13 +403,18 @@ public sealed class LeagueOfLegendsIntegration : IGameIntegration
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(2) };
     }
 
-    public Task StartMonitoringAsync(int processId, CancellationToken ct = default)
+    public Task StartMonitoringAsync(int processId, CancellationToken ct = default) =>
+        StartMonitoringAsync(processId, executablePath: null, probeTftOnly: false, ct);
+
+    internal Task StartMonitoringAsync(int processId, string? executablePath, bool probeTftOnly = false, CancellationToken ct = default)
     {
         _parser.Reset();
         _inMatch = false;
+        _probeTftOnly = probeTftOnly;
+        _tftDetected = false;
         _latestMetadata = null;
         _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _pollTask = Task.Run(() => PollLoopAsync(_cts.Token), CancellationToken.None);
+        _pollTask = Task.Run(() => PollLoopAsync(processId, executablePath, _cts.Token), CancellationToken.None);
         return Task.CompletedTask;
     }
 
@@ -427,8 +444,11 @@ public sealed class LeagueOfLegendsIntegration : IGameIntegration
         }
     }
 
-    private async Task PollLoopAsync(CancellationToken ct)
+    private async Task PollLoopAsync(int processId, string? executablePath, CancellationToken ct)
     {
+        var logDirectories = ResolveR3dLogDirectories(executablePath);
+        var tail = new RiotLogTail(processId);
+
         while (!ct.IsCancellationRequested)
         {
             try
@@ -436,34 +456,48 @@ public sealed class LeagueOfLegendsIntegration : IGameIntegration
                 var json = await _http.GetStringAsync(EndpointUrl, ct);
                 var now = DateTimeOffset.UtcNow;
                 var frame = _parser.ParseAllGameData(json, now);
-                _latestMetadata = frame.Metadata;
 
-                if (frame.MatchActive && !_inMatch)
+                if (frame.IsTftMode)
                 {
-                    _inMatch = true;
-                    MatchStarted?.Invoke(new MatchInfo(
-                        GameId,
-                        "英雄聯盟",
-                        BuildMatchTitle(frame.Metadata),
-                        frame.Metadata,
-                        now));
+                    if (!_tftDetected)
+                    {
+                        _tftDetected = true;
+                        TftModeDetected?.Invoke(frame.Metadata.GameMode);
+                    }
+                    break;
                 }
 
-                foreach (var ev in frame.NewEvents)
+                if (!_probeTftOnly)
                 {
-                    GameEventDetected?.Invoke(ev);
-                }
+                    _latestMetadata = frame.Metadata;
 
-                if (frame.GameEnded && _inMatch)
-                {
-                    _inMatch = false;
-                    MatchEnded?.Invoke(new MatchResultInfo(
-                        GameId,
-                        "英雄聯盟",
-                        BuildMatchTitle(frame.Metadata),
-                        frame.Metadata,
-                        now));
-                    _parser.Reset();
+                    if (frame.MatchActive && !_inMatch)
+                    {
+                        _inMatch = true;
+                        MatchStarted?.Invoke(new MatchInfo(
+                            GameId,
+                            "英雄聯盟",
+                            BuildMatchTitle(frame.Metadata),
+                            frame.Metadata,
+                            now));
+                    }
+
+                    foreach (var ev in frame.NewEvents)
+                    {
+                        GameEventDetected?.Invoke(ev);
+                    }
+
+                    if (frame.GameEnded && _inMatch)
+                    {
+                        _inMatch = false;
+                        MatchEnded?.Invoke(new MatchResultInfo(
+                            GameId,
+                            "英雄聯盟",
+                            BuildMatchTitle(frame.Metadata),
+                            frame.Metadata,
+                            now));
+                        _parser.Reset();
+                    }
                 }
             }
             catch (OperationCanceledException)
@@ -472,18 +506,85 @@ public sealed class LeagueOfLegendsIntegration : IGameIntegration
             }
             catch
             {
-                // API unavailable between client lobby and loading screen.
+                // API unavailable between client lobby and loading screen; probe latest r3dlog for early TFT detection.
+                if (!_tftDetected)
+                {
+                    var latestLog = FindLatestR3dLog(logDirectories);
+                    var foundTft = false;
+                    await tail.ReadNewLinesAsync(latestLog, line =>
+                    {
+                        if (!foundTft && LooksLikeTftLogLine(line))
+                        {
+                            foundTft = true;
+                        }
+                    }, ct);
+
+                    if (foundTft)
+                    {
+                        _tftDetected = true;
+                        TftModeDetected?.Invoke("TFT");
+                        break;
+                    }
+                }
             }
 
             try
             {
-                await Task.Delay(1000, ct);
+                await Task.Delay(750, ct);
             }
             catch (OperationCanceledException)
             {
                 break;
             }
         }
+    }
+
+    private static bool LooksLikeTftLogLine(string line) =>
+        line.Contains("Map22", StringComparison.OrdinalIgnoreCase) ||
+        line.Contains("Teamfight Tactics", StringComparison.OrdinalIgnoreCase) ||
+        line.Contains("GameMode: TFT", StringComparison.OrdinalIgnoreCase) ||
+        line.Contains("gameMode=TFT", StringComparison.OrdinalIgnoreCase) ||
+        line.Contains("Mutator: TFT", StringComparison.OrdinalIgnoreCase);
+
+    private static string[] ResolveR3dLogDirectories(string? executablePath)
+    {
+        var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var current = Path.GetDirectoryName(executablePath);
+        for (var i = 0; i < 4 && !string.IsNullOrEmpty(current); i++)
+        {
+            dirs.Add(Path.Combine(current, "Logs", "GameLogs"));
+            dirs.Add(Path.Combine(current, "Logs"));
+            current = Path.GetDirectoryName(current);
+        }
+
+        foreach (var drive in DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed))
+        {
+            dirs.Add(Path.Combine(drive.RootDirectory.FullName, "Riot Games", "League of Legends", "Logs", "GameLogs"));
+        }
+
+        return dirs.ToArray();
+    }
+
+    private static FileInfo? FindLatestR3dLog(IEnumerable<string> directories)
+    {
+        FileInfo? newest = null;
+        foreach (var dir in directories)
+        {
+            if (!Directory.Exists(dir)) continue;
+            try
+            {
+                foreach (var file in new DirectoryInfo(dir).EnumerateFiles("*r3dlog.txt", SearchOption.AllDirectories))
+                {
+                    if (newest is null || file.LastWriteTimeUtc > newest.LastWriteTimeUtc)
+                    {
+                        newest = file;
+                    }
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        return newest;
     }
 
     private static string BuildMatchTitle(ClipMetadata? meta)

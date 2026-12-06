@@ -52,7 +52,10 @@ public sealed class GameDetectionManager : IAsyncDisposable
         // Drawing, creative & editing software
         "krita", "clipstudiopaint", "photoshop", "gimp-2.10", "gimp-2.99", "inkscape",
         "paintdotnet", "sai", "sai2", "medibangpaintpro", "blender", "aseprite",
-        "resolve", "figma"
+        "resolve", "figma",
+        // BattlEye & anti-cheat bootstrappers / launch helpers (never record wrapper stubs)
+        "tslgame_be", "tslgame_uc", "tslgame_zk", "execpubg", "rainbowsix_be",
+        "beservice", "bedaisy", "start_protected_game"
     };
 
     internal sealed record ProcessSnapshot(int ProcessId, string ProcessName, IntPtr MainWindowHandle, string? ExecutablePath = null);
@@ -211,15 +214,24 @@ public sealed class GameDetectionManager : IAsyncDisposable
             "riot_lor" => 3,
             "apex_legends" => 4,
             "overwatch2" => 5,
-            "darktide" => 6,
-            _ when !g.GameId.StartsWith("auto_", StringComparison.OrdinalIgnoreCase) => 7,
-            _ => 8
+            "cs2" => 6,
+            "pubg" => 7,
+            "r6_siege" => 8,
+            "darktide" => 9,
+            _ when !g.GameId.StartsWith("auto_", StringComparison.OrdinalIgnoreCase) => 10,
+            _ => 11
         };
+
+        bool ShouldProbeTftViaLol(GameProfile g) =>
+            string.Equals(g.GameId, "lol", StringComparison.OrdinalIgnoreCase) &&
+            settings.GameProfiles.Any(t =>
+                string.Equals(t.GameId, "tft", StringComparison.OrdinalIgnoreCase) &&
+                t.RecordingMode != RecordingMode.Disabled);
 
         ActiveGameProcess? MatchConfiguredProfile(bool excludeAutoProfiles)
         {
             var orderedProfiles = settings.GameProfiles
-                .Where(g => g.RecordingMode != RecordingMode.Disabled &&
+                .Where(g => (g.RecordingMode != RecordingMode.Disabled || ShouldProbeTftViaLol(g)) &&
                             g.ProcessNames.Count > 0 &&
                             (!excludeAutoProfiles || !IsAutoOrGenericId(g.GameId)))
                 .OrderBy(ProfilePriority);
@@ -272,7 +284,7 @@ public sealed class GameDetectionManager : IAsyncDisposable
                 {
                     sticky = null;
                 }
-                else if (latestProfile.RecordingMode == RecordingMode.Disabled)
+                else if (latestProfile.RecordingMode == RecordingMode.Disabled && !ShouldProbeTftViaLol(latestProfile))
                 {
                     return null;
                 }
@@ -437,7 +449,10 @@ public sealed class GameDetectionManager : IAsyncDisposable
         if (ExcludedFullscreenProcesses.Contains(cleanName) ||
             cleanName.StartsWith("ChatGPT", StringComparison.OrdinalIgnoreCase) ||
             cleanName.StartsWith("LeagueClient", StringComparison.OrdinalIgnoreCase) ||
-            cleanName.StartsWith("RiotClient", StringComparison.OrdinalIgnoreCase))
+            cleanName.StartsWith("RiotClient", StringComparison.OrdinalIgnoreCase) ||
+            cleanName.EndsWith("_BE", StringComparison.OrdinalIgnoreCase) ||
+            cleanName.EndsWith("_UC", StringComparison.OrdinalIgnoreCase) ||
+            cleanName.EndsWith("_ZK", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }

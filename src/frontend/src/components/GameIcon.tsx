@@ -142,6 +142,46 @@ export function GameIcon({ gameId, size = 15, className = '' }: GameIconProps) {
     );
   }
 
+  if (gameId === 'cs2') {
+    return (
+      <span
+        style={{ width: size, height: size }}
+        className={`shrink-0 inline-flex items-center justify-center rounded-[3px] bg-[#1D1508] border border-[#F59E0B]/70 ${className}`}
+      >
+        <svg viewBox="0 0 24 24" className="w-[82%] h-[82%]" fill="none">
+          <path d="M4 16l4.5-9.5h4l-2 4.5h3.5L17 7h3v10h-2.5v-4.5L14 17H9.5l1.8-4.2H7.8L6.3 16H4z" fill="#FBBF24" />
+        </svg>
+      </span>
+    );
+  }
+
+  if (gameId === 'pubg') {
+    return (
+      <span
+        style={{ width: size, height: size }}
+        className={`shrink-0 inline-flex items-center justify-center rounded-[3px] bg-[#1B170A] border border-[#FACC15]/70 ${className}`}
+      >
+        <svg viewBox="0 0 24 24" className="w-[80%] h-[80%]" fill="none">
+          <rect x="4" y="6" width="16" height="12" rx="2" stroke="#FACC15" strokeWidth="2" />
+          <path d="M8.5 14.5v-5h3.2a1.8 1.8 0 0 1 0 3.5H8.5M14.5 9.5v5" stroke="#FEF08A" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </span>
+    );
+  }
+
+  if (gameId === 'r6_siege') {
+    return (
+      <span
+        style={{ width: size, height: size }}
+        className={`shrink-0 inline-flex items-center justify-center rounded-[3px] bg-[#0D1A26] border border-[#38BDF8]/65 ${className}`}
+      >
+        <svg viewBox="0 0 24 24" className="w-[80%] h-[80%]" fill="none">
+          <path d="M8 5h5.5a3.5 3.5 0 0 1 0 7H11v7H8V5zm3.5 7l4.5 7" stroke="#38BDF8" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </span>
+    );
+  }
+
   if (gameId === 'darktide') {
     return (
       <span

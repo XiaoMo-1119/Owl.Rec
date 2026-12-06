@@ -43,6 +43,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private readonly LegendsOfRuneterraIntegration _lorIntegration = new();
     private readonly ApexLegendsIntegration _apexIntegration = new();
     private readonly Overwatch2Integration _ow2Integration = new();
+    private readonly Cs2Integration _cs2Integration = new();
+    private readonly PubgIntegration _pubgIntegration = new();
+    private readonly RainbowSixSiegeIntegration _r6Integration = new();
     private IGameIntegration? _activeIntegration;
 
     private AppSettings _settings;
@@ -120,6 +123,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
         _gameDetector.GameStarted += OnGameStarted;
         _gameDetector.GameExited += OnGameExited;
+        _lolIntegration.TftModeDetected += OnTftModeDetected;
 
         _coalescer.WindowCompleted += _completedHighlights.Enqueue;
     }
@@ -150,7 +154,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public RecorderStatusSnapshot GetStatusSnapshot()
     {
         var state = _recorder.IsRunning
-            ? (!_isStandbyMode && (_isManualRecording || _currentGame?.Profile.RecordingMode == RecordingMode.FullMatch)
+            ? (!_isStandbyMode && (_isManualRecording || _recorder.CurrentMode is RecordingMode.FullMatch or RecordingMode.FullGame)
                 ? RecorderState.RecordingMatch
                 : RecorderState.Buffering)
             : (_lastError is not null ? RecorderState.Error : RecorderState.Idle);
@@ -223,11 +227,23 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
+    private readonly object _windowBoundsGate = new();
+
     private async Task<AppSettings> SaveSettingsInternalAsync(
         AppSettings updated,
         bool runStorageMaintenance = true,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool preserveWindowBounds = true)
     {
+        if (preserveWindowBounds)
+        {
+            lock (_windowBoundsGate)
+            {
+                updated.WindowWidth = _settings.WindowWidth;
+                updated.WindowHeight = _settings.WindowHeight;
+                updated.WindowMaximized = _settings.WindowMaximized;
+            }
+        }
         _settings = _settingsStore.Save(updated);
         _recorder.UpdateLiveSettings(_settings);
         if (_currentGame is not null)
@@ -279,7 +295,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             if (key is "system" or "all")
             {
-                return await SaveSettingsInternalAsync(defaults, runStorageMaintenance: false, ct);
+                return await SaveSettingsInternalAsync(defaults, runStorageMaintenance: false, ct, preserveWindowBounds: false);
             }
 
             var current = _settingsStore.Load();
@@ -425,7 +441,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         await _opGate.WaitAsync(ct);
         try
         {
-            var wasFullMatch = _isManualRecording || _currentGame?.Profile.RecordingMode == RecordingMode.FullMatch;
+            var wasFullMatch = _isManualRecording ||
+                _currentGame?.Profile.RecordingMode is RecordingMode.FullMatch or RecordingMode.FullGame;
             var saved = await _recorder.StopAndFinalizeMatchAsync(ct: ct);
             _isManualRecording = false;
             _isStandbyMode = false;
@@ -529,7 +546,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
 
         // Dispatch based on the active recorder pipeline state/mode so Standby mode saves a replay even when a FullMatch game sits idle in menu.
-        if (_isManualRecording || _recorder.CurrentMode == RecordingMode.FullMatch)
+        if (_isManualRecording || _recorder.CurrentMode is RecordingMode.FullMatch or RecordingMode.FullGame)
         {
             AddManualBookmark();
             return null;
@@ -1155,7 +1172,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 GameId = candidateId,
                 DisplayName = procClean,
                 ProcessNames = [procClean],
-                RecordingMode = RecordingMode.FullMatch,
+                RecordingMode = RecordingMode.FullGame,
                 IsBuiltIn = false,
                 ModeConfirmed = false,
                 EventFilter = new GameEventFilter(),
@@ -1215,11 +1232,21 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             if (!profile.ModeConfirmed && !string.Equals(profile.GameId, "generic", StringComparison.OrdinalIgnoreCase))
             {
+                if (string.Equals(profile.GameId, "lol", StringComparison.OrdinalIgnoreCase))
+                {
+                    _activeIntegration = _lolIntegration;
+                    await _lolIntegration.StartMonitoringAsync(
+                        resolvedGame.ProcessId,
+                        resolvedGame.ExecutablePath ?? profile.ExecutablePath,
+                        probeTftOnly: true);
+                }
+
                 _pendingModePromptGame = resolvedGame;
                 ModePromptRequested?.Invoke(new GameModePromptEvent(
                     profile.GameId,
                     profile.DisplayName,
-                    GameProfile.SupportsAutoEvents(profile)));
+                    GameProfile.SupportsAutoEvents(profile),
+                    GameProfile.SupportsMatchBoundaries(profile)));
                 PublishStatus();
                 return;
             }
@@ -1247,7 +1274,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (pending is null) return;
 
             var supportsEvents = GameProfile.SupportsAutoEvents(pending.Profile);
+            var supportsMatch = GameProfile.SupportsMatchBoundaries(pending.Profile);
             if (choiceIndex == 1 && !supportsEvents)
+            {
+                return;
+            }
+            if (choiceIndex == 2 && !supportsMatch)
             {
                 return;
             }
@@ -1256,8 +1288,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             {
                 1 => RecordingMode.ReplayBufferAndHighlights,
                 2 => RecordingMode.FullMatch,
-                3 => RecordingMode.ManualOnly,
-                4 => RecordingMode.Disabled,
+                3 => RecordingMode.FullGame,
+                4 => RecordingMode.ManualOnly,
+                5 => RecordingMode.Disabled,
                 _ => (RecordingMode?)null
             };
             if (chosenMode is null) return;
@@ -1284,13 +1317,17 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 _currentGame = updatedGame;
             }
 
-            var isRiotDeferredFullMatch = chosenMode.Value == RecordingMode.FullMatch && UsesRiotMatchBuffer(savedProfile.GameId);
+            var isDeferredFullMatch = chosenMode.Value == RecordingMode.FullMatch &&
+                (UsesBufferedFullMatch(savedProfile.GameId) ||
+                 savedProfile.GameId.Equals("lol", StringComparison.OrdinalIgnoreCase) ||
+                 savedProfile.GameId.Equals("darktide", StringComparison.OrdinalIgnoreCase));
             var modeLabel = chosenMode.Value switch
             {
                 RecordingMode.ReplayBufferAndHighlights => $"重播 + 事件精華 · 按 {_settings.Hotkeys.SaveReplay} 存重播",
-                RecordingMode.FullMatch => isRiotDeferredFullMatch
-                    ? $"整場對局錄影（開局前待機中 · 按 {_settings.Hotkeys.SaveReplay} 存重播）"
-                    : $"整場對局錄影 · 開錄後按 {_settings.Hotkeys.SaveReplay} 標記書籤",
+                RecordingMode.FullMatch => isDeferredFullMatch
+                    ? $"完整對局（開局前待機中 · 按 {_settings.Hotkeys.SaveReplay} 存重播）"
+                    : $"完整對局 · 開錄後按 {_settings.Hotkeys.SaveReplay} 標記書籤",
+                RecordingMode.FullGame => $"完整遊戲 · 啟動即錄影，按 {_settings.Hotkeys.SaveReplay} 標記書籤",
                 RecordingMode.ManualOnly => $"僅手動錄影 · 按 {_settings.Hotkeys.SaveReplay} 存重播",
                 _ => "已停用自動錄影，可隨時於「遊戲錄製規則」變更"
             };
@@ -1327,13 +1364,25 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private async Task StartGameRecordingInternalAsync(ActiveGameProcess game, CancellationToken ct)
     {
-        if (game.Profile.RecordingMode == RecordingMode.Disabled || !_ffmpegLocation.IsReady)
+        var gameId = game.Profile.GameId.ToLowerInvariant();
+        if (!_ffmpegLocation.IsReady)
         {
             return;
         }
 
+        if (game.Profile.RecordingMode == RecordingMode.Disabled)
+        {
+            // Keep lightweight TFT-mode detection alive on League of Legends.exe so entering
+            // Teamfight Tactics still activates TFT's own profile when LoL recording is disabled.
+            if (gameId == "lol")
+            {
+                _activeIntegration = _lolIntegration;
+                await _lolIntegration.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath, probeTftOnly: true, ct);
+            }
+            return;
+        }
+
         _isStandbyMode = false;
-        var gameId = game.Profile.GameId.ToLowerInvariant();
         if (game.Profile.RecordingMode == RecordingMode.ManualOnly)
         {
             await _recorder.StartAsync(
@@ -1347,6 +1396,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 game.MainWindowHandle,
                 ct,
                 game.ProcessId);
+
+            if (gameId == "lol")
+            {
+                _activeIntegration = _lolIntegration;
+                await _lolIntegration.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath, probeTftOnly: true, ct);
+            }
 
             ToastRequested?.Invoke(new ToastNotificationEvent(
                 $"偵測到 {game.Profile.DisplayName}",
@@ -1369,17 +1424,48 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             "riot_lor" => _lorIntegration,
             "apex_legends" => _apexIntegration,
             "overwatch2" => _ow2Integration,
+            "cs2" => _cs2Integration,
+            "pubg" => _pubgIntegration,
+            "r6_siege" => _r6Integration,
             _ => new GenericGameIntegration(game.Profile.GameId)
         };
 
         AttachIntegration(_activeIntegration);
-        if (_activeIntegration == _tftIntegration)
-            await _tftIntegration.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath);
+        if (_activeIntegration == _lolIntegration)
+            await _lolIntegration.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath, probeTftOnly: false, ct);
+        else if (_activeIntegration == _tftIntegration)
+            await _tftIntegration.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath, ct);
+        else if (_activeIntegration == _cs2Integration)
+            await _cs2Integration.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath, ct);
         else
-            await _activeIntegration.StartMonitoringAsync(game.ProcessId);
+            await _activeIntegration.StartMonitoringAsync(game.ProcessId, ct);
 
-        // TFT and VALORANT can buffer while their match telemetry is still loading.
-        var launchMode = UsesRiotMatchBuffer(gameId) ? RecordingMode.ReplayBufferAndHighlights : game.Profile.RecordingMode;
+        if (game.Profile.RecordingMode == RecordingMode.FullGame)
+        {
+            await _recorder.StartAsync(
+                _ffmpegLocation.FfmpegPath,
+                _ffmpegLocation.FfprobePath,
+                _settings,
+                _availableEncoders,
+                game.Profile.GameId,
+                game.Profile.DisplayName,
+                RecordingMode.FullGame,
+                game.MainWindowHandle,
+                ct,
+                game.ProcessId);
+
+            ToastRequested?.Invoke(new ToastNotificationEvent(
+                $"偵測到 {game.Profile.DisplayName}",
+                $"完整遊戲錄影中 · 按 {_settings.Hotkeys.SaveReplay} 標記時間軸書籤",
+                "record",
+                IsAutoEvent: true,
+                Category: ToastCategory.Detection));
+            return;
+        }
+
+        var launchMode = UsesBufferedFullMatch(gameId)
+            ? RecordingMode.ReplayBufferAndHighlights
+            : game.Profile.RecordingMode;
         if (game.Profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights ||
             gameId is not ("lol" or "darktide"))
         {
@@ -1398,7 +1484,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             ToastRequested?.Invoke(new ToastNotificationEvent(
                 $"偵測到 {game.Profile.DisplayName}",
                 launchMode == RecordingMode.FullMatch
-                    ? $"整場自動錄影中 · 按 {_settings.Hotkeys.SaveReplay} 標記時間軸書籤"
+                    ? $"完整對局錄影中 · 按 {_settings.Hotkeys.SaveReplay} 標記時間軸書籤"
+                    : game.Profile.RecordingMode == RecordingMode.FullMatch
+                    ? $"完整對局待機中 · 開局自動錄影，按 {_settings.Hotkeys.SaveReplay} 存重播"
                     : $"自動偵測事件 · 按 {_settings.Hotkeys.SaveReplay} 存重播（前 {_settings.ReplayBufferSeconds}s / 後 {_settings.ReplayPostSeconds}s）",
                 "info",
                 IsAutoEvent: true,
@@ -1482,10 +1570,106 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private static bool IsContinuousOcrSessionGame(string gameId) =>
         gameId.Equals("apex_legends", StringComparison.OrdinalIgnoreCase) ||
-        gameId.Equals("overwatch2", StringComparison.OrdinalIgnoreCase);
+        gameId.Equals("overwatch2", StringComparison.OrdinalIgnoreCase) ||
+        gameId.Equals("cs2", StringComparison.OrdinalIgnoreCase) ||
+        gameId.Equals("pubg", StringComparison.OrdinalIgnoreCase) ||
+        gameId.Equals("r6_siege", StringComparison.OrdinalIgnoreCase);
+
+    private static bool UsesBufferedFullMatch(string gameId) =>
+        UsesRiotMatchBuffer(gameId) || IsContinuousOcrSessionGame(gameId);
 
     private bool IsCurrentGame(string gameId) =>
         string.Equals(_currentGame?.Profile.GameId, gameId, StringComparison.OrdinalIgnoreCase);
+
+    private async void OnTftModeDetected(string? gameMode)
+    {
+        await _opGate.WaitAsync();
+        try
+        {
+            if (_currentGame is null || !IsCurrentGame("lol")) return;
+
+            var tftProfile = _settings.GameProfiles.FirstOrDefault(p =>
+                string.Equals(p.GameId, "tft", StringComparison.OrdinalIgnoreCase));
+            var profileDirty = false;
+            if (tftProfile is null)
+            {
+                tftProfile = new GameProfile
+                {
+                    GameId = "tft",
+                    DisplayName = "聯盟戰棋",
+                    ProcessNames = ["TFTClient-Win64-Shipping"],
+                    RecordingMode = RecordingMode.ReplayBufferAndHighlights,
+                    IsBuiltIn = true,
+                    ModeConfirmed = false,
+                    EventFilter = new GameEventFilter(),
+                    PreRollSeconds = 30,
+                    PostRollSeconds = 8,
+                    ExecutablePath = _currentGame.ExecutablePath
+                };
+                _settings.GameProfiles.Add(tftProfile);
+                profileDirty = true;
+            }
+            else if (string.IsNullOrWhiteSpace(tftProfile.ExecutablePath) && !string.IsNullOrWhiteSpace(_currentGame.ExecutablePath))
+            {
+                tftProfile.ExecutablePath = _currentGame.ExecutablePath;
+                profileDirty = true;
+            }
+
+            if (profileDirty)
+            {
+                _settings = _settingsStore.Save(_settings);
+                SettingsUpdated?.Invoke(_settings);
+            }
+
+            if (_pendingModePromptGame is not null &&
+                string.Equals(_pendingModePromptGame.Profile.GameId, "lol", StringComparison.OrdinalIgnoreCase))
+            {
+                _pendingModePromptGame = null;
+                ModePromptDismissed?.Invoke();
+            }
+
+            if (_activeIntegration is not null)
+            {
+                DetachIntegration(_activeIntegration);
+                await _activeIntegration.StopMonitoringAsync();
+                _activeIntegration = null;
+            }
+
+            if (_recorder.IsRunning && !_isManualRecording)
+            {
+                await _recorder.StopAndDiscardAsync();
+            }
+
+            CleanupActiveHighlightSession();
+
+            var switched = _currentGame with { Profile = tftProfile };
+            _currentGame = switched;
+
+            if (!tftProfile.ModeConfirmed)
+            {
+                _pendingModePromptGame = switched;
+                ModePromptRequested?.Invoke(new GameModePromptEvent(
+                    tftProfile.GameId,
+                    tftProfile.DisplayName,
+                    GameProfile.SupportsAutoEvents(tftProfile),
+                    GameProfile.SupportsMatchBoundaries(tftProfile)));
+                PublishStatus();
+                return;
+            }
+
+            await StartGameRecordingInternalAsync(switched, CancellationToken.None);
+            PublishStatus();
+        }
+        catch (Exception ex)
+        {
+            _lastError = ex.Message;
+            PublishStatus();
+        }
+        finally
+        {
+            _opGate.Release();
+        }
+    }
 
     private async void OnMatchStarted(MatchInfo info)
     {
@@ -1496,7 +1680,20 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (_currentGame.Profile.RecordingMode == RecordingMode.Disabled) return;
 
             var matchStartUtc = info.TimestampUtc.AddSeconds(-(info.GameTimeSeconds ?? 0));
-            if (!UsesRiotMatchBuffer(info.GameId)) CleanupActiveHighlightSession();
+            if (_currentGame.Profile.RecordingMode == RecordingMode.FullGame)
+            {
+                if (_recorder.IsRunning)
+                {
+                    _recorder.RecordTimelineEvent(
+                        TimelineEventType.MissionStart,
+                        string.IsNullOrWhiteSpace(info.TitleHint) ? "對局開始" : info.TitleHint,
+                        info.TimestampUtc,
+                        info.GameTimeSeconds);
+                }
+                return;
+            }
+
+            if (!UsesBufferedFullMatch(info.GameId)) CleanupActiveHighlightSession();
             if (_currentGame.Profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights)
             {
                 if (_activeHighlightSession is null)
@@ -1508,7 +1705,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (_currentGame.Profile.RecordingMode != RecordingMode.FullMatch || _isManualRecording) return;
             if (_recorder.IsRunning)
             {
-                if (!UsesRiotMatchBuffer(info.GameId) || !await _recorder.BeginBufferedMatchAsync(info.GameId, matchStartUtc)) return;
+                if (!UsesBufferedFullMatch(info.GameId) || !await _recorder.BeginBufferedMatchAsync(info.GameId, matchStartUtc)) return;
             }
             else
             {
@@ -1554,6 +1751,19 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         try
         {
             if (!IsCurrentGame(result.GameId)) return;
+            if (_currentGame?.Profile.RecordingMode == RecordingMode.FullGame)
+            {
+                if (_recorder.IsRunning)
+                {
+                    _recorder.RecordTimelineEvent(
+                        TimelineEventType.MissionEnd,
+                        result.TitleHint ?? "對局結束",
+                        result.TimestampUtc,
+                        result.GameTimeSeconds);
+                }
+                return;
+            }
+
             if (IsContinuousOcrSessionGame(result.GameId))
             {
                 if (_recorder.IsRunning)
@@ -1564,10 +1774,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                         result.TimestampUtc,
                         result.GameTimeSeconds);
 
-                    // Keep continuous OCR sessions (Apex / OW2) running so any victory/defeat
-                    // highlight finishes its full configured PostRollSeconds instead of truncating.
-                    if (_currentGame?.Profile.RecordingMode == RecordingMode.FullMatch ||
-                        _currentGame?.Profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights)
+                    if (_currentGame?.Profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights)
                     {
                         return;
                     }
@@ -1577,7 +1784,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 return;
             }
 
-            await FinalizeMatchAsync(result, keepBufferRunning: UsesRiotMatchBuffer(result.GameId));
+            await FinalizeMatchAsync(result, keepBufferRunning: UsesBufferedFullMatch(result.GameId));
         }
         catch (Exception ex)
         {
@@ -2031,6 +2238,28 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
+    public void SaveWindowBounds(double width, double height, bool maximized)
+    {
+        if (!double.IsFinite(width) || !double.IsFinite(height)) return;
+        var clampedW = Math.Clamp(Math.Round(width), 600, 7680);
+        var clampedH = Math.Clamp(Math.Round(height), 400, 4320);
+
+        lock (_windowBoundsGate)
+        {
+            if (_settings.WindowWidth is { } prevW && Math.Abs(prevW - clampedW) < 1 &&
+                _settings.WindowHeight is { } prevH && Math.Abs(prevH - clampedH) < 1 &&
+                _settings.WindowMaximized == maximized)
+            {
+                return;
+            }
+
+            _settings.WindowWidth = clampedW;
+            _settings.WindowHeight = clampedH;
+            _settings.WindowMaximized = maximized;
+            _settingsStore.Save(_settings);
+        }
+    }
+
     private void PublishStatus() => StatusChanged?.Invoke(GetStatusSnapshot());
 
     public async ValueTask DisposeAsync()
@@ -2047,6 +2276,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
         _gameDetector.GameStarted -= OnGameStarted;
         _gameDetector.GameExited -= OnGameExited;
+        _lolIntegration.TftModeDetected -= OnTftModeDetected;
         await _gameDetector.DisposeAsync();
         if (_activeIntegration is not null) DetachIntegration(_activeIntegration);
         await _lolIntegration.DisposeAsync();
@@ -2056,6 +2286,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         await _lorIntegration.DisposeAsync();
         await _apexIntegration.DisposeAsync();
         await _ow2Integration.DisposeAsync();
+        await _cs2Integration.DisposeAsync();
+        await _pubgIntegration.DisposeAsync();
+        await _r6Integration.DisposeAsync();
         await _recorder.DisposeAsync();
         _opGate.Dispose();
     }
