@@ -26,6 +26,7 @@ export type NavTab =
 
 interface SidebarProps {
   appVersion: string;
+  isLocalTestBuild: boolean;
   updateInfo: UpdateCheckResult | null;
   activeTab: NavTab;
   collapsed: boolean;
@@ -37,6 +38,7 @@ interface SidebarProps {
 
 export function Sidebar({
   appVersion,
+  isLocalTestBuild,
   updateInfo,
   activeTab,
   collapsed,
@@ -87,6 +89,7 @@ export function Sidebar({
             </div>
             <div className="flex flex-wrap items-center gap-1.5 mt-1">
               <p className="text-xs font-mono-stats text-[#82DBF7] font-bold">beta {appVersion}</p>
+              {isLocalTestBuild && <span className="text-[10px] font-semibold text-[#FFD47D]">{t('sidebar.localTestBuild')}</span>}
               {updateInfo?.hasUpdate && (
                 <button
                   onClick={() => onSelectTab('settings-system')}

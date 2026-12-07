@@ -391,9 +391,10 @@ public sealed class LeagueOfLegendsIntegration : IGameIntegration
     private bool _inMatch;
     private bool _probeTftOnly;
     private bool _tftDetected;
-    private ClipMetadata? _latestMetadata;
+    private volatile ClipMetadata? _latestMetadata;
 
     public string GameId => "lol";
+    internal ClipMetadata? LatestMetadata => _latestMetadata;
     public event Action<MatchInfo>? MatchStarted;
     public event Action<MatchResultInfo>? MatchEnded;
     public event Action<DetectedGameEvent>? GameEventDetected;

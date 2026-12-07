@@ -12,6 +12,8 @@ import { TitleBar } from './components/TitleBar';
 import { UpdateReadyModal } from './components/UpdateReadyModal';
 import { I18nProvider, labelsFor, useI18n } from './i18n';
 import { ClipDetailPage } from './pages/ClipDetailPage';
+import { GameSessionPage } from './pages/GameSessionPage';
+import { gameSessionKey } from './utils/gameSessions';
 import { EditorPage } from './pages/EditorPage';
 import { GamesPage } from './pages/GamesPage';
 import { LibraryPage, type LibraryFilterTab } from './pages/LibraryPage';
@@ -47,6 +49,7 @@ function SidebarDivider({ collapsed, onToggle }: { collapsed: boolean; onToggle:
 export function App() {
   const [tab, setTab] = useState<NavTab>('library');
   const [appVersion, setAppVersion] = useState(buildVersion);
+  const [isLocalTestBuild, setIsLocalTestBuild] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [status, setStatus] = useState<RecorderStatusSnapshot | null>(null);
   const [mediaBaseUrl, setMediaBaseUrl] = useState('');
@@ -59,6 +62,7 @@ export function App() {
   const [allKnownClips, setAllKnownClips] = useState<ClipRecord[]>([]);
   const [trashedClips, setTrashedClips] = useState<ClipRecord[]>([]);
   const [selectedClip, setSelectedClip] = useState<ClipRecord | null>(null);
+  const [selectedSessionKey, setSelectedSessionKey] = useState<string>();
   const [selectedGame, setSelectedGame] = useState('all');
   const [selectedType, setSelectedType] = useState<LibraryFilterTab>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -164,6 +168,7 @@ export function App() {
           if (tabRef.current !== 'editor') {
             setTab('library');
             setSelectedClip(null);
+            setSelectedSessionKey(undefined);
             setFocusSearchTick((n) => n + 1);
           }
           return;
@@ -202,6 +207,7 @@ export function App() {
       const boot = await api.getBootstrap();
       if (!active) return;
       setAppVersion(boot.appVersion || buildVersion);
+      setIsLocalTestBuild(boot.isLocalTestBuild === true);
       settingsRef.current = boot.settings;
       acknowledgedSettingsRef.current = boot.settings;
       setSettings(boot.settings);
@@ -258,6 +264,7 @@ export function App() {
       if (p?.tab) {
         setTab(p.tab);
         setSelectedClip(null);
+        setSelectedSessionKey(undefined);
       }
     });
     const offSettingsUpdated = bridge.on<AppSettings>('settings:updated', (next) => {
@@ -292,6 +299,21 @@ export function App() {
   }, [loadChangelog, notify, reloadAllClips]);
 
   // Synchronous zero-latency filtering for instant search & tab switching
+  const selectedSessionClips = useMemo(() => selectedSessionKey
+    ? allKnownClips.filter(clip => !clip.deletedAtUtc && gameSessionKey(clip) === selectedSessionKey)
+    : [], [allKnownClips, selectedSessionKey]);
+
+  const openLibraryClip = (clip: ClipRecord) => {
+    const key = selectedType === 'TRASH' ? undefined : gameSessionKey(clip);
+    if (key && allKnownClips.filter(record => !record.deletedAtUtc && gameSessionKey(record) === key).length > 1) {
+      setSelectedClip(null);
+      setSelectedSessionKey(key);
+    } else {
+      setSelectedSessionKey(undefined);
+      setSelectedClip(clip);
+    }
+  };
+
   const clips = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const sourceList = selectedType === 'TRASH' ? trashedClips : allKnownClips;
@@ -600,6 +622,7 @@ export function App() {
           onOpenRecordingSettings={() => {
             setTab('settings-recording');
             setSelectedClip(null);
+            setSelectedSessionKey(undefined);
             setRecordingSubTabResetTick((n) => n + 1);
           }}
         />
@@ -607,12 +630,14 @@ export function App() {
         <div className="flex-1 min-h-0 flex overflow-hidden">
           <Sidebar
             appVersion={appVersion}
+            isLocalTestBuild={isLocalTestBuild}
             updateInfo={updateInfo}
             activeTab={tab}
             collapsed={sidebarCollapsed}
             onSelectTab={(t) => {
               setTab(t);
               setSelectedClip(null);
+              setSelectedSessionKey(undefined);
             }}
             status={status}
             settings={settings}
@@ -633,7 +658,8 @@ export function App() {
 
             <div className="flex-1 min-h-0 overflow-hidden">
               <div
-                key={tab === 'library' && selectedClip ? `clip-${selectedClip.id}` : tab}
+                key={tab === 'library' ? selectedClip ? `clip-${selectedClip.id}`
+                  : selectedSessionClips.length ? `session-${selectedSessionKey}` : tab : tab}
                 className="page-enter h-full w-full"
               >
                 {tab === 'library' && selectedClip ? (
@@ -654,6 +680,13 @@ export function App() {
                   onDeleteClip={handleDeleteClip}
                   onNotify={notify}
                 />
+              ) : tab === 'library' && selectedSessionClips.length > 0 ? (
+                <GameSessionPage
+                  clips={selectedSessionClips}
+                  mediaServerBaseUrl={mediaBaseUrl}
+                  onBack={() => setSelectedSessionKey(undefined)}
+                  onOpenClip={setSelectedClip}
+                />
               ) : tab === 'library' ? (
                 <LibraryPage
                   clips={clips}
@@ -673,7 +706,7 @@ export function App() {
                   onSelectType={setSelectedType}
                   onSearchChange={setSearchQuery}
                   onChangeViewMode={handleChangeLibraryViewMode}
-                  onOpenClip={setSelectedClip}
+                  onOpenClip={openLibraryClip}
                   onToggleFavorite={handleToggleFavorite}
                   onSetFavoriteBatch={handleSetFavoriteBatch}
                   onCopyFile={handleCopyFile}

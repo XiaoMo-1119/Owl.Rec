@@ -216,9 +216,10 @@ public partial class MainWindow : Window
         _hwndSource = HwndSource.FromHwnd(hwnd);
         _hwndSource?.AddHook(WindowProcHook);
 
-        _hotkeys = new GlobalHotkeyService(hwnd);
-        _hotkeys.SaveReplayPressed += () => _ = _orchestrator.TriggerReplayOrBookmarkAsync();
-        _hotkeys.ToggleRecordingPressed += () => _ = _orchestrator.ToggleManualRecordingAsync();
+        WriteHotkeyDiagnostic($"Started PID={Environment.ProcessId}, version={WebBridgeService.GetAppVersion()}, executable={Environment.ProcessPath}");
+        _hotkeys = new GlobalHotkeyService(hwnd, WriteHotkeyDiagnostic);
+        _hotkeys.SaveReplayPressed += () => Dispatcher.BeginInvoke(() => _ = RunRecordingHotkeyAsync(saveReplay: true));
+        _hotkeys.ToggleRecordingPressed += () => Dispatcher.BeginInvoke(() => _ = RunRecordingHotkeyAsync(saveReplay: false));
         _hotkeys.ModePickerChoicePressed += choice =>
         {
             Dispatcher.BeginInvoke(() =>
@@ -232,6 +233,54 @@ public partial class MainWindow : Window
         _hotkeys.ModePickerConfirmPressed += () => Dispatcher.BeginInvoke(ConfirmModePickerSelection);
         _hotkeys.ApplySettings(_orchestrator.CurrentSettings.Hotkeys);
         ApplyDwmWindowStyle();
+    }
+
+    private async Task RunRecordingHotkeyAsync(bool saveReplay)
+    {
+        var command = saveReplay ? "Replay/bookmark" : "Toggle recording";
+        try
+        {
+            await EnsureBackendInitializedAsync();
+            var before = _orchestrator.GetStatusSnapshot();
+            WriteHotkeyDiagnostic($"{command} started: game={before.ActiveGameId}, mode={before.RecordingMode}, state={before.State}, ffmpegReady={before.FfmpegReady}");
+            if (saveReplay)
+            {
+                var replay = await _orchestrator.TriggerReplayOrBookmarkAsync();
+                if (replay is not null) WriteHotkeyDiagnostic($"{command} saved clip {replay.Id}");
+            }
+            else
+            {
+                await _orchestrator.ToggleManualRecordingAsync();
+            }
+            var after = _orchestrator.GetStatusSnapshot();
+            WriteHotkeyDiagnostic($"{command} completed: state={after.State}, manual={after.IsManualRecording}, error={after.LastError is not null}");
+        }
+        catch (Exception ex)
+        {
+            WriteHotkeyDiagnostic($"{command} failed: {ex.GetType().Name}");
+            var message = _orchestrator.CurrentSettings.Language switch
+            {
+                "en" => "Could not start the recording service",
+                "zh-CN" => "无法启动录制服务",
+                _ => "無法啟動錄影服務"
+            };
+            OnToastRequested(new ToastNotificationEvent(message, ex.Message, "error"));
+        }
+    }
+
+    private void WriteHotkeyDiagnostic(string message)
+    {
+        try
+        {
+            var path = Path.Combine(_paths.DataRoot, "hotkey-diagnostics.log");
+            var entry = $"[{DateTimeOffset.Now:O}] {message}{Environment.NewLine}";
+            if (File.Exists(path) && new FileInfo(path).Length >= 128 * 1024)
+                File.WriteAllText(path, entry);
+            else
+                File.AppendAllText(path, entry);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private void ConfirmModePickerSelection()

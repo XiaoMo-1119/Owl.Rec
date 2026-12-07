@@ -2,6 +2,7 @@ import type { ClipRecord, HighlightChapter, TimelineEvent } from '../types/model
 
 export interface MatchSlice {
   segmentId?: string;
+  sourceClipId?: string;
   gameStart: number;
   gameEnd: number;
   videoStart: number;
@@ -69,6 +70,10 @@ export function buildMatchTimeline(clip: ClipRecord, chapters: HighlightChapter[
     }];
   });
 
+  return mergeMatchRanges(sourceSlices, total);
+}
+
+export function mergeMatchRanges(sourceSlices: (MatchSlice & { id: string; label: string })[], total: number) {
   const segments: MatchSegment[] = [];
   const ordered = [...sourceSlices].sort((a, b) => a.gameStart - b.gameStart || b.gameEnd - a.gameEnd);
   for (const range of ordered) {

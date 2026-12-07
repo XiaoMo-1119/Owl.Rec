@@ -114,11 +114,13 @@ public sealed record HighlightChapter(
     double StartSeconds,
     double EndSeconds,
     double? GameStartSeconds = null,
-    double? GameEndSeconds = null
+    double? GameEndSeconds = null,
+    DateTimeOffset? RecordedAtUtc = null
 );
 
 public sealed class ClipMetadata
 {
+    public RecordingMode? RecordingMode { get; set; }
     public string? ChampionName { get; set; }
     public string? ChampionId { get; set; }
     public int? Kills { get; set; }
@@ -133,18 +135,37 @@ public sealed class ClipMetadata
     public string? Resolution { get; set; }
     public int Fps { get; set; }
     public string? SessionId { get; set; }
+    public string? GameSessionId { get; set; }
+    public DateTimeOffset? GameSessionStartedAtUtc { get; set; }
+    public DateTimeOffset? MatchStartedAtUtc { get; set; }
+    public DateTimeOffset? RecordedAtUtc { get; set; }
     public double? MatchDurationSeconds { get; set; }
     public double? RecordingStartGameSeconds { get; set; }
     public List<HighlightChapter> Chapters { get; set; } = [];
     public double? ShareTargetMb { get; set; }
     public bool HasRebasedChapters { get; set; }
 
+    internal ClipMetadata Copy() => (ClipMetadata)MemberwiseClone();
+
+    internal void ApplyLeagueMatchStats(ClipMetadata? stats)
+    {
+        if (stats is null) return;
+        ChampionName = stats.ChampionName ?? ChampionName;
+        ChampionId = stats.ChampionId ?? ChampionId;
+        Kills = stats.Kills ?? Kills;
+        Deaths = stats.Deaths ?? Deaths;
+        Assists = stats.Assists ?? Assists;
+        GameMode = stats.GameMode ?? GameMode;
+        Result = stats.Result ?? Result;
+    }
+
     internal ClipMetadata ForVideoRange(double startSeconds, double endSeconds)
     {
-        var metadata = (ClipMetadata)MemberwiseClone();
+        var metadata = Copy();
         metadata.Chapters = [];
         metadata.HasRebasedChapters = true;
         metadata.RecordingStartGameSeconds += startSeconds;
+        metadata.RecordedAtUtc = RecordedAtUtc?.AddSeconds(startSeconds);
 
         foreach (var chapter in Chapters ?? [])
         {
@@ -159,7 +180,8 @@ public sealed class ClipMetadata
                 StartSeconds = start - startSeconds,
                 EndSeconds = end - startSeconds,
                 GameStartSeconds = chapter.GameStartSeconds + gameSpan * ((start - chapter.StartSeconds) / span),
-                GameEndSeconds = chapter.GameStartSeconds + gameSpan * ((end - chapter.StartSeconds) / span)
+                GameEndSeconds = chapter.GameStartSeconds + gameSpan * ((end - chapter.StartSeconds) / span),
+                RecordedAtUtc = chapter.RecordedAtUtc?.AddSeconds(start - chapter.StartSeconds)
             });
         }
 

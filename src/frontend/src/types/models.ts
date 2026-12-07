@@ -37,9 +37,11 @@ export interface HighlightChapter {
   endSeconds: number;
   gameStartSeconds?: number | null;
   gameEndSeconds?: number | null;
+  recordedAtUtc?: string | null;
 }
 
 export interface ClipMetadata {
+  recordingMode?: RecordingMode | null;
   championName?: string | null;
   championId?: string | null;
   kills?: number | null;
@@ -54,6 +56,10 @@ export interface ClipMetadata {
   resolution?: string | null;
   fps: number;
   sessionId?: string | null;
+  gameSessionId?: string | null;
+  gameSessionStartedAtUtc?: string | null;
+  matchStartedAtUtc?: string | null;
+  recordedAtUtc?: string | null;
   matchDurationSeconds?: number | null;
   chapters?: HighlightChapter[];
   shareTargetMb?: number | null;
@@ -258,6 +264,7 @@ export interface UpdateCheckResult {
 
 export interface BootstrapPayload {
   appVersion: string;
+  isLocalTestBuild?: boolean;
   settings: AppSettings;
   status: RecorderStatusSnapshot;
   mediaServerBaseUrl: string;

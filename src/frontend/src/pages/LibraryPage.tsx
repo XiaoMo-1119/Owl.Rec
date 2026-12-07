@@ -30,6 +30,8 @@ import { GameIcon } from '../components/GameIcon';
 import { useI18n } from '../i18n';
 import type { ClipRecord, DownloadProgress, GameProfile, RecorderStatusSnapshot } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
+import { getClipTypeLabel } from '../utils/clipTypeLabel';
+import { groupGameSessionClips, type LibraryEntry } from '../utils/gameSessions';
 import { formatEventLabel } from '../utils/eventLabels';
 
 export type LibraryFilterTab = 'ALL' | 'RECORDINGS' | 'TrimmedExport' | 'FAVORITES' | 'TRASH';
@@ -116,6 +118,7 @@ function MatchRow({
   mediaServerBaseUrl,
   selectionMode,
   isSelected,
+  sessionFileCount = 1,
   isTrashMode = false,
   trashRetentionDays = 7,
   onToggleSelect,
@@ -130,6 +133,7 @@ function MatchRow({
   mediaServerBaseUrl: string;
   selectionMode: boolean;
   isSelected: boolean;
+  sessionFileCount?: number;
   isTrashMode?: boolean;
   trashRetentionDays?: number;
   onToggleSelect: (id: string) => void;
@@ -149,23 +153,14 @@ function MatchRow({
   const result = getMatchResult(clip);
   const isWin = result === 'Win';
   const hasKda = clip.metadata?.kills !== undefined && clip.metadata?.kills !== null;
-  const chapterCount = clip.metadata?.chapters?.length ?? 0;
   const groupedEvents = groupClipEvents(clip.events);
   const thumbUrl = clip.thumbnailPath ? `${mediaServerBaseUrl}/thumb/${clip.id}` : '';
   const eventLabels = groupedEvents.map(({ sample, count }) =>
     formatEventLabel(sample.label, language) + (count > 1 ? ` x${count}` : ''));
   const eventSummary = eventLabels.join('\n');
 
-  const typeText =
-    clip.clipType === 'FullMatch'
-      ? t('library.tab.fullMatch')
-      : clip.clipType === 'AutoHighlight'
-      ? chapterCount > 1
-        ? `${t('library.tab.highlights')} · ${chapterCount}`
-        : t('library.tab.highlights')
-      : clip.clipType === 'TrimmedExport'
-      ? t('library.tab.trimmedExport')
-      : t('library.tab.replay');
+  const grouped = sessionFileCount > 1;
+  const typeText = grouped ? t('session.recordings', { n: sessionFileCount }) : getClipTypeLabel(clip, t);
 
   const diffMin = Math.max(0, Math.floor((Date.now() - new Date(clip.createdAtUtc).getTime()) / 60000));
   const relTime =
@@ -316,7 +311,7 @@ function MatchRow({
             {formatBytes(clip.fileSizeBytes)}
           </span>
 
-          {!selectionMode && !isTrashMode && (
+          {!selectionMode && !isTrashMode && !grouped && (
             <div className="flex items-center gap-0.5">
               <button
                 onClick={(e) => {
@@ -559,19 +554,21 @@ export function LibraryPage({
   const allSelectedAreFavorites =
     selectedClips.length > 0 && selectedClips.every((c) => c.isFavorite);
 
+  const libraryEntries = useMemo(() => groupGameSessionClips(clips, !isTrashMode), [clips, isTrashMode]);
   const sessionGroups = useMemo(() => {
     const groups: {
       key: string;
       gameId: string;
       gameName: string;
       dateLabel: string;
-      clips: ClipRecord[];
+      entries: LibraryEntry[];
       wins: number;
       losses: number;
       totalBytes: number;
     }[] = [];
 
-    for (const clip of clips) {
+    for (const entry of libraryEntries) {
+      const { clip } = entry;
       const d = new Date(clip.createdAtUtc);
       const dayKey = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
       const key = `${dayKey}::${clip.gameId}`;
@@ -582,27 +579,30 @@ export function LibraryPage({
           gameId: clip.gameId,
           gameName: clip.gameName,
           dateLabel: formatDateHeading(clip.createdAtUtc, t('library.today'), t('library.yesterday'), language),
-          clips: [],
+          entries: [],
           wins: 0,
           losses: 0,
           totalBytes: 0,
         };
         groups.push(g);
       }
-      g.clips.push(clip);
+      g.entries.push(entry);
       g.totalBytes += clip.fileSizeBytes;
       const result = getMatchResult(clip);
       if (result === 'Win') g.wins++;
       if (result === 'Lose') g.losses++;
     }
     return groups;
-  }, [clips, language, t]);
+  }, [libraryEntries, language, t]);
 
-  const toggleSelect = (clipId: string) => {
+  const toggleSelect = (members: ClipRecord[]) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(clipId)) next.delete(clipId);
-      else next.add(clipId);
+      const deselect = members.every(clip => prev.has(clip.id));
+      for (const clip of members) {
+        if (deselect) next.delete(clip.id);
+        else next.add(clip.id);
+      }
       return next;
     });
   };
@@ -955,7 +955,7 @@ export function LibraryPage({
           </div>
 
           <span className="text-[11px] font-mono-stats text-[#9B9C9E] shrink-0">
-            {t('library.totalRecords', { n: clips.length })}
+            {t('library.totalRecords', { n: libraryEntries.length })}
           </span>
         </div>
 
@@ -1086,7 +1086,7 @@ export function LibraryPage({
                   </div>
                   <div className="flex items-center gap-1.5 text-[11px] font-mono-stats shrink-0">
                     <span className="px-2 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[#CDCECF]">
-                      {group.clips.length}
+                      {group.entries.length}
                     </span>
                     {group.wins > 0 && (
                       <span className="px-2 py-0.5 rounded bg-[#82DBF7]/15 text-[#82DBF7] font-semibold">
@@ -1106,16 +1106,17 @@ export function LibraryPage({
 
                 {viewMode === 'grid' ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                    {group.clips.map((clip) => (
+                    {group.entries.map(({ key, clip, members }) => (
                       <ClipCard
-                        key={clip.id}
+                        key={key}
                         clip={clip}
                         mediaServerBaseUrl={mediaServerBaseUrl}
                         selectionMode={selectionMode}
-                        isSelected={selectedIds.has(clip.id)}
+                        isSelected={members.every(member => selectedIds.has(member.id))}
+                        sessionFileCount={members.length}
                         isTrashMode={isTrashMode}
                         trashRetentionDays={trashRetentionDays}
-                        onToggleSelect={toggleSelect}
+                        onToggleSelect={() => toggleSelect(members)}
                         onOpen={onOpenClip}
                         onToggleFavorite={onToggleFavorite}
                         onCopyFile={onCopyFile}
@@ -1127,16 +1128,17 @@ export function LibraryPage({
                   </div>
                 ) : (
                   <div className="space-y-1.5">
-                    {group.clips.map((clip) => (
+                    {group.entries.map(({ key, clip, members }) => (
                       <MatchRow
-                        key={clip.id}
+                        key={key}
                         clip={clip}
                         mediaServerBaseUrl={mediaServerBaseUrl}
                         selectionMode={selectionMode}
-                        isSelected={selectedIds.has(clip.id)}
+                        isSelected={members.every(member => selectedIds.has(member.id))}
+                        sessionFileCount={members.length}
                         isTrashMode={isTrashMode}
                         trashRetentionDays={trashRetentionDays}
-                        onToggleSelect={toggleSelect}
+                        onToggleSelect={() => toggleSelect(members)}
                         onOpenClip={onOpenClip}
                         onToggleFavorite={onToggleFavorite}
                         onCopyFile={onCopyFile}

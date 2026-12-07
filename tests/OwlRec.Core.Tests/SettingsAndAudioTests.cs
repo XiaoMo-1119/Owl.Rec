@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Microsoft.Data.Sqlite;
 using OwlRec.Core.Capture;
 using OwlRec.Core.Games;
 using OwlRec.Core.Models;
@@ -9,6 +10,50 @@ namespace OwlRec.Core.Tests;
 
 public class SettingsAndAudioTests
 {
+    [Fact]
+    public async Task SavingRecordingModeUpdatesTheAlreadyDetectedGame()
+    {
+        var root = Directory.CreateTempSubdirectory("owlrec-active-mode-");
+        var paths = new AppPaths(root.FullName);
+        try
+        {
+            var store = new SettingsStore(paths);
+            var settings = store.Load();
+            settings.GameProfiles.RemoveAll(p => p.GameId == "lol");
+            var profile = new GameProfile
+            {
+                GameId = "lol", DisplayName = "League of Legends", ProcessNames = ["League of Legends"],
+                RecordingMode = RecordingMode.Disabled, ModeConfirmed = true
+            };
+            settings.GameProfiles.Add(profile);
+            settings.DisclaimerAccepted = false;
+            store.Save(settings);
+
+            await using var app = new OwlRec.Core.Services.OwlRecOrchestrator(paths);
+            var onGameStarted = app.GetType().GetMethod("OnGameStarted",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            onGameStarted.Invoke(app, [new ActiveGameProcess(profile, 1234, "League of Legends", IntPtr.Zero)]);
+            Assert.Equal("lol", app.GetStatusSnapshot().ActiveGameId);
+            Assert.Equal(RecordingMode.Disabled, app.GetStatusSnapshot().RecordingMode);
+
+            var changed = new SettingsStore(paths).Load();
+            changed.GameProfiles.Single(p => p.GameId == "lol").RecordingMode = RecordingMode.ManualOnly;
+            await app.SaveSettingsAsync(changed);
+
+            Assert.Equal("lol", app.GetStatusSnapshot().ActiveGameId);
+            Assert.Equal(RecordingMode.ManualOnly, app.GetStatusSnapshot().RecordingMode);
+        }
+        finally
+        {
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = paths.DatabasePath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = true
+            }.ToString());
+            SqliteConnection.ClearPool(connection);
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public void AppSettings_DefaultsMatchV110Requirements()
     {

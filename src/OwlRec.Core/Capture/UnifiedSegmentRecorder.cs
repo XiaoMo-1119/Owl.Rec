@@ -32,6 +32,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     private string _currentGameId = "generic";
     private string _currentGameName = "通用遊戲";
     private RecordingMode _currentMode = RecordingMode.ReplayBufferAndHighlights;
+    private bool _isManualCapture;
     private string _sessionId = string.Empty;
     private IReadOnlyList<string>? _lastReplaySegments;
     private bool _disposed;
@@ -68,7 +69,8 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         RecordingMode mode,
         IntPtr targetWindowHandle,
         CancellationToken ct = default,
-        int? targetProcessId = null)
+        int? targetProcessId = null,
+        bool isManualCapture = false)
     {
         await _lifecycleGate.WaitAsync(ct);
         try
@@ -81,6 +83,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             _currentGameId = gameId;
             _currentGameName = gameName;
             _currentMode = mode;
+            _isManualCapture = isManualCapture;
             _sessionId = Guid.NewGuid().ToString("N");
             _lastReplaySegments = null;
             _activeEncoder = EncoderProber.ResolveEncoder(settings.EncoderPreference, settings.VideoCodec, availableEncoders);
@@ -170,7 +173,11 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
                 resolvedHwnd = WgcWindowCapture.ResolveBestWindowHandle(resolvedPid, targetWindowHandle);
             }
 
-            if (resolvedHwnd == IntPtr.Zero || resolvedPid is not > 0) throw new InvalidOperationException(WindowUnavailable);
+            if (resolvedHwnd == IntPtr.Zero || resolvedPid is not > 0)
+            {
+                WriteDiagnosticLog($"Could not resolve the game window (PID={resolvedPid}, HWND=0x{targetWindowHandle:X}).");
+                throw new InvalidOperationException(WindowUnavailable);
+            }
             targetWindowHandle = resolvedHwnd;
             (_wgcCapture, var wgcError) = await WgcWindowCapture.TryStartAsync(
                 resolvedHwnd, resolvedPid.Value, settings.Fps, WriteDiagnosticLog, ct);
@@ -238,12 +245,12 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         }
 
         var stderrLines = new List<string>();
+        var stderr = _ffmpegProcess.StandardError;
         _ = Task.Run(async () =>
         {
             try
             {
-                while (_ffmpegProcess is { HasExited: false } &&
-                       await _ffmpegProcess.StandardError.ReadLineAsync() is { } line)
+                while (await stderr.ReadLineAsync() is { } line)
                 {
                     lock (stderrLines)
                     {
@@ -255,8 +262,33 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             catch { }
         }, CancellationToken.None);
 
-        // Give FFmpeg up to 1.2s to verify it didn't exit immediately due to driver/filter error.
-        await Task.WhenAny(_ffmpegProcess.WaitForExitAsync(ct), Task.Delay(1200, ct));
+        var exit = _ffmpegProcess.WaitForExitAsync(ct);
+        if (useWgc)
+        {
+            // A live FFmpeg process can still be waiting on one of its input pipes.
+            var startup = Stopwatch.StartNew();
+            var hasVideo = false;
+            while (!exit.IsCompleted && startup.Elapsed < TimeSpan.FromSeconds(8))
+            {
+                hasVideo = Directory.EnumerateFiles(_sessionBufferDir, "seg_*.ts")
+                    .Any(path => new FileInfo(path).Length > 0);
+                if (hasVideo) break;
+                await Task.WhenAny(exit, Task.Delay(150, ct));
+                ct.ThrowIfCancellationRequested();
+            }
+            if (!exit.IsCompleted && !hasVideo)
+            {
+                WriteDiagnosticLog("WGC FFmpeg started but did not write any video segments within 8 seconds.");
+                await CleanupPartialPipelineAsync();
+                return false;
+            }
+        }
+        else
+        {
+            // Check for immediate driver or filter errors on display capture.
+            await Task.WhenAny(exit, Task.Delay(1200, ct));
+        }
+        ct.ThrowIfCancellationRequested();
         if (_ffmpegProcess.HasExited)
         {
             string reason;
@@ -353,11 +385,13 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         var probedDuration = await exporter.ProbeDurationSecondsAsync(mp4Path, ct);
         var actualStart = firstSegStart.Value;
         var duration = probedDuration > 0 ? probedDuration : Math.Max(1, (endUtc - actualStart).TotalSeconds);
+        var actualEnd = actualStart.AddSeconds(duration);
 
         List<TimelineEvent> eventsToAttach;
         if (explicitEvents is not null)
         {
             eventsToAttach = explicitEvents
+                .Where(e => e.TimestampUtc >= actualStart && e.TimestampUtc <= actualEnd)
                 .Select(e => e with
                 {
                     ClipId = clipId,
@@ -371,7 +405,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             lock (_eventsGate)
             {
                 eventsToAttach = _sessionEvents
-                    .Where(e => e.TimestampUtc >= actualStart && e.TimestampUtc <= endUtc.AddSeconds(2))
+                    .Where(e => e.TimestampUtc >= actualStart && e.TimestampUtc <= actualEnd)
                     .Select(e => e with
                     {
                         ClipId = clipId,
@@ -394,14 +428,19 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             ? 2
             : (_settings.Audio.CaptureSystemAudio || _settings.Audio.CaptureMicrophone ? 1 : 0);
 
-        metadata ??= new ClipMetadata();
-        if (_currentMode != RecordingMode.FullGame && GameMatchClock is { } clock &&
+        metadata = metadata?.Copy() ?? new ClipMetadata();
+        metadata.RecordedAtUtc = actualStart;
+        if (clipType == ClipType.FullMatch)
+            metadata.RecordingMode = _isManualCapture ? RecordingMode.ManualOnly : _currentMode;
+        if ((_currentMode != RecordingMode.FullGame || gameId.Equals("lol", StringComparison.OrdinalIgnoreCase)) &&
+            GameMatchClock is { } clock &&
             string.Equals(gameId, clock.GameId, StringComparison.OrdinalIgnoreCase))
         {
             var gameStart = (actualStart - clock.StartUtc).TotalSeconds;
             if (gameStart + duration > 0 && (clock.DurationSeconds is not double matchEnd || gameStart < matchEnd))
             {
                 metadata.RecordingStartGameSeconds = gameStart;
+                metadata.MatchStartedAtUtc = clock.StartUtc;
                 metadata.MatchDurationSeconds ??= clock.DurationSeconds;
             }
         }
@@ -524,6 +563,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             _fullMatchPin = _ringBuffer.PinFrom(startUtc);
             _fullMatchStartUtc = startUtc;
             _currentMode = RecordingMode.FullMatch;
+            _isManualCapture = true;
             return true;
         }
         finally
@@ -595,6 +635,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             _fullMatchPin = null;
             _fullMatchStartUtc = null;
             _currentMode = restoreMode;
+            _isManualCapture = false;
             try
             {
                 if (!keepBufferRunning) await CleanupBufferFilesAsync();

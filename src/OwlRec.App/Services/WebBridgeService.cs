@@ -79,7 +79,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.7.9";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.8.0";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -159,6 +159,9 @@ public sealed class WebBridgeService
                 return new
                 {
                     appVersion = GetAppVersion(),
+#if DEBUG
+                    isLocalTestBuild = true,
+#endif
                     settings = _orchestrator.CurrentSettings,
                     status = _orchestrator.GetStatusSnapshot(),
                     mediaServerBaseUrl = _mediaServer.BaseUrl,

@@ -13,19 +13,30 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
 
+        var paths = new AppPaths();
         _instanceMutex = new Mutex(true, "Global\\OwlRec_SingleInstance_Mutex", out var createdNew);
         if (!createdNew)
         {
+#if DEBUG
+            var language = new SettingsStore(paths).Load().Language;
+            var message = language switch
+            {
+                "en" => "Owl.Rec is already running. Exit it from the system tray, then open this local test build again.",
+                "zh-CN" => "Owl.Rec 已在运行。请从系统托盘退出，再打开本机测试版。",
+                _ => "Owl.Rec 已在執行。請從系統匣結束程式，再開啟本機測試版。"
+            };
+            MessageBox.Show(message, "Owl.Rec", MessageBoxButton.OK, MessageBoxImage.Information);
+#else
             if (OwlRec.App.MainWindow.WmShowOwlRec != 0)
             {
                 PostMessage(HWND_BROADCAST, OwlRec.App.MainWindow.WmShowOwlRec, IntPtr.Zero, IntPtr.Zero);
             }
+#endif
             Shutdown();
             return;
         }
 
         var startMinimized = e.Args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
-        var paths = new AppPaths();
         var mainWindow = new MainWindow(paths, startMinimized);
         MainWindow = mainWindow;
 

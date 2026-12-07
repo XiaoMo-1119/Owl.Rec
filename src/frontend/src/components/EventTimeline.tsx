@@ -19,12 +19,14 @@ interface EventTimelineProps {
   hasMatchTimeline?: boolean;
   matchTime?: number;
   activeSegment?: MatchSegment;
-  onSwitchTimeline: () => void;
+  timelineLabel?: string;
+  timelineControls?: React.ReactNode;
+  onSwitchTimeline?: () => void;
   onSelectChapter: (chapter: HighlightChapter) => void;
   onSelectSegment: (segment: MatchSegment, gameTime: number, play: boolean) => void;
   onSeek: (videoTime: number) => void;
   onTrimChange: (startVideoSec: number, endVideoSec: number) => void;
-  onToggleTrim: () => void;
+  onToggleTrim?: () => void;
   onSaveTrim?: () => void;
 }
 
@@ -49,6 +51,8 @@ export function EventTimeline({
   hasMatchTimeline,
   matchTime,
   activeSegment,
+  timelineLabel,
+  timelineControls,
   onSwitchTimeline,
   onSelectChapter,
   onSelectSegment,
@@ -243,7 +247,7 @@ export function EventTimeline({
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono-stats">
           <span className="text-white font-semibold">
-            {matchTimeline && <span className="mr-2 text-[#FFD47D]">{t('clip.matchLabel')}</span>}
+            {matchTimeline && <span className="mr-2 text-[#FFD47D]">{timelineLabel ?? t('clip.matchLabel')}</span>}
             {formatDuration(matchTimeline ? matchTime ?? 0 : currentTime)} / {formatDuration(timelineTotal)}
           </span>
         </div>
@@ -258,6 +262,7 @@ export function EventTimeline({
             </span>
           )}
           <div className="flex items-center gap-2 whitespace-nowrap">
+            {timelineControls}
             {hasMatchTimeline && !trimEnabled && (
               <button
                 type="button"
@@ -267,7 +272,7 @@ export function EventTimeline({
                 {t(matchTimeline ? 'clip.videoTimeline' : 'clip.matchTimeline')}
               </button>
             )}
-            <button
+            {onToggleTrim && <button
               type="button"
               onClick={onToggleTrim}
               className={`btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
@@ -278,7 +283,7 @@ export function EventTimeline({
             >
               <Scissors className="w-3 h-3" />
               <span>{trimEnabled ? t('clip.trimExitBtn') : t('clip.trimBtn')}</span>
-            </button>
+            </button>}
 
             {trimEnabled && onSaveTrim && (
               <button

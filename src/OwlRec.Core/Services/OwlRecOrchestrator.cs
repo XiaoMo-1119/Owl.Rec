@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using OwlRec.Core.Capture;
 using OwlRec.Core.Games;
@@ -60,10 +61,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private DateTimeOffset? _manualStartUtc;
     private RecordingMode? _manualReturnMode;
     private ActiveGameProcess? _currentGame;
+    private (string Id, DateTimeOffset StartedAtUtc)? _gameSession;
     private ActiveGameProcess? _pendingModePromptGame;
     private MatchHighlightSession? _activeHighlightSession;
     private readonly List<string> _clipsWaitingForMatchDuration = [];
-    private readonly Dictionary<string, double> _pendingMatchDurations = [];
+    private readonly Dictionary<string, (double Duration, ClipMetadata? LeagueStats)> _pendingMatchUpdates = [];
     private CancellationTokenSource? _tickCts;
     private Task? _tickTask;
     private DateTimeOffset _lastTrashPurgeUtc = DateTimeOffset.MinValue;
@@ -256,7 +258,26 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (currentProfile is not null) profile.LastOpenedUtc = currentProfile.LastOpenedUtc;
         }
         _settings = _settingsStore.Save(updated);
-        if (_settings.CaptureSource == CaptureSourceMode.GameWindowWgc && _recorder.IsRunning && !_recorder.IsWindowCapture)
+        _ffmpegLocation = _ffmpegProvisioner.Resolve(_settings.CustomFfmpegPath);
+        if (_ffmpegLocation.IsReady && _availableEncoders.Count == 0)
+            _availableEncoders = await _encoderProber.ProbeAvailableEncodersAsync(_ffmpegLocation.FfmpegPath, ct);
+
+        var activeGame = _currentGame;
+        var refreshedProfile = activeGame is null ? null : _settings.GameProfiles.Find(profile =>
+            string.Equals(profile.GameId, activeGame.Profile.GameId, StringComparison.OrdinalIgnoreCase));
+        var confirmedPendingGame = activeGame is not null &&
+            _pendingModePromptGame?.ProcessId == activeGame.ProcessId && refreshedProfile is { ModeConfirmed: true };
+        if (activeGame is not null && refreshedProfile is { ModeConfirmed: true } &&
+            (activeGame.Profile.RecordingMode != refreshedProfile.RecordingMode || confirmedPendingGame))
+        {
+            if (confirmedPendingGame)
+            {
+                _pendingModePromptGame = null;
+                ModePromptDismissed?.Invoke();
+            }
+            await RestartForRecordingModeAsync(activeGame with { Profile = refreshedProfile }, ct);
+        }
+        else if (_settings.CaptureSource == CaptureSourceMode.GameWindowWgc && _recorder.IsRunning && !_recorder.IsWindowCapture)
         {
             // A running FFmpeg process keeps its original input, even after settings change.
             var mode = _recorder.CurrentMode;
@@ -270,7 +291,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             {
                 var game = _currentGame ?? throw new InvalidOperationException(UnifiedSegmentRecorder.WindowUnavailable);
                 await _recorder.StartAsync(_ffmpegLocation.FfmpegPath, _ffmpegLocation.FfprobePath, _settings,
-                    _availableEncoders, game.Profile.GameId, game.Profile.DisplayName, mode, game.MainWindowHandle, ct, game.ProcessId);
+                    _availableEncoders, game.Profile.GameId, game.Profile.DisplayName, mode, game.MainWindowHandle, ct, game.ProcessId,
+                    isManualCapture: _isManualRecording);
                 if (_isManualRecording) _manualStartUtc = _recorder.MatchStartUtc;
                 _lastError = null;
             }
@@ -284,20 +306,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             _lastError = null;
         }
         _recorder.UpdateLiveSettings(_settings);
-        if (_currentGame is not null)
+        if (activeGame is not null && refreshedProfile is not null)
         {
-            var refreshedProfile = _settings.GameProfiles.FirstOrDefault(p =>
-                string.Equals(p.GameId, _currentGame.Profile.GameId, StringComparison.OrdinalIgnoreCase));
-            if (refreshedProfile is not null)
-            {
-                _coalescer.PreRollSeconds = refreshedProfile.PreRollSeconds;
-                _coalescer.PostRollSeconds = refreshedProfile.PostRollSeconds;
-            }
-        }
-        _ffmpegLocation = _ffmpegProvisioner.Resolve(_settings.CustomFfmpegPath);
-        if (_ffmpegLocation.IsReady && _availableEncoders.Count == 0)
-        {
-            _availableEncoders = await _encoderProber.ProbeAvailableEncodersAsync(_ffmpegLocation.FfmpegPath, ct);
+            _currentGame = activeGame with { Profile = refreshedProfile };
+            _coalescer.PreRollSeconds = refreshedProfile.PreRollSeconds;
+            _coalescer.PostRollSeconds = refreshedProfile.PostRollSeconds;
         }
 
         if (runStorageMaintenance)
@@ -314,6 +327,37 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         SettingsUpdated?.Invoke(_settings);
         PublishStatus();
         return _settings;
+    }
+
+    private async Task RestartForRecordingModeAsync(ActiveGameProcess game, CancellationToken ct)
+    {
+        if (_activeIntegration is { } integration)
+        {
+            DetachIntegration(integration);
+            await integration.StopMonitoringAsync();
+            _activeIntegration = null;
+        }
+
+        try
+        {
+            await FlushHighlightsAsync();
+            if (_recorder.IsRunning)
+                await StopRecorderCoreAsync(ct);
+            CleanupActiveHighlightSession();
+            if (!game.Profile.GameId.Equals("lol", StringComparison.OrdinalIgnoreCase))
+            {
+                _recorder.GameMatchClock = null;
+                _clipsWaitingForMatchDuration.Clear();
+            }
+            _currentGame = game;
+            _lastError = null;
+            if (_settings.DisclaimerAccepted && _ffmpegLocation.IsReady)
+                await StartGameRecordingInternalAsync(game, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            ReportRecordingError(ex);
+        }
     }
 
     public Task<AppSettings> ResetSettingsToDefaultsAsync(CancellationToken ct = default) =>
@@ -437,6 +481,38 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         PublishStatus();
     }
 
+    private void ReportRecordingError(Exception exception)
+    {
+        if (IsWindowError(exception.Message))
+            ReportWindowError(exception.Message);
+        else
+        {
+            _lastError = exception.Message;
+            if (!_recorder.IsRunning)
+            {
+                _isStandbyMode = false;
+                _isManualRecording = false;
+                _manualStartUtc = null;
+                _manualReturnMode = null;
+            }
+            PublishStatus();
+        }
+
+        var (title, detail) = (_settings.Language, exception.Message) switch
+        {
+            ("en", UnifiedSegmentRecorder.WindowUnavailable or UnifiedSegmentRecorder.WindowCaptureFailed)
+                => ("Recording unavailable", "Make sure the game window is visible and try again."),
+            ("zh-CN", UnifiedSegmentRecorder.WindowUnavailable or UnifiedSegmentRecorder.WindowCaptureFailed)
+                => ("无法录制", "请确认游戏窗口可见后重试。"),
+            (_, UnifiedSegmentRecorder.WindowUnavailable or UnifiedSegmentRecorder.WindowCaptureFailed)
+                => ("無法錄影", "請確認遊戲視窗可見後重試。"),
+            ("en", _) => ("Recording error", exception.Message),
+            ("zh-CN", _) => ("录制错误", exception.Message),
+            _ => ("錄影錯誤", exception.Message)
+        };
+        ToastRequested?.Invoke(new ToastNotificationEvent(title, detail, "error"));
+    }
+
     public async Task StartManualBufferAsync(CancellationToken ct = default)
     {
         await _opGate.WaitAsync(ct);
@@ -507,7 +583,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private async Task StopRecorderCoreAsync(CancellationToken ct)
     {
         var wasFullMatch = _isManualRecording ||
-            _currentGame?.Profile.RecordingMode is RecordingMode.FullMatch or RecordingMode.FullGame;
+            _recorder.CurrentMode is RecordingMode.FullMatch or RecordingMode.FullGame;
         var saved = await _recorder.StopAndFinalizeMatchAsync(ct: ct);
         _isManualRecording = false;
         _isStandbyMode = false;
@@ -535,6 +611,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         try
         {
             await ToggleManualRecordingCoreAsync(ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            ReportRecordingError(ex);
         }
         finally
         {
@@ -678,17 +758,14 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 RecordingMode.FullMatch,
                 hwnd,
                 ct,
-                _currentGame?.ProcessId);
+                _currentGame?.ProcessId,
+                isManualCapture: true);
 
             ToastRequested?.Invoke(new ToastNotificationEvent(
                 "開始螢幕錄影",
                 $"按 {_settings.Hotkeys.SaveReplay} 標記書籤 · 按 {_settings.Hotkeys.ToggleRecording} 停止並儲存",
                 "record"));
             PublishStatus();
-        }
-        catch (InvalidOperationException ex) when (IsWindowError(ex.Message))
-        {
-            ReportWindowError(ex.Message);
         }
         finally
         {
@@ -706,6 +783,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         {
             return await TriggerReplayOrBookmarkCoreAsync(ct);
         }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            ReportRecordingError(ex);
+            return null;
+        }
         finally
         {
             Interlocked.Exchange(ref _replayOrBookmarkPending, 0);
@@ -716,10 +798,23 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     {
         if (!_settings.DisclaimerAccepted || !_ffmpegLocation.IsReady)
         {
+            var (title, hint) = (_settings.Language, _settings.DisclaimerAccepted) switch
+            {
+                ("en", true) => ("FFmpeg unavailable", "Install FFmpeg in Owl.Rec settings."),
+                ("zh-CN", true) => ("找不到 FFmpeg", "请在 Owl.Rec 设置中安装 FFmpeg。"),
+                (_, true) => ("找不到 FFmpeg", "請在 Owl.Rec 設定中安裝 FFmpeg。"),
+                ("en", false) => ("Recording is unavailable", "Open Owl.Rec and accept the recording terms."),
+                ("zh-CN", false) => ("无法录制", "请开启 Owl.Rec 并同意录制条款。"),
+                _ => ("無法錄影", "請開啟 Owl.Rec 並同意錄影條款。")
+            };
+            ToastRequested?.Invoke(new ToastNotificationEvent(title, hint, "error"));
             return null;
         }
 
-        // Only allow replay capture or bookmarking while Standby Recording, Screen Recording, or an enabled Game session is running.
+        if (!_recorder.IsRunning)
+            await RetryGameCaptureAsync(ct);
+
+        // Replays need footage and bookmarks need an active recording.
         if (!_recorder.IsRunning)
         {
             var (title, hint) = _settings.Language switch
@@ -747,15 +842,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         var gameId = _currentGame?.Profile.GameId ?? "generic";
         var gameName = _currentGame?.Profile.DisplayName ?? (_isStandbyMode ? "待機錄影" : "即時重播");
 
-        if (postSec > 0)
-        {
-            ToastRequested?.Invoke(new ToastNotificationEvent(
-                "擷取精彩重播中...",
-                $"將繼續錄製重播後 {postSec} 秒",
-                "info",
-                IsAutoEvent: false));
-            await Task.Delay(TimeSpan.FromSeconds(postSec), ct);
-        }
+        if (postSec > 0) await Task.Delay(TimeSpan.FromSeconds(postSec), ct);
 
         var end = triggerUtc.AddSeconds(postSec);
         var replayTitle = $"{gameName} 精彩重播 {triggerUtc.ToLocalTime():HH:mm:ss}";
@@ -780,9 +867,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             if (clip is not null)
             {
-                var summary = postSec > 0
-                    ? $"已儲存精彩重播 (前 {preSec} 秒 / 後 {postSec} 秒)"
-                    : $"已儲存前 {preSec} 秒重播";
+                var summary = _settings.Language switch
+                {
+                    "en" => "Replay saved",
+                    "zh-CN" => "已保存回放",
+                    _ => "已儲存重播"
+                };
                 await PersistAndNotifyClipAsync(clip, summary, ct, isAutoEvent: false);
             }
             else
@@ -791,6 +881,30 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
 
             return clip;
+        }
+        finally
+        {
+            _opGate.Release();
+        }
+    }
+
+    private async Task RetryGameCaptureAsync(CancellationToken ct)
+    {
+        await _opGate.WaitAsync(ct);
+        try
+        {
+            if (_recorder.IsRunning || _lastError is null ||
+                _currentGame is not { Profile.RecordingMode: not RecordingMode.Disabled } game)
+                return;
+
+            var mode = GameLaunchMode(game.Profile);
+            await StartGameCaptureAsync(game, mode, ct);
+            if (game.Profile.RecordingMode == RecordingMode.FullMatch && mode != RecordingMode.FullMatch &&
+                _recorder.GameMatchClock is { DurationSeconds: null } clock && IsCurrentGame(clock.GameId))
+                await _recorder.BeginBufferedMatchAsync(game.Profile.GameId, clock.StartUtc);
+
+            _lastError = null;
+            PublishStatus();
         }
         finally
         {
@@ -1378,6 +1492,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             var resolvedGame = game with { Profile = profile };
             _currentGame = resolvedGame;
+            _gameSession = GetGameSession(game.ProcessId);
 
             if (_activeIntegration is not null)
             {
@@ -1418,8 +1533,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            _lastError = ex.Message;
-            PublishStatus();
+            ReportRecordingError(ex);
         }
         finally
         {
@@ -1480,8 +1594,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
 
             var isDeferredFullMatch = chosenMode.Value == RecordingMode.FullMatch &&
-                (UsesBufferedFullMatch(savedProfile.GameId) ||
-                 savedProfile.GameId.Equals("lol", StringComparison.OrdinalIgnoreCase));
+                UsesBufferedFullMatch(savedProfile.GameId);
             var modeLabel = chosenMode.Value switch
             {
                 RecordingMode.ReplayBufferAndHighlights => $"精華模式 · 按 {_settings.Hotkeys.SaveReplay} 存重播 / {_settings.Hotkeys.ToggleRecording} 手動錄影",
@@ -1548,87 +1661,36 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
 
         _isStandbyMode = false;
-        if (game.Profile.RecordingMode == RecordingMode.ManualOnly)
-        {
-            await _recorder.StartAsync(
-                _ffmpegLocation.FfmpegPath,
-                _ffmpegLocation.FfprobePath,
-                _settings,
-                _availableEncoders,
-                game.Profile.GameId,
-                game.Profile.DisplayName,
-                RecordingMode.ManualOnly,
-                game.MainWindowHandle,
-                ct,
-                game.ProcessId);
-
-            await StartGameIntegrationAsync(game, gameId, ct);
-            ToastRequested?.Invoke(new ToastNotificationEvent(
-                $"偵測到 {game.Profile.DisplayName}",
-                $"僅手動模式 · 按 {_settings.Hotkeys.SaveReplay} 存重播 · {_settings.Hotkeys.ToggleRecording} 螢幕錄影",
-                "info",
-                IsAutoEvent: true,
-                Category: ToastCategory.Detection));
-            return;
-        }
-
         _coalescer.PreRollSeconds = game.Profile.PreRollSeconds;
         _coalescer.PostRollSeconds = game.Profile.PostRollSeconds;
         await StartGameIntegrationAsync(game, gameId, ct);
 
-        if (game.Profile.RecordingMode == RecordingMode.FullGame)
+        var launchMode = GameLaunchMode(game.Profile);
+        await StartGameCaptureAsync(game, launchMode, ct);
+        var message = game.Profile.RecordingMode switch
         {
-            await _recorder.StartAsync(
-                _ffmpegLocation.FfmpegPath,
-                _ffmpegLocation.FfprobePath,
-                _settings,
-                _availableEncoders,
-                game.Profile.GameId,
-                game.Profile.DisplayName,
-                RecordingMode.FullGame,
-                game.MainWindowHandle,
-                ct,
-                game.ProcessId);
-
-            ToastRequested?.Invoke(new ToastNotificationEvent(
-                $"偵測到 {game.Profile.DisplayName}",
-                $"完整遊戲錄影中 · 按 {_settings.Hotkeys.SaveReplay} 標記時間軸書籤",
-                "record",
-                IsAutoEvent: true,
-                Category: ToastCategory.Detection));
-            return;
-        }
-
-        var launchMode = UsesBufferedFullMatch(gameId)
-            ? RecordingMode.ReplayBufferAndHighlights
-            : game.Profile.RecordingMode;
-        if (game.Profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights ||
-            gameId != "lol")
-        {
-            await _recorder.StartAsync(
-                _ffmpegLocation.FfmpegPath,
-                _ffmpegLocation.FfprobePath,
-                _settings,
-                _availableEncoders,
-                game.Profile.GameId,
-                game.Profile.DisplayName,
-                launchMode,
-                game.MainWindowHandle,
-                ct,
-                game.ProcessId);
-
-            ToastRequested?.Invoke(new ToastNotificationEvent(
-                $"偵測到 {game.Profile.DisplayName}",
-                launchMode == RecordingMode.FullMatch
-                    ? $"對局回合錄影中 · 按 {_settings.Hotkeys.SaveReplay} 加書籤"
-                    : game.Profile.RecordingMode == RecordingMode.FullMatch
-                    ? $"對局回合待機 · 開局自動錄影，按 {_settings.Hotkeys.SaveReplay} 存重播"
-                    : $"精華模式 · 自動偵測事件，按 {_settings.Hotkeys.SaveReplay} 存重播 / {_settings.Hotkeys.ToggleRecording} 手動錄影",
-                "info",
-                IsAutoEvent: true,
-                Category: ToastCategory.Detection));
-        }
+            RecordingMode.ManualOnly => $"僅手動模式 · 按 {_settings.Hotkeys.SaveReplay} 存重播 · {_settings.Hotkeys.ToggleRecording} 手動錄影",
+            RecordingMode.FullGame => $"完整遊戲錄影中 · 按 {_settings.Hotkeys.SaveReplay} 標記時間軸書籤",
+            RecordingMode.FullMatch when launchMode == RecordingMode.FullMatch
+                => $"對局回合錄影中 · 按 {_settings.Hotkeys.SaveReplay} 加書籤",
+            RecordingMode.FullMatch => $"對局回合待機 · 開局自動錄影，按 {_settings.Hotkeys.SaveReplay} 存重播",
+            _ => $"精華模式 · 自動偵測事件，按 {_settings.Hotkeys.SaveReplay} 存重播 / {_settings.Hotkeys.ToggleRecording} 手動錄影"
+        };
+        ToastRequested?.Invoke(new ToastNotificationEvent(
+            $"偵測到 {game.Profile.DisplayName}", message,
+            launchMode is RecordingMode.FullGame or RecordingMode.FullMatch ? "record" : "info",
+            IsAutoEvent: true, Category: ToastCategory.Detection));
     }
+
+    private static RecordingMode GameLaunchMode(GameProfile profile) =>
+        profile.RecordingMode == RecordingMode.FullMatch && UsesBufferedFullMatch(profile.GameId)
+            ? RecordingMode.ReplayBufferAndHighlights
+            : profile.RecordingMode;
+
+    private Task StartGameCaptureAsync(ActiveGameProcess game, RecordingMode mode, CancellationToken ct) =>
+        _recorder.StartAsync(
+            _ffmpegLocation.FfmpegPath, _ffmpegLocation.FfprobePath, _settings, _availableEncoders,
+            game.Profile.GameId, game.Profile.DisplayName, mode, game.MainWindowHandle, ct, game.ProcessId);
 
     private async Task StartGameIntegrationAsync(ActiveGameProcess game, string gameId, CancellationToken ct)
     {
@@ -1674,7 +1736,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             {
                 var integration = _activeIntegration;
                 DetachIntegration(integration);
-                if (integration.GameId == "lol" || UsesBufferedFullMatch(integration.GameId))
+                if (UsesBufferedFullMatch(integration.GameId))
                     integration.MatchEnded += CaptureResult;
                 try { await integration.StopMonitoringAsync(); }
                 finally { integration.MatchEnded -= CaptureResult; }
@@ -1682,6 +1744,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
 
             CompleteGameMatchClock(result, result?.TimestampUtc ?? DateTimeOffset.UtcNow);
+            await UpdatePendingMatchClipsAsync(CancellationToken.None);
 
             if (result is not null && _currentGame?.Profile.RecordingMode != RecordingMode.ManualOnly)
             {
@@ -1709,6 +1772,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             _recorder.GameMatchClock = null;
             _clipsWaitingForMatchDuration.Clear();
             _currentGame = null;
+            _gameSession = null;
             _isManualRecording = false;
             _isStandbyMode = false;
             _manualStartUtc = null;
@@ -1751,6 +1815,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private static bool UsesBufferedFullMatch(string gameId) =>
         UsesRiotMatchBuffer(gameId) || IsContinuousOcrSessionGame(gameId) ||
+        gameId.Equals("lol", StringComparison.OrdinalIgnoreCase) ||
         gameId.Equals("darktide", StringComparison.OrdinalIgnoreCase);
 
     private bool IsCurrentGame(string gameId) =>
@@ -1852,8 +1917,16 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (_currentGame.Profile.RecordingMode == RecordingMode.Disabled) return;
 
             var matchStartUtc = info.TimestampUtc.AddSeconds(-(info.GameTimeSeconds ?? 0));
-            _recorder.GameMatchClock = new(info.GameId, matchStartUtc);
-            _clipsWaitingForMatchDuration.Clear();
+            if (info.GameId == "lol" && _recorder.GameMatchClock is { GameId: "lol", DurationSeconds: null } currentClock &&
+                Math.Abs((matchStartUtc - currentClock.StartUtc).TotalSeconds) <= 2)
+            {
+                matchStartUtc = currentClock.StartUtc;
+            }
+            else
+            {
+                _recorder.GameMatchClock = new(info.GameId, matchStartUtc);
+                _clipsWaitingForMatchDuration.Clear();
+            }
             if (_currentGame.Profile.RecordingMode == RecordingMode.FullGame)
             {
                 if (_recorder.IsRunning)
@@ -1926,6 +1999,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         {
             if (!IsCurrentGame(result.GameId)) return;
             CompleteGameMatchClock(result, result.TimestampUtc);
+            if (result.GameId == "lol") await UpdatePendingMatchClipsAsync(CancellationToken.None);
             if (_currentGame?.Profile.RecordingMode == RecordingMode.ManualOnly) return;
             if (_currentGame?.Profile.RecordingMode == RecordingMode.FullGame)
             {
@@ -1998,6 +2072,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     mergedMeta.GameMode ??= existing.Metadata?.GameMode;
                     mergedMeta.MissionName ??= existing.Metadata?.MissionName;
                     mergedMeta.SessionId = session.SessionId;
+                    mergedMeta.GameSessionId = existing.Metadata?.GameSessionId;
+                    mergedMeta.GameSessionStartedAtUtc = existing.Metadata?.GameSessionStartedAtUtc;
+                    mergedMeta.MatchStartedAtUtc = existing.Metadata?.MatchStartedAtUtc;
                     mergedMeta.Chapters = session.Chapters.ToList();
                     mergedMeta.AudioTrackCount = existing.Metadata?.AudioTrackCount ?? 1;
                     mergedMeta.EncoderUsed = existing.Metadata?.EncoderUsed;
@@ -2035,24 +2112,26 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         if (!double.IsFinite(duration) || duration <= 0) return;
         _recorder.GameMatchClock = clock with { DurationSeconds = duration };
 
+        var leagueStats = clock.GameId == "lol" ? (result?.Metadata ?? _lolIntegration.LatestMetadata)?.Copy() : null;
         foreach (var id in _clipsWaitingForMatchDuration)
-            _pendingMatchDurations[id] = duration;
+            _pendingMatchUpdates[id] = (duration, leagueStats);
         _clipsWaitingForMatchDuration.Clear();
     }
 
-    private async Task UpdatePendingMatchDurationsAsync(CancellationToken ct)
+    private async Task UpdatePendingMatchClipsAsync(CancellationToken ct)
     {
-        foreach (var (id, duration) in _pendingMatchDurations.ToArray())
+        foreach (var (id, update) in _pendingMatchUpdates.ToArray())
         {
             try
             {
                 var clip = await _clipRepo.GetClipByIdAsync(id, ct);
                 if (clip?.Metadata is { } metadata)
                 {
-                    metadata.MatchDurationSeconds = duration;
+                    metadata.MatchDurationSeconds = update.Duration;
+                    metadata.ApplyLeagueMatchStats(update.LeagueStats);
                     await _clipRepo.UpdateClipMetadataAsync(id, metadata, ct);
                 }
-                _pendingMatchDurations.Remove(id);
+                _pendingMatchUpdates.Remove(id);
                 if (clip is not null) ClipUpdated?.Invoke(clip);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -2069,7 +2148,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         {
             var profile = _currentGame?.Profile;
             if (profile is null || !IsCurrentGame(ev.GameId) ||
-                profile.RecordingMode is RecordingMode.Disabled or RecordingMode.ManualOnly ||
+                profile.RecordingMode == RecordingMode.Disabled ||
+                (profile.RecordingMode == RecordingMode.ManualOnly && ev.GameId != "lol") ||
                 !profile.IsEventEnabled(ev.EventType))
             {
                 return;
@@ -2096,7 +2176,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 await DrainCompletedHighlightsAsync();
             }
 
-            if (!ev.SuppressNotification &&
+            if (profile.RecordingMode != RecordingMode.ManualOnly && !ev.SuppressNotification &&
                 (ev.GameId != "lol" || DateTimeOffset.UtcNow - ev.TimestampUtc <= TimeSpan.FromSeconds(3)))
             {
                 try
@@ -2233,7 +2313,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             offsetBase,
             offsetBase + partDuration,
             resolvedGameStart,
-            resolvedGameEnd));
+            resolvedGameEnd,
+            actualStart));
 
         if (metadataSnapshot is not null)
         {
@@ -2297,6 +2378,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
         var meta = session.LatestMetadata ?? new ClipMetadata();
         meta.SessionId = session.SessionId;
+        if (_recorder.GameMatchClock is { } clock && string.Equals(clock.GameId, gameId, StringComparison.OrdinalIgnoreCase))
+            meta.MatchStartedAtUtc = clock.StartUtc;
+        ApplyGameSessionMetadata(meta, gameId);
         meta.Chapters = session.Chapters.ToList();
         meta.MatchDurationSeconds = Math.Max(
             meta.MatchDurationSeconds ?? 0,
@@ -2396,6 +2480,13 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private async Task PersistAndNotifyClipAsync(ClipRecord clip, string toastTitle, CancellationToken ct, bool isAutoEvent = false, bool emitToast = true)
     {
+        if (clip.ClipType != ClipType.TrimmedExport && clip.Metadata is { } metadata)
+        {
+            ApplyGameSessionMetadata(metadata, clip.GameId);
+            if (clip.ClipType is ClipType.ManualReplay or ClipType.FullMatch &&
+                clip.GameId == "lol" && IsCurrentGame("lol") && metadata.MatchStartedAtUtc.HasValue)
+                metadata.ApplyLeagueMatchStats(_lolIntegration.LatestMetadata);
+        }
         await _clipRepo.InsertClipAsync(clip, ct);
         if (clip.ClipType is ClipType.ManualReplay or ClipType.FullMatch &&
             clip.Metadata is { RecordingStartGameSeconds: not null, MatchDurationSeconds: null })
@@ -2421,6 +2512,27 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         PublishStatus();
     }
 
+    private static (string Id, DateTimeOffset StartedAtUtc) GetGameSession(int processId)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            var started = new DateTimeOffset(process.StartTime.ToUniversalTime());
+            return ($"{processId:x}-{started.UtcTicks:x}", started);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return (Guid.NewGuid().ToString("N"), DateTimeOffset.UtcNow);
+        }
+    }
+
+    private void ApplyGameSessionMetadata(ClipMetadata metadata, string gameId)
+    {
+        if (_gameSession is not { } session || !IsCurrentGame(gameId)) return;
+        metadata.GameSessionId = session.Id;
+        metadata.GameSessionStartedAtUtc = session.StartedAtUtc;
+    }
+
     private async Task BackgroundTickLoopAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
@@ -2432,7 +2544,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 {
                     _coalescer.Tick(DateTimeOffset.UtcNow);
                     await DrainCompletedHighlightsAsync();
-                    await UpdatePendingMatchDurationsAsync(ct);
+                    await UpdatePendingMatchClipsAsync(ct);
                     if (DateTimeOffset.UtcNow - _lastTrashPurgeUtc >= TimeSpan.FromMinutes(10))
                     {
                         await PurgeExpiredTrashedClipsInternalAsync(ct);

@@ -12,6 +12,7 @@ public sealed class GlobalHotkeyService : IDisposable
     private const uint MOD_ALT = 0x0001;
     private const uint MOD_CONTROL = 0x0002;
     private const uint MOD_SHIFT = 0x0004;
+    private const uint MOD_WIN = 0x0008;
     private const uint MOD_NOREPEAT = 0x4000;
 
     private const int IdSaveReplay = 9001;
@@ -45,8 +46,10 @@ public sealed class GlobalHotkeyService : IDisposable
 
     private readonly IntPtr _hwnd;
     private readonly HwndSource _source;
+    private readonly Action<string>? _trace;
+    private readonly Func<int, bool> _isPrimaryKeyDown;
     private readonly DispatcherTimer _primaryPollTimer;
-    private readonly Dictionary<int, (uint Modifiers, int Key, bool WasDown)> _primaryFallbacks = [];
+    private readonly Dictionary<int, Shortcut> _primaryShortcuts = [];
     private (string? Replay, string? Record)? _appliedShortcuts;
     private readonly DispatcherTimer _modePickerPollTimer;
     private readonly bool[] _prevChoiceDown = new bool[6];
@@ -55,14 +58,29 @@ public sealed class GlobalHotkeyService : IDisposable
     private long _lastConfirmTick;
     private bool _modePickerActive;
 
+    private sealed class Shortcut(uint modifiers, int key, bool down)
+    {
+        public uint Modifiers { get; } = modifiers;
+        public int Key { get; } = key;
+        public bool WasDown { get; set; } = down;
+        public long LastDispatchTick { get; set; } = -1000;
+    }
+
     public event Action? SaveReplayPressed;
     public event Action? ToggleRecordingPressed;
     public event Action<int>? ModePickerChoicePressed;
     public event Action? ModePickerConfirmPressed;
 
-    public GlobalHotkeyService(IntPtr hwnd)
+    public GlobalHotkeyService(IntPtr hwnd, Action<string>? trace = null)
+        : this(hwnd, trace, IsVkDown)
+    {
+    }
+
+    internal GlobalHotkeyService(IntPtr hwnd, Action<string>? trace, Func<int, bool> isPrimaryKeyDown)
     {
         _hwnd = hwnd;
+        _trace = trace;
+        _isPrimaryKeyDown = isPrimaryKeyDown;
         _source = HwndSource.FromHwnd(hwnd) ?? throw new InvalidOperationException("無法建立 HwndSource。");
         _source.AddHook(WndProc);
 
@@ -87,7 +105,7 @@ public sealed class GlobalHotkeyService : IDisposable
         UnregisterPrimaryHotkeys();
         TryRegister(IdSaveReplay, settings.SaveReplay);
         TryRegister(IdToggleRec, settings.ToggleRecording);
-        if (_primaryFallbacks.Count > 0) _primaryPollTimer.Start();
+        if (_primaryShortcuts.Count > 0) _primaryPollTimer.Start();
     }
 
     public void RegisterModePickerHotkeys()
@@ -214,32 +232,51 @@ public sealed class GlobalHotkeyService : IDisposable
             TryParseHotkey(_appliedShortcuts.Value.Replay!, out var replayMods, out var replayVk) &&
             (mods, vk) == (replayMods, replayVk)) return;
 
-        if (!RegisterHotKey(_hwnd, id, mods | MOD_NOREPEAT, vk))
-        {
-            _primaryFallbacks[id] = (mods, (int)vk, IsVkDown((int)vk));
-        }
+        var registered = RegisterHotKey(_hwnd, id, mods | MOD_NOREPEAT, vk);
+        var registrationError = registered ? 0 : Marshal.GetLastPInvokeError();
+        _primaryShortcuts[id] = new Shortcut(mods, (int)vk, _isPrimaryKeyDown((int)vk));
+        _trace?.Invoke($"Register {combo}: win32={registered}, error={registrationError}; polling enabled");
     }
 
     private void OnPrimaryPollTick(object? sender, EventArgs e)
     {
-        var modifiers = (IsVkDown(VK_CONTROL) ? MOD_CONTROL : 0) |
-                        (IsVkDown(VK_SHIFT) ? MOD_SHIFT : 0) |
-                        (IsVkDown(VK_MENU) ? MOD_ALT : 0);
+        var modifiers = (_isPrimaryKeyDown(VK_CONTROL) ? MOD_CONTROL : 0) |
+                        (_isPrimaryKeyDown(VK_SHIFT) ? MOD_SHIFT : 0) |
+                        (_isPrimaryKeyDown(VK_MENU) ? MOD_ALT : 0) |
+                        (_isPrimaryKeyDown(0x5B) || _isPrimaryKeyDown(0x5C) ? MOD_WIN : 0);
         PollPrimaryShortcut(IdSaveReplay, modifiers);
         PollPrimaryShortcut(IdToggleRec, modifiers);
     }
 
     private void PollPrimaryShortcut(int id, uint modifiers)
     {
-        if (!_primaryFallbacks.TryGetValue(id, out var shortcut)) return;
-        var down = IsVkDown(shortcut.Key);
-        _primaryFallbacks[id] = (shortcut.Modifiers, shortcut.Key, down);
-        if (down && !shortcut.WasDown && modifiers == shortcut.Modifiers)
-            InvokePrimaryShortcut(id);
+        if (!_primaryShortcuts.TryGetValue(id, out var shortcut)) return;
+        var down = _isPrimaryKeyDown(shortcut.Key);
+        var pressed = down && !shortcut.WasDown && modifiers == shortcut.Modifiers;
+        shortcut.WasDown = down;
+        if (pressed) DispatchPrimaryShortcut(id, shortcut, "poll");
     }
 
-    private void InvokePrimaryShortcut(int id)
+    private void ReceivePrimaryHotkey(int id, IntPtr messageKeys)
     {
+        if (!_primaryShortcuts.TryGetValue(id, out var shortcut)) return;
+        var keys = (uint)messageKeys.ToInt64();
+        if ((keys >> 16) != shortcut.Key || (keys & 0xF) != shortcut.Modifiers) return;
+        if (_isPrimaryKeyDown(shortcut.Key))
+        {
+            if (shortcut.WasDown) return;
+            shortcut.WasDown = true;
+        }
+        DispatchPrimaryShortcut(id, shortcut, "WM_HOTKEY");
+    }
+
+    private void DispatchPrimaryShortcut(int id, Shortcut shortcut, string source)
+    {
+        // Both Windows delivery and polling may see the same tap.
+        var now = Environment.TickCount64;
+        if (now - shortcut.LastDispatchTick < 120) return;
+        shortcut.LastDispatchTick = now;
+        _trace?.Invoke($"{(id == IdSaveReplay ? "Replay/bookmark" : "Toggle recording")} via {source}");
         if (id == IdSaveReplay) SaveReplayPressed?.Invoke();
         else ToggleRecordingPressed?.Invoke();
     }
@@ -247,7 +284,7 @@ public sealed class GlobalHotkeyService : IDisposable
     private void UnregisterPrimaryHotkeys()
     {
         _primaryPollTimer.Stop();
-        _primaryFallbacks.Clear();
+        _primaryShortcuts.Clear();
         UnregisterHotKey(_hwnd, IdSaveReplay);
         UnregisterHotKey(_hwnd, IdToggleRec);
     }
@@ -266,7 +303,7 @@ public sealed class GlobalHotkeyService : IDisposable
             {
                 case IdSaveReplay:
                 case IdToggleRec:
-                    InvokePrimaryShortcut(wParam.ToInt32());
+                    ReceivePrimaryHotkey(wParam.ToInt32(), lParam);
                     handled = true;
                     break;
                 case IdModeChoice1:
@@ -336,7 +373,7 @@ public sealed class GlobalHotkeyService : IDisposable
         _source.RemoveHook(WndProc);
     }
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
 
     [DllImport("user32.dll")]

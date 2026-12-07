@@ -3,6 +3,7 @@ import { formatBytes, formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { ClipRecord, TimelineEvent } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
+import { getClipTypeLabel } from '../utils/clipTypeLabel';
 import { formatEventLabel } from '../utils/eventLabels';
 import { EventIcon, getEventVisual } from './EventIcon';
 import { GameIcon } from './GameIcon';
@@ -12,6 +13,7 @@ interface ClipCardProps {
   mediaServerBaseUrl: string;
   selectionMode: boolean;
   isSelected: boolean;
+  sessionFileCount?: number;
   isTrashMode?: boolean;
   trashRetentionDays?: number;
   onToggleSelect: (clipId: string) => void;
@@ -48,6 +50,7 @@ export function ClipCard({
   mediaServerBaseUrl,
   selectionMode,
   isSelected,
+  sessionFileCount = 1,
   isTrashMode = false,
   trashRetentionDays = 7,
   onToggleSelect,
@@ -65,20 +68,11 @@ export function ClipCard({
     return Math.max(0, Math.ceil(trashRetentionDays - elapsedDays));
   })();
   const hasKda = clip.metadata?.kills !== undefined && clip.metadata?.kills !== null;
-  const chapterCount = clip.metadata?.chapters?.length ?? 0;
 
   const champIconUrl = useChampionIconUrl(clip.metadata?.championId, clip.metadata?.championName);
 
-  const typeLabel =
-    clip.clipType === 'FullMatch'
-      ? t('library.tab.fullMatch')
-      : clip.clipType === 'AutoHighlight'
-      ? chapterCount > 1
-        ? t('clip.chapterParts', { n: chapterCount })
-        : t('library.tab.highlights')
-      : clip.clipType === 'TrimmedExport'
-      ? t('library.tab.trimmedExport')
-      : t('library.tab.replay');
+  const grouped = sessionFileCount > 1;
+  const typeLabel = grouped ? t('session.recordings', { n: sessionFileCount }) : getClipTypeLabel(clip, t);
 
   const thumbUrl = clip.thumbnailPath ? `${mediaServerBaseUrl}/thumb/${clip.id}` : '';
   const locale = language === 'en' ? 'en-US' : language === 'zh-CN' ? 'zh-CN' : 'zh-TW';
@@ -175,7 +169,7 @@ export function ClipCard({
             </span>
           </div>
 
-          {!selectionMode && !isTrashMode && (
+          {!selectionMode && !isTrashMode && !grouped && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -271,7 +265,7 @@ export function ClipCard({
             <span className="shrink-0 text-[#82DBF7]">{formatBytes(clip.fileSizeBytes)}</span>
           </div>
 
-          {!selectionMode && !isTrashMode && (
+          {!selectionMode && !isTrashMode && !grouped && (
             <div className="flex shrink-0 items-center gap-0.5">
               <button
                 onClick={(e) => {

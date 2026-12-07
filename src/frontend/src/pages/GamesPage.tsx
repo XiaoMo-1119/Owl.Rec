@@ -475,7 +475,10 @@ export function GamesPage({
         p.processNames.some((proc) => proc.toLowerCase().includes(q))
     );
     const lastOpened = (profile: GameProfile) => Date.parse(profile.lastOpenedUtc ?? '') || 0;
-    return matches.sort((a, b) => lastOpened(b) - lastOpened(a));
+    const isGeneric = (profile: GameProfile) => profile.gameId.toLowerCase() === 'generic';
+    return matches.sort((a, b) =>
+      Number(isGeneric(b)) - Number(isGeneric(a)) || lastOpened(b) - lastOpened(a)
+    );
   }, [settings.gameProfiles, profileSearch]);
 
   const handleJumpToGame = (gameId: string) => {
