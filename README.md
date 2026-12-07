@@ -193,6 +193,10 @@ Owl.Rec 嚴格遵守以下技術邊界：
 
 Owl.Rec 建置於優秀的開源生態之上：[FFmpeg](https://ffmpeg.org/)、[.NET 8 & WPF](https://dotnet.microsoft.com/)、[React](https://react.dev/)、[Lucide Icons](https://lucide.dev/)、[Microsoft Edge WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) 與 [Inno Setup](https://jrsoftware.org/isinfo.php)。
 
+<a name="credits"></a>
+
+- [@stevennnccc](https://github.com/stevennnccc)
+
 歡迎透過 [GitHub Issues](https://github.com/XiaoMo-1119/Owl.Rec/issues) 回報問題或建議支援的新遊戲；如果這款免費軟體對您有幫助，也歡迎請作者喝杯咖啡：
 
 <div align="center">
