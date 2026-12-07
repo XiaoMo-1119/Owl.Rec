@@ -53,6 +53,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private List<string> _availableEncoders = [];
     private int _webhookPort;
     private bool _isManualRecording;
+    private int _manualTogglePending;
+    private int _replayOrBookmarkPending;
     private bool _isStandbyMode;
     private string? _lastError;
     private DateTimeOffset? _manualStartUtc;
@@ -246,6 +248,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 updated.WindowHeight = _settings.WindowHeight;
                 updated.WindowMaximized = _settings.WindowMaximized;
             }
+        }
+        foreach (var profile in updated.GameProfiles)
+        {
+            var currentProfile = _settings.GameProfiles.Find(current =>
+                string.Equals(current.GameId, profile.GameId, StringComparison.OrdinalIgnoreCase));
+            if (currentProfile is not null) profile.LastOpenedUtc = currentProfile.LastOpenedUtc;
         }
         _settings = _settingsStore.Save(updated);
         if (_settings.CaptureSource == CaptureSourceMode.GameWindowWgc && _recorder.IsRunning && !_recorder.IsWindowCapture)
@@ -488,27 +496,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         await _opGate.WaitAsync(ct);
         try
         {
-            var wasFullMatch = _isManualRecording ||
-                _currentGame?.Profile.RecordingMode is RecordingMode.FullMatch or RecordingMode.FullGame;
-            var saved = await _recorder.StopAndFinalizeMatchAsync(ct: ct);
-            _isManualRecording = false;
-            _isStandbyMode = false;
-            _manualStartUtc = null;
-            _manualReturnMode = null;
-
-            if (saved is not null)
-            {
-                await PersistAndNotifyClipAsync(saved, "已儲存完整錄影", ct, isAutoEvent: false);
-            }
-            else if (wasFullMatch)
-            {
-                ToastRequested?.Invoke(new ToastNotificationEvent(
-                    "錄影已停止",
-                    "未產出可匯出的錄影檔案（未進入對局或分段尚不足）",
-                    "info"));
-            }
-
-            PublishStatus();
+            await StopRecorderCoreAsync(ct);
         }
         finally
         {
@@ -516,7 +504,45 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
+    private async Task StopRecorderCoreAsync(CancellationToken ct)
+    {
+        var wasFullMatch = _isManualRecording ||
+            _currentGame?.Profile.RecordingMode is RecordingMode.FullMatch or RecordingMode.FullGame;
+        var saved = await _recorder.StopAndFinalizeMatchAsync(ct: ct);
+        _isManualRecording = false;
+        _isStandbyMode = false;
+        _manualStartUtc = null;
+        _manualReturnMode = null;
+
+        if (saved is not null)
+        {
+            await PersistAndNotifyClipAsync(saved, "已儲存完整錄影", ct, isAutoEvent: false);
+        }
+        else if (wasFullMatch)
+        {
+            ToastRequested?.Invoke(new ToastNotificationEvent(
+                "錄影已停止",
+                "未產出可匯出的錄影檔案（未進入對局或分段尚不足）",
+                "info"));
+        }
+
+        PublishStatus();
+    }
+
     public async Task ToggleManualRecordingAsync(CancellationToken ct = default)
+    {
+        if (Interlocked.CompareExchange(ref _manualTogglePending, 1, 0) != 0) return;
+        try
+        {
+            await ToggleManualRecordingCoreAsync(ct);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _manualTogglePending, 0);
+        }
+    }
+
+    private async Task ToggleManualRecordingCoreAsync(CancellationToken ct)
     {
         await _opGate.WaitAsync(ct);
         try
@@ -628,11 +654,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             if (_recorder.IsRunning)
             {
-                var savedExisting = await _recorder.StopAndFinalizeMatchAsync(ct: ct);
-                if (savedExisting is not null)
-                {
-                    await PersistAndNotifyClipAsync(savedExisting, "已儲存先前的錄影", ct, isAutoEvent: false);
-                }
+                await StopRecorderCoreAsync(ct);
+                return;
             }
 
             _lastError = null;
@@ -678,6 +701,19 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public async Task<ClipRecord?> TriggerReplayOrBookmarkAsync(CancellationToken ct = default)
     {
+        if (Interlocked.CompareExchange(ref _replayOrBookmarkPending, 1, 0) != 0) return null;
+        try
+        {
+            return await TriggerReplayOrBookmarkCoreAsync(ct);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _replayOrBookmarkPending, 0);
+        }
+    }
+
+    private async Task<ClipRecord?> TriggerReplayOrBookmarkCoreAsync(CancellationToken ct)
+    {
         if (!_settings.DisclaimerAccepted || !_ffmpegLocation.IsReady)
         {
             return null;
@@ -686,6 +722,13 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         // Only allow replay capture or bookmarking while Standby Recording, Screen Recording, or an enabled Game session is running.
         if (!_recorder.IsRunning)
         {
+            var (title, hint) = _settings.Language switch
+            {
+                "en" => ("No recording in progress", "Start standby recording or enter a game before saving a replay."),
+                "zh-CN" => ("当前没有录制", "启动待机录制或进入游戏后即可保存回放。"),
+                _ => ("目前沒有錄影", "啟動待機錄影或進入遊戲後即可儲存重播。")
+            };
+            ToastRequested?.Invoke(new ToastNotificationEvent(title, hint, "info"));
             return null;
         }
 
@@ -715,7 +758,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
 
         var end = triggerUtc.AddSeconds(postSec);
-        var title = $"{gameName} 精彩重播 {DateTimeOffset.Now:HH:mm:ss}";
+        var replayTitle = $"{gameName} 精彩重播 {triggerUtc.ToLocalTime():HH:mm:ss}";
 
         await _opGate.WaitAsync(ct);
         try
@@ -730,7 +773,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 start,
                 end,
                 ClipType.ManualReplay,
-                title,
+                replayTitle,
                 gameId,
                 gameName,
                 ct: ct);
@@ -1318,18 +1361,15 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             _lastError = null;
             _isStandbyMode = false;
 
-            var profile = ResolveOrRegisterProfile(game, out var addedNewProfile);
+            var profile = ResolveOrRegisterProfile(game, out _);
             if (!string.IsNullOrWhiteSpace(game.ExecutablePath) && string.IsNullOrWhiteSpace(profile.ExecutablePath))
             {
                 profile.ExecutablePath = game.ExecutablePath;
-                addedNewProfile = true;
             }
 
-            if (addedNewProfile)
-            {
-                _settings = _settingsStore.Save(_settings);
-                SettingsUpdated?.Invoke(_settings);
-            }
+            profile.LastOpenedUtc = DateTimeOffset.UtcNow;
+            _settings = _settingsStore.Save(_settings);
+            SettingsUpdated?.Invoke(_settings);
 
             if (!string.IsNullOrWhiteSpace(game.ExecutablePath))
             {
@@ -1441,8 +1481,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             var isDeferredFullMatch = chosenMode.Value == RecordingMode.FullMatch &&
                 (UsesBufferedFullMatch(savedProfile.GameId) ||
-                 savedProfile.GameId.Equals("lol", StringComparison.OrdinalIgnoreCase) ||
-                 savedProfile.GameId.Equals("darktide", StringComparison.OrdinalIgnoreCase));
+                 savedProfile.GameId.Equals("lol", StringComparison.OrdinalIgnoreCase));
             var modeLabel = chosenMode.Value switch
             {
                 RecordingMode.ReplayBufferAndHighlights => $"精華模式 · 按 {_settings.Hotkeys.SaveReplay} 存重播 / {_settings.Hotkeys.ToggleRecording} 手動錄影",
@@ -1564,7 +1603,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             ? RecordingMode.ReplayBufferAndHighlights
             : game.Profile.RecordingMode;
         if (game.Profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights ||
-            gameId is not ("lol" or "darktide"))
+            gameId != "lol")
         {
             await _recorder.StartAsync(
                 _ffmpegLocation.FfmpegPath,
@@ -1635,7 +1674,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             {
                 var integration = _activeIntegration;
                 DetachIntegration(integration);
-                if (integration.GameId == "lol" || UsesRiotMatchBuffer(integration.GameId) || IsContinuousOcrSessionGame(integration.GameId))
+                if (integration.GameId == "lol" || UsesBufferedFullMatch(integration.GameId))
                     integration.MatchEnded += CaptureResult;
                 try { await integration.StopMonitoringAsync(); }
                 finally { integration.MatchEnded -= CaptureResult; }
@@ -1711,7 +1750,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         gameId.Equals("r6_siege", StringComparison.OrdinalIgnoreCase);
 
     private static bool UsesBufferedFullMatch(string gameId) =>
-        UsesRiotMatchBuffer(gameId) || IsContinuousOcrSessionGame(gameId);
+        UsesRiotMatchBuffer(gameId) || IsContinuousOcrSessionGame(gameId) ||
+        gameId.Equals("darktide", StringComparison.OrdinalIgnoreCase);
 
     private bool IsCurrentGame(string gameId) =>
         string.Equals(_currentGame?.Profile.GameId, gameId, StringComparison.OrdinalIgnoreCase);
@@ -1725,7 +1765,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             var tftProfile = _settings.GameProfiles.FirstOrDefault(p =>
                 string.Equals(p.GameId, "tft", StringComparison.OrdinalIgnoreCase));
-            var profileDirty = false;
             if (tftProfile is null)
             {
                 tftProfile = new GameProfile
@@ -1742,19 +1781,15 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     ExecutablePath = _currentGame.ExecutablePath
                 };
                 _settings.GameProfiles.Add(tftProfile);
-                profileDirty = true;
             }
             else if (string.IsNullOrWhiteSpace(tftProfile.ExecutablePath) && !string.IsNullOrWhiteSpace(_currentGame.ExecutablePath))
             {
                 tftProfile.ExecutablePath = _currentGame.ExecutablePath;
-                profileDirty = true;
             }
 
-            if (profileDirty)
-            {
-                _settings = _settingsStore.Save(_settings);
-                SettingsUpdated?.Invoke(_settings);
-            }
+            tftProfile.LastOpenedUtc = DateTimeOffset.UtcNow;
+            _settings = _settingsStore.Save(_settings);
+            SettingsUpdated?.Invoke(_settings);
 
             if (_pendingModePromptGame is not null &&
                 string.Equals(_pendingModePromptGame.Profile.GameId, "lol", StringComparison.OrdinalIgnoreCase))

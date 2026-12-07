@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -8,6 +9,7 @@ namespace OwlRec.Core.Games;
 public sealed class DarktidePatternConfig
 {
     public List<string> HubPatterns { get; set; } = [];
+    public List<string> MissionNamePatterns { get; set; } = [];
     public List<string> MissionStartPatterns { get; set; } = [];
     public List<string> MissionEndPatterns { get; set; } = [];
     public List<string> VictoryPatterns { get; set; } = [];
@@ -28,9 +30,14 @@ public sealed class DarktidePatternConfig
 
         return new DarktidePatternConfig
         {
-            HubPatterns = ["hub_ship", "StateHub", "Mourningstar"],
-            MissionStartPatterns = ["mission_name[:=]\\s*([\\w\\-]+)", "StateGameplay", "coop_complete_objective"],
-            MissionEndPatterns = ["StateEndOfRound", "end_of_round", "StateMainMenu", "mission_completed", "mission_failed"],
+            HubPatterns = ["\\[PresenceManager\\] Activity changed \\w+ -> hub\\b"],
+            MissionNamePatterns = ["\\[StateLoading\\] \\[_start_loading\\].*mission_name\\((?!nil\\))([\\w-]+)\\)"],
+            MissionStartPatterns = ["\\[PresenceManager\\] Activity changed \\w+ -> mission\\b"],
+            MissionEndPatterns =
+            [
+                "\\[PresenceManager\\] Activity changed (?:mission|end_of_round) -> (?:loading|main_menu)\\b",
+                "\\[MechanismManager\\] Change mechanism .*->\"left_session\""
+            ],
             VictoryPatterns = ["end_result[:=]\\s*won", "mission_completed"],
             DefeatPatterns = ["end_result[:=]\\s*lost", "mission_failed"]
         };
@@ -49,10 +56,13 @@ public sealed record DarktideLineOutcome(
 public sealed class DarktideLogParser
 {
     private readonly List<Regex> _hubRegexes;
+    private readonly List<Regex> _missionNameRegexes;
     private readonly List<Regex> _startRegexes;
     private readonly List<Regex> _endRegexes;
     private readonly List<Regex> _victoryRegexes;
     private readonly List<Regex> _defeatRegexes;
+    private string? _loadedMissionName;
+    private bool _readingScore;
 
     public bool InMission { get; private set; }
     public string? CurrentMissionName { get; private set; }
@@ -61,6 +71,7 @@ public sealed class DarktideLogParser
     public DarktideLogParser(DarktidePatternConfig config)
     {
         _hubRegexes = Compile(config.HubPatterns);
+        _missionNameRegexes = Compile(config.MissionNamePatterns);
         _startRegexes = Compile(config.MissionStartPatterns);
         _endRegexes = Compile(config.MissionEndPatterns);
         _victoryRegexes = Compile(config.VictoryPatterns);
@@ -72,6 +83,8 @@ public sealed class DarktideLogParser
         InMission = false;
         CurrentMissionName = null;
         LastOutcome = null;
+        _loadedMissionName = null;
+        _readingScore = false;
     }
 
     public DarktideLineOutcome ProcessLine(string line)
@@ -79,6 +92,26 @@ public sealed class DarktideLogParser
         if (string.IsNullOrWhiteSpace(line))
         {
             return new DarktideLineOutcome(false, false, false, null, null, null);
+        }
+
+        foreach (var rx in _missionNameRegexes)
+        {
+            var name = rx.Match(line);
+            if (name.Groups[1].Success)
+                _loadedMissionName = name.Groups[1].Value;
+        }
+
+        if (InMission && line.Contains("[StateGameScore] _present_end_of_round_view", StringComparison.Ordinal))
+            _readingScore = true;
+        if (_readingScore)
+        {
+            var result = line.Trim();
+            if (result is "round_won = true," or "round_won = false,")
+            {
+                LastOutcome = result == "round_won = true," ? "Win" : "Lose";
+                return EndMission(false, "StateGameScore.round_won");
+            }
+            if (result == "}") _readingScore = false;
         }
 
         foreach (var rx in _victoryRegexes)
@@ -94,11 +127,7 @@ public sealed class DarktideLogParser
         {
             if (rx.IsMatch(line))
             {
-                var ended = InMission;
-                InMission = false;
-                var prevMission = CurrentMissionName;
-                CurrentMissionName = null;
-                return new DarktideLineOutcome(true, false, ended, prevMission, LastOutcome, $"Hub:{rx}");
+                return EndMission(true, $"Hub:{rx}");
             }
         }
 
@@ -106,11 +135,7 @@ public sealed class DarktideLogParser
         {
             if (rx.IsMatch(line))
             {
-                var ended = InMission;
-                InMission = false;
-                var prevMission = CurrentMissionName;
-                CurrentMissionName = null;
-                return new DarktideLineOutcome(false, false, ended, prevMission, LastOutcome, $"End:{rx}");
+                return EndMission(false, $"End:{rx}");
             }
         }
 
@@ -131,6 +156,7 @@ public sealed class DarktideLogParser
                 if (!InMission)
                 {
                     InMission = true;
+                    CurrentMissionName ??= _loadedMissionName;
                     LastOutcome = null;
                     return new DarktideLineOutcome(false, true, false, CurrentMissionName, null, $"Start:{rx}");
                 }
@@ -140,6 +166,13 @@ public sealed class DarktideLogParser
         }
 
         return new DarktideLineOutcome(false, false, false, null, null, null);
+    }
+
+    private DarktideLineOutcome EndMission(bool hub, string rule)
+    {
+        var outcome = new DarktideLineOutcome(hub, false, InMission, CurrentMissionName, LastOutcome, rule);
+        Reset();
+        return outcome;
     }
 
     private static List<Regex> Compile(IEnumerable<string> patterns)
@@ -222,10 +255,13 @@ public sealed class DarktideIntegration : IGameIntegration
 
     public Task StartMonitoringAsync(int processId, CancellationToken ct = default)
     {
+        using var process = Process.GetProcessById(processId);
+        var startedUtc = process.StartTime.ToUniversalTime();
         _parser.Reset();
         _activeLogFile = null;
         _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _tailTask = Task.Run(() => TailLoopAsync(_cts.Token), CancellationToken.None);
+        var token = _cts.Token;
+        _tailTask = Task.Run(() => TailLoopAsync(startedUtc, token), CancellationToken.None);
         return Task.CompletedTask;
     }
 
@@ -261,22 +297,21 @@ public sealed class DarktideIntegration : IGameIntegration
         }
     }
 
-    private async Task TailLoopAsync(CancellationToken ct)
+    private async Task TailLoopAsync(DateTime startedUtc, CancellationToken ct)
     {
         var logsDir = GetDefaultConsoleLogsDirectory();
         long offset = 0;
+        var bootstrap = true;
 
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                var latest = FindLatestLogFile(logsDir);
+                var latest = FindLatestLogFile(logsDir, startedUtc);
                 if (!string.IsNullOrEmpty(latest) && !string.Equals(latest, _activeLogFile, StringComparison.OrdinalIgnoreCase))
                 {
                     _activeLogFile = latest;
-                    var fi = new FileInfo(latest);
-                    // Start near end of existing log (last 32KB) so we catch current mission state without replaying hours of history.
-                    offset = Math.Max(0, fi.Length - 32768);
+                    offset = 0;
                 }
 
                 if (!string.IsNullOrEmpty(_activeLogFile) && File.Exists(_activeLogFile))
@@ -290,9 +325,17 @@ public sealed class DarktideIntegration : IGameIntegration
                         string? line;
                         while ((line = await sr.ReadLineAsync(ct)) is not null)
                         {
-                            HandleParsedLine(line);
+                            var outcome = _parser.ProcessLine(line);
+                            if (!bootstrap) HandleParsedLine(line, outcome);
                         }
                         offset = fs.Position;
+                        if (bootstrap)
+                        {
+                            bootstrap = false;
+                            if (_parser.InMission)
+                                HandleParsedLine("Current mission", new DarktideLineOutcome(
+                                    false, true, false, _parser.CurrentMissionName, null, "Current mission"));
+                        }
                     }
                 }
             }
@@ -316,9 +359,8 @@ public sealed class DarktideIntegration : IGameIntegration
         }
     }
 
-    private void HandleParsedLine(string line)
+    private void HandleParsedLine(string line, DarktideLineOutcome outcome)
     {
-        var outcome = _parser.ProcessLine(line);
         if (outcome.MatchedRule is null) return;
 
         var now = DateTimeOffset.UtcNow;
@@ -359,11 +401,12 @@ public sealed class DarktideIntegration : IGameIntegration
         }
     }
 
-    private static string? FindLatestLogFile(string logsDir)
+    private static string? FindLatestLogFile(string logsDir, DateTime startedUtc)
     {
         if (!Directory.Exists(logsDir)) return null;
         return new DirectoryInfo(logsDir)
             .GetFiles("console-*.log")
+            .Where(f => f.CreationTimeUtc >= startedUtc.AddSeconds(-2))
             .OrderByDescending(f => f.LastWriteTimeUtc)
             .FirstOrDefault()
             ?.FullName;

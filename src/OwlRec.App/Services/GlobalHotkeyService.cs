@@ -45,6 +45,9 @@ public sealed class GlobalHotkeyService : IDisposable
 
     private readonly IntPtr _hwnd;
     private readonly HwndSource _source;
+    private readonly DispatcherTimer _primaryPollTimer;
+    private readonly Dictionary<int, (uint Modifiers, int Key, bool WasDown)> _primaryFallbacks = [];
+    private (string? Replay, string? Record)? _appliedShortcuts;
     private readonly DispatcherTimer _modePickerPollTimer;
     private readonly bool[] _prevChoiceDown = new bool[6];
     private readonly long[] _lastChoiceTick = new long[6];
@@ -63,6 +66,12 @@ public sealed class GlobalHotkeyService : IDisposable
         _source = HwndSource.FromHwnd(hwnd) ?? throw new InvalidOperationException("無法建立 HwndSource。");
         _source.AddHook(WndProc);
 
+        _primaryPollTimer = new DispatcherTimer(DispatcherPriority.Input, _source.Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(16)
+        };
+        _primaryPollTimer.Tick += OnPrimaryPollTick;
+
         _modePickerPollTimer = new DispatcherTimer(DispatcherPriority.Input, _source.Dispatcher)
         {
             Interval = TimeSpan.FromMilliseconds(12)
@@ -72,9 +81,13 @@ public sealed class GlobalHotkeyService : IDisposable
 
     public void ApplySettings(HotkeySettings settings)
     {
+        var shortcuts = (settings.SaveReplay, settings.ToggleRecording);
+        if (_appliedShortcuts == shortcuts) return;
+        _appliedShortcuts = shortcuts;
         UnregisterPrimaryHotkeys();
         TryRegister(IdSaveReplay, settings.SaveReplay);
         TryRegister(IdToggleRec, settings.ToggleRecording);
+        if (_primaryFallbacks.Count > 0) _primaryPollTimer.Start();
     }
 
     public void RegisterModePickerHotkeys()
@@ -196,11 +209,45 @@ public sealed class GlobalHotkeyService : IDisposable
     {
         if (string.IsNullOrWhiteSpace(combo)) return;
         if (!TryParseHotkey(combo, out var mods, out var vk)) return;
-        RegisterHotKey(_hwnd, id, mods | MOD_NOREPEAT, vk);
+        if (id == IdToggleRec &&
+            !string.IsNullOrWhiteSpace(_appliedShortcuts?.Replay) &&
+            TryParseHotkey(_appliedShortcuts.Value.Replay!, out var replayMods, out var replayVk) &&
+            (mods, vk) == (replayMods, replayVk)) return;
+
+        if (!RegisterHotKey(_hwnd, id, mods | MOD_NOREPEAT, vk))
+        {
+            _primaryFallbacks[id] = (mods, (int)vk, IsVkDown((int)vk));
+        }
+    }
+
+    private void OnPrimaryPollTick(object? sender, EventArgs e)
+    {
+        var modifiers = (IsVkDown(VK_CONTROL) ? MOD_CONTROL : 0) |
+                        (IsVkDown(VK_SHIFT) ? MOD_SHIFT : 0) |
+                        (IsVkDown(VK_MENU) ? MOD_ALT : 0);
+        PollPrimaryShortcut(IdSaveReplay, modifiers);
+        PollPrimaryShortcut(IdToggleRec, modifiers);
+    }
+
+    private void PollPrimaryShortcut(int id, uint modifiers)
+    {
+        if (!_primaryFallbacks.TryGetValue(id, out var shortcut)) return;
+        var down = IsVkDown(shortcut.Key);
+        _primaryFallbacks[id] = (shortcut.Modifiers, shortcut.Key, down);
+        if (down && !shortcut.WasDown && modifiers == shortcut.Modifiers)
+            InvokePrimaryShortcut(id);
+    }
+
+    private void InvokePrimaryShortcut(int id)
+    {
+        if (id == IdSaveReplay) SaveReplayPressed?.Invoke();
+        else ToggleRecordingPressed?.Invoke();
     }
 
     private void UnregisterPrimaryHotkeys()
     {
+        _primaryPollTimer.Stop();
+        _primaryFallbacks.Clear();
         UnregisterHotKey(_hwnd, IdSaveReplay);
         UnregisterHotKey(_hwnd, IdToggleRec);
     }
@@ -218,11 +265,8 @@ public sealed class GlobalHotkeyService : IDisposable
             switch (wParam.ToInt32())
             {
                 case IdSaveReplay:
-                    SaveReplayPressed?.Invoke();
-                    handled = true;
-                    break;
                 case IdToggleRec:
-                    ToggleRecordingPressed?.Invoke();
+                    InvokePrimaryShortcut(wParam.ToInt32());
                     handled = true;
                     break;
                 case IdModeChoice1:

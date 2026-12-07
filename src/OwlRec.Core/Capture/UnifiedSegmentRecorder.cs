@@ -33,6 +33,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     private string _currentGameName = "通用遊戲";
     private RecordingMode _currentMode = RecordingMode.ReplayBufferAndHighlights;
     private string _sessionId = string.Empty;
+    private IReadOnlyList<string>? _lastReplaySegments;
     private bool _disposed;
 
     public bool IsRunning => _ffmpegProcess is { HasExited: false };
@@ -81,6 +82,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             _currentGameName = gameName;
             _currentMode = mode;
             _sessionId = Guid.NewGuid().ToString("N");
+            _lastReplaySegments = null;
             _activeEncoder = EncoderProber.ResolveEncoder(settings.EncoderPreference, settings.VideoCodec, availableEncoders);
 
             _sessionBufferDir = Path.Combine(_paths.BufferRootDir, $"{DateTimeOffset.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}"[..24]);
@@ -330,6 +332,11 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         {
             return null;
         }
+        if (clipType == ClipType.ManualReplay && _lastReplaySegments is not null &&
+            files.SequenceEqual(_lastReplaySegments, StringComparer.OrdinalIgnoreCase))
+        {
+            return null;
+        }
 
         Directory.CreateDirectory(_settings.OutputDirectory);
         var gameSubDir = Path.Combine(_settings.OutputDirectory, SanitizeFileName(gameName));
@@ -402,6 +409,8 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         metadata.EncoderUsed = _activeEncoder;
         metadata.Resolution = _settings.Resolution.ToString();
         metadata.Fps = _settings.Fps;
+
+        if (clipType == ClipType.ManualReplay) _lastReplaySegments = files;
 
         return new ClipRecord
         {

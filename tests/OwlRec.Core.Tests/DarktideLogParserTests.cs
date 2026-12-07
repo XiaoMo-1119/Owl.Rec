@@ -5,6 +5,50 @@ namespace OwlRec.Core.Tests;
 
 public sealed class DarktideLogParserTests
 {
+    [Theory]
+    [InlineData("true", "Win")]
+    [InlineData("false", "Lose")]
+    public void DetectsOneMissionFromNativeLoadingPresenceAndScoreLines(string roundWon, string result)
+    {
+        var parser = new DarktideLogParser(DarktidePatternConfig.LoadFromFile(
+            Path.Combine(AppContext.BaseDirectory, "Config", "darktide_patterns.json")));
+
+        Assert.False(parser.ProcessLine(
+            "[Lua] INFO [StateLoading] [_start_loading] needs_load_level(true), mission_name(hub_ship)").IsMissionStart);
+        Assert.False(parser.ProcessLine(
+            "[Lua] INFO [PresenceManager] Activity changed loading -> hub").IsMissionStart);
+        Assert.False(parser.ProcessLine(
+            "[Lua] INFO [StateLoading] [_start_loading] needs_load_level(true), mission_name(km_station)").IsMissionStart);
+        Assert.False(parser.ProcessLine(
+            "[Lua] INFO [PresenceManager] Activity changed loading -> training_grounds").IsMissionStart);
+
+        var start = parser.ProcessLine("[Lua] INFO [PresenceManager] Activity changed loading -> mission");
+        Assert.True(start.IsMissionStart);
+        Assert.Equal("km_station", start.MissionName);
+        Assert.False(parser.ProcessLine("[Lua] INFO [PresenceManager] Activity changed loading -> mission").IsMissionStart);
+        Assert.False(parser.ProcessLine("A log line that mentions Mourningstar or end_of_round").IsMissionEnd);
+        Assert.False(parser.ProcessLine("[Lua] INFO [PresenceManager] Activity changed mission -> end_of_round").IsMissionEnd);
+        Assert.False(parser.ProcessLine("[Lua] INFO [StateGameScore] _present_end_of_round_view, view_context: {").IsMissionEnd);
+
+        var end = parser.ProcessLine($"    round_won = {roundWon},");
+        Assert.True(end.IsMissionEnd);
+        Assert.Equal(result, end.Outcome);
+        Assert.Equal("km_station", end.MissionName);
+        Assert.False(parser.ProcessLine("[Lua] INFO [PresenceManager] Activity changed end_of_round -> loading").IsMissionEnd);
+        Assert.False(parser.InMission);
+    }
+
+    [Fact]
+    public void EndsAbandonedMissionOnceEvenWithoutScore()
+    {
+        var parser = new DarktideLogParser(DarktidePatternConfig.LoadFromFile("missing-patterns.json"));
+        Assert.True(parser.ProcessLine("[Lua] INFO [PresenceManager] Activity changed loading -> mission").IsMissionStart);
+        var end = parser.ProcessLine("[Lua] INFO [MechanismManager] Change mechanism <none>->\"left_session\"");
+        Assert.True(end.IsMissionEnd);
+        Assert.Null(end.Outcome);
+        Assert.False(parser.ProcessLine("[Lua] INFO [PresenceManager] Activity changed mission -> loading").IsMissionEnd);
+    }
+
     [Fact]
     public void DetectsMissionStartAndEndWhileIgnoringHub()
     {

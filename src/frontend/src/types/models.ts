@@ -99,6 +99,7 @@ export interface GameProfile {
   preRollSeconds: number;
   postRollSeconds: number;
   executablePath?: string | null;
+  lastOpenedUtc?: string | null;
 }
 
 export interface HotkeySettings {

@@ -219,6 +219,7 @@ public sealed class GameProfile
     public int PreRollSeconds { get; set; } = 30;
     public int PostRollSeconds { get; set; } = 8;
     public string? ExecutablePath { get; set; }
+    public DateTimeOffset? LastOpenedUtc { get; set; }
 
     public bool IsEventEnabled(TimelineEventType eventType) =>
         EventFilter.IsEnabled(eventType == TimelineEventType.Multikill &&

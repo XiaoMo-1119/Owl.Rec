@@ -468,13 +468,14 @@ export function GamesPage({
 
   const filteredProfiles = useMemo(() => {
     const q = profileSearch.trim().toLowerCase();
-    if (!q) return settings.gameProfiles;
-    return settings.gameProfiles.filter(
+    const matches = !q ? [...settings.gameProfiles] : settings.gameProfiles.filter(
       (p) =>
         p.displayName.toLowerCase().includes(q) ||
         p.gameId.toLowerCase().includes(q) ||
         p.processNames.some((proc) => proc.toLowerCase().includes(q))
     );
+    const lastOpened = (profile: GameProfile) => Date.parse(profile.lastOpenedUtc ?? '') || 0;
+    return matches.sort((a, b) => lastOpened(b) - lastOpened(a));
   }, [settings.gameProfiles, profileSearch]);
 
   const handleJumpToGame = (gameId: string) => {
