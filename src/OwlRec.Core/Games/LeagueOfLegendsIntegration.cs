@@ -128,6 +128,9 @@ public sealed class LeagueEventParser
                 double? eventGameTime = ev.TryGetProperty("EventTime", out var etEl) && etEl.ValueKind == JsonValueKind.Number
                     ? etEl.GetDouble()
                     : currentGameTime;
+                var eventTimestamp = currentGameTime.HasValue && eventGameTime.HasValue
+                    ? timestampUtc.AddSeconds(-Math.Max(0, currentGameTime.Value - eventGameTime.Value))
+                    : timestampUtc;
 
                 switch (eventName)
                 {
@@ -145,17 +148,17 @@ public sealed class LeagueEventParser
                         if (MatchesSelf(rawKiller, activeIdentifiers))
                         {
                             var killLabel = string.IsNullOrEmpty(victim) ? "擊殺" : $"擊殺 {victim}";
-                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Kill, killLabel, timestampUtc, metadata, eventGameTime));
+                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Kill, killLabel, eventTimestamp, metadata, eventGameTime));
                         }
                         else if (MatchesSelf(rawVictim, activeIdentifiers))
                         {
                             var deathLabel = string.IsNullOrEmpty(killer) ? "陣亡" : $"陣亡 ({killer})";
-                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Death, deathLabel, timestampUtc, metadata, eventGameTime));
+                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Death, deathLabel, eventTimestamp, metadata, eventGameTime));
                         }
                         else if (assisters.Any(a => MatchesSelf(a, activeIdentifiers)))
                         {
                             var assistLabel = string.IsNullOrEmpty(victim) ? "助攻" : $"助攻 ({victim})";
-                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Assist, assistLabel, timestampUtc, metadata, eventGameTime));
+                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Assist, assistLabel, eventTimestamp, metadata, eventGameTime));
                         }
                         break;
 
@@ -172,7 +175,7 @@ public sealed class LeagueEventParser
                                 >= 5 => "五殺 PENTA",
                                 _ => $"{streak} 連殺"
                             };
-                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Multikill, label, timestampUtc, metadata, eventGameTime));
+                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Multikill, label, eventTimestamp, metadata, eventGameTime));
                         }
                         break;
 
@@ -192,7 +195,7 @@ public sealed class LeagueEventParser
                                 _ => "虛空幼蟲"
                             };
                             var label = stolen ? $"搶下{objName}" : $"擊殺{objName}";
-                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Objective, label, timestampUtc, metadata, eventGameTime));
+                            newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Objective, label, eventTimestamp, metadata, eventGameTime));
                         }
                         break;
 
@@ -205,7 +208,7 @@ public sealed class LeagueEventParser
                             metadata.Result = gameEndResult;
                             if (eventGameTime.HasValue)
                             {
-                                metadata.MatchDurationSeconds = Math.Max(metadata.MatchDurationSeconds ?? 0, eventGameTime.Value);
+                                metadata.MatchDurationSeconds = Math.Max(0, eventGameTime.Value);
                             }
                         }
                         break;
@@ -391,17 +394,17 @@ public sealed class LeagueOfLegendsIntegration : IGameIntegration
     public event Action<DetectedGameEvent>? GameEventDetected;
     public event Action<string?>? TftModeDetected;
 
-    public LeagueOfLegendsIntegration()
+    public LeagueOfLegendsIntegration() : this(new HttpClient(new HttpClientHandler
     {
-        var handler = new HttpClientHandler
-        {
-            ServerCertificateCustomValidationCallback = (req, _, _, _) =>
-                req.RequestUri is not null &&
-                req.RequestUri.Host == "127.0.0.1" &&
-                req.RequestUri.Port == 2999
-        };
-        _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(2) };
+        ServerCertificateCustomValidationCallback = (req, _, _, _) =>
+            req.RequestUri is not null &&
+            req.RequestUri.Host == "127.0.0.1" &&
+            req.RequestUri.Port == 2999
+    }) { Timeout = TimeSpan.FromSeconds(2) })
+    {
     }
+
+    internal LeagueOfLegendsIntegration(HttpClient http) => _http = http;
 
     public Task StartMonitoringAsync(int processId, CancellationToken ct = default) =>
         StartMonitoringAsync(processId, executablePath: null, probeTftOnly: false, ct);
@@ -440,11 +443,12 @@ public sealed class LeagueOfLegendsIntegration : IGameIntegration
                 "英雄聯盟",
                 BuildMatchTitle(_latestMetadata),
                 _latestMetadata,
-                DateTimeOffset.UtcNow));
+                DateTimeOffset.UtcNow,
+                _latestMetadata?.MatchDurationSeconds));
         }
     }
 
-    private async Task PollLoopAsync(int processId, string? executablePath, CancellationToken ct)
+    internal async Task PollLoopAsync(int processId, string? executablePath, CancellationToken ct)
     {
         var logDirectories = ResolveR3dLogDirectories(executablePath);
         var tail = new RiotLogTail(processId);
@@ -470,6 +474,7 @@ public sealed class LeagueOfLegendsIntegration : IGameIntegration
                 if (!_probeTftOnly)
                 {
                     _latestMetadata = frame.Metadata;
+                    var attachedAfterMatch = frame.GameEnded && !_inMatch;
 
                     if (frame.MatchActive && !_inMatch)
                     {
@@ -479,12 +484,13 @@ public sealed class LeagueOfLegendsIntegration : IGameIntegration
                             "英雄聯盟",
                             BuildMatchTitle(frame.Metadata),
                             frame.Metadata,
-                            now));
+                            now,
+                            frame.Metadata.MatchDurationSeconds));
                     }
 
                     foreach (var ev in frame.NewEvents)
                     {
-                        GameEventDetected?.Invoke(ev);
+                        GameEventDetected?.Invoke(ev with { SuppressNotification = attachedAfterMatch });
                     }
 
                     if (frame.GameEnded && _inMatch)
@@ -495,12 +501,14 @@ public sealed class LeagueOfLegendsIntegration : IGameIntegration
                             "英雄聯盟",
                             BuildMatchTitle(frame.Metadata),
                             frame.Metadata,
-                            now));
-                        _parser.Reset();
+                            now,
+                            frame.Metadata.MatchDurationSeconds));
+                        // The endpoint keeps serving this match's full event history after GameEnd.
+                        break;
                     }
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 break;
             }

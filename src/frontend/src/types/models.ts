@@ -55,6 +55,7 @@ export interface ClipMetadata {
   sessionId?: string | null;
   matchDurationSeconds?: number | null;
   chapters?: HighlightChapter[];
+  hasRebasedChapters?: boolean;
 }
 
 export interface ClipRecord {

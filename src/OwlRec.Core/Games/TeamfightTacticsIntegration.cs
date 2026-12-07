@@ -29,8 +29,12 @@ public sealed class TftEventParser
     private static readonly Regex WinStreak = new(@"\bwin[\s_-]*streak\s*[:=]?\s*(\d+)\b", LogOptions);
     private static readonly Regex Stage = new(@"\b(?:stage|round)\s*[:=]?\s*(\d+\s*[-–—]\s*\d+)\b", LogOptions);
     private static readonly Regex LevelUpLog = new(@"\b(?:level(?:ed)?[\s_-]*up|player[\s_-]*level)\s*[:=]?\s*([1-9]|10)\b", LogOptions);
-    private static readonly Regex ThreeStar = new(@"\b3[\s_-]*star\b|三星|3\s*[星★]", LogOptions);
-    private static readonly Regex TwoStar = new(@"\b2[\s_-]*star\b|二星|兩星|两星|2\s*[星★]", LogOptions);
+    private static readonly Regex RiotLogPrefix = new(@"^\s*[0-9]+(?:\.[0-9]+)?\s*\|\s*[A-Z]+\s*\|\s*", LogOptions);
+    private static readonly Regex StarUpgrade = new(
+        @"^(?<player>.{1,64}?)(?:\s+(?:has\s+)?upgraded\s+(?<unit>(?:(?!\bupgraded\b).){1,128}?)\s+to\b|\s*(?:已)?[將将]\s*(?<unit>[^\s:：]{1,64})\s*(?:升[至為为]|合成)|\s*(?:已)?合成)(?<target>.*)$",
+        LogOptions);
+    private static readonly Regex ThreeStar = new(@"^\s*(?:a\s+)?(?:3[\s_-]*star\b|三星|3\s*[星★]|★★★(?!★))", LogOptions);
+    private static readonly Regex TwoStar = new(@"^\s*(?:a\s+)?(?:2[\s_-]*star\b|[二兩两]星|2\s*[星★]|★★(?!★))", LogOptions);
     private static readonly Regex Objective = new(@"\b(carousel|augment)\b", LogOptions);
     private static readonly Regex RoundLoss = new(@"\bround[\s:_-]*(?:loss|lost|defeat)\b|\b(?:lost|lose)\s+(?:the\s+)?round\b", LogOptions);
     private static readonly Regex RoundWin = new(@"\bround[\s:_-]*(?:win|won|victory)\b|\bwon\s+(?:the\s+)?round\b|\bplayer[\s:_-]*eliminat(?:ed|ion)\b", LogOptions);
@@ -40,8 +44,6 @@ public sealed class TftEventParser
     private static readonly Regex HudLevel = new(@"(?:Lv\.?|Lvl\.?|等級|等级)\s*([1-9]|10)\b", LogOptions);
     private static readonly Regex HudCarousel = new(@"\bCAROUSEL\b|共同[選选]秀|[選选]秀", LogOptions);
     private static readonly Regex HudAugment = new(@"\bAUGMENT\b|增幅[裝装]置|海克斯[強强]化|[強强]化符文|[選选][擇择](?:海克斯|增幅|符文)", LogOptions);
-    private static readonly Regex HudThreeStar = new(@"\b3[\s_-]*STAR\b|三星|3\s*[星★]|★★★|升[至為为]\s*3\s*星", LogOptions);
-    private static readonly Regex HudTwoStar = new(@"\b2[\s_-]*STAR\b|二星|兩星|两星|2\s*[星★]|★★|升[至為为]\s*2\s*星", LogOptions);
     private static readonly Regex HudWinStreak = new(@"(\d+)\s*(?:WIN[\s_-]*STREAK|[連连][勝胜])|(?:[連连][勝胜]|WIN[\s_-]*STREAK)\s*[:：]?\s*(\d+)", LogOptions);
     private static readonly Regex HudPlacementRank = new(@"\b([1-8])(?:ST|ND|RD|TH)\b(?:\s*PLACE)?|第\s*([1-8一二三四五六七八])\s*名", LogOptions);
     private static readonly Regex HudRoundLoss = new(@"\b(?:ROUND[\s_-]*LOSS|DEFEAT|YOU\s+WERE\s+ELIMINATED|ELIMINATED)\b|回合失利|[敗败]北|失[敗败]|已被淘汰", LogOptions);
@@ -55,6 +57,8 @@ public sealed class TftEventParser
     private DateTimeOffset? _lastStageConfirmedUtc;
     private string? _lastStageSeen;
     private string? _activePlayerName;
+    private string? _upgradeRiotId;
+    private string? _upgradeDisplayName;
     private int? _lastPlayerLevel;
     private int? _pendingHudLevel;
     private int _pendingLevelConfirmations;
@@ -78,6 +82,8 @@ public sealed class TftEventParser
         _lastStageConfirmedUtc = null;
         _lastStageSeen = null;
         _activePlayerName = null;
+        _upgradeRiotId = null;
+        _upgradeDisplayName = null;
         _lastPlayerLevel = null;
         _pendingHudLevel = null;
         _pendingLevelConfirmations = 0;
@@ -120,6 +126,7 @@ public sealed class TftEventParser
             if (!string.IsNullOrWhiteSpace(playerName))
             {
                 _activePlayerName = playerName;
+                UpdateUpgradeOwner(activePlayer, RiotLocalClient.Property(root, "allPlayers"), playerName);
             }
 
             var liveEvents = new List<DetectedGameEvent>();
@@ -220,10 +227,7 @@ public sealed class TftEventParser
         var lvl = LevelUpLog.Match(line);
         if (lvl.Success)
             return new DetectedGameEvent(Id, TimelineEventType.Assist, $"升級 (Lv.{lvl.Groups[1].Value})", timestampUtc);
-        if (ThreeStar.IsMatch(line))
-            return new DetectedGameEvent(Id, TimelineEventType.Multikill, "三星升級", timestampUtc);
-        if (TwoStar.IsMatch(line))
-            return new DetectedGameEvent(Id, TimelineEventType.Multikill, "二星升級", timestampUtc);
+        if (ParseOwnedStarUpgrade(RiotLogPrefix.Replace(line, string.Empty), timestampUtc) is { } upgrade) return upgrade;
         if (RoundLoss.IsMatch(line))
             return new DetectedGameEvent(Id, TimelineEventType.Death, "回合失利", timestampUtc);
         if (RoundWin.IsMatch(line))
@@ -608,16 +612,68 @@ public sealed class TftEventParser
             }
         }
 
-        if (HudThreeStar.IsMatch(text) && AllowHudEvent("3star", timestampUtc, 10))
+        foreach (var line in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            events.Add(new DetectedGameEvent(Id, TimelineEventType.Multikill, "三星升級", timestampUtc));
-        }
-        else if (HudTwoStar.IsMatch(text) && AllowHudEvent("2star", timestampUtc, 8))
-        {
-            events.Add(new DetectedGameEvent(Id, TimelineEventType.Multikill, "二星升級", timestampUtc));
+            if (ParseOwnedStarUpgrade(line, timestampUtc) is { } upgrade) events.Add(upgrade);
         }
 
         return events;
+    }
+
+    private void UpdateUpgradeOwner(JsonElement activePlayer, JsonElement roster, string playerName)
+    {
+        _upgradeRiotId = playerName.Contains('#') ? NormalizeRiotId(playerName) : null;
+        _upgradeDisplayName = null;
+        if (roster.ValueKind != JsonValueKind.Array) return;
+
+        var displayName = RiotLocalClient.Text(activePlayer, "riotIdGameName") ?? playerName.Split('#')[0].Trim();
+        var matchingPlayers = 0;
+        foreach (var player in roster.EnumerateArray())
+        {
+            var riotId = RiotLocalClient.Text(player, "riotId") ?? RiotLocalClient.Text(player, "summonerName");
+            var name = RiotLocalClient.Text(player, "riotIdGameName") ?? riotId?.Split('#')[0].Trim();
+            if (!string.Equals(name, displayName, StringComparison.OrdinalIgnoreCase)) continue;
+
+            if (++matchingPlayers > 1 ||
+                (_upgradeRiotId is not null && riotId?.Contains('#') == true &&
+                 !string.Equals(NormalizeRiotId(riotId), _upgradeRiotId, StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+        }
+
+        if (matchingPlayers == 1) _upgradeDisplayName = displayName;
+    }
+
+    private static string NormalizeRiotId(string name)
+    {
+        var tagIndex = name.IndexOf('#');
+        return tagIndex < 0 ? name.Trim() : $"{name[..tagIndex].Trim()}#{name[(tagIndex + 1)..].Trim()}";
+    }
+
+    private DetectedGameEvent? ParseOwnedStarUpgrade(string line, DateTimeOffset timestampUtc)
+    {
+        if (_upgradeRiotId is null && _upgradeDisplayName is null) return null;
+
+        var match = StarUpgrade.Match(line.Trim());
+        if (!match.Success) return null;
+
+        var player = NormalizeRiotId(match.Groups["player"].Value.TrimEnd(' ', '\t', ':', '：'));
+        var expectedName = player.Contains('#') ? _upgradeRiotId : _upgradeDisplayName;
+        if (!string.Equals(player, expectedName, StringComparison.OrdinalIgnoreCase)) return null;
+
+        var target = match.Groups["target"].Value;
+        var unit = match.Groups["unit"].Success ? match.Groups["unit"].Value.Trim() : target.Trim();
+        if (ThreeStar.IsMatch(target))
+        {
+            return AllowHudEvent($"3star:{unit}", timestampUtc, 10)
+                ? new DetectedGameEvent(Id, TimelineEventType.Multikill, "三星升級", timestampUtc)
+                : null;
+        }
+
+        return TwoStar.IsMatch(target) && AllowHudEvent($"2star:{unit}", timestampUtc, 8)
+            ? new DetectedGameEvent(Id, TimelineEventType.Multikill, "二星升級", timestampUtc)
+            : null;
     }
 
     private bool AllowHudEvent(string key, DateTimeOffset now, double cooldownSeconds)
@@ -639,8 +695,8 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
         new NormalizedRect(0.38, 0.00, 0.11, 0.05), // 0: Top-center Stage badge ONLY (1-1, 2-1, etc.)
         new NormalizedRect(0.24, 0.14, 0.52, 0.28), // 1: Center-upper Placement / Victory / Defeat / Carousel / Augment banners
         new NormalizedRect(0.13, 0.77, 0.15, 0.08), // 2: Bottom-left Tactician Level HUD (Lv. 4, 等級 5)
-        new NormalizedRect(0.68, 0.12, 0.31, 0.48), // 3: Mid-right star-up & streak feed
-        new NormalizedRect(0.01, 0.50, 0.32, 0.26), // 4: Bottom-left chat/system notices (star-up, streaks)
+        new NormalizedRect(0.68, 0.12, 0.31, 0.48) { PreserveLines = true }, // 3: Mid-right star-up & streak feed
+        new NormalizedRect(0.01, 0.50, 0.32, 0.26) { PreserveLines = true }, // 4: Bottom-left chat/system notices (star-up, streaks)
         new NormalizedRect(0.84, 0.16, 0.16, 0.64)  // 5: Right scoreboard roster & player Tactician HP
     ];
 

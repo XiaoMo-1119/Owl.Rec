@@ -134,6 +134,33 @@ public sealed class ClipMetadata
     public string? SessionId { get; set; }
     public double? MatchDurationSeconds { get; set; }
     public List<HighlightChapter> Chapters { get; set; } = [];
+    public bool HasRebasedChapters { get; set; }
+
+    internal ClipMetadata ForVideoRange(double startSeconds, double endSeconds)
+    {
+        var metadata = (ClipMetadata)MemberwiseClone();
+        metadata.Chapters = [];
+        metadata.HasRebasedChapters = true;
+
+        foreach (var chapter in Chapters ?? [])
+        {
+            var start = Math.Max(chapter.StartSeconds, startSeconds);
+            var end = Math.Min(chapter.EndSeconds, endSeconds);
+            if (end <= start) continue;
+
+            var span = chapter.EndSeconds - chapter.StartSeconds;
+            var gameSpan = chapter.GameEndSeconds - chapter.GameStartSeconds;
+            metadata.Chapters.Add(chapter with
+            {
+                StartSeconds = start - startSeconds,
+                EndSeconds = end - startSeconds,
+                GameStartSeconds = chapter.GameStartSeconds + gameSpan * ((start - chapter.StartSeconds) / span),
+                GameEndSeconds = chapter.GameStartSeconds + gameSpan * ((end - chapter.StartSeconds) / span)
+            });
+        }
+
+        return metadata;
+    }
 }
 
 public sealed class ClipRecord

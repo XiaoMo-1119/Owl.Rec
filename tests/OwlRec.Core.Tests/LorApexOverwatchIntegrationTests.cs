@@ -348,7 +348,8 @@ public class LorApexOverwatchIntegrationTests
         var augment = parser.ParseHudText("選擇增幅裝置 AUGMENT", t0.AddSeconds(35));
         Assert.Contains(augment, e => e.EventType == TimelineEventType.Objective && e.Label == "增幅裝置");
 
-        var star3 = parser.ParseHudText("三星升級 Jinx ★★★", t0.AddSeconds(45));
+        parser.ParseLiveClientJson("""{"activePlayer":{"riotId":"Player#123"},"gameData":{"gameMode":"TFT","gameTime":45}}""", t0.AddSeconds(45));
+        var star3 = parser.ParseHudText("Player#123 已將 Jinx 升至 ★★★", t0.AddSeconds(45));
         Assert.Contains(star3, e => e.EventType == TimelineEventType.Multikill && e.Label == "三星升級");
 
         var win = parser.ParseHudText("回合勝利 ROUND WIN", t0.AddSeconds(55));

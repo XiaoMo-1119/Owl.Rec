@@ -406,7 +406,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         };
     }
 
-    public async Task<(string PartPath, double DurationSeconds, List<TimelineEvent> Events)?> ExportRangePartAsync(
+    public async Task<(DateTimeOffset StartUtc, double DurationSeconds, List<TimelineEvent> Events)?> ExportRangePartAsync(
         DateTimeOffset startUtc,
         DateTimeOffset endUtc,
         string partOutputPath,
@@ -462,7 +462,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             }
         }
 
-        return (partOutputPath, duration, events);
+        return (actualStart, duration, events);
     }
 
     internal async Task<bool> BeginBufferedMatchAsync(string gameId, DateTimeOffset startUtc)

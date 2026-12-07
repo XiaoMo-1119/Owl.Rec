@@ -787,6 +787,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         await exporter.TrimClipAsync(source.FilePath, outPath, startSeconds, endSeconds, lossless, encoder, progress, ct);
         var dur = await exporter.ProbeDurationSecondsAsync(outPath, ct);
         await exporter.GenerateThumbnailAsync(outPath, thumbPath, Math.Max(0.3, dur * 0.25), ct);
+        var exportedEnd = dur > 0 ? Math.Min(endSeconds, startSeconds + dur) : endSeconds;
 
         var trimmed = new ClipRecord
         {
@@ -801,9 +802,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             FileSizeBytes = new FileInfo(outPath).Length,
             ClipType = ClipType.TrimmedExport,
             IsFavorite = false,
-            Metadata = source.Metadata,
+            Metadata = source.Metadata?.ForVideoRange(startSeconds, exportedEnd),
             Events = source.Events
-                .Where(e => e.OffsetSeconds >= startSeconds && e.OffsetSeconds <= endSeconds)
+                .Where(e => e.OffsetSeconds >= startSeconds && e.OffsetSeconds <= exportedEnd)
                 .Select(e => e with { Id = Guid.NewGuid().ToString("N"), ClipId = outId, OffsetSeconds = e.OffsetSeconds - startSeconds })
                 .ToList()
         };
@@ -835,6 +836,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         await exporter.ExportForDiscordAsync(source.FilePath, outPath, startSeconds, endSeconds, targetSizeMb, encoder, progress, ct);
         var dur = await exporter.ProbeDurationSecondsAsync(outPath, ct);
         await exporter.GenerateThumbnailAsync(outPath, thumbPath, Math.Max(0.3, dur * 0.25), ct);
+        var exportedEnd = dur > 0 ? Math.Min(endSeconds, startSeconds + dur) : endSeconds;
 
         var exported = new ClipRecord
         {
@@ -849,7 +851,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             FileSizeBytes = new FileInfo(outPath).Length,
             ClipType = ClipType.TrimmedExport,
             IsFavorite = false,
-            Metadata = source.Metadata
+            Metadata = source.Metadata?.ForVideoRange(startSeconds, exportedEnd)
         };
 
         await PersistAndNotifyClipAsync(exported, $"Discord {Math.Round(targetSizeMb)}MB 匯出完成", ct);
@@ -1927,13 +1929,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     mergedMeta.EncoderUsed = existing.Metadata?.EncoderUsed;
                     mergedMeta.Resolution = existing.Metadata?.Resolution;
                     mergedMeta.Fps = existing.Metadata?.Fps ?? _settings.Fps;
-                    mergedMeta.MatchDurationSeconds = Math.Max(
-                        mergedMeta.MatchDurationSeconds ?? 0,
-                        Math.Max(result.GameTimeSeconds ?? 0,
-                            Math.Max(session.LatestGameTimeSeconds, session.Chapters.LastOrDefault()?.GameEndSeconds ?? 0)));
+                    mergedMeta.MatchDurationSeconds = result.GameTimeSeconds ?? mergedMeta.MatchDurationSeconds ??
+                        session.LatestGameTimeSeconds;
 
                     var finalTitle = !string.IsNullOrWhiteSpace(result.TitleHint)
-                        ? $"{result.TitleHint} · {session.Chapters.Count} 個精華"
+                        ? result.TitleHint
                         : existing.Title;
 
                     await _clipRepo.UpdateClipTitleAndMetadataAsync(session.ClipId, finalTitle, mergedMeta);
@@ -1986,13 +1986,17 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 await DrainCompletedHighlightsAsync();
             }
 
-            try
+            if (!ev.SuppressNotification &&
+                (ev.GameId != "lol" || DateTimeOffset.UtcNow - ev.TimestampUtc <= TimeSpan.FromSeconds(3)))
             {
-                ToastRequested?.Invoke(BuildImmediateEventToast(ev, profile));
-            }
-            catch
-            {
-                // Isolate notification UI failures so auto-highlight capture is never disrupted.
+                try
+                {
+                    ToastRequested?.Invoke(BuildImmediateEventToast(ev, profile));
+                }
+                catch
+                {
+                    // Isolate notification UI failures so auto-highlight capture is never disrupted.
+                }
             }
         }
         catch (Exception ex)
@@ -2039,8 +2043,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             window.Events,
             window.LatestMetadata,
             summary,
-            window.GameStartSeconds,
-            window.GameEndSeconds,
             CancellationToken.None,
             isAutoEvent: !isManualBookmarkOnly);
     }
@@ -2081,8 +2083,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         IReadOnlyList<TimelineEvent> windowEvents,
         ClipMetadata? metadataSnapshot,
         string summaryLabel,
-        double? gameStartSeconds,
-        double? gameEndSeconds,
         CancellationToken ct,
         bool isAutoEvent = true)
     {
@@ -2104,15 +2104,14 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             return null;
         }
 
-        var (_, partDuration, localEvents) = partResult.Value;
+        var (actualStart, partDuration, localEvents) = partResult.Value;
         var offsetBase = session.TotalDurationSeconds;
 
-        var resolvedGameStart = gameStartSeconds ?? Math.Max(0, (startUtc - session.MatchStartUtc).TotalSeconds);
-        var resolvedGameEnd = gameEndSeconds ?? (resolvedGameStart + partDuration);
-        if (resolvedGameEnd < resolvedGameStart + 0.5)
-        {
-            resolvedGameEnd = resolvedGameStart + partDuration;
-        }
+        var clockEvent = windowEvents.FirstOrDefault(ev => ev.GameTimeSeconds.HasValue);
+        var resolvedGameStart = Math.Max(0, clockEvent?.GameTimeSeconds is double eventGameTime
+            ? eventGameTime + (actualStart - clockEvent.TimestampUtc).TotalSeconds
+            : (actualStart - session.MatchStartUtc).TotalSeconds);
+        var resolvedGameEnd = resolvedGameStart + partDuration;
 
         session.LatestGameTimeSeconds = Math.Max(session.LatestGameTimeSeconds, resolvedGameEnd);
 
@@ -2201,7 +2200,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             : (_settings.Audio.CaptureSystemAudio || _settings.Audio.CaptureMicrophone ? 1 : 0);
 
         var champTag = !string.IsNullOrWhiteSpace(meta.ChampionName) ? $" · {meta.ChampionName}" : string.Empty;
-        var title = $"{gameName}{champTag} 對局精華 ({session.Chapters.Count} 個片段)";
+        var title = $"{gameName}{champTag} 對局精華";
         var fileSize = new FileInfo(finalMp4).Length;
 
         if (partIndex == 1)

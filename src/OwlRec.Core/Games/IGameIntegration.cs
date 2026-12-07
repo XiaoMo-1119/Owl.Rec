@@ -26,7 +26,8 @@ public sealed record DetectedGameEvent(
     string Label,
     DateTimeOffset TimestampUtc,
     ClipMetadata? MetadataSnapshot = null,
-    double? GameTimeSeconds = null
+    double? GameTimeSeconds = null,
+    bool SuppressNotification = false
 );
 
 public interface IGameIntegration : IAsyncDisposable

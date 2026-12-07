@@ -51,104 +51,71 @@ export function EventTimeline({
   const [isScrubbing, setIsScrubbing] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
   const scrubCleanupRef = useRef<(() => void) | null>(null);
+  const trimDragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     return () => {
       scrubCleanupRef.current?.();
+      trimDragCleanupRef.current?.();
       if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
     };
   }, []);
 
-  const safeVideoDuration = Math.max(1, duration);
-
-  // Use Outplayed in-game time space when highlight chapters carry gameStartSeconds/gameEndSeconds
-  const mappedChapters = useMemo(
-    () =>
-      chapters.filter(
-        (c): c is HighlightChapter & { gameStartSeconds: number; gameEndSeconds: number } =>
-          typeof c.gameStartSeconds === 'number' && typeof c.gameEndSeconds === 'number'
-      ),
-    [chapters]
+  const timelineTotal = duration > 0 ? duration : 0.1;
+  const toPercent = (videoSeconds: number) => Math.min(100, Math.max(0, (videoSeconds / timelineTotal) * 100));
+  const currentChapter = chapters.find((ch, idx) =>
+    currentTime >= ch.startSeconds && (currentTime < ch.endSeconds || idx === chapters.length - 1)
   );
+  let gameTime: number | undefined;
+  if (currentChapter?.gameStartSeconds != null && currentChapter.gameEndSeconds != null) {
+    const elapsed = currentTime - currentChapter.startSeconds;
+    const span = Math.max(0.001, currentChapter.endSeconds - currentChapter.startSeconds);
+    const progress = Math.min(1, elapsed / span);
+    gameTime = currentChapter.gameStartSeconds + progress * (currentChapter.gameEndSeconds - currentChapter.gameStartSeconds);
+  }
 
-  const isInGameMapped = mappedChapters.length > 0;
-
-  const timelineTotal = useMemo(() => {
-    if (!isInGameMapped) {
-      return Math.max(safeVideoDuration, matchDurationSeconds ?? 0);
-    }
-    const maxChapGameEnd = mappedChapters.reduce((m, c) => Math.max(m, c.gameEndSeconds), 0);
-    const maxEvGame = events.reduce((m, e) => Math.max(m, e.gameTimeSeconds ?? 0), 0);
-    return Math.max(matchDurationSeconds ?? 0, maxChapGameEnd, maxEvGame, safeVideoDuration, 30);
-  }, [isInGameMapped, mappedChapters, events, matchDurationSeconds, safeVideoDuration]);
-
-  const videoTimeToTimeline = (vSec: number): number => {
-    if (!isInGameMapped) return Math.min(timelineTotal, Math.max(0, vSec));
-    for (const ch of mappedChapters) {
-      if (vSec >= ch.startSeconds - 0.05 && vSec <= ch.endSeconds + 0.05) {
-        const spanV = Math.max(0.1, ch.endSeconds - ch.startSeconds);
-        const ratio = Math.min(1, Math.max(0, (vSec - ch.startSeconds) / spanV));
-        return ch.gameStartSeconds + ratio * (ch.gameEndSeconds - ch.gameStartSeconds);
-      }
-    }
-    const last = mappedChapters[mappedChapters.length - 1];
-    return vSec <= mappedChapters[0].startSeconds ? mappedChapters[0].gameStartSeconds : last.gameEndSeconds;
-  };
-
-  const timelineToVideoTime = (tSec: number): number => {
-    if (!isInGameMapped) return Math.min(safeVideoDuration, Math.max(0, tSec));
-
-    for (const ch of mappedChapters) {
-      if (tSec >= ch.gameStartSeconds && tSec <= ch.gameEndSeconds) {
-        const spanG = Math.max(0.1, ch.gameEndSeconds - ch.gameStartSeconds);
-        const ratio = Math.min(1, Math.max(0, (tSec - ch.gameStartSeconds) / spanG));
-        return ch.startSeconds + ratio * (ch.endSeconds - ch.startSeconds);
-      }
-    }
-
-    // Snap to closest highlight block if clicked in unrecorded gap
-    let bestVideo = mappedChapters[0].startSeconds;
-    let bestDist = Infinity;
-    for (const ch of mappedChapters) {
-      const dStart = Math.abs(tSec - ch.gameStartSeconds);
-      const dEnd = Math.abs(tSec - ch.gameEndSeconds);
-      if (dStart < bestDist) {
-        bestDist = dStart;
-        bestVideo = ch.startSeconds;
-      }
-      if (dEnd < bestDist) {
-        bestDist = dEnd;
-        bestVideo = Math.max(ch.startSeconds, ch.endSeconds - 0.5);
-      }
-    }
-    return bestVideo;
-  };
-
-  const clientXToTimeline = (clientX: number): number => {
+  const clientXToVideoTime = (clientX: number): number => {
     const el = trackRef.current;
     if (!el) return 0;
     const rect = el.getBoundingClientRect();
-    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left - el.clientLeft) / Math.max(1, el.clientWidth)));
     return ratio * timelineTotal;
   };
 
   const startDragHandle = (which: 'start' | 'end') => (e: React.MouseEvent) => {
     e.stopPropagation();
-    const onMove = (ev: MouseEvent) => {
-      const tPos = clientXToTimeline(ev.clientX);
-      const vSec = timelineToVideoTime(tPos);
+    if (e.button !== 0) return;
+    e.preventDefault();
+    trimDragCleanupRef.current?.();
+    const handleRect = e.currentTarget.getBoundingClientRect();
+    const grabOffset = e.clientX - (handleRect.left + handleRect.width / 2);
+    const minLength = Math.min(0.5, timelineTotal);
+    const moveHandle = (clientX: number) => {
+      const vSec = clientXToVideoTime(clientX - grabOffset);
       if (which === 'start') {
-        onTrimChange(Math.min(vSec, trimEnd - 0.5), trimEnd);
+        onTrimChange(Math.max(0, Math.min(vSec, trimEnd - minLength)), trimEnd);
       } else {
-        onTrimChange(trimStart, Math.max(vSec, trimStart + 0.5));
+        onTrimChange(trimStart, Math.min(timelineTotal, Math.max(vSec, trimStart + minLength)));
       }
     };
-    const onUp = () => {
+    const onMove = (ev: MouseEvent) => {
+      if ((ev.buttons & 1) === 0) cleanup();
+      else moveHandle(ev.clientX);
+    };
+    const cleanup = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', cleanup);
+      trimDragCleanupRef.current = null;
     };
+    const onUp = (ev: MouseEvent) => {
+      moveHandle(ev.clientX);
+      cleanup();
+    };
+    trimDragCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', cleanup);
   };
 
   const startScrubPlayhead = (e: React.MouseEvent) => {
@@ -158,10 +125,7 @@ export function EventTimeline({
 
     scrubCleanupRef.current?.();
 
-    const seekAtClientX = (clientX: number) => {
-      const tPos = clientXToTimeline(clientX);
-      onSeek(timelineToVideoTime(tPos));
-    };
+    const seekAtClientX = (clientX: number) => onSeek(clientXToVideoTime(clientX));
 
     seekAtClientX(e.clientX);
     setIsScrubbing(true);
@@ -246,27 +210,12 @@ export function EventTimeline({
     return result;
   }, [timelineTotal, majorStep, minorStep]);
 
-  const currentTimelineSec = videoTimeToTimeline(currentTime);
-  const curPct = Math.min(100, Math.max(0, (currentTimelineSec / timelineTotal) * 100));
-
-  const trimStartTimeline = videoTimeToTimeline(trimStart);
-  const trimEndTimeline = videoTimeToTimeline(trimEnd);
-  const trimStartPct = Math.min(100, Math.max(0, (trimStartTimeline / timelineTotal) * 100));
-  const trimEndPct = Math.min(100, Math.max(0, (trimEndTimeline / timelineTotal) * 100));
-
-  const getEventTimelineSec = (ev: TimelineEvent): number => {
-    if (isInGameMapped && typeof ev.gameTimeSeconds === 'number') {
-      return Math.min(timelineTotal, Math.max(0, ev.gameTimeSeconds));
-    }
-    if (!isInGameMapped && typeof ev.gameTimeSeconds === 'number' && matchDurationSeconds) {
-      return Math.min(timelineTotal, Math.max(0, ev.gameTimeSeconds));
-    }
-    return videoTimeToTimeline(ev.offsetSeconds);
-  };
+  const trimStartPct = toPercent(trimStart);
+  const trimEndPct = toPercent(trimEnd);
 
   const tooltipPlacementStyle = (() => {
     if (!hoveredEvent) return undefined;
-    const pct = Math.min(98.5, Math.max(1.5, (getEventTimelineSec(hoveredEvent) / timelineTotal) * 100));
+    const pct = toPercent(hoveredEvent.offsetSeconds);
     if (pct < 30) return { left: '0px' };
     if (pct > 70) return { right: '0px' };
     return { left: `${pct}%`, transform: 'translateX(-50%)' };
@@ -276,63 +225,51 @@ export function EventTimeline({
     <div className="relative dpm-glass rounded-md px-3.5 py-2.5 space-y-1.5 select-none">
       <div className="pointer-events-none absolute inset-0 rounded-md neon-edge-bottom neon-edge-bottom--violet" />
       {/* Top Status Strip: Playback vs In-Game Time + On-Demand Trim Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2.5 font-mono-stats">
-          {isInGameMapped ? (
-            <>
-              <span className="text-[#FFD47D] font-bold">
-                {t('clip.gameTime')} {formatDuration(currentTimelineSec)}
-              </span>
-              <span className="text-[#686B6E]">/</span>
-              <span className="text-[#9B9C9E]">{t('clip.matchLabel')} {formatDuration(timelineTotal)}</span>
-              <span className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[10px] text-[#82DBF7]">
-                {t('clip.highlightClip')} {formatDuration(currentTime)} / {formatDuration(safeVideoDuration)}
-              </span>
-            </>
-          ) : (
-            <>
-              <span className="text-white font-semibold">{formatDuration(currentTime)}</span>
-              <span className="text-[#686B6E]">/</span>
-              <span className="text-[#9B9C9E]">{formatDuration(timelineTotal)}</span>
-            </>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono-stats">
+          <span className="text-white font-semibold">{formatDuration(currentTime)} / {formatDuration(timelineTotal)}</span>
+          {gameTime != null && (
+            <span className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[10px] text-[#FFD47D]">
+              {t('clip.gameTime')} {formatDuration(gameTime)}
+              {matchDurationSeconds ? ` / ${t('clip.matchLabel')} ${formatDuration(matchDurationSeconds)}` : ''}
+            </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2 text-[11px] font-mono-stats text-[#9B9C9E]">
-          <button
-            type="button"
-            onClick={onToggleTrim}
-            className={`btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
-              trimEnabled
-                ? 'bg-[#FFD47D]/18 border-[#FFD47D]/55 text-[#FFD47D]'
-                : 'bg-white/[0.05] hover:bg-white/[0.09] border-white/[0.1] text-[#E8E8E8]'
-            }`}
-          >
-            <Scissors className="w-3 h-3" />
-            <span>{trimEnabled ? t('clip.trimExitBtn') : t('clip.trimBtn')}</span>
-          </button>
-
-          {trimEnabled && onSaveTrim && (
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-[11px] font-mono-stats text-[#9B9C9E]">
+          {trimEnabled && (
+            <span className="whitespace-nowrap">
+              {t('clip.trimRange')} {formatDuration(trimStart)} - {formatDuration(trimEnd)}
+              <span className="ml-2 px-1.5 py-0.5 rounded bg-[#0D0F10] text-[#FFD47D] border border-white/[0.08]">
+                {(trimEnd - trimStart).toFixed(1)}s
+              </span>
+            </span>
+          )}
+          <div className="flex items-center gap-2 whitespace-nowrap">
             <button
               type="button"
-              onClick={onSaveTrim}
-              className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold bg-[#4AC97E]/20 hover:bg-[#4AC97E]/32 border-[#4AC97E]/65 text-[#6EE7B7] shadow-[0_0_14px_rgba(74,201,126,0.35)] cursor-pointer"
+              onClick={onToggleTrim}
+              className={`btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
+                trimEnabled
+                  ? 'bg-[#FFD47D]/18 border-[#FFD47D]/55 text-[#FFD47D]'
+                  : 'bg-white/[0.05] hover:bg-white/[0.09] border-white/[0.1] text-[#E8E8E8]'
+              }`}
             >
-              <Check className="w-3 h-3" />
-              <span>{t('clip.saveTrimBtn')}</span>
+              <Scissors className="w-3 h-3" />
+              <span>{trimEnabled ? t('clip.trimExitBtn') : t('clip.trimBtn')}</span>
             </button>
-          )}
 
-          {trimEnabled && (
-            <>
-              <span>
-                {t('clip.trimRange')} {formatDuration(trimStart)} - {formatDuration(trimEnd)}
-              </span>
-              <span className="px-1.5 py-0.5 rounded bg-[#0D0F10] text-[#FFD47D] border border-white/[0.08]">
-                {Math.max(0.5, trimEnd - trimStart).toFixed(1)}s
-              </span>
-            </>
-          )}
+            {trimEnabled && onSaveTrim && (
+              <button
+                type="button"
+                onClick={onSaveTrim}
+                className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold bg-[#4AC97E]/20 hover:bg-[#4AC97E]/32 border-[#4AC97E]/65 text-[#6EE7B7] shadow-[0_0_14px_rgba(74,201,126,0.35)] cursor-pointer"
+              >
+                <Check className="w-3 h-3" />
+                <span>{t('clip.saveTrimBtn')}</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -343,20 +280,17 @@ export function EventTimeline({
           onMouseDown={startScrubPlayhead}
           className="relative h-[38px] rounded bg-[#0A0C0F] border border-white/[0.08] cursor-pointer overflow-visible"
         >
-          {/* Recorded Highlight Blocks (brighter raised region inside dark match timeline) */}
-          {isInGameMapped ? (
-            mappedChapters.map((ch, idx) => {
-              const leftPct = Math.min(99.5, Math.max(0, (ch.gameStartSeconds / timelineTotal) * 100));
-              const widthPct = Math.max(
-                1.2,
-                Math.min(100 - leftPct, ((ch.gameEndSeconds - ch.gameStartSeconds) / timelineTotal) * 100)
-              );
+          {/* Highlight chapters on the video timeline */}
+          {chapters.length > 0 ? (
+            chapters.map((ch, idx) => {
+              const leftPct = toPercent(ch.startSeconds);
+              const widthPct = Math.max(0, toPercent(ch.endSeconds) - leftPct);
               return (
                 <div
                   key={ch.id}
                   style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                   className="absolute top-1 bottom-0 bg-white/[0.11] hover:bg-white/[0.15] border-t border-x border-white/[0.16] rounded-t-[3px] transition-colors"
-                  title={`#${idx + 1} ${formatEventLabel(ch.label, language)} (${formatDuration(ch.gameStartSeconds)} - ${formatDuration(ch.gameEndSeconds)})`}
+                  title={`#${idx + 1} ${formatEventLabel(ch.label, language)} (${formatDuration(ch.startSeconds)} - ${formatDuration(ch.endSeconds)})`}
                 />
               );
             })
@@ -365,17 +299,6 @@ export function EventTimeline({
           )}
 
           {/* Active Trim Selection Window & Handles (shown only when Trim mode is active) */}
-          {trimEnabled && onSaveTrim && (
-            <button
-              type="button"
-              onClick={onSaveTrim}
-              className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold bg-[#4AC97E]/20 hover:bg-[#4AC97E]/32 border-[#4AC97E]/65 text-[#6EE7B7] shadow-[0_0_14px_rgba(74,201,126,0.35)] cursor-pointer"
-            >
-              <Check className="w-3 h-3" />
-              <span>{t('clip.saveTrimBtn')}</span>
-            </button>
-          )}
-
           {trimEnabled && (
             <>
               <div
@@ -399,8 +322,7 @@ export function EventTimeline({
 
           {/* Centered Event Icons inside Slim Track */}
           {events.map((ev) => {
-            const evTimelineSec = getEventTimelineSec(ev);
-            const leftPct = Math.min(98.5, Math.max(1.5, (evTimelineSec / timelineTotal) * 100));
+            const leftPct = toPercent(ev.offsetSeconds);
             const visual = getEventVisual(ev.eventType, ev.label);
             return (
               <button
@@ -408,7 +330,7 @@ export function EventTimeline({
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onSeek(Math.max(0, ev.offsetSeconds - 3));
+                  onSeek(ev.offsetSeconds);
                 }}
                 onMouseEnter={() => handleMarkerEnter(ev)}
                 onMouseLeave={handleMarkerLeave}
@@ -433,14 +355,14 @@ export function EventTimeline({
               </span>
               <span className="truncate">{formatEventLabel(hoveredEvent.label, language)}</span>
               <span className="font-mono-stats text-[#82DBF7] shrink-0">
-                {formatDuration(getEventTimelineSec(hoveredEvent))}
+                {formatDuration(hoveredEvent.offsetSeconds)}
               </span>
             </div>
           )}
 
           {/* Crimson Playhead Needle (non-blocking) + Bottom Draggable Grab Tab */}
           <div
-            style={{ left: `${curPct}%` }}
+            style={{ left: `${toPercent(currentTime)}%` }}
             className="absolute top-0 bottom-0 -translate-x-1/2 w-[2px] bg-[#E51E52] pointer-events-none z-15"
           >
             <div
@@ -487,7 +409,7 @@ export function EventTimeline({
               <span className="font-mono-stats text-[#A6B0F2]">#{idx + 1}</span>
               <span className="truncate max-w-[140px]">{formatEventLabel(ch.label, language)}</span>
               <span className="font-mono-stats text-[#FFD47D]">
-                {formatDuration(ch.gameStartSeconds ?? ch.startSeconds)}
+                {formatDuration(ch.startSeconds)}
               </span>
             </button>
           ))}

@@ -35,15 +35,15 @@ public class TftAndValorantIntegrationTests
         Assert.Equal(TimelineEventType.Objective, augment?.EventType);
         Assert.Equal("增幅裝置", augment?.Label);
 
-        var twoStar = parser.ParseLogLine("Upgraded unit to 2-star", t0.AddSeconds(180));
+        var twoStar = parser.ParseLogLine("Kaice#TW1 upgraded unit to 2-star", t0.AddSeconds(180));
         Assert.Equal(TimelineEventType.Multikill, twoStar?.EventType);
         Assert.Equal("二星升級", twoStar?.Label);
 
-        var twoStarZh = parser.ParseLogLine("英雄已合成兩星", t0.AddSeconds(190));
+        var twoStarZh = parser.ParseLogLine("Kaice#TW1 已合成兩星英雄", t0.AddSeconds(190));
         Assert.Equal(TimelineEventType.Multikill, twoStarZh?.EventType);
         Assert.Equal("二星升級", twoStarZh?.Label);
 
-        var threeStar = parser.ParseLogLine("Upgraded unit to 3-star", t0.AddSeconds(300));
+        var threeStar = parser.ParseLogLine("Kaice#TW1 upgraded unit to 3-star", t0.AddSeconds(300));
         Assert.Equal(TimelineEventType.Multikill, threeStar?.EventType);
         Assert.Equal("三星升級", threeStar?.Label);
 
@@ -151,11 +151,66 @@ public class TftAndValorantIntegrationTests
         var hudLv5 = parser.ParseHudRegion(TftEventParser.RegionLevelHud, "Lv. 5", t0.AddSeconds(321));
         Assert.Contains(hudLv5, e => e.EventType == TimelineEventType.Assist && e.Label == "升級 (Lv.5)");
 
-        var star2 = parser.ParseHudRegion(TftEventParser.RegionRightFeed, "玩家 已將 吉茵珂絲 升至 2星", t0.AddSeconds(330));
+        var star2 = parser.ParseHudRegion(TftEventParser.RegionRightFeed, "Kaice#TW1 已將 吉茵珂絲 升至 2星", t0.AddSeconds(330));
         Assert.Contains(star2, e => e.EventType == TimelineEventType.Multikill && e.Label == "二星升級");
 
-        var star3 = parser.ParseHudRegion(TftEventParser.RegionChatFeed, "合成 3★ 英雄！", t0.AddSeconds(345));
+        var star3 = parser.ParseHudRegion(TftEventParser.RegionChatFeed, "Kaice#TW1 合成 3★ 英雄！", t0.AddSeconds(345));
         Assert.Contains(star3, e => e.EventType == TimelineEventType.Multikill && e.Label == "三星升級");
+    }
+
+    [Fact]
+    public void TftStarUpgradesRequireTheLocalPlayerOnTheSameLine()
+    {
+        var parser = new TftEventParser();
+        var time = DateTimeOffset.UtcNow;
+        const string snapshot = """
+            {
+              "activePlayer": { "riotId": "Kaice#TW1", "riotIdGameName": "Kaice" },
+              "allPlayers": [ { "riotId": "Kaice#TW1" }, { "riotId": "OtherKaice#TW2" } ],
+              "gameData": { "gameMode": "TFT", "gameTime": 180 }
+            }
+            """;
+        parser.ParseLiveClientJson(snapshot, time);
+
+        Assert.Null(parser.ParseLogLine("000180.000| ALWAYS| OtherKaice#TW2 upgraded unit to 3-star", time));
+        Assert.Null(parser.ParseLogLine("Kaice#TW2 upgraded unit to 3-star", time));
+        Assert.Null(parser.ParseLogLine("upgraded unit to 2-star", time));
+        Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionRightFeed, "Kaice\nOtherKaice 已合成三星英雄", time));
+        Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionChatFeed, "OtherKaice: Kaice 已合成三星英雄", time));
+        Assert.Empty(parser.ParseHudText("Kaice 已將 吉茵珂絲 升至 ★★★★", time));
+        Assert.Empty(parser.ParseHudText("Kaice 已合成 1星 英雄  OtherKaice 已合成 3星 英雄", time));
+        Assert.Empty(parser.ParseHudText("Kaice 已將 Jinx OtherKaice 已合成三星英雄", time));
+
+        var events = parser.ParseHudRegion(TftEventParser.RegionRightFeed,
+            "OtherKaice 已合成三星英雄\nKaice 已將 Jinx 升至 2星", time);
+        Assert.Equal("二星升級", Assert.Single(events).Label);
+        Assert.Null(parser.ParseLogLine("Kaice#TW1 upgraded Jinx to 2-star", time.AddSeconds(1)));
+        Assert.Equal("二星升級", parser.ParseLogLine("Kaice#TW1 upgraded Lux to 2-star", time.AddSeconds(1))?.Label);
+        Assert.Equal("三星升級", parser.ParseLogLine("000181.000| ALWAYS| Kaice # TW1 upgraded unit to a 3-star", time.AddSeconds(1))?.Label);
+    }
+
+    [Fact]
+    public void TftStarUpgradesIgnoreAmbiguousNamesAndForgetThePreviousMatchOwner()
+    {
+        var parser = new TftEventParser();
+        var time = DateTimeOffset.UtcNow;
+        const string snapshot = """
+            {
+              "activePlayer": { "riotId": "Kaice#TW1" },
+              "allPlayers": [ { "riotId": "Kaice#TW1" }, { "riotId": "Kaice#TW2" } ],
+              "gameData": { "gameMode": "TFT", "gameTime": 180 }
+            }
+            """;
+        var ownUpgrade = "Kaice#TW1 已将 吉茵珂丝 升为 2星";
+
+        Assert.Empty(parser.ParseHudText(ownUpgrade, time));
+        parser.ParseLiveClientJson(snapshot, time);
+        Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionChatFeed, "Kaice 已合成兩星英雄", time));
+        Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionRightFeed, "Kaice#TW2 已合成兩星英雄", time));
+        Assert.Equal("二星升級", Assert.Single(parser.ParseHudText(ownUpgrade, time)).Label);
+
+        parser.ParseLiveClientJson("""{"gameData":{"gameMode":"TFT","gameTime":1}}""", time.AddSeconds(20));
+        Assert.Null(parser.ParseLogLine(ownUpgrade, time.AddSeconds(21)));
     }
 
     [Fact]

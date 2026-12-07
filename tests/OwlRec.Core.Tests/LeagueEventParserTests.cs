@@ -60,6 +60,7 @@ public sealed class LeagueEventParserTests
         Assert.Equal(4, frame1.NewEvents.Count);
         Assert.Equal(TimelineEventType.Kill, frame1.NewEvents[0].EventType);
         Assert.Equal(812.4, frame1.NewEvents[0].GameTimeSeconds);
+        Assert.Equal(now.AddSeconds(-433.1), frame1.NewEvents[0].TimestampUtc, TimeSpan.FromMilliseconds(1));
         Assert.Equal(TimelineEventType.Multikill, frame1.NewEvents[1].EventType);
         Assert.Equal("三殺", frame1.NewEvents[1].Label);
         Assert.Equal("搶下巴龍", frame1.NewEvents[2].Label);
@@ -69,6 +70,65 @@ public sealed class LeagueEventParserTests
         // Second poll with same fixture yields zero duplicate events
         var frame2 = parser.ParseAllGameData(SampleFixture, now.AddSeconds(1));
         Assert.Empty(frame2.NewEvents);
+    }
+
+    [Fact]
+    public async Task MonitoringStopsAfterTheFinalSnapshotWithoutReplayingItsEvents()
+    {
+        var handler = new SnapshotHandler(SampleFixture);
+        await using var integration = new LeagueOfLegendsIntegration(new HttpClient(handler));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var starts = 0;
+        var ends = 0;
+        var events = new List<DetectedGameEvent>();
+        integration.MatchStarted += _ => starts++;
+        integration.MatchEnded += _ => ends++;
+        integration.GameEventDetected += events.Add;
+
+        await integration.PollLoopAsync(0, null, timeout.Token);
+        await integration.StopMonitoringAsync();
+
+        Assert.Equal(1, handler.Requests);
+        Assert.Equal(1, starts);
+        Assert.Equal(1, ends);
+        Assert.Equal(4, events.Count);
+        Assert.All(events, ev => Assert.True(ev.SuppressNotification));
+    }
+
+    [Fact]
+    public async Task MonitoringKeepsFreshEventsFromTheLastPollOfALiveMatch()
+    {
+        const string live = """
+            {
+              "gameData": { "gameMode": "CLASSIC", "gameTime": 1244.5 },
+              "events": { "Events": [{ "EventID": 0, "EventName": "GameStart", "EventTime": 0.1 }] }
+            }
+            """;
+        var end = SampleFixture.Replace("1150.2", "1245.0", StringComparison.Ordinal);
+        var handler = new SnapshotHandler(live, end);
+        await using var integration = new LeagueOfLegendsIntegration(new HttpClient(handler));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var events = new List<DetectedGameEvent>();
+        integration.GameEventDetected += events.Add;
+
+        await integration.PollLoopAsync(0, null, timeout.Token);
+
+        Assert.Equal(2, handler.Requests);
+        Assert.False(Assert.Single(events, ev => ev.EventType == TimelineEventType.Death).SuppressNotification);
+    }
+
+    private sealed class SnapshotHandler(params string[] frames) : HttpMessageHandler
+    {
+        public int Requests { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var frame = frames[Math.Min(Requests++, frames.Length - 1)];
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(frame)
+            });
+        }
     }
 
     [Theory]

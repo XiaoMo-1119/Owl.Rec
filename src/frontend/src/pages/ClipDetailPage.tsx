@@ -46,11 +46,11 @@ export function ClipDetailPage({
   const mountedRef = useRef(true);
   const activeClipIdRef = useRef(clip.id);
   const retrySeqRef = useRef(0);
-  const [duration, setDuration] = useState(Math.max(1, clip.durationSeconds));
+  const [duration, setDuration] = useState(Math.max(0.1, clip.durationSeconds));
   const [currentTime, setCurrentTime] = useState(0);
   const [trimEnabled, setTrimEnabled] = useState(false);
   const [trimStart, setTrimStart] = useState(0);
-  const [trimEnd, setTrimEnd] = useState(Math.max(1, clip.durationSeconds));
+  const [trimEnd, setTrimEnd] = useState(Math.max(0.1, clip.durationSeconds));
 
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(clip.title);
@@ -74,7 +74,7 @@ export function ClipDetailPage({
     activeClipIdRef.current = clip.id;
     retrySeqRef.current += 1;
     setTitleDraft(clip.title);
-    const dur = Math.max(1, clip.durationSeconds);
+    const dur = Math.max(0.1, clip.durationSeconds);
     setDuration(dur);
     setTrimEnabled(false);
     setTrimStart(0);
@@ -106,9 +106,9 @@ export function ClipDetailPage({
         e.preventDefault();
         vid.currentTime = Math.min(duration, vid.currentTime + 5);
       } else if (trimEnabled && e.key.toLowerCase() === 'i') {
-        setTrimStart(Math.min(vid.currentTime, trimEnd - 0.5));
+        setTrimStart(Math.max(0, Math.min(vid.currentTime, trimEnd - Math.min(0.5, duration))));
       } else if (trimEnabled && e.key.toLowerCase() === 'o') {
-        setTrimEnd(Math.max(vid.currentTime, trimStart + 0.5));
+        setTrimEnd(Math.min(duration, Math.max(vid.currentTime, trimStart + Math.min(0.5, duration))));
       }
     };
 
@@ -117,19 +117,18 @@ export function ClipDetailPage({
   }, [duration, trimEnabled, trimStart, trimEnd]);
 
   const handleToggleTrim = () => {
-    setTrimEnabled((prev) => {
-      if (prev) {
-        setTrimStart(0);
-        setTrimEnd(duration);
-      }
-      return !prev;
-    });
+    if (trimEnabled) {
+      setTrimStart(0);
+      setTrimEnd(duration);
+    }
+    setTrimEnabled(!trimEnabled);
   };
 
-  const seekTo = (t: number) => {
-    if (videoRef.current) {
-      videoRef.current.currentTime = t;
-      setCurrentTime(t);
+  const seekTo = (seconds: number) => {
+    const video = videoRef.current;
+    if (video) {
+      video.currentTime = Math.min(duration, Math.max(0, seconds));
+      setCurrentTime(video.currentTime);
     }
   };
 
@@ -221,7 +220,10 @@ export function ClipDetailPage({
   const handleRetryLoad = () => refreshClipStatus(true);
   const handleMediaErrorVerify = () => refreshClipStatus(false);
 
-  const chapters = clip.metadata?.chapters ?? [];
+  // Older exports inherited source chapters without recording the trim start.
+  const chapters = clip.clipType === 'TrimmedExport' && !clip.metadata?.hasRebasedChapters
+    ? []
+    : clip.metadata?.chapters ?? [];
   const champIconUrl = useChampionIconUrl(clip.metadata?.championId, clip.metadata?.championName);
   const videoSrc = `${mediaServerBaseUrl}/media/${clip.id}?v=${encodeURIComponent(clip.filePath)}_${Math.round(clip.fileSizeBytes)}_${retryTick}`;
 
@@ -318,7 +320,12 @@ export function ClipDetailPage({
             filePath={clip.filePath}
             onLoadedMetadata={(d) => {
               setDuration(d);
-              setTrimEnd(d);
+              if (trimEnabled) {
+                setTrimStart((start) => Math.min(start, Math.max(0, d - Math.min(d, 0.5))));
+                setTrimEnd((end) => Math.min(end, d));
+              } else {
+                setTrimEnd(d);
+              }
             }}
             onTimeUpdate={setCurrentTime}
             onRetryLoad={() => void handleRetryLoad()}
@@ -459,15 +466,17 @@ export function ClipDetailPage({
                         #{idx + 1} {formatEventLabel(ch.label, language)}
                       </p>
                       <p className="text-[10px] font-mono-stats text-[#9B9C9E]">
-                        {formatDuration(ch.gameStartSeconds ?? ch.startSeconds)} - {formatDuration(ch.gameEndSeconds ?? ch.endSeconds)}
+                        {formatDuration(ch.startSeconds)} - {formatDuration(ch.endSeconds)}
                       </p>
                     </button>
                     <button
                       onClick={() => {
+                        const end = Math.min(duration, ch.endSeconds);
+                        const start = Math.max(0, Math.min(ch.startSeconds, end - Math.min(0.5, duration)));
                         setTrimEnabled(true);
-                        setTrimStart(ch.startSeconds);
-                        setTrimEnd(Math.min(duration, ch.endSeconds));
-                        seekTo(ch.startSeconds);
+                        setTrimStart(start);
+                        setTrimEnd(end);
+                        seekTo(start);
                       }}
                       className="btn-press shrink-0 px-2 py-1 rounded bg-[#A6B0F2]/15 hover:bg-[#A6B0F2]/25 border border-[#A6B0F2]/30 text-[10px] font-semibold text-[#A6B0F2] cursor-pointer"
                     >
@@ -495,7 +504,7 @@ export function ClipDetailPage({
                   return (
                     <button
                       key={ev.id}
-                      onClick={() => seekTo(Math.max(0, ev.offsetSeconds - 3))}
+                      onClick={() => seekTo(ev.offsetSeconds)}
                       className="btn-press dpm-glass w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md hover:bg-white/[0.07] text-left cursor-pointer"
                     >
                       <span className={`inline-flex items-center gap-1.5 text-xs font-medium min-w-0 ${visual.textClass}`}>
@@ -503,7 +512,7 @@ export function ClipDetailPage({
                         <span className="text-white truncate">{formatEventLabel(ev.label, language)}</span>
                       </span>
                       <span className="text-[11px] font-mono-stats text-[#82DBF7]">
-                        {formatDuration(ev.gameTimeSeconds ?? ev.offsetSeconds)}
+                        {formatDuration(ev.offsetSeconds)}
                       </span>
                     </button>
                   );

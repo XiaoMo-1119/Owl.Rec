@@ -10,7 +10,10 @@ using Windows.Security.Cryptography;
 
 namespace OwlRec.Core.Games;
 
-public readonly record struct NormalizedRect(double X, double Y, double Width, double Height);
+public readonly record struct NormalizedRect(double X, double Y, double Width, double Height)
+{
+    public bool PreserveLines { get; init; }
+}
 
 /// <summary>
 /// Captures small foreground HUD regions via Win32 GDI BitBlt (with DXGI Desktop Duplication
@@ -159,7 +162,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
             }
 
             _lastRegionHashes[i] = activeHash;
-            var recognized = await RecognizeWithEnhancementAsync(bgra, w, h, ct);
+            var recognized = await RecognizeWithEnhancementAsync(bgra, w, h, region.PreserveLines, ct);
             _lastRegionTexts[i] = recognized;
             if (!string.IsNullOrWhiteSpace(recognized))
             {
@@ -221,7 +224,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
         }
     }
 
-    private async Task<string> RecognizeWithEnhancementAsync(byte[] bgra, int width, int height, CancellationToken ct)
+    private async Task<string> RecognizeWithEnhancementAsync(byte[] bgra, int width, int height, bool preserveLines, CancellationToken ct)
     {
         var ocrBgra = bgra;
         var ocrW = width;
@@ -241,7 +244,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
             ocrBgra = Upscale2xBgra(bgra, width, height);
         }
 
-        var text = await RecognizeBgraAsync(ocrBgra, ocrW, ocrH, ct);
+        var text = await RecognizeBgraAsync(ocrBgra, ocrW, ocrH, preserveLines, ct);
         if (CountNonWhitespace(text) >= 2 && (height >= 120 || ContainsDigitOrLetter(text)))
         {
             return text;
@@ -249,7 +252,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
 
         // Fallback high-contrast pass for translucent bright/gold/red HUD text over complex scenes.
         var contrastBgra = BuildHighContrastHudBgra(ocrBgra);
-        var contrastText = await RecognizeBgraAsync(contrastBgra, ocrW, ocrH, ct);
+        var contrastText = await RecognizeBgraAsync(contrastBgra, ocrW, ocrH, preserveLines, ct);
         if (string.IsNullOrWhiteSpace(contrastText)) return text;
         if (string.IsNullOrWhiteSpace(text)) return contrastText;
         return $"{text}\n{contrastText}";
@@ -295,7 +298,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
         return dst;
     }
 
-    private async Task<string> RecognizeBgraAsync(byte[] bgra, int width, int height, CancellationToken ct)
+    private async Task<string> RecognizeBgraAsync(byte[] bgra, int width, int height, bool preserveLines, CancellationToken ct)
     {
         try
         {
@@ -312,7 +315,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
             if (_primaryEngine is not null)
             {
                 var result = await _primaryEngine.RecognizeAsync(bitmap).AsTask(ct);
-                primaryText = result?.Text?.Trim();
+                primaryText = GetRecognizedText(result, preserveLines);
                 if (!string.IsNullOrWhiteSpace(primaryText))
                 {
                     sb.AppendLine(primaryText);
@@ -322,7 +325,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
             if (_englishEngine is not null && !HasStrongAsciiWords(primaryText))
             {
                 var enResult = await _englishEngine.RecognizeAsync(bitmap).AsTask(ct);
-                var enText = enResult?.Text?.Trim();
+                var enText = GetRecognizedText(enResult, preserveLines);
                 if (!string.IsNullOrWhiteSpace(enText) &&
                     !string.Equals(enText, primaryText, StringComparison.OrdinalIgnoreCase))
                 {
@@ -341,6 +344,9 @@ internal sealed class ScreenHudOcrScanner : IDisposable
             return string.Empty;
         }
     }
+
+    private static string? GetRecognizedText(OcrResult? result, bool preserveLines) =>
+        preserveLines && result is not null ? string.Join('\n', result.Lines.Select(line => line.Text)) : result?.Text?.Trim();
 
     private static byte[] Upscale2xBgra(byte[] src, int srcW, int srcH)
     {

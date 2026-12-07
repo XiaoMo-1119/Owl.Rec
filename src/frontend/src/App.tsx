@@ -43,7 +43,7 @@ function SidebarDivider({ collapsed, onToggle }: { collapsed: boolean; onToggle:
 
 export function App() {
   const [tab, setTab] = useState<NavTab>('library');
-  const [appVersion, setAppVersion] = useState('2.6.3');
+  const [appVersion, setAppVersion] = useState('2.7.0');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [status, setStatus] = useState<RecorderStatusSnapshot | null>(null);
   const [mediaBaseUrl, setMediaBaseUrl] = useState('');
@@ -197,7 +197,7 @@ export function App() {
     void (async () => {
       const boot = await api.getBootstrap();
       if (!active) return;
-      setAppVersion(boot.appVersion || '2.6.3');
+      setAppVersion(boot.appVersion || '2.7.0');
       settingsRef.current = boot.settings;
       acknowledgedSettingsRef.current = boot.settings;
       setSettings(boot.settings);
