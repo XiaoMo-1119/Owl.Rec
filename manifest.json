@@ -1,1561 +1,1561 @@
 {
-    "version":  "2.6.3",
-    "baseUrl":  "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/payload/",
-    "files":  [
-                  {
-                      "path":  "Accessibility.dll",
-                      "size":  21264,
-                      "sha256":  "8E66F0306929314395E3CCC8777D18B1E0A23F4B35385DA60B73CFB509DD8C2A"
-                  },
-                  {
-                      "path":  "clretwrc.dll",
-                      "size":  311056,
-                      "sha256":  "92B6E8BC9E9270965833B6BB640D9F158D11DE38D687D3B0F6EF31A4F91CB6A7"
-                  },
-                  {
-                      "path":  "clrgc.dll",
-                      "size":  669496,
-                      "sha256":  "7AC4CC85611D438A6870511B1282893140D782ED4DC268C1D506C28E9A6EAC51"
-                  },
-                  {
-                      "path":  "clrjit.dll",
-                      "size":  1777936,
-                      "sha256":  "1ED026EE1D3CC20CCF89CC228997FD6F841445FB70C966366009AB7EBA369210"
-                  },
-                  {
-                      "path":  "coreclr.dll",
-                      "size":  5016840,
-                      "sha256":  "C9F55F88C2E65709BCEA1D1DE1DF90BFDF0CEC8C55BB587BB3D75157AC87B5E3"
-                  },
-                  {
-                      "path":  "createdump.exe",
-                      "size":  72000,
-                      "sha256":  "99D2B5991A66A0F2147F9C2B4DE00B53254134F3B943A74BD42DD2AB2362A4B9"
-                  },
-                  {
-                      "path":  "D3DCompiler_47_cor3.dll",
-                      "size":  4916840,
-                      "sha256":  "A05D04A270F68C8C6D6EA2D23BEBF8CD1D5453B26B5442FA54965F90F1C62082"
-                  },
-                  {
-                      "path":  "DirectWriteForwarder.dll",
-                      "size":  502064,
-                      "sha256":  "03CC4AB98D00F7FAEE05B1A4B26ED9B1F2985AD933745BA2978F409235A5A0E7"
-                  },
-                  {
-                      "path":  "e_sqlite3.dll",
-                      "size":  1691648,
-                      "sha256":  "DCCBABB2BC7E7D4302C44D9CE41B70721A7D0914FA4D289E2F340D39766AD102"
-                  },
-                  {
-                      "path":  "hostfxr.dll",
-                      "size":  363320,
-                      "sha256":  "E6ED909ED33F15FE2AC195A51491585E84F5D76914893978FE4FF34ECD55E28F"
-                  },
-                  {
-                      "path":  "hostpolicy.dll",
-                      "size":  404792,
-                      "sha256":  "1EDE66B66C768467E654932A52DA000A4FE3EA698CF42FE3FFBEBEFB6EAEB9A3"
-                  },
-                  {
-                      "path":  "Microsoft.CSharp.dll",
-                      "size":  1005864,
-                      "sha256":  "4DECF959D6DAA2A11F5149D1EBEF2D1D4B63C9D0484423A6B928E8A3B681A027"
-                  },
-                  {
-                      "path":  "Microsoft.Data.Sqlite.dll",
-                      "size":  173104,
-                      "sha256":  "019675CFCABE6A765829E81FE5081B7FD9F992734270AF570B31C2F0F9741A7C"
-                  },
-                  {
-                      "path":  "Microsoft.DiaSymReader.Native.amd64.dll",
-                      "size":  2195504,
-                      "sha256":  "315A61C47C41B8D4C815F4274BB6584C1D24B4640C7EEDC354ED5B03A9A1361E"
-                  },
-                  {
-                      "path":  "Microsoft.VisualBasic.Core.dll",
-                      "size":  1247504,
-                      "sha256":  "72E516EBD7C72D33214CA3FD8EDFE97DE8951288AC9802E8FD3698AFDAAD7F44"
-                  },
-                  {
-                      "path":  "Microsoft.VisualBasic.dll",
-                      "size":  19256,
-                      "sha256":  "7BAD2BAB962907059470FE1137A8EFA58B49CF0216F2B388B12B11F8C1AF0C93"
-                  },
-                  {
-                      "path":  "Microsoft.VisualBasic.Forms.dll",
-                      "size":  248072,
-                      "sha256":  "CAECDA3C0AE453EF988714754634582C6B56F75C190D02E79B5B0967620DA1DF"
-                  },
-                  {
-                      "path":  "Microsoft.Web.WebView2.Core.dll",
-                      "size":  603712,
-                      "sha256":  "88A3B62F45225A811CDB85DF6DFD95C2BFF9A0E43E3B04F813B125EACA56CC9F"
-                  },
-                  {
-                      "path":  "Microsoft.Web.WebView2.Core.xml",
-                      "size":  630199,
-                      "sha256":  "C1591A6B6DC86EDE8B348A2EAB053B9744116EF59319218E251A0235187E7F00"
-                  },
-                  {
-                      "path":  "Microsoft.Web.WebView2.WinForms.dll",
-                      "size":  38992,
-                      "sha256":  "B3A0E4513A9920BEAD16B5488586211F858CA9091298446E45E4DC8998891208"
-                  },
-                  {
-                      "path":  "Microsoft.Web.WebView2.WinForms.xml",
-                      "size":  41393,
-                      "sha256":  "4B40E49AEC5DBDA597224F997D57A16645DDC2EB00F31A6329204D1853A2245A"
-                  },
-                  {
-                      "path":  "Microsoft.Web.WebView2.Wpf.dll",
-                      "size":  83536,
-                      "sha256":  "9367FE5DD7A8A1362544DD22CBF665215AED30ABAE6DA780D5567B01E2D941A3"
-                  },
-                  {
-                      "path":  "Microsoft.Web.WebView2.Wpf.xml",
-                      "size":  143909,
-                      "sha256":  "9755A7AD501B107E7A3905D1BDAF5E062BE5B4F04390EC61429E38DC7686D7FB"
-                  },
-                  {
-                      "path":  "Microsoft.Win32.Primitives.dll",
-                      "size":  15664,
-                      "sha256":  "DB294B54A7AD949636B16A5E46101E80A449BF7A6EAB46E5AF1E47CD7C629DAC"
-                  },
-                  {
-                      "path":  "Microsoft.Win32.Registry.AccessControl.dll",
-                      "size":  35112,
-                      "sha256":  "E87985D10F05760DFEDE19A0EB018BACC6EBC12702D3272A800A46A7E974EF18"
-                  },
-                  {
-                      "path":  "Microsoft.Win32.Registry.dll",
-                      "size":  121104,
-                      "sha256":  "ECA36F3709067FCA9845B2D46A2523874E900890C2C12421F7FA986A67EF2163"
-                  },
-                  {
-                      "path":  "Microsoft.Win32.SystemEvents.dll",
-                      "size":  96544,
-                      "sha256":  "F6DA8278D0DD1874E7BDE6275C6EB5C62B60BBB10E1B6FFB3532C4990DA7E196"
-                  },
-                  {
-                      "path":  "Microsoft.Windows.SDK.NET.dll",
-                      "size":  24877600,
-                      "sha256":  "0EC371D93798852E36461C8ADDDBEADCE0F963A04752F0B64E54FE19C1C834A7"
-                  },
-                  {
-                      "path":  "mscordaccore.dll",
-                      "size":  1343872,
-                      "sha256":  "8C125121811D3D97C32F2C18F8F285C9BE14E809C63D34EFF8029FB77EB25794"
-                  },
-                  {
-                      "path":  "mscordaccore_amd64_amd64_8.0.1825.31117.dll",
-                      "size":  1343872,
-                      "sha256":  "8C125121811D3D97C32F2C18F8F285C9BE14E809C63D34EFF8029FB77EB25794"
-                  },
-                  {
-                      "path":  "mscordbi.dll",
-                      "size":  1235808,
-                      "sha256":  "337831734193AE91E54D8AC6985DDC81BB9F38451B307EFA6537D3E51AD286BF"
-                  },
-                  {
-                      "path":  "mscorlib.dll",
-                      "size":  59680,
-                      "sha256":  "49885B6F9050A5A23828821C01B144E8DE9170E347D0CF27E4285EE57001B17B"
-                  },
-                  {
-                      "path":  "mscorrc.dll",
-                      "size":  136976,
-                      "sha256":  "986A5D73CE17538642B3B8A91E64D15928065A91BCA10C2AC4EAD27920C57743"
-                  },
-                  {
-                      "path":  "msquic.dll",
-                      "size":  529480,
-                      "sha256":  "B2B7FD2DC05B0009ACD3F0DE7BA443C660C87B1308774A5811FDB8873A76DE78"
-                  },
-                  {
-                      "path":  "NAudio.Asio.dll",
-                      "size":  34304,
-                      "sha256":  "CA03780217139B37F7F5B6921D59DEFB8D24988315B16B167A77FA88CAA7D00F"
-                  },
-                  {
-                      "path":  "NAudio.Core.dll",
-                      "size":  187904,
-                      "sha256":  "FCF493FC47A2F478A65303886B975FBDBF714CBB1F2D79F7FCE97E4BB16B01A8"
-                  },
-                  {
-                      "path":  "NAudio.dll",
-                      "size":  7680,
-                      "sha256":  "C001E49D31497F608B14066B0F10304C0CCB7E3B9DF9D5FEC5CF3196F92961B8"
-                  },
-                  {
-                      "path":  "NAudio.Midi.dll",
-                      "size":  46592,
-                      "sha256":  "F246E29921797B173B54229685E997A11F9CC388FA1E589C212328ABD7A94EBE"
-                  },
-                  {
-                      "path":  "NAudio.Wasapi.dll",
-                      "size":  179200,
-                      "sha256":  "618EF0E49D64E7A66DFE64BBF6AE81705B9D9683D8A9F321E5C3024D666BDF82"
-                  },
-                  {
-                      "path":  "NAudio.WinForms.dll",
-                      "size":  34304,
-                      "sha256":  "B313F530227FD31FC2B6FA74547F4C8A964CDE7696C07624DFC19B693FE9C468"
-                  },
-                  {
-                      "path":  "NAudio.WinMM.dll",
-                      "size":  57344,
-                      "sha256":  "749A01EBBB5EDD8B1A03C5263B04DE6ACADECF52E4CC84D7412BC6E93F180958"
-                  },
-                  {
-                      "path":  "netstandard.dll",
-                      "size":  101160,
-                      "sha256":  "449C3C4BC4177ADD6152D86CF7D1EB2A9BEB7832F6A8C93389C40314BE472B0C"
-                  },
-                  {
-                      "path":  "OwlRec.Core.dll",
-                      "size":  608768,
-                      "sha256":  "B9C57F618C41D901EDD99253EBF62941F7079E77B9C04AAC6B58FFD1DC952829"
-                  },
-                  {
-                      "path":  "OwlRec.deps.json",
-                      "size":  52629,
-                      "sha256":  "1A773B0A3FAFDE9FC47353E1B6746434908512DE0B4EFB9CE1475812B0F2E49A"
-                  },
-                  {
-                      "path":  "OwlRec.dll",
-                      "size":  324608,
-                      "sha256":  "45C0AA749050B1A8ABD9BD3274AB5A4177BCB9E7A4722D78B17036E51B3F5DDD"
-                  },
-                  {
-                      "path":  "OwlRec.exe",
-                      "size":  222720,
-                      "sha256":  "C63EC2E9773E092779ED9C89B0F4D78EC52CE11B283BCE7E51B6C04268BB0125"
-                  },
-                  {
-                      "path":  "OwlRec.runtimeconfig.json",
-                      "size":  468,
-                      "sha256":  "CEB3E7E557F74F83359C6FC7709459DC01B004B772EB52A3F787220A694DBF45"
-                  },
-                  {
-                      "path":  "PenImc_cor3.dll",
-                      "size":  157496,
-                      "sha256":  "BBE57FB022C6B587707E6BB941DE0CD2FA1945D342F12F250D88F778AADF0087"
-                  },
-                  {
-                      "path":  "PresentationCore.dll",
-                      "size":  8542472,
-                      "sha256":  "AAE91D5B0C9FAD39D2DA53222A0619037516252D5A8B6A569E5D50790925051C"
-                  },
-                  {
-                      "path":  "PresentationFramework-SystemCore.dll",
-                      "size":  39192,
-                      "sha256":  "DDBEB4E0D5BC596054B8F319A0149AF676BDE1F63DFAEE23E1A40504338C8782"
-                  },
-                  {
-                      "path":  "PresentationFramework-SystemData.dll",
-                      "size":  35080,
-                      "sha256":  "049B2BF372B1F414CEBE0A484F3B0237635E5BC1C5092B3099CA15DD288FF73D"
-                  },
-                  {
-                      "path":  "PresentationFramework-SystemDrawing.dll",
-                      "size":  35080,
-                      "sha256":  "157F47005F912E75DEB38FEAFFDD4E94EA98B46BECAEA2826FAF915A532AC3BA"
-                  },
-                  {
-                      "path":  "PresentationFramework-SystemXml.dll",
-                      "size":  35080,
-                      "sha256":  "FC36035490C95FD646D1530C1B177312B07B109DF78FCAD7898564C1EA6FF4B7"
-                  },
-                  {
-                      "path":  "PresentationFramework-SystemXmlLinq.dll",
-                      "size":  30984,
-                      "sha256":  "F38EF25C73E6F3C99F987FB8FEB53489E1E2C35A4EE58BC40C1DDCA07FEA1BD6"
-                  },
-                  {
-                      "path":  "PresentationFramework.Aero.dll",
-                      "size":  444712,
-                      "sha256":  "71B9DCA0C4D3A86767688B80CE0137CFF868839C94AB1F976E75B7AE0C45912A"
-                  },
-                  {
-                      "path":  "PresentationFramework.Aero2.dll",
-                      "size":  448776,
-                      "sha256":  "6B96B44127CB759F8CA7B0C1BD190A0B8EB962C09C5861FDFF9694CF6489E24A"
-                  },
-                  {
-                      "path":  "PresentationFramework.AeroLite.dll",
-                      "size":  239928,
-                      "sha256":  "90D6DB37BD2F5BC9FFDE310CBDE91EAC64F408D4B2095A3F6F81CF955F6F72DF"
-                  },
-                  {
-                      "path":  "PresentationFramework.Classic.dll",
-                      "size":  272664,
-                      "sha256":  "71B35FA3F39F266FBA5233A1F4BB2F3C502B68A6BF7451FDCCF8F38FB2245480"
-                  },
-                  {
-                      "path":  "PresentationFramework.dll",
-                      "size":  16128264,
-                      "sha256":  "9FC4D243D80C96598740BE73BF768F28F63D3C3E08E7FBE2EDE65A25DFD20749"
-                  },
-                  {
-                      "path":  "PresentationFramework.Luna.dll",
-                      "size":  669976,
-                      "sha256":  "A70361FF01A45D2124456F4ED229BC838E4E7A4868AA56699AECF299BDEE3B4F"
-                  },
-                  {
-                      "path":  "PresentationFramework.Royale.dll",
-                      "size":  334096,
-                      "sha256":  "615D40C43840B2B56AB560FB944B77F916DA4E137413A096BB5CC8BD10B9084D"
-                  },
-                  {
-                      "path":  "PresentationNative_cor3.dll",
-                      "size":  1236248,
-                      "sha256":  "36A4DA0EEF1DFEC37488A065EFDAC01E7C7757539C5D4B58964A6BA50AE122D9"
-                  },
-                  {
-                      "path":  "PresentationUI.dll",
-                      "size":  1288456,
-                      "sha256":  "96AEE50A24663E22F861B22E49A20C3C29DFBCC2A5E62984A01E6E08B05B4ADC"
-                  },
-                  {
-                      "path":  "ReachFramework.dll",
-                      "size":  1603872,
-                      "sha256":  "55E7B6F8FF9A4FDD0EBC85E5A36952F6FB93BE1C25E9A0B4539BFC8385AA2B13"
-                  },
-                  {
-                      "path":  "SharpGen.Runtime.COM.dll",
-                      "size":  168960,
-                      "sha256":  "2686187B458ABA592E845D8C47F28C730EFCCA23EAE77E3950A5178A9846D9BA"
-                  },
-                  {
-                      "path":  "SharpGen.Runtime.dll",
-                      "size":  79872,
-                      "sha256":  "0E6ACD59AB2173A6467626D69CF9F5B5B7651111FFEE6E30FB7818DE59335B4B"
-                  },
-                  {
-                      "path":  "SQLitePCLRaw.batteries_v2.dll",
-                      "size":  5120,
-                      "sha256":  "E2709FDA3EE4137DCEA3398221F0AFCD6241DB0EA6FA55FD31A33610BE78CF02"
-                  },
-                  {
-                      "path":  "SQLitePCLRaw.core.dll",
-                      "size":  50688,
-                      "sha256":  "C33995427EDD44FA641CF702DF8B63CC82CB7054DD984DC8277D15EE7C958874"
-                  },
-                  {
-                      "path":  "SQLitePCLRaw.provider.e_sqlite3.dll",
-                      "size":  36352,
-                      "sha256":  "2E7315A35CB86213200654B717F8CBE3C7643A6BEC4A106F22FC8C744A94906C"
-                  },
-                  {
-                      "path":  "System.AppContext.dll",
-                      "size":  15656,
-                      "sha256":  "906D34FA3AFECAD905CEA470DD9A6EF0FB7F4F246716E933C8F9D4425E5F6DC4"
-                  },
-                  {
-                      "path":  "System.Buffers.dll",
-                      "size":  15656,
-                      "sha256":  "930C85E39FF1D3E710A2F0E5896399F8293D321A77BC3D6F58B0B32BEEC07508"
-                  },
-                  {
-                      "path":  "System.CodeDom.dll",
-                      "size":  489736,
-                      "sha256":  "3B224A96F955EF904610FD91450A5BAE3ED09B77A6CF0AFB76C080307921C27E"
-                  },
-                  {
-                      "path":  "System.Collections.Concurrent.dll",
-                      "size":  276792,
-                      "sha256":  "E6DDC8E9E02176F45ABB2294A8AF74662A48AD030914479DA9E6210BD7048141"
-                  },
-                  {
-                      "path":  "System.Collections.dll",
-                      "size":  260392,
-                      "sha256":  "C9633EE153FAE0CD459B9FB317DDB86F938801FB77A53621014F2D1D74C2C1B5"
-                  },
-                  {
-                      "path":  "System.Collections.Immutable.dll",
-                      "size":  837928,
-                      "sha256":  "0CD8327687AF05AEE5A4F4B5561CF94BCE5487336C85CFE5B7CA398BE4B2EAEB"
-                  },
-                  {
-                      "path":  "System.Collections.NonGeneric.dll",
-                      "size":  104728,
-                      "sha256":  "D23F2016ED39DBEDF99822033335D49D3CE67927C70D1180ECF39217BB7A6867"
-                  },
-                  {
-                      "path":  "System.Collections.Specialized.dll",
-                      "size":  104720,
-                      "sha256":  "9CD264D1C7448AC74E6610102095B96FE4ABE1DB389345C8884B38409A34DEAB"
-                  },
-                  {
-                      "path":  "System.ComponentModel.Annotations.dll",
-                      "size":  203056,
-                      "sha256":  "4BDE9CDC5A6BD281C1A97C51813DB57FFE76727547F7EE7A11150ED3F140440C"
-                  },
-                  {
-                      "path":  "System.ComponentModel.DataAnnotations.dll",
-                      "size":  17192,
-                      "sha256":  "9D5D532FEAD434366C8D201D16965B5B7CA34CD9DADBF27F9F3FF9A9720F5DE4"
-                  },
-                  {
-                      "path":  "System.ComponentModel.dll",
-                      "size":  30992,
-                      "sha256":  "6B24BCF18D609E232753493F2B2956195BE757356C309CE86310FF577EDBFA08"
-                  },
-                  {
-                      "path":  "System.ComponentModel.EventBasedAsync.dll",
-                      "size":  47392,
-                      "sha256":  "A6E45A72F61FB58AF9DBDA47F4641CB5B63DCDFB43BE6D3CB6EBE6383C57A87A"
-                  },
-                  {
-                      "path":  "System.ComponentModel.Primitives.dll",
-                      "size":  80176,
-                      "sha256":  "88947B8FBFAF629F34B609D2421B216CCE68EFDF90FEC2112EE31917C80B6F76"
-                  },
-                  {
-                      "path":  "System.ComponentModel.TypeConverter.dll",
-                      "size":  747792,
-                      "sha256":  "205F57E96B453C690876BA4E22DB819FD68C6266AFCBE386471C34EF9E240DD2"
-                  },
-                  {
-                      "path":  "System.Configuration.ConfigurationManager.dll",
-                      "size":  1075480,
-                      "sha256":  "99E83163DBD9725E7FCFDCF81C4D8F818CF81573650A9B964CF444A53B53DBFA"
-                  },
-                  {
-                      "path":  "System.Configuration.dll",
-                      "size":  19728,
-                      "sha256":  "F935A4EE99D64EAB1ECD48DA78227E2943F623DCC0B93A9C50D7E382EA22FD8F"
-                  },
-                  {
-                      "path":  "System.Console.dll",
-                      "size":  174376,
-                      "sha256":  "B7F2CED7626C8F07DF7ADD4FF8D46B11952A68A46691B1DACE593169AFE38CC8"
-                  },
-                  {
-                      "path":  "System.Core.dll",
-                      "size":  23840,
-                      "sha256":  "857AA5B00D9DDEDB6B472F06C4BD15140A128B68487E18A16A4AB7297C769119"
-                  },
-                  {
-                      "path":  "System.Data.Common.dll",
-                      "size":  2861328,
-                      "sha256":  "C3209957DB9CF318CC7291CAB69ACB89A2F4F583C2465351F40C954E3CA0EAF7"
-                  },
-                  {
-                      "path":  "System.Data.DataSetExtensions.dll",
-                      "size":  16168,
-                      "sha256":  "48F4EAC120C393D289599985A09D3A1B1D273322561E044C0E2AFD264C2B6616"
-                  },
-                  {
-                      "path":  "System.Data.dll",
-                      "size":  25360,
-                      "sha256":  "C9B3BAC3675976563672D311BABF647DDCC426E6335177A05375ADA7881E5B5B"
-                  },
-                  {
-                      "path":  "System.Design.dll",
-                      "size":  22312,
-                      "sha256":  "A24EE176309BF974F1B244138BCF8571991BD4228DD31E382211CB37FBE61410"
-                  },
-                  {
-                      "path":  "System.Diagnostics.Contracts.dll",
-                      "size":  16680,
-                      "sha256":  "311C412C912476CA64353F8415E601CDE44DA5CB886A09F0BFC70D27A6D1857A"
-                  },
-                  {
-                      "path":  "System.Diagnostics.Debug.dll",
-                      "size":  16144,
-                      "sha256":  "F062BFB8D4D971F98FC7DC77651A373C33EB31059C5D9EC2F0A0D525E6C45BB3"
-                  },
-                  {
-                      "path":  "System.Diagnostics.DiagnosticSource.dll",
-                      "size":  416040,
-                      "sha256":  "C188C06B4667A6DC478925CCA4F5806F004657477A088F037B8A3F17E10BA551"
-                  },
-                  {
-                      "path":  "System.Diagnostics.EventLog.dll",
-                      "size":  387336,
-                      "sha256":  "ECB555700023EE5FB6F03727B8535D309F6F6E9CE355754C0D010CB1153D98A6"
-                  },
-                  {
-                      "path":  "System.Diagnostics.EventLog.Messages.dll",
-                      "size":  801064,
-                      "sha256":  "18EE37A20AED214B5FD93480CD548B7DF5BC9CFF360FD04F5344C199F71C1E01"
-                  },
-                  {
-                      "path":  "System.Diagnostics.FileVersionInfo.dll",
-                      "size":  47392,
-                      "sha256":  "89599DE5C57854A7485C1A72F7D5B37433CC86E25B3203C784C38F743F5ABBAC"
-                  },
-                  {
-                      "path":  "System.Diagnostics.PerformanceCounter.dll",
-                      "size":  289032,
-                      "sha256":  "E225251B5C3631594B77C198789AD49A37126D3BE671AB6B2020CC4EC6C6206C"
-                  },
-                  {
-                      "path":  "System.Diagnostics.Process.dll",
-                      "size":  338192,
-                      "sha256":  "FFBAC7213499716E56F06768B8BAFA375104BD876B9FC04E640C4C68567D5720"
-                  },
-                  {
-                      "path":  "System.Diagnostics.StackTrace.dll",
-                      "size":  47392,
-                      "sha256":  "2A9C8975A37281C967C7FA311F630850294F3D415A21CF5367666176D22C34DB"
-                  },
-                  {
-                      "path":  "System.Diagnostics.TextWriterTraceListener.dll",
-                      "size":  67872,
-                      "sha256":  "2C51504EAD70F765833D51FB68C7D2D8B9E7E6E62102F97E18A57F23FE4B1B39"
-                  },
-                  {
-                      "path":  "System.Diagnostics.Tools.dll",
-                      "size":  15672,
-                      "sha256":  "A75CD0EAA6037BEB2763EA77881F3265FA34AD3D5210E19547FE97BB5E9DD750"
-                  },
-                  {
-                      "path":  "System.Diagnostics.TraceSource.dll",
-                      "size":  145680,
-                      "sha256":  "095ADC9F7DAF9EAAB8564BEC095F096473B0889BB2A6FB8D1C25DEA6B8123C7B"
-                  },
-                  {
-                      "path":  "System.Diagnostics.Tracing.dll",
-                      "size":  16680,
-                      "sha256":  "DFA4C42F41AD0AD0BB69D0D0A898B177F409D30469A16D4F120CD4573838F510"
-                  },
-                  {
-                      "path":  "System.DirectoryServices.dll",
-                      "size":  1046816,
-                      "sha256":  "7176CA7126C5B204FDE73674C4817CFDE24A2C1FDDB5351E1904DEF99C1D1952"
-                  },
-                  {
-                      "path":  "System.dll",
-                      "size":  50480,
-                      "sha256":  "679C6C2FEEC1E69BFAA7BC2E52B537B5EDBA2CF0799A7B6B406FE38E5A5D17CA"
-                  },
-                  {
-                      "path":  "System.Drawing.Common.dll",
-                      "size":  1530120,
-                      "sha256":  "5D18189C8239C7DC5C02B6378A6B0B5DEE222023AAD5617B88BEA89FC3157933"
-                  },
-                  {
-                      "path":  "System.Drawing.Design.dll",
-                      "size":  15632,
-                      "sha256":  "2102335275E49D3C3CBB2B5A215A5E68F98592481FF8EC88C69383A2ED6DA764"
-                  },
-                  {
-                      "path":  "System.Drawing.dll",
-                      "size":  21816,
-                      "sha256":  "A0B2F40605847DDC48C0CD1821F5881E065FAB5CAAE1B54BCE2782F512D22CB3"
-                  },
-                  {
-                      "path":  "System.Drawing.Primitives.dll",
-                      "size":  133392,
-                      "sha256":  "34FE1B5CC01445BEBBB58E9F9FAC78CC871EDFC5B9FEFF1BAEF4381932DC0180"
-                  },
-                  {
-                      "path":  "System.Dynamic.Runtime.dll",
-                      "size":  16680,
-                      "sha256":  "C79DA026601193856CA598B32F9A97BC47516D1DE7FCE29E71339D07D119188E"
-                  },
-                  {
-                      "path":  "System.Formats.Asn1.dll",
-                      "size":  243976,
-                      "sha256":  "F8D92DD2D319DCBF7CA513242C8040B6127CBFDA17A6335DDD8B43336321D461"
-                  },
-                  {
-                      "path":  "System.Formats.Tar.dll",
-                      "size":  272680,
-                      "sha256":  "868ADE99E80E8E73653E3095D6EADD6B2B2C177CCF5D15C79AB42BC3D7D19D59"
-                  },
-                  {
-                      "path":  "System.Globalization.Calendars.dll",
-                      "size":  16144,
-                      "sha256":  "75EB4A5EBFABDA18109BC6D96A67472319D10A9B630B2FD5D01576171E42C345"
-                  },
-                  {
-                      "path":  "System.Globalization.dll",
-                      "size":  16168,
-                      "sha256":  "08FB075AF84649071A798D75BDA580BA41A226E8EB382176BD54578EEEA90004"
-                  },
-                  {
-                      "path":  "System.Globalization.Extensions.dll",
-                      "size":  15640,
-                      "sha256":  "069F722780086B10A999F1AACBC0C05731A013ACC679432B094355F123B83E86"
-                  },
-                  {
-                      "path":  "System.IO.Compression.Brotli.dll",
-                      "size":  84256,
-                      "sha256":  "864555F8E1FE2A7CD9033417A13178B1CB44B31A25FFFC6923681E18124A2BA0"
-                  },
-                  {
-                      "path":  "System.IO.Compression.dll",
-                      "size":  264480,
-                      "sha256":  "EB2F4FB7A80EC9BE5FF43160DD211445F1A5B919E2F5A830AA321BF80B8AE2B6"
-                  },
-                  {
-                      "path":  "System.IO.Compression.FileSystem.dll",
-                      "size":  15656,
-                      "sha256":  "FD07D09061F85DAEF4F9BA505BB0F81B7B1E832A5DB7F7B7913F73B2FB4CA5FC"
-                  },
-                  {
-                      "path":  "System.IO.Compression.Native.dll",
-                      "size":  831240,
-                      "sha256":  "F1AC3C5C0E7F0DA434CDA2C69206BFCF2110147815D7CE9DE4E4833378B4DD33"
-                  },
-                  {
-                      "path":  "System.IO.Compression.ZipFile.dll",
-                      "size":  55568,
-                      "sha256":  "41BAE1FAD6F208633A8D213ABEC9222B719721E593CDFAE4C9A793BCD1CE7BD4"
-                  },
-                  {
-                      "path":  "System.IO.dll",
-                      "size":  16144,
-                      "sha256":  "D7B712AEC10DEDCA7B017FA0A8274DE9803659780C0B50A02800307243CC84E2"
-                  },
-                  {
-                      "path":  "System.IO.FileSystem.AccessControl.dll",
-                      "size":  104736,
-                      "sha256":  "19501C8D4B942FE56DE6B2934E2BEF016A8E74F08694159EB403A6D57DA6B2B5"
-                  },
-                  {
-                      "path":  "System.IO.FileSystem.dll",
-                      "size":  16176,
-                      "sha256":  "73144B2400A1035E9798770FCF603310B3E27D8B7D60A65F792A2A0EC60A65E3"
-                  },
-                  {
-                      "path":  "System.IO.FileSystem.DriveInfo.dll",
-                      "size":  55568,
-                      "sha256":  "5461FE2C8ACF204CD435A29D5AD908DA73009BB2DCA537548D5CC5CEC439409C"
-                  },
-                  {
-                      "path":  "System.IO.FileSystem.Primitives.dll",
-                      "size":  15648,
-                      "sha256":  "9CB46056034EC9D89AFDAE0414C590EAD991E302D612760F8BA212496C025B57"
-                  },
-                  {
-                      "path":  "System.IO.FileSystem.Watcher.dll",
-                      "size":  88376,
-                      "sha256":  "CD3CEC95F50F96E462D85456565682DC0BDD7F0F855852887E61A3F6E3995887"
-                  },
-                  {
-                      "path":  "System.IO.IsolatedStorage.dll",
-                      "size":  92432,
-                      "sha256":  "69E7DB2F7128425CBEC0E358FE72E239C40694E7AF42EE2B36765A68F1E354D4"
-                  },
-                  {
-                      "path":  "System.IO.MemoryMappedFiles.dll",
-                      "size":  84256,
-                      "sha256":  "24BB43052A53AE5CEF578F376389926FB3CA64312D6CDA579C4AA98E8D979271"
-                  },
-                  {
-                      "path":  "System.IO.Packaging.dll",
-                      "size":  293160,
-                      "sha256":  "0554FB0BD6DFBBBBD00B4BDD1638A6B9E4DCEC37D739C7D69E11C1A916F36B7D"
-                  },
-                  {
-                      "path":  "System.IO.Pipes.AccessControl.dll",
-                      "size":  16648,
-                      "sha256":  "510B782AAD25D25BA368392D058A0D8EF5A5CB784E6E07EAF4A1D2F60A1792B9"
-                  },
-                  {
-                      "path":  "System.IO.Pipes.dll",
-                      "size":  166184,
-                      "sha256":  "CC21A9FFFEF3F42F7EC60BEF9F769FEB59622A748133BC886AB78A1D10C42C91"
-                  },
-                  {
-                      "path":  "System.IO.UnmanagedMemoryStream.dll",
-                      "size":  15672,
-                      "sha256":  "17390963AC50C5524ECE3ED100FEB0674D5DA784B0BA8FDC890662912D1C9544"
-                  },
-                  {
-                      "path":  "System.Linq.dll",
-                      "size":  543016,
-                      "sha256":  "ECE12F443CBBAB32288A577715454DD99B22239621E4312E5068A18650EC01D6"
-                  },
-                  {
-                      "path":  "System.Linq.Expressions.dll",
-                      "size":  3676456,
-                      "sha256":  "34CE7C013429D7521CBB01F0943CB52F0CF70AFE88EFA773A3D8B2063C726D84"
-                  },
-                  {
-                      "path":  "System.Linq.Parallel.dll",
-                      "size":  805176,
-                      "sha256":  "35D32DA7D4BCDA42C09632F4267516F32715B9D92F54A044BA253E5C26B8779B"
-                  },
-                  {
-                      "path":  "System.Linq.Queryable.dll",
-                      "size":  174392,
-                      "sha256":  "84F720053C2B2C1CB26F7D31108F44193FAD229DB964B81402B1AB7FDBAB8273"
-                  },
-                  {
-                      "path":  "System.Memory.dll",
-                      "size":  157984,
-                      "sha256":  "48710C4A81384208DA82CF40FEF6E59A6196AB982668750CB02CA1B9DC840396"
-                  },
-                  {
-                      "path":  "System.Net.dll",
-                      "size":  17712,
-                      "sha256":  "E0E28D3BE7A84351E11BCCD4E238C4A27F058E29FE92524EFA3FD53ADE0BECA8"
-                  },
-                  {
-                      "path":  "System.Net.Http.dll",
-                      "size":  1730848,
-                      "sha256":  "6EE9D7C82DCD712B0A13362D47A94BDF97D4712F16E1A3FE0FC00230C9E33624"
-                  },
-                  {
-                      "path":  "System.Net.Http.Json.dll",
-                      "size":  129312,
-                      "sha256":  "9B8B408C458D6EAEC2EF1B6FE26B1A4A9FA284A993F8904716DF3DC4DDF4AE80"
-                  },
-                  {
-                      "path":  "System.Net.HttpListener.dll",
-                      "size":  551176,
-                      "sha256":  "92EFC3848FB562AB0E0B40DE0F72AE4093BCDAF1D5A2614B1BF7A00D249AC636"
-                  },
-                  {
-                      "path":  "System.Net.Mail.dll",
-                      "size":  432424,
-                      "sha256":  "40B8B50E66F6EA577A6E7D3F96E1116835F2DF201325357D106B9648C24ADD03"
-                  },
-                  {
-                      "path":  "System.Net.NameResolution.dll",
-                      "size":  112936,
-                      "sha256":  "C9CC0B7185E8ABA6746FCEE144FB8CAEF457322100CFC119A7B4ECD70F256A8E"
-                  },
-                  {
-                      "path":  "System.Net.NetworkInformation.dll",
-                      "size":  157984,
-                      "sha256":  "FA011A94D99F6454309512A9538EE9015EC8E89F05E69D83852B22BD05D27323"
-                  },
-                  {
-                      "path":  "System.Net.Ping.dll",
-                      "size":  96520,
-                      "sha256":  "92BF0B6DAA53B63781FD063CA271B4B66AD980051BDA3452219CFB78FBE97BD7"
-                  },
-                  {
-                      "path":  "System.Net.Primitives.dll",
-                      "size":  231696,
-                      "sha256":  "984B3B62603603DDB3B3758C6AD5C78F73620ECBE620FBC184A668734F8351D2"
-                  },
-                  {
-                      "path":  "System.Net.Quic.dll",
-                      "size":  284968,
-                      "sha256":  "791799D3D1A0415313FA58E431342BA0D85817B0FD0D552014F1A8491856B8FB"
-                  },
-                  {
-                      "path":  "System.Net.Requests.dll",
-                      "size":  346384,
-                      "sha256":  "69B7233FFD934125E1E58781376149E57348FA6922D2627AC37BACB010F839E2"
-                  },
-                  {
-                      "path":  "System.Net.Security.dll",
-                      "size":  669968,
-                      "sha256":  "9B9305C21C96DDB278CFEFF0E234C5639137F6EF81F2FD6E633E6162BE7B1FAD"
-                  },
-                  {
-                      "path":  "System.Net.ServicePoint.dll",
-                      "size":  47376,
-                      "sha256":  "9ADA4A40B19B4ED6F3B58310CBB8172035E4E243CB7125B8DDF8F613A7339EE9"
-                  },
-                  {
-                      "path":  "System.Net.Sockets.dll",
-                      "size":  547104,
-                      "sha256":  "A8EA98FB87C95144AB63D8FEE95AA22B505FCB9A8F1803CE21DB5DB543387A2E"
-                  },
-                  {
-                      "path":  "System.Net.WebClient.dll",
-                      "size":  170256,
-                      "sha256":  "4CC8AA9A8E65170A326E5BD03330C1EE538C7C3E7504B05069457CF39FC40AAE"
-                  },
-                  {
-                      "path":  "System.Net.WebHeaderCollection.dll",
-                      "size":  67856,
-                      "sha256":  "2884F5704965E2B4F1183514C756F08EF0D2CB63051245C2168838C62BAC731C"
-                  },
-                  {
-                      "path":  "System.Net.WebProxy.dll",
-                      "size":  43280,
-                      "sha256":  "B815F78738865E6C323381785B44E7BA1A1BC90B3FB9B8202ED7A49F1506795B"
-                  },
-                  {
-                      "path":  "System.Net.WebSockets.Client.dll",
-                      "size":  100640,
-                      "sha256":  "D120793E8DDD015DC7D322928B8D57E73110AB90367B209BB957BDAF3CC07A84"
-                  },
-                  {
-                      "path":  "System.Net.WebSockets.dll",
-                      "size":  190760,
-                      "sha256":  "87722C8474FEC490CD582BC1EC2A813FB95B6A8BB7B28D9F47E698E6A4D3B53E"
-                  },
-                  {
-                      "path":  "System.Numerics.dll",
-                      "size":  15664,
-                      "sha256":  "E016E732262AA4BFD7B811FDC3CE806E99400681C94D1DF6FEC43D11CB73AC82"
-                  },
-                  {
-                      "path":  "System.Numerics.Vectors.dll",
-                      "size":  16144,
-                      "sha256":  "EE7E8AD39B706C4B989728170BFC439ADDCCB6F6F917EF1D85ECA976EE0326A6"
-                  },
-                  {
-                      "path":  "System.ObjectModel.dll",
-                      "size":  80168,
-                      "sha256":  "277876F71F296B5C57F3B2E7AF8FF629F36AEE6278CA7283093AD6BB2DEB769D"
-                  },
-                  {
-                      "path":  "System.Printing.dll",
-                      "size":  977160,
-                      "sha256":  "4E37849E8BDE732D2C106C0C62153AAE7EBAC3436D5FBF2B8F950D335CCC0F97"
-                  },
-                  {
-                      "path":  "System.Private.CoreLib.dll",
-                      "size":  13175096,
-                      "sha256":  "763A511B552C878179A5DBD12D0E9AD1E7D9A0F1049D8ACC315DC59185ED0A67"
-                  },
-                  {
-                      "path":  "System.Private.DataContractSerialization.dll",
-                      "size":  2083128,
-                      "sha256":  "FED819B76ACE7C6FB3636FDDB73946ED89F87483599084E6F278738E52663CD8"
-                  },
-                  {
-                      "path":  "System.Private.Uri.dll",
-                      "size":  260384,
-                      "sha256":  "CF48661D75043DAD9ABCE6D7C7A0B746981A9ADC0A7F29D32C07A4642D4363ED"
-                  },
-                  {
-                      "path":  "System.Private.Xml.dll",
-                      "size":  7997752,
-                      "sha256":  "53BD165C05DBBAFA6EAF15885C12120CD90006FC5E427408E396362EB759BA06"
-                  },
-                  {
-                      "path":  "System.Private.Xml.Linq.dll",
-                      "size":  403744,
-                      "sha256":  "0C85A973E69F150C3A1EEFE9F6620FF93F553E50BA297FA06B75E999579E07C0"
-                  },
-                  {
-                      "path":  "System.Reflection.DispatchProxy.dll",
-                      "size":  76072,
-                      "sha256":  "14D910F61C2A447F37456E94E6CEA12EC69EE83D2538792BD07A03B595C24667"
-                  },
-                  {
-                      "path":  "System.Reflection.dll",
-                      "size":  16656,
-                      "sha256":  "181FCD0B528E221EC8CE6F28A1FFF3EA9EC3D808F640E7597F6EA2775F7C192D"
-                  },
-                  {
-                      "path":  "System.Reflection.Emit.dll",
-                      "size":  129320,
-                      "sha256":  "592028A73ED40D6FB68451CB5D6F59C778645A134E69E4D5F0D6EB892F7AAFD3"
-                  },
-                  {
-                      "path":  "System.Reflection.Emit.ILGeneration.dll",
-                      "size":  16168,
-                      "sha256":  "AC2AEDFC67BEA9905A14D3DFB02C7CE91342E24CC60D10430D74646DA912624F"
-                  },
-                  {
-                      "path":  "System.Reflection.Emit.Lightweight.dll",
-                      "size":  16136,
-                      "sha256":  "313F99DF38B3F02382DD917A9311C3325B3713A1A3416C54EEAC63281484C094"
-                  },
-                  {
-                      "path":  "System.Reflection.Extensions.dll",
-                      "size":  15632,
-                      "sha256":  "FF7705ED944898E8676AB5F7FEF1FF2304EAA5FE4F5CA25343C88682F2F46B70"
-                  },
-                  {
-                      "path":  "System.Reflection.Metadata.dll",
-                      "size":  1116432,
-                      "sha256":  "901917E257DC3DEB22D9B3676D9C4C4B421EF23FBC8A3BB19521C261A06400EC"
-                  },
-                  {
-                      "path":  "System.Reflection.Primitives.dll",
-                      "size":  16144,
-                      "sha256":  "A511A481875BBAE4E273A02B83B1FC2BA4FA5BCD00A52B3796FC08E02465B2F3"
-                  },
-                  {
-                      "path":  "System.Reflection.TypeExtensions.dll",
-                      "size":  43280,
-                      "sha256":  "CCCC9270B23394127163928EB74DE483D4BA02D4127AB22BBF937E1F4532B2AD"
-                  },
-                  {
-                      "path":  "System.Resources.Extensions.dll",
-                      "size":  137480,
-                      "sha256":  "9E66DE2EE237DC9D5933641F95361D49B926DFC4352733FF1F2633052CE5547E"
-                  },
-                  {
-                      "path":  "System.Resources.Reader.dll",
-                      "size":  15632,
-                      "sha256":  "46B67EC6B2AA8A2AEAE1F23BBED01DC7F80B029ECC1510B60BFED1E62898B6A3"
-                  },
-                  {
-                      "path":  "System.Resources.ResourceManager.dll",
-                      "size":  16144,
-                      "sha256":  "09BFCD20AFB027D356E0B549DB6D886EC2B2A28123CD417110A6E0875205457B"
-                  },
-                  {
-                      "path":  "System.Resources.Writer.dll",
-                      "size":  51472,
-                      "sha256":  "B32D269AD4C7A9639597070EE7ED3BAF15B94DBCC85A62F9417C16C3375F374B"
-                  },
-                  {
-                      "path":  "System.Runtime.CompilerServices.Unsafe.dll",
-                      "size":  15648,
-                      "sha256":  "0DA9383B6699E2AEBB8A06A54A1EE54BA7480D5A72A2B65378CD0265697B9E3C"
-                  },
-                  {
-                      "path":  "System.Runtime.CompilerServices.VisualC.dll",
-                      "size":  31016,
-                      "sha256":  "53AF1DED5181685219A68064285ACF38A5B1D09E0910BC46C31AA661812DA4EE"
-                  },
-                  {
-                      "path":  "System.Runtime.dll",
-                      "size":  43832,
-                      "sha256":  "006DFAEBAF946607EAF5363B873169D0AD2410C0D983CDE5BB4F380A17288C5E"
-                  },
-                  {
-                      "path":  "System.Runtime.Extensions.dll",
-                      "size":  18224,
-                      "sha256":  "6C713710FC654901B7CAD237F51486E44B78435CBB772DE6837289C9F6E73CA0"
-                  },
-                  {
-                      "path":  "System.Runtime.Handles.dll",
-                      "size":  15632,
-                      "sha256":  "11EF76BB59E480BCC2BE1857B86DD5688E5A6DC7FEB6609C5E1228112F51FD90"
-                  },
-                  {
-                      "path":  "System.Runtime.InteropServices.dll",
-                      "size":  96568,
-                      "sha256":  "E11EDFA5364DBD4F6C815D7E5DF4584D8880DFA0EC1698C026B5FFB05E2ED958"
-                  },
-                  {
-                      "path":  "System.Runtime.InteropServices.JavaScript.dll",
-                      "size":  51496,
-                      "sha256":  "4F74FCD7907E4A58AAC37B467F837D959B418FD42198B1DEA91CB7548AD77D86"
-                  },
-                  {
-                      "path":  "System.Runtime.InteropServices.RuntimeInformation.dll",
-                      "size":  15672,
-                      "sha256":  "D1FB9205855284CD4721FE2670866BCBD76899EA11E7F86F772FB9839E88E88E"
-                  },
-                  {
-                      "path":  "System.Runtime.Intrinsics.dll",
-                      "size":  17184,
-                      "sha256":  "B458E6FC412B3E2744C81410FCE91A015F901E75DF16C330A87B5F24FED2C6A2"
-                  },
-                  {
-                      "path":  "System.Runtime.Loader.dll",
-                      "size":  16160,
-                      "sha256":  "1A5688CFBFE1EF6748DF49AE3D72DBB15B22E093C2BCDD854A8A8D510B3668B5"
-                  },
-                  {
-                      "path":  "System.Runtime.Numerics.dll",
-                      "size":  330024,
-                      "sha256":  "4722C2728CF03C4E9DCF03D2FDD22E8FCDFA4BBCB18C3CAA7B2DDBCC1DC84131"
-                  },
-                  {
-                      "path":  "System.Runtime.Serialization.dll",
-                      "size":  17184,
-                      "sha256":  "2AF89C91ED8D4952C9D512D62BAD9456C108084B28888C431E955BB5E4E5E3A3"
-                  },
-                  {
-                      "path":  "System.Runtime.Serialization.Formatters.dll",
-                      "size":  309544,
-                      "sha256":  "7D71A611C75867BF4432CDB5DD5C55C7D39757AE2C0385CD2327C4D4D9064F14"
-                  },
-                  {
-                      "path":  "System.Runtime.Serialization.Json.dll",
-                      "size":  16144,
-                      "sha256":  "9C68D7557955681858F83213453F1D9A7DBA387A866B58E2E0D13EC9FE64A22C"
-                  },
-                  {
-                      "path":  "System.Runtime.Serialization.Primitives.dll",
-                      "size":  39224,
-                      "sha256":  "5EC645B5DA1BAAD555F927FEACB9A6862F5EA8D2473977EEA0ED6BD75D586362"
-                  },
-                  {
-                      "path":  "System.Runtime.Serialization.Xml.dll",
-                      "size":  17184,
-                      "sha256":  "59892FC8461F10462E081A72491686845EF37A6CEF7BAC3114944A46BB6D0421"
-                  },
-                  {
-                      "path":  "System.Security.AccessControl.dll",
-                      "size":  231720,
-                      "sha256":  "EB53E57EB88EA6FA2871D18D933EF235B0BC91C0D05C81731758B8870E1D9D43"
-                  },
-                  {
-                      "path":  "System.Security.Claims.dll",
-                      "size":  100648,
-                      "sha256":  "657BBC98A2C35D3949049EC7C4CAD86D0BB98EF3AF763262C32D79F9DAC6B051"
-                  },
-                  {
-                      "path":  "System.Security.Cryptography.Algorithms.dll",
-                      "size":  17704,
-                      "sha256":  "F3BA6463E58ADEA78C3404E15EE2ABB8DBDB0D3EA13D30173433BE61DE10C009"
-                  },
-                  {
-                      "path":  "System.Security.Cryptography.Cng.dll",
-                      "size":  16672,
-                      "sha256":  "18610E49853B8F3A0C955149F6748ED5FEA54C2B5ED47523F14C74C69F6D1CA6"
-                  },
-                  {
-                      "path":  "System.Security.Cryptography.Csp.dll",
-                      "size":  16176,
-                      "sha256":  "5E250B59460B3BEB2703075444DC57DFD02484DFA02B7097040DFFC0E1317DD3"
-                  },
-                  {
-                      "path":  "System.Security.Cryptography.dll",
-                      "size":  2050320,
-                      "sha256":  "EF71999D2701F546B8EF755D8D17DC6C88CCC89ADBAD4471F2F2406492233095"
-                  },
-                  {
-                      "path":  "System.Security.Cryptography.Encoding.dll",
-                      "size":  16144,
-                      "sha256":  "6A8AAF97B4A2A9686A9651193660A3B03E8D611CB0F2405D13BF7914DCD7F8BB"
-                  },
-                  {
-                      "path":  "System.Security.Cryptography.OpenSsl.dll",
-                      "size":  15664,
-                      "sha256":  "A7FA7C3A46E62EA0611BC996BF753167415EB2A1B503D9CF81E11C57049501F3"
-                  },
-                  {
-                      "path":  "System.Security.Cryptography.Pkcs.dll",
-                      "size":  760088,
-                      "sha256":  "1EFCE97FFA77325BB16DB57A18F00151ED8984E5C8AB544133B1795506674AE7"
-                  },
-                  {
-                      "path":  "System.Security.Cryptography.Primitives.dll",
-                      "size":  16160,
-                      "sha256":  "34A35578FB50DF80007DD78044C4743508C184A2311D33EDB1921DC94EB9CB34"
-                  },
-                  {
-                      "path":  "System.Security.Cryptography.ProtectedData.dll",
-                      "size":  55560,
-                      "sha256":  "790B72108A60078F30E5CE6C71B753B4D101898C542CD34DC1D02C778841E6FD"
-                  },
-                  {
-                      "path":  "System.Security.Cryptography.X509Certificates.dll",
-                      "size":  17168,
-                      "sha256":  "8B8C70003CA6379591E3EC82572E2CD181958E1D2F84D74C110E5ED879D562DC"
-                  },
-                  {
-                      "path":  "System.Security.Cryptography.Xml.dll",
-                      "size":  457000,
-                      "sha256":  "965A947A5606324E68AF2323D8B4595CC615510D9CB6958256B7CFC7DD020534"
-                  },
-                  {
-                      "path":  "System.Security.dll",
-                      "size":  18704,
-                      "sha256":  "78B00968DFCF93D22B1315C7939DB3163B0E8479EF7D3C703F8BC1B95F386DB9"
-                  },
-                  {
-                      "path":  "System.Security.Permissions.dll",
-                      "size":  186640,
-                      "sha256":  "A77CFB9AFCD5A265C7112EA78AC56134C76F1AA636CD00CDD761B4ADCBA80E5E"
-                  },
-                  {
-                      "path":  "System.Security.Principal.dll",
-                      "size":  15648,
-                      "sha256":  "CE4BBC355CEC7E09041A51E5DDE150C265B0B00F1E681BA85CF26E17DF37A14A"
-                  },
-                  {
-                      "path":  "System.Security.Principal.Windows.dll",
-                      "size":  186656,
-                      "sha256":  "7E9CAD3D9867C9D3AF369B07E6E03F113465EED5DCD3E558F2540B2F06C1D397"
-                  },
-                  {
-                      "path":  "System.Security.SecureString.dll",
-                      "size":  15664,
-                      "sha256":  "060B2CCD4077A8F515BF5E9FF5484CEA6BF9A673B09AFFE9509CE4E1C4B43E76"
-                  },
-                  {
-                      "path":  "System.ServiceModel.Web.dll",
-                      "size":  17168,
-                      "sha256":  "2D19A8FFC30671649FE2CE2D6175474480A33B489DF8384A0BAB3165F4AC4E5A"
-                  },
-                  {
-                      "path":  "System.ServiceProcess.dll",
-                      "size":  16176,
-                      "sha256":  "ADB17BCCC64212467AA2F85D42A726ACB4A4790254D668C9C11C44301B76DE14"
-                  },
-                  {
-                      "path":  "System.Text.Encoding.CodePages.dll",
-                      "size":  862480,
-                      "sha256":  "B768F8C8D304B6EF1F4D32BE693F7FE4F67255B32A0FA2C3FF88EFC2089E358C"
-                  },
-                  {
-                      "path":  "System.Text.Encoding.dll",
-                      "size":  16184,
-                      "sha256":  "86ADB9A3BAF117056A07478CE212A3470FB7980A22C4BB7EC3A5B7C72BD5BBA9"
-                  },
-                  {
-                      "path":  "System.Text.Encoding.Extensions.dll",
-                      "size":  16184,
-                      "sha256":  "F29DF61BE4F41569E87A51B776009E81EB4C849DAF4863B9B1C51FA402C23646"
-                  },
-                  {
-                      "path":  "System.Text.Encodings.Web.dll",
-                      "size":  133384,
-                      "sha256":  "2462E840C80F25587C81DCE63E71AF15CFC30EF358D114B9FC38385DB820BFBD"
-                  },
-                  {
-                      "path":  "System.Text.Json.dll",
-                      "size":  1501456,
-                      "sha256":  "C09411A8E99D4FD178551BBE8F4130FBF07EA81C9058314A6ADD72CDA3058709"
-                  },
-                  {
-                      "path":  "System.Text.RegularExpressions.dll",
-                      "size":  1022216,
-                      "sha256":  "2D2BE8E5901B2AAB9E7CB792566332F03B6A2AC52D65DC37499E0926993901D1"
-                  },
-                  {
-                      "path":  "System.Threading.AccessControl.dll",
-                      "size":  84232,
-                      "sha256":  "427E2FD8E6FF4FF58F047CAF04DF082C5AB2CC8C1E0CB8D0C3EBFD0E8E8AC63E"
-                  },
-                  {
-                      "path":  "System.Threading.Channels.dll",
-                      "size":  133392,
-                      "sha256":  "A1C12272CF261256D3F71013959F1AB6F7F22188E2F6F45861F88FE3B18E613B"
-                  },
-                  {
-                      "path":  "System.Threading.dll",
-                      "size":  84256,
-                      "sha256":  "99DAF1391E63E96CDEFFA5AA2DDBDBEEFBE83630799018826EDC59FA1A55680A"
-                  },
-                  {
-                      "path":  "System.Threading.Overlapped.dll",
-                      "size":  16144,
-                      "sha256":  "C723F411FCB9B5DE435DE95D25A73B2A721983E38B8FD1696DDFFF337C1C9B1C"
-                  },
-                  {
-                      "path":  "System.Threading.Tasks.Dataflow.dll",
-                      "size":  489768,
-                      "sha256":  "9EB0AC13AEECD68BFED84CF6A496249AC7F9A99D073F67724072970630918BA0"
-                  },
-                  {
-                      "path":  "System.Threading.Tasks.dll",
-                      "size":  17192,
-                      "sha256":  "3B90E8E88F5F69A81F3F68FD9025A01F58996F483792A5BDCFC55746C6581445"
-                  },
-                  {
-                      "path":  "System.Threading.Tasks.Extensions.dll",
-                      "size":  16168,
-                      "sha256":  "74BC6E9A35D390BA4B7426CFC400753971F49721EEC0EDC56D6DA34008F773DE"
-                  },
-                  {
-                      "path":  "System.Threading.Tasks.Parallel.dll",
-                      "size":  133392,
-                      "sha256":  "41B4918060A75C7CD6159D650602F9AB25191B519017F39B15058EC8206BC67B"
-                  },
-                  {
-                      "path":  "System.Threading.Thread.dll",
-                      "size":  16144,
-                      "sha256":  "DB4DB2C5730A9C20E3963016F191227931D2245D4B11877E7A0DFEBDF9BF8BEC"
-                  },
-                  {
-                      "path":  "System.Threading.ThreadPool.dll",
-                      "size":  16160,
-                      "sha256":  "7C1AA7FA86A11362CD1977337F311C2C9C860967D40309CA1C75EB6C2E9C1EFF"
-                  },
-                  {
-                      "path":  "System.Threading.Timer.dll",
-                      "size":  15632,
-                      "sha256":  "812121CF2B434EF8BB2F043F1232D1858B2D8599DB5DC9BB0E67911BA80DD4EB"
-                  },
-                  {
-                      "path":  "System.Transactions.dll",
-                      "size":  16688,
-                      "sha256":  "43502E2EC07B92CED9EFDFCC2D87469FB4F918AA0B8AA073506F704A98E118DD"
-                  },
-                  {
-                      "path":  "System.Transactions.Local.dll",
-                      "size":  661792,
-                      "sha256":  "02F4599FE6BA803B801A4BC47E3B5436C474B2A62DAA24BE44E2A4D8C1738587"
-                  },
-                  {
-                      "path":  "System.ValueTuple.dll",
-                      "size":  15656,
-                      "sha256":  "986FC1BAD5053B132437B045383C8F1072276A91F9CE4B2973EE46DFDCBB21F1"
-                  },
-                  {
-                      "path":  "System.Web.dll",
-                      "size":  15656,
-                      "sha256":  "B427DA13FA75DA544AAFAF0BC85F168C5783286E323F053FA6F8B718ACE240FA"
-                  },
-                  {
-                      "path":  "System.Web.HttpUtility.dll",
-                      "size":  59696,
-                      "sha256":  "B2AA41D1E997E423004487FD4A7E5C98974766ED7C68AEBD299374FF46CDAB1A"
-                  },
-                  {
-                      "path":  "System.Windows.Controls.Ribbon.dll",
-                      "size":  1452312,
-                      "sha256":  "BAC2093D816F976775EC813333F24B7F790FF40652D700353D21E254AE2E512D"
-                  },
-                  {
-                      "path":  "System.Windows.dll",
-                      "size":  16160,
-                      "sha256":  "E261B06455668A981B9A84DE286630DC89307B15AC3460024A9ECA491152A023"
-                  },
-                  {
-                      "path":  "System.Windows.Extensions.dll",
-                      "size":  117016,
-                      "sha256":  "C300116BCB6BB3EAA0249B1174D8C2F54ED710F6E332308F5A999708B9D2F0D3"
-                  },
-                  {
-                      "path":  "System.Windows.Forms.Design.dll",
-                      "size":  5564696,
-                      "sha256":  "61C30BD6230C7B09418935B77C1919295FAEB10622D5735BE36DD64137DE0604"
-                  },
-                  {
-                      "path":  "System.Windows.Forms.Design.Editors.dll",
-                      "size":  16680,
-                      "sha256":  "4500BFEFC590DFF7D68FB7CCE44A462762638DFF9F52E484A803282573E5F361"
-                  },
-                  {
-                      "path":  "System.Windows.Forms.dll",
-                      "size":  13564168,
-                      "sha256":  "BAD5EBCB8609610D52AE2604AE8553F42EE5F34D8DA87AB7D14DE069C1F9F82F"
-                  },
-                  {
-                      "path":  "System.Windows.Forms.Primitives.dll",
-                      "size":  3012872,
-                      "sha256":  "5B28AC467C0504689352BC4F4D9EB0FB69626FACF3DE65D4BF502563FE4823BF"
-                  },
-                  {
-                      "path":  "System.Windows.Input.Manipulations.dll",
-                      "size":  137496,
-                      "sha256":  "A95618F47CA43F92DAAF49334FE94F49458034E79B11012C1076954C68BCC9E4"
-                  },
-                  {
-                      "path":  "System.Windows.Presentation.dll",
-                      "size":  30984,
-                      "sha256":  "8436E70E8747CA84B8913E051E9FC9ABAB73E68A361931D1B393082A7F28CDA7"
-                  },
-                  {
-                      "path":  "System.Xaml.dll",
-                      "size":  1423640,
-                      "sha256":  "B9BF261CD58E71580339F9AB39DE0CCB89B2A302DD79D2733BD329DDE77825F3"
-                  },
-                  {
-                      "path":  "System.Xml.dll",
-                      "size":  23848,
-                      "sha256":  "991A34411053F0A26E1A130C683927FF6E55984899995DAF28E7F4552C842F5C"
-                  },
-                  {
-                      "path":  "System.Xml.Linq.dll",
-                      "size":  16184,
-                      "sha256":  "8273567F0910023AC5A380EDE791E954D3ED24262608073F7B4629AF7D033D4A"
-                  },
-                  {
-                      "path":  "System.Xml.ReaderWriter.dll",
-                      "size":  22304,
-                      "sha256":  "4CCE339BAE5BC0043BD4CB07BFA2D5790CC5F055C85D8A4350F1D0FB9036F92E"
-                  },
-                  {
-                      "path":  "System.Xml.Serialization.dll",
-                      "size":  16648,
-                      "sha256":  "4944E5150D29A4FF7348A0D26977E51F2BC076211C536B8F95F5F0668DBC993A"
-                  },
-                  {
-                      "path":  "System.Xml.XDocument.dll",
-                      "size":  16144,
-                      "sha256":  "3497902C2D82515A4FE8B48947F86496E971BC6F6393BB862207411B363403DA"
-                  },
-                  {
-                      "path":  "System.Xml.XmlDocument.dll",
-                      "size":  16144,
-                      "sha256":  "6565F4DE881B9F5EB1C3C2F50B376586318C4AF443F9013E89AB3DCF9BCCFCDF"
-                  },
-                  {
-                      "path":  "System.Xml.XmlSerializer.dll",
-                      "size":  18192,
-                      "sha256":  "BD2B286EB0BEF3DBAB09287454F891C3C195EDFFB79885C7D9D4AF423468236E"
-                  },
-                  {
-                      "path":  "System.Xml.XPath.dll",
-                      "size":  16184,
-                      "sha256":  "929C331EDE2E3C198E4778E242403611725980FB7DFDB0B71953D4E49AE99A63"
-                  },
-                  {
-                      "path":  "System.Xml.XPath.XDocument.dll",
-                      "size":  30992,
-                      "sha256":  "405681A3C0FA0A57E98F378FF7C80A3F6B34BFBE81B29844D63656531C3E54FE"
-                  },
-                  {
-                      "path":  "UIAutomationClient.dll",
-                      "size":  416024,
-                      "sha256":  "FEB956C97507A34864116CC4FDB3033F22B41D7507139E2894C15C45BA30179D"
-                  },
-                  {
-                      "path":  "UIAutomationClientSideProviders.dll",
-                      "size":  870696,
-                      "sha256":  "E0C936467B5085268E8853E73FED10AC18AAC2E4B28647F4109ADFAE107D4213"
-                  },
-                  {
-                      "path":  "UIAutomationProvider.dll",
-                      "size":  59656,
-                      "sha256":  "3EC7BAC4107E8033A2F1ACA98DC179537BDDEA3079E9C85ACD348441B5570BB1"
-                  },
-                  {
-                      "path":  "UIAutomationTypes.dll",
-                      "size":  313624,
-                      "sha256":  "FA3C4C11A1F051D8A7BBAA40A7B0BEDAD73FD7CFE60090E6172146544A3B919A"
-                  },
-                  {
-                      "path":  "vcruntime140_cor3.dll",
-                      "size":  122984,
-                      "sha256":  "5FCFB928E5156C542C75A7E841CEAADC799B06D01F7CC70FB98AB5DBFD40D7E8"
-                  },
-                  {
-                      "path":  "Vortice.Direct3D11.dll",
-                      "size":  352256,
-                      "sha256":  "64F27B64F36280851B87A6E65AC049165C45F36E942F416750055A93263DBFD3"
-                  },
-                  {
-                      "path":  "Vortice.DirectX.dll",
-                      "size":  282112,
-                      "sha256":  "E4D202A7E56F5365C7C8A646B2D949431A656314008738ED1A53868EE8959CE2"
-                  },
-                  {
-                      "path":  "Vortice.DXGI.dll",
-                      "size":  103424,
-                      "sha256":  "7FBC745E749F1077B204E68ACF6DD54404D391EDCE4AD538C35AB0B23BECA1EF"
-                  },
-                  {
-                      "path":  "Vortice.Mathematics.dll",
-                      "size":  127488,
-                      "sha256":  "7E39D23CE33CAD021E197739DDADCDA386478A1098810AA6B3138984F94D59F6"
-                  },
-                  {
-                      "path":  "WebView2Loader.dll",
-                      "size":  165968,
-                      "sha256":  "462B36FD1BE6CA9F7563466A89E57C41EF4A4DEF3E0A84FA885D203AEA4A3AAF"
-                  },
-                  {
-                      "path":  "WindowsBase.dll",
-                      "size":  2255112,
-                      "sha256":  "E0F01120D8FD9D8A115E350605EBE0EB2FB81198854BD3E4CF2A8A6D1360FE27"
-                  },
-                  {
-                      "path":  "WindowsFormsIntegration.dll",
-                      "size":  211216,
-                      "sha256":  "D18229BBD75083F976D51F61D6F142A8CB5289DE37D13667A9CF01EDCA11B73C"
-                  },
-                  {
-                      "path":  "WinRT.Runtime.dll",
-                      "size":  528944,
-                      "sha256":  "BCF3A14E8712A90837FC5C0D8C8A24696AF2BD7F74E9767597EC81EDEDFB23DB"
-                  },
-                  {
-                      "path":  "wpfgfx_cor3.dll",
-                      "size":  1953544,
-                      "sha256":  "B1A768E1072915DC20C4CC3A11F9B0323324FDE8E47B0E3582FDFF6F06141665"
-                  },
-                  {
-                      "path":  "Assets/owlrec.ico",
-                      "size":  72014,
-                      "sha256":  "48D4F057013AAF9624C101393F87491FE051730DB03437C26AFC5E1F76179A0B"
-                  },
-                  {
-                      "path":  "Config/darktide_patterns.json",
-                      "size":  778,
-                      "sha256":  "14A1E828053EECE78D2DE9D89889D8B2CCC6D9170E66AC30192881F2ED7CF268"
-                  },
-                  {
-                      "path":  "runtimes/win-x64/native/WebView2Loader.dll",
-                      "size":  165968,
-                      "sha256":  "462B36FD1BE6CA9F7563466A89E57C41EF4A4DEF3E0A84FA885D203AEA4A3AAF"
-                  },
-                  {
-                      "path":  "wwwroot/index.html",
-                      "size":  993,
-                      "sha256":  "188F479CECBF2C658D389CBE9EDFA0FB9B400334B5A8A0EB32043BBBE8FC7C01"
-                  },
-                  {
-                      "path":  "wwwroot/owlrec-logo.png",
-                      "size":  5253,
-                      "sha256":  "93EE7622B008677A610BFE63ACE41ABB37648DE7FADE0731D58192548B6F7D98"
-                  },
-                  {
-                      "path":  "wwwroot/assets/index-Ds4E7RTL.js",
-                      "size":  579494,
-                      "sha256":  "17ABB17007C53F3F38D798943D58751CFCEB54330C1F802FC9F1D8A1E169AECF"
-                  },
-                  {
-                      "path":  "wwwroot/assets/index-f4FVfAFM.css",
-                      "size":  96430,
-                      "sha256":  "330808F561355D5BA0C495DC06D2E458FB04D9691179AA0E89D6065E68FD74D7"
-                  },
-                  {
-                      "path":  "zh-Hans/Microsoft.VisualBasic.Forms.resources.dll",
-                      "size":  25384,
-                      "sha256":  "350F446FB8A4E3CC2F69A42F2A240B6BD225EF0951AFAFBB9A18684B87778E6A"
-                  },
-                  {
-                      "path":  "zh-Hans/PresentationCore.resources.dll",
-                      "size":  100648,
-                      "sha256":  "3D57724CF0D08EBC878E9B094118DFEE284DF4EC97B99F0A79C7296364F6A7A6"
-                  },
-                  {
-                      "path":  "zh-Hans/PresentationFramework.resources.dll",
-                      "size":  183576,
-                      "sha256":  "33F625367855050087CF86DD7715D1280639BEDBE6953CF841D9592BD0D8D7A3"
-                  },
-                  {
-                      "path":  "zh-Hans/PresentationUI.resources.dll",
-                      "size":  43296,
-                      "sha256":  "4C237A3CA8C422D6A83E7AE46702100DE9C5F4A0C417B91EA7F458B667CFDAA3"
-                  },
-                  {
-                      "path":  "zh-Hans/ReachFramework.resources.dll",
-                      "size":  37160,
-                      "sha256":  "C2D08234000D9DA76F2A7E6861D07A714ED49FB05CB3F078478A52E389BD7733"
-                  },
-                  {
-                      "path":  "zh-Hans/System.Windows.Controls.Ribbon.resources.dll",
-                      "size":  18728,
-                      "sha256":  "C9902C7A1E0DDDB037D0737BD328837A4075ECD17A74D9B32ED65FAC86ADB821"
-                  },
-                  {
-                      "path":  "zh-Hans/System.Windows.Forms.Design.resources.dll",
-                      "size":  145168,
-                      "sha256":  "87BAC9CBBD5053E8D304D19CD7428BE75DC69AC71E70F175446118222C227565"
-                  },
-                  {
-                      "path":  "zh-Hans/System.Windows.Forms.Primitives.resources.dll",
-                      "size":  16144,
-                      "sha256":  "9491545F42709636C57BAC59DBC0FC4481830621639A1C3106839C26B2AF8A91"
-                  },
-                  {
-                      "path":  "zh-Hans/System.Windows.Forms.resources.dll",
-                      "size":  319800,
-                      "sha256":  "229A3D3136D356C389F20AE0769A0E64AFC218A5F4D9CCF263DCC192B2164E10"
-                  },
-                  {
-                      "path":  "zh-Hans/System.Windows.Input.Manipulations.resources.dll",
-                      "size":  16648,
-                      "sha256":  "468E10C1F5DDCE2FA5425E36289D6208CA6BFEDADB0EAE9D97A31380544F7727"
-                  },
-                  {
-                      "path":  "zh-Hans/System.Xaml.resources.dll",
-                      "size":  61224,
-                      "sha256":  "190086F4A791C8136356D1BBC0A3F31560A6D7D33A5CBD7E26C427CCA367617A"
-                  },
-                  {
-                      "path":  "zh-Hans/UIAutomationClient.resources.dll",
-                      "size":  19744,
-                      "sha256":  "2AE8963409ECAA1049A50CCABF4E6780D31ED9B238022C76FB7B76132E9A6E6C"
-                  },
-                  {
-                      "path":  "zh-Hans/UIAutomationClientSideProviders.resources.dll",
-                      "size":  20768,
-                      "sha256":  "689709F547D186BEA993C76E7B33D5EB6D473FC65A8157931EC53F675DC7D1A3"
-                  },
-                  {
-                      "path":  "zh-Hans/UIAutomationProvider.resources.dll",
-                      "size":  15624,
-                      "sha256":  "ADA60E8CF893D49D15CBB56C21EE647555B3B852BC49EBA9D867D09C6EBD8A5A"
-                  },
-                  {
-                      "path":  "zh-Hans/UIAutomationTypes.resources.dll",
-                      "size":  18728,
-                      "sha256":  "325A87BDFC4ECA2158672D392778188A5F01533315FA3F18503F80D5420D2A47"
-                  },
-                  {
-                      "path":  "zh-Hans/WindowsBase.resources.dll",
-                      "size":  79120,
-                      "sha256":  "761FDD2614F74D9AA89EF1179489BF6E8E21504888FD14BCE7B267E273F64EE9"
-                  },
-                  {
-                      "path":  "zh-Hans/WindowsFormsIntegration.resources.dll",
-                      "size":  16144,
-                      "sha256":  "A54D474EA9A2413B8B5114A19B5915EF31246C813020A45C62625D3ED178E10B"
-                  },
-                  {
-                      "path":  "zh-Hant/Microsoft.VisualBasic.Forms.resources.dll",
-                      "size":  25376,
-                      "sha256":  "3AE97024AE40C11FF9F4DAB808F4E82ACE7E36FCF19B993B9C9FDFF03D8F6B5D"
-                  },
-                  {
-                      "path":  "zh-Hant/PresentationCore.resources.dll",
-                      "size":  101656,
-                      "sha256":  "F249D7D4D52B9047BFF1EFEFA0F104EBC9C8D57FE080C0A01986B0FBAA8BDF4D"
-                  },
-                  {
-                      "path":  "zh-Hant/PresentationFramework.resources.dll",
-                      "size":  184072,
-                      "sha256":  "042D30FCF1E56EFB2FE1F3760B3C23A16CA943F62A8C85EE10C42E24F882B862"
-                  },
-                  {
-                      "path":  "zh-Hant/PresentationUI.resources.dll",
-                      "size":  43272,
-                      "sha256":  "AF841A9BF478734CE38F16CD1DBED04B86F8C2C8117B6EDCC46DF2DB783A2D01"
-                  },
-                  {
-                      "path":  "zh-Hant/ReachFramework.resources.dll",
-                      "size":  37688,
-                      "sha256":  "47E5DD9331F5F9655AFC61E68E874497248A9D10EAC69E6FF5D6376877AC5129"
-                  },
-                  {
-                      "path":  "zh-Hant/System.Windows.Controls.Ribbon.resources.dll",
-                      "size":  18712,
-                      "sha256":  "E068FA596C20B76C206D17C79F97D8F524FC8B4AD421CABA85C9EAE39B6C78A5"
-                  },
-                  {
-                      "path":  "zh-Hant/System.Windows.Forms.Design.resources.dll",
-                      "size":  145208,
-                      "sha256":  "0B6B751009273ED37525A9BC1012944D96B80ECABB7A23FAFAFD9FFE33B5AACF"
-                  },
-                  {
-                      "path":  "zh-Hant/System.Windows.Forms.Primitives.resources.dll",
-                      "size":  16136,
-                      "sha256":  "A6467915AE3DC22F6B4846B439968588554BF3AA3811692BE9FCB6AEAAC28174"
-                  },
-                  {
-                      "path":  "zh-Hant/System.Windows.Forms.resources.dll",
-                      "size":  325384,
-                      "sha256":  "13E8F19E6CA1A2DEBE5B0088221FF56683145610090286DE6E00EA029E2871B2"
-                  },
-                  {
-                      "path":  "zh-Hant/System.Windows.Input.Manipulations.resources.dll",
-                      "size":  16648,
-                      "sha256":  "E0FA21E8ABB7B1F5178FF3D4230D6F363B691BBB8EF66D15224A203E10F05FB2"
-                  },
-                  {
-                      "path":  "zh-Hant/System.Xaml.resources.dll",
-                      "size":  60688,
-                      "sha256":  "DA3406AF41E7DB875CBB2B21F24A71752838FC223C4B85572FB10C01B73839F2"
-                  },
-                  {
-                      "path":  "zh-Hant/UIAutomationClient.resources.dll",
-                      "size":  19720,
-                      "sha256":  "313BB3AC095ECBD8E9128A35CFBF68C1C2117BEB354D089CCBBEB721B213FD9B"
-                  },
-                  {
-                      "path":  "zh-Hant/UIAutomationClientSideProviders.resources.dll",
-                      "size":  20776,
-                      "sha256":  "37AD9FEECC5B5FE08BC747448E46B1D1A493887194AB652C787A79D5354F4722"
-                  },
-                  {
-                      "path":  "zh-Hant/UIAutomationProvider.resources.dll",
-                      "size":  15624,
-                      "sha256":  "7B91C56CCABCF9A267D44DDE20C190C46BB16088B7FA53444A7E5BA74EBFCDE6"
-                  },
-                  {
-                      "path":  "zh-Hant/UIAutomationTypes.resources.dll",
-                      "size":  18728,
-                      "sha256":  "08F1500B71304DE285E1DC93BA6625B31C81CD38E71C0FFF0636547140A6EDC7"
-                  },
-                  {
-                      "path":  "zh-Hant/WindowsBase.resources.dll",
-                      "size":  80648,
-                      "sha256":  "17E4E567E145EDD7810A8ACFA00F1A0013B92C26717A784064E3A43C47B51F25"
-                  },
-                  {
-                      "path":  "zh-Hant/WindowsFormsIntegration.resources.dll",
-                      "size":  16168,
-                      "sha256":  "CA12E9D6CA6FE0D8ADB4F2FEF82B7E285E5D74B27C243A2724FE2546103AADB4"
-                  }
-              ]
+  "version": "2.7.0",
+  "baseUrl": "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/payload/",
+  "files": [
+    {
+      "path": "Accessibility.dll",
+      "size": 21264,
+      "sha256": "8E66F0306929314395E3CCC8777D18B1E0A23F4B35385DA60B73CFB509DD8C2A"
+    },
+    {
+      "path": "clretwrc.dll",
+      "size": 311056,
+      "sha256": "92B6E8BC9E9270965833B6BB640D9F158D11DE38D687D3B0F6EF31A4F91CB6A7"
+    },
+    {
+      "path": "clrgc.dll",
+      "size": 669496,
+      "sha256": "7AC4CC85611D438A6870511B1282893140D782ED4DC268C1D506C28E9A6EAC51"
+    },
+    {
+      "path": "clrjit.dll",
+      "size": 1777936,
+      "sha256": "1ED026EE1D3CC20CCF89CC228997FD6F841445FB70C966366009AB7EBA369210"
+    },
+    {
+      "path": "coreclr.dll",
+      "size": 5016840,
+      "sha256": "C9F55F88C2E65709BCEA1D1DE1DF90BFDF0CEC8C55BB587BB3D75157AC87B5E3"
+    },
+    {
+      "path": "createdump.exe",
+      "size": 72000,
+      "sha256": "99D2B5991A66A0F2147F9C2B4DE00B53254134F3B943A74BD42DD2AB2362A4B9"
+    },
+    {
+      "path": "D3DCompiler_47_cor3.dll",
+      "size": 4916840,
+      "sha256": "A05D04A270F68C8C6D6EA2D23BEBF8CD1D5453B26B5442FA54965F90F1C62082"
+    },
+    {
+      "path": "DirectWriteForwarder.dll",
+      "size": 502064,
+      "sha256": "03CC4AB98D00F7FAEE05B1A4B26ED9B1F2985AD933745BA2978F409235A5A0E7"
+    },
+    {
+      "path": "e_sqlite3.dll",
+      "size": 1691648,
+      "sha256": "DCCBABB2BC7E7D4302C44D9CE41B70721A7D0914FA4D289E2F340D39766AD102"
+    },
+    {
+      "path": "hostfxr.dll",
+      "size": 363320,
+      "sha256": "E6ED909ED33F15FE2AC195A51491585E84F5D76914893978FE4FF34ECD55E28F"
+    },
+    {
+      "path": "hostpolicy.dll",
+      "size": 404792,
+      "sha256": "1EDE66B66C768467E654932A52DA000A4FE3EA698CF42FE3FFBEBEFB6EAEB9A3"
+    },
+    {
+      "path": "Microsoft.CSharp.dll",
+      "size": 1005864,
+      "sha256": "4DECF959D6DAA2A11F5149D1EBEF2D1D4B63C9D0484423A6B928E8A3B681A027"
+    },
+    {
+      "path": "Microsoft.Data.Sqlite.dll",
+      "size": 173104,
+      "sha256": "019675CFCABE6A765829E81FE5081B7FD9F992734270AF570B31C2F0F9741A7C"
+    },
+    {
+      "path": "Microsoft.DiaSymReader.Native.amd64.dll",
+      "size": 2195504,
+      "sha256": "315A61C47C41B8D4C815F4274BB6584C1D24B4640C7EEDC354ED5B03A9A1361E"
+    },
+    {
+      "path": "Microsoft.VisualBasic.Core.dll",
+      "size": 1247504,
+      "sha256": "72E516EBD7C72D33214CA3FD8EDFE97DE8951288AC9802E8FD3698AFDAAD7F44"
+    },
+    {
+      "path": "Microsoft.VisualBasic.dll",
+      "size": 19256,
+      "sha256": "7BAD2BAB962907059470FE1137A8EFA58B49CF0216F2B388B12B11F8C1AF0C93"
+    },
+    {
+      "path": "Microsoft.VisualBasic.Forms.dll",
+      "size": 248072,
+      "sha256": "CAECDA3C0AE453EF988714754634582C6B56F75C190D02E79B5B0967620DA1DF"
+    },
+    {
+      "path": "Microsoft.Web.WebView2.Core.dll",
+      "size": 603712,
+      "sha256": "88A3B62F45225A811CDB85DF6DFD95C2BFF9A0E43E3B04F813B125EACA56CC9F"
+    },
+    {
+      "path": "Microsoft.Web.WebView2.Core.xml",
+      "size": 630199,
+      "sha256": "C1591A6B6DC86EDE8B348A2EAB053B9744116EF59319218E251A0235187E7F00"
+    },
+    {
+      "path": "Microsoft.Web.WebView2.WinForms.dll",
+      "size": 38992,
+      "sha256": "B3A0E4513A9920BEAD16B5488586211F858CA9091298446E45E4DC8998891208"
+    },
+    {
+      "path": "Microsoft.Web.WebView2.WinForms.xml",
+      "size": 41393,
+      "sha256": "4B40E49AEC5DBDA597224F997D57A16645DDC2EB00F31A6329204D1853A2245A"
+    },
+    {
+      "path": "Microsoft.Web.WebView2.Wpf.dll",
+      "size": 83536,
+      "sha256": "9367FE5DD7A8A1362544DD22CBF665215AED30ABAE6DA780D5567B01E2D941A3"
+    },
+    {
+      "path": "Microsoft.Web.WebView2.Wpf.xml",
+      "size": 143909,
+      "sha256": "9755A7AD501B107E7A3905D1BDAF5E062BE5B4F04390EC61429E38DC7686D7FB"
+    },
+    {
+      "path": "Microsoft.Win32.Primitives.dll",
+      "size": 15664,
+      "sha256": "DB294B54A7AD949636B16A5E46101E80A449BF7A6EAB46E5AF1E47CD7C629DAC"
+    },
+    {
+      "path": "Microsoft.Win32.Registry.AccessControl.dll",
+      "size": 35112,
+      "sha256": "E87985D10F05760DFEDE19A0EB018BACC6EBC12702D3272A800A46A7E974EF18"
+    },
+    {
+      "path": "Microsoft.Win32.Registry.dll",
+      "size": 121104,
+      "sha256": "ECA36F3709067FCA9845B2D46A2523874E900890C2C12421F7FA986A67EF2163"
+    },
+    {
+      "path": "Microsoft.Win32.SystemEvents.dll",
+      "size": 96544,
+      "sha256": "F6DA8278D0DD1874E7BDE6275C6EB5C62B60BBB10E1B6FFB3532C4990DA7E196"
+    },
+    {
+      "path": "Microsoft.Windows.SDK.NET.dll",
+      "size": 24877600,
+      "sha256": "0EC371D93798852E36461C8ADDDBEADCE0F963A04752F0B64E54FE19C1C834A7"
+    },
+    {
+      "path": "mscordaccore_amd64_amd64_8.0.1825.31117.dll",
+      "size": 1343872,
+      "sha256": "8C125121811D3D97C32F2C18F8F285C9BE14E809C63D34EFF8029FB77EB25794"
+    },
+    {
+      "path": "mscordaccore.dll",
+      "size": 1343872,
+      "sha256": "8C125121811D3D97C32F2C18F8F285C9BE14E809C63D34EFF8029FB77EB25794"
+    },
+    {
+      "path": "mscordbi.dll",
+      "size": 1235808,
+      "sha256": "337831734193AE91E54D8AC6985DDC81BB9F38451B307EFA6537D3E51AD286BF"
+    },
+    {
+      "path": "mscorlib.dll",
+      "size": 59680,
+      "sha256": "49885B6F9050A5A23828821C01B144E8DE9170E347D0CF27E4285EE57001B17B"
+    },
+    {
+      "path": "mscorrc.dll",
+      "size": 136976,
+      "sha256": "986A5D73CE17538642B3B8A91E64D15928065A91BCA10C2AC4EAD27920C57743"
+    },
+    {
+      "path": "msquic.dll",
+      "size": 529480,
+      "sha256": "B2B7FD2DC05B0009ACD3F0DE7BA443C660C87B1308774A5811FDB8873A76DE78"
+    },
+    {
+      "path": "NAudio.Asio.dll",
+      "size": 34304,
+      "sha256": "CA03780217139B37F7F5B6921D59DEFB8D24988315B16B167A77FA88CAA7D00F"
+    },
+    {
+      "path": "NAudio.Core.dll",
+      "size": 187904,
+      "sha256": "FCF493FC47A2F478A65303886B975FBDBF714CBB1F2D79F7FCE97E4BB16B01A8"
+    },
+    {
+      "path": "NAudio.dll",
+      "size": 7680,
+      "sha256": "C001E49D31497F608B14066B0F10304C0CCB7E3B9DF9D5FEC5CF3196F92961B8"
+    },
+    {
+      "path": "NAudio.Midi.dll",
+      "size": 46592,
+      "sha256": "F246E29921797B173B54229685E997A11F9CC388FA1E589C212328ABD7A94EBE"
+    },
+    {
+      "path": "NAudio.Wasapi.dll",
+      "size": 179200,
+      "sha256": "618EF0E49D64E7A66DFE64BBF6AE81705B9D9683D8A9F321E5C3024D666BDF82"
+    },
+    {
+      "path": "NAudio.WinForms.dll",
+      "size": 34304,
+      "sha256": "B313F530227FD31FC2B6FA74547F4C8A964CDE7696C07624DFC19B693FE9C468"
+    },
+    {
+      "path": "NAudio.WinMM.dll",
+      "size": 57344,
+      "sha256": "749A01EBBB5EDD8B1A03C5263B04DE6ACADECF52E4CC84D7412BC6E93F180958"
+    },
+    {
+      "path": "netstandard.dll",
+      "size": 101160,
+      "sha256": "449C3C4BC4177ADD6152D86CF7D1EB2A9BEB7832F6A8C93389C40314BE472B0C"
+    },
+    {
+      "path": "OwlRec.Core.dll",
+      "size": 635392,
+      "sha256": "10CF89C53DD135A6A2DF679B55C088C86F5036176B425530B907F488D6FA2194"
+    },
+    {
+      "path": "OwlRec.deps.json",
+      "size": 52629,
+      "sha256": "15C6C66FB58CC73E6BEC44970CD2216CDB44E46B7441EF2810F78ADAB6B89DC0"
+    },
+    {
+      "path": "OwlRec.dll",
+      "size": 324608,
+      "sha256": "025C8F3C81EB966BCEAA441E35DC00CD2EA53F63B76AC6C7D908FE37F5108EE8"
+    },
+    {
+      "path": "OwlRec.exe",
+      "size": 222720,
+      "sha256": "581586D1ED721B46BC1BB38F67FD62F7DE8E9E7B9F9B3AC93BF4E73851030D0B"
+    },
+    {
+      "path": "OwlRec.runtimeconfig.json",
+      "size": 468,
+      "sha256": "CEB3E7E557F74F83359C6FC7709459DC01B004B772EB52A3F787220A694DBF45"
+    },
+    {
+      "path": "PenImc_cor3.dll",
+      "size": 157496,
+      "sha256": "BBE57FB022C6B587707E6BB941DE0CD2FA1945D342F12F250D88F778AADF0087"
+    },
+    {
+      "path": "PresentationCore.dll",
+      "size": 8542472,
+      "sha256": "AAE91D5B0C9FAD39D2DA53222A0619037516252D5A8B6A569E5D50790925051C"
+    },
+    {
+      "path": "PresentationFramework-SystemCore.dll",
+      "size": 39192,
+      "sha256": "DDBEB4E0D5BC596054B8F319A0149AF676BDE1F63DFAEE23E1A40504338C8782"
+    },
+    {
+      "path": "PresentationFramework-SystemData.dll",
+      "size": 35080,
+      "sha256": "049B2BF372B1F414CEBE0A484F3B0237635E5BC1C5092B3099CA15DD288FF73D"
+    },
+    {
+      "path": "PresentationFramework-SystemDrawing.dll",
+      "size": 35080,
+      "sha256": "157F47005F912E75DEB38FEAFFDD4E94EA98B46BECAEA2826FAF915A532AC3BA"
+    },
+    {
+      "path": "PresentationFramework-SystemXml.dll",
+      "size": 35080,
+      "sha256": "FC36035490C95FD646D1530C1B177312B07B109DF78FCAD7898564C1EA6FF4B7"
+    },
+    {
+      "path": "PresentationFramework-SystemXmlLinq.dll",
+      "size": 30984,
+      "sha256": "F38EF25C73E6F3C99F987FB8FEB53489E1E2C35A4EE58BC40C1DDCA07FEA1BD6"
+    },
+    {
+      "path": "PresentationFramework.Aero.dll",
+      "size": 444712,
+      "sha256": "71B9DCA0C4D3A86767688B80CE0137CFF868839C94AB1F976E75B7AE0C45912A"
+    },
+    {
+      "path": "PresentationFramework.Aero2.dll",
+      "size": 448776,
+      "sha256": "6B96B44127CB759F8CA7B0C1BD190A0B8EB962C09C5861FDFF9694CF6489E24A"
+    },
+    {
+      "path": "PresentationFramework.AeroLite.dll",
+      "size": 239928,
+      "sha256": "90D6DB37BD2F5BC9FFDE310CBDE91EAC64F408D4B2095A3F6F81CF955F6F72DF"
+    },
+    {
+      "path": "PresentationFramework.Classic.dll",
+      "size": 272664,
+      "sha256": "71B35FA3F39F266FBA5233A1F4BB2F3C502B68A6BF7451FDCCF8F38FB2245480"
+    },
+    {
+      "path": "PresentationFramework.dll",
+      "size": 16128264,
+      "sha256": "9FC4D243D80C96598740BE73BF768F28F63D3C3E08E7FBE2EDE65A25DFD20749"
+    },
+    {
+      "path": "PresentationFramework.Luna.dll",
+      "size": 669976,
+      "sha256": "A70361FF01A45D2124456F4ED229BC838E4E7A4868AA56699AECF299BDEE3B4F"
+    },
+    {
+      "path": "PresentationFramework.Royale.dll",
+      "size": 334096,
+      "sha256": "615D40C43840B2B56AB560FB944B77F916DA4E137413A096BB5CC8BD10B9084D"
+    },
+    {
+      "path": "PresentationNative_cor3.dll",
+      "size": 1236248,
+      "sha256": "36A4DA0EEF1DFEC37488A065EFDAC01E7C7757539C5D4B58964A6BA50AE122D9"
+    },
+    {
+      "path": "PresentationUI.dll",
+      "size": 1288456,
+      "sha256": "96AEE50A24663E22F861B22E49A20C3C29DFBCC2A5E62984A01E6E08B05B4ADC"
+    },
+    {
+      "path": "ReachFramework.dll",
+      "size": 1603872,
+      "sha256": "55E7B6F8FF9A4FDD0EBC85E5A36952F6FB93BE1C25E9A0B4539BFC8385AA2B13"
+    },
+    {
+      "path": "SharpGen.Runtime.COM.dll",
+      "size": 168960,
+      "sha256": "2686187B458ABA592E845D8C47F28C730EFCCA23EAE77E3950A5178A9846D9BA"
+    },
+    {
+      "path": "SharpGen.Runtime.dll",
+      "size": 79872,
+      "sha256": "0E6ACD59AB2173A6467626D69CF9F5B5B7651111FFEE6E30FB7818DE59335B4B"
+    },
+    {
+      "path": "SQLitePCLRaw.batteries_v2.dll",
+      "size": 5120,
+      "sha256": "E2709FDA3EE4137DCEA3398221F0AFCD6241DB0EA6FA55FD31A33610BE78CF02"
+    },
+    {
+      "path": "SQLitePCLRaw.core.dll",
+      "size": 50688,
+      "sha256": "C33995427EDD44FA641CF702DF8B63CC82CB7054DD984DC8277D15EE7C958874"
+    },
+    {
+      "path": "SQLitePCLRaw.provider.e_sqlite3.dll",
+      "size": 36352,
+      "sha256": "2E7315A35CB86213200654B717F8CBE3C7643A6BEC4A106F22FC8C744A94906C"
+    },
+    {
+      "path": "System.AppContext.dll",
+      "size": 15656,
+      "sha256": "906D34FA3AFECAD905CEA470DD9A6EF0FB7F4F246716E933C8F9D4425E5F6DC4"
+    },
+    {
+      "path": "System.Buffers.dll",
+      "size": 15656,
+      "sha256": "930C85E39FF1D3E710A2F0E5896399F8293D321A77BC3D6F58B0B32BEEC07508"
+    },
+    {
+      "path": "System.CodeDom.dll",
+      "size": 489736,
+      "sha256": "3B224A96F955EF904610FD91450A5BAE3ED09B77A6CF0AFB76C080307921C27E"
+    },
+    {
+      "path": "System.Collections.Concurrent.dll",
+      "size": 276792,
+      "sha256": "E6DDC8E9E02176F45ABB2294A8AF74662A48AD030914479DA9E6210BD7048141"
+    },
+    {
+      "path": "System.Collections.dll",
+      "size": 260392,
+      "sha256": "C9633EE153FAE0CD459B9FB317DDB86F938801FB77A53621014F2D1D74C2C1B5"
+    },
+    {
+      "path": "System.Collections.Immutable.dll",
+      "size": 837928,
+      "sha256": "0CD8327687AF05AEE5A4F4B5561CF94BCE5487336C85CFE5B7CA398BE4B2EAEB"
+    },
+    {
+      "path": "System.Collections.NonGeneric.dll",
+      "size": 104728,
+      "sha256": "D23F2016ED39DBEDF99822033335D49D3CE67927C70D1180ECF39217BB7A6867"
+    },
+    {
+      "path": "System.Collections.Specialized.dll",
+      "size": 104720,
+      "sha256": "9CD264D1C7448AC74E6610102095B96FE4ABE1DB389345C8884B38409A34DEAB"
+    },
+    {
+      "path": "System.ComponentModel.Annotations.dll",
+      "size": 203056,
+      "sha256": "4BDE9CDC5A6BD281C1A97C51813DB57FFE76727547F7EE7A11150ED3F140440C"
+    },
+    {
+      "path": "System.ComponentModel.DataAnnotations.dll",
+      "size": 17192,
+      "sha256": "9D5D532FEAD434366C8D201D16965B5B7CA34CD9DADBF27F9F3FF9A9720F5DE4"
+    },
+    {
+      "path": "System.ComponentModel.dll",
+      "size": 30992,
+      "sha256": "6B24BCF18D609E232753493F2B2956195BE757356C309CE86310FF577EDBFA08"
+    },
+    {
+      "path": "System.ComponentModel.EventBasedAsync.dll",
+      "size": 47392,
+      "sha256": "A6E45A72F61FB58AF9DBDA47F4641CB5B63DCDFB43BE6D3CB6EBE6383C57A87A"
+    },
+    {
+      "path": "System.ComponentModel.Primitives.dll",
+      "size": 80176,
+      "sha256": "88947B8FBFAF629F34B609D2421B216CCE68EFDF90FEC2112EE31917C80B6F76"
+    },
+    {
+      "path": "System.ComponentModel.TypeConverter.dll",
+      "size": 747792,
+      "sha256": "205F57E96B453C690876BA4E22DB819FD68C6266AFCBE386471C34EF9E240DD2"
+    },
+    {
+      "path": "System.Configuration.ConfigurationManager.dll",
+      "size": 1075480,
+      "sha256": "99E83163DBD9725E7FCFDCF81C4D8F818CF81573650A9B964CF444A53B53DBFA"
+    },
+    {
+      "path": "System.Configuration.dll",
+      "size": 19728,
+      "sha256": "F935A4EE99D64EAB1ECD48DA78227E2943F623DCC0B93A9C50D7E382EA22FD8F"
+    },
+    {
+      "path": "System.Console.dll",
+      "size": 174376,
+      "sha256": "B7F2CED7626C8F07DF7ADD4FF8D46B11952A68A46691B1DACE593169AFE38CC8"
+    },
+    {
+      "path": "System.Core.dll",
+      "size": 23840,
+      "sha256": "857AA5B00D9DDEDB6B472F06C4BD15140A128B68487E18A16A4AB7297C769119"
+    },
+    {
+      "path": "System.Data.Common.dll",
+      "size": 2861328,
+      "sha256": "C3209957DB9CF318CC7291CAB69ACB89A2F4F583C2465351F40C954E3CA0EAF7"
+    },
+    {
+      "path": "System.Data.DataSetExtensions.dll",
+      "size": 16168,
+      "sha256": "48F4EAC120C393D289599985A09D3A1B1D273322561E044C0E2AFD264C2B6616"
+    },
+    {
+      "path": "System.Data.dll",
+      "size": 25360,
+      "sha256": "C9B3BAC3675976563672D311BABF647DDCC426E6335177A05375ADA7881E5B5B"
+    },
+    {
+      "path": "System.Design.dll",
+      "size": 22312,
+      "sha256": "A24EE176309BF974F1B244138BCF8571991BD4228DD31E382211CB37FBE61410"
+    },
+    {
+      "path": "System.Diagnostics.Contracts.dll",
+      "size": 16680,
+      "sha256": "311C412C912476CA64353F8415E601CDE44DA5CB886A09F0BFC70D27A6D1857A"
+    },
+    {
+      "path": "System.Diagnostics.Debug.dll",
+      "size": 16144,
+      "sha256": "F062BFB8D4D971F98FC7DC77651A373C33EB31059C5D9EC2F0A0D525E6C45BB3"
+    },
+    {
+      "path": "System.Diagnostics.DiagnosticSource.dll",
+      "size": 416040,
+      "sha256": "C188C06B4667A6DC478925CCA4F5806F004657477A088F037B8A3F17E10BA551"
+    },
+    {
+      "path": "System.Diagnostics.EventLog.dll",
+      "size": 387336,
+      "sha256": "ECB555700023EE5FB6F03727B8535D309F6F6E9CE355754C0D010CB1153D98A6"
+    },
+    {
+      "path": "System.Diagnostics.EventLog.Messages.dll",
+      "size": 801064,
+      "sha256": "18EE37A20AED214B5FD93480CD548B7DF5BC9CFF360FD04F5344C199F71C1E01"
+    },
+    {
+      "path": "System.Diagnostics.FileVersionInfo.dll",
+      "size": 47392,
+      "sha256": "89599DE5C57854A7485C1A72F7D5B37433CC86E25B3203C784C38F743F5ABBAC"
+    },
+    {
+      "path": "System.Diagnostics.PerformanceCounter.dll",
+      "size": 289032,
+      "sha256": "E225251B5C3631594B77C198789AD49A37126D3BE671AB6B2020CC4EC6C6206C"
+    },
+    {
+      "path": "System.Diagnostics.Process.dll",
+      "size": 338192,
+      "sha256": "FFBAC7213499716E56F06768B8BAFA375104BD876B9FC04E640C4C68567D5720"
+    },
+    {
+      "path": "System.Diagnostics.StackTrace.dll",
+      "size": 47392,
+      "sha256": "2A9C8975A37281C967C7FA311F630850294F3D415A21CF5367666176D22C34DB"
+    },
+    {
+      "path": "System.Diagnostics.TextWriterTraceListener.dll",
+      "size": 67872,
+      "sha256": "2C51504EAD70F765833D51FB68C7D2D8B9E7E6E62102F97E18A57F23FE4B1B39"
+    },
+    {
+      "path": "System.Diagnostics.Tools.dll",
+      "size": 15672,
+      "sha256": "A75CD0EAA6037BEB2763EA77881F3265FA34AD3D5210E19547FE97BB5E9DD750"
+    },
+    {
+      "path": "System.Diagnostics.TraceSource.dll",
+      "size": 145680,
+      "sha256": "095ADC9F7DAF9EAAB8564BEC095F096473B0889BB2A6FB8D1C25DEA6B8123C7B"
+    },
+    {
+      "path": "System.Diagnostics.Tracing.dll",
+      "size": 16680,
+      "sha256": "DFA4C42F41AD0AD0BB69D0D0A898B177F409D30469A16D4F120CD4573838F510"
+    },
+    {
+      "path": "System.DirectoryServices.dll",
+      "size": 1046816,
+      "sha256": "7176CA7126C5B204FDE73674C4817CFDE24A2C1FDDB5351E1904DEF99C1D1952"
+    },
+    {
+      "path": "System.dll",
+      "size": 50480,
+      "sha256": "679C6C2FEEC1E69BFAA7BC2E52B537B5EDBA2CF0799A7B6B406FE38E5A5D17CA"
+    },
+    {
+      "path": "System.Drawing.Common.dll",
+      "size": 1530120,
+      "sha256": "5D18189C8239C7DC5C02B6378A6B0B5DEE222023AAD5617B88BEA89FC3157933"
+    },
+    {
+      "path": "System.Drawing.Design.dll",
+      "size": 15632,
+      "sha256": "2102335275E49D3C3CBB2B5A215A5E68F98592481FF8EC88C69383A2ED6DA764"
+    },
+    {
+      "path": "System.Drawing.dll",
+      "size": 21816,
+      "sha256": "A0B2F40605847DDC48C0CD1821F5881E065FAB5CAAE1B54BCE2782F512D22CB3"
+    },
+    {
+      "path": "System.Drawing.Primitives.dll",
+      "size": 133392,
+      "sha256": "34FE1B5CC01445BEBBB58E9F9FAC78CC871EDFC5B9FEFF1BAEF4381932DC0180"
+    },
+    {
+      "path": "System.Dynamic.Runtime.dll",
+      "size": 16680,
+      "sha256": "C79DA026601193856CA598B32F9A97BC47516D1DE7FCE29E71339D07D119188E"
+    },
+    {
+      "path": "System.Formats.Asn1.dll",
+      "size": 243976,
+      "sha256": "F8D92DD2D319DCBF7CA513242C8040B6127CBFDA17A6335DDD8B43336321D461"
+    },
+    {
+      "path": "System.Formats.Tar.dll",
+      "size": 272680,
+      "sha256": "868ADE99E80E8E73653E3095D6EADD6B2B2C177CCF5D15C79AB42BC3D7D19D59"
+    },
+    {
+      "path": "System.Globalization.Calendars.dll",
+      "size": 16144,
+      "sha256": "75EB4A5EBFABDA18109BC6D96A67472319D10A9B630B2FD5D01576171E42C345"
+    },
+    {
+      "path": "System.Globalization.dll",
+      "size": 16168,
+      "sha256": "08FB075AF84649071A798D75BDA580BA41A226E8EB382176BD54578EEEA90004"
+    },
+    {
+      "path": "System.Globalization.Extensions.dll",
+      "size": 15640,
+      "sha256": "069F722780086B10A999F1AACBC0C05731A013ACC679432B094355F123B83E86"
+    },
+    {
+      "path": "System.IO.Compression.Brotli.dll",
+      "size": 84256,
+      "sha256": "864555F8E1FE2A7CD9033417A13178B1CB44B31A25FFFC6923681E18124A2BA0"
+    },
+    {
+      "path": "System.IO.Compression.dll",
+      "size": 264480,
+      "sha256": "EB2F4FB7A80EC9BE5FF43160DD211445F1A5B919E2F5A830AA321BF80B8AE2B6"
+    },
+    {
+      "path": "System.IO.Compression.FileSystem.dll",
+      "size": 15656,
+      "sha256": "FD07D09061F85DAEF4F9BA505BB0F81B7B1E832A5DB7F7B7913F73B2FB4CA5FC"
+    },
+    {
+      "path": "System.IO.Compression.Native.dll",
+      "size": 831240,
+      "sha256": "F1AC3C5C0E7F0DA434CDA2C69206BFCF2110147815D7CE9DE4E4833378B4DD33"
+    },
+    {
+      "path": "System.IO.Compression.ZipFile.dll",
+      "size": 55568,
+      "sha256": "41BAE1FAD6F208633A8D213ABEC9222B719721E593CDFAE4C9A793BCD1CE7BD4"
+    },
+    {
+      "path": "System.IO.dll",
+      "size": 16144,
+      "sha256": "D7B712AEC10DEDCA7B017FA0A8274DE9803659780C0B50A02800307243CC84E2"
+    },
+    {
+      "path": "System.IO.FileSystem.AccessControl.dll",
+      "size": 104736,
+      "sha256": "19501C8D4B942FE56DE6B2934E2BEF016A8E74F08694159EB403A6D57DA6B2B5"
+    },
+    {
+      "path": "System.IO.FileSystem.dll",
+      "size": 16176,
+      "sha256": "73144B2400A1035E9798770FCF603310B3E27D8B7D60A65F792A2A0EC60A65E3"
+    },
+    {
+      "path": "System.IO.FileSystem.DriveInfo.dll",
+      "size": 55568,
+      "sha256": "5461FE2C8ACF204CD435A29D5AD908DA73009BB2DCA537548D5CC5CEC439409C"
+    },
+    {
+      "path": "System.IO.FileSystem.Primitives.dll",
+      "size": 15648,
+      "sha256": "9CB46056034EC9D89AFDAE0414C590EAD991E302D612760F8BA212496C025B57"
+    },
+    {
+      "path": "System.IO.FileSystem.Watcher.dll",
+      "size": 88376,
+      "sha256": "CD3CEC95F50F96E462D85456565682DC0BDD7F0F855852887E61A3F6E3995887"
+    },
+    {
+      "path": "System.IO.IsolatedStorage.dll",
+      "size": 92432,
+      "sha256": "69E7DB2F7128425CBEC0E358FE72E239C40694E7AF42EE2B36765A68F1E354D4"
+    },
+    {
+      "path": "System.IO.MemoryMappedFiles.dll",
+      "size": 84256,
+      "sha256": "24BB43052A53AE5CEF578F376389926FB3CA64312D6CDA579C4AA98E8D979271"
+    },
+    {
+      "path": "System.IO.Packaging.dll",
+      "size": 293160,
+      "sha256": "0554FB0BD6DFBBBBD00B4BDD1638A6B9E4DCEC37D739C7D69E11C1A916F36B7D"
+    },
+    {
+      "path": "System.IO.Pipes.AccessControl.dll",
+      "size": 16648,
+      "sha256": "510B782AAD25D25BA368392D058A0D8EF5A5CB784E6E07EAF4A1D2F60A1792B9"
+    },
+    {
+      "path": "System.IO.Pipes.dll",
+      "size": 166184,
+      "sha256": "CC21A9FFFEF3F42F7EC60BEF9F769FEB59622A748133BC886AB78A1D10C42C91"
+    },
+    {
+      "path": "System.IO.UnmanagedMemoryStream.dll",
+      "size": 15672,
+      "sha256": "17390963AC50C5524ECE3ED100FEB0674D5DA784B0BA8FDC890662912D1C9544"
+    },
+    {
+      "path": "System.Linq.dll",
+      "size": 543016,
+      "sha256": "ECE12F443CBBAB32288A577715454DD99B22239621E4312E5068A18650EC01D6"
+    },
+    {
+      "path": "System.Linq.Expressions.dll",
+      "size": 3676456,
+      "sha256": "34CE7C013429D7521CBB01F0943CB52F0CF70AFE88EFA773A3D8B2063C726D84"
+    },
+    {
+      "path": "System.Linq.Parallel.dll",
+      "size": 805176,
+      "sha256": "35D32DA7D4BCDA42C09632F4267516F32715B9D92F54A044BA253E5C26B8779B"
+    },
+    {
+      "path": "System.Linq.Queryable.dll",
+      "size": 174392,
+      "sha256": "84F720053C2B2C1CB26F7D31108F44193FAD229DB964B81402B1AB7FDBAB8273"
+    },
+    {
+      "path": "System.Memory.dll",
+      "size": 157984,
+      "sha256": "48710C4A81384208DA82CF40FEF6E59A6196AB982668750CB02CA1B9DC840396"
+    },
+    {
+      "path": "System.Net.dll",
+      "size": 17712,
+      "sha256": "E0E28D3BE7A84351E11BCCD4E238C4A27F058E29FE92524EFA3FD53ADE0BECA8"
+    },
+    {
+      "path": "System.Net.Http.dll",
+      "size": 1730848,
+      "sha256": "6EE9D7C82DCD712B0A13362D47A94BDF97D4712F16E1A3FE0FC00230C9E33624"
+    },
+    {
+      "path": "System.Net.Http.Json.dll",
+      "size": 129312,
+      "sha256": "9B8B408C458D6EAEC2EF1B6FE26B1A4A9FA284A993F8904716DF3DC4DDF4AE80"
+    },
+    {
+      "path": "System.Net.HttpListener.dll",
+      "size": 551176,
+      "sha256": "92EFC3848FB562AB0E0B40DE0F72AE4093BCDAF1D5A2614B1BF7A00D249AC636"
+    },
+    {
+      "path": "System.Net.Mail.dll",
+      "size": 432424,
+      "sha256": "40B8B50E66F6EA577A6E7D3F96E1116835F2DF201325357D106B9648C24ADD03"
+    },
+    {
+      "path": "System.Net.NameResolution.dll",
+      "size": 112936,
+      "sha256": "C9CC0B7185E8ABA6746FCEE144FB8CAEF457322100CFC119A7B4ECD70F256A8E"
+    },
+    {
+      "path": "System.Net.NetworkInformation.dll",
+      "size": 157984,
+      "sha256": "FA011A94D99F6454309512A9538EE9015EC8E89F05E69D83852B22BD05D27323"
+    },
+    {
+      "path": "System.Net.Ping.dll",
+      "size": 96520,
+      "sha256": "92BF0B6DAA53B63781FD063CA271B4B66AD980051BDA3452219CFB78FBE97BD7"
+    },
+    {
+      "path": "System.Net.Primitives.dll",
+      "size": 231696,
+      "sha256": "984B3B62603603DDB3B3758C6AD5C78F73620ECBE620FBC184A668734F8351D2"
+    },
+    {
+      "path": "System.Net.Quic.dll",
+      "size": 284968,
+      "sha256": "791799D3D1A0415313FA58E431342BA0D85817B0FD0D552014F1A8491856B8FB"
+    },
+    {
+      "path": "System.Net.Requests.dll",
+      "size": 346384,
+      "sha256": "69B7233FFD934125E1E58781376149E57348FA6922D2627AC37BACB010F839E2"
+    },
+    {
+      "path": "System.Net.Security.dll",
+      "size": 669968,
+      "sha256": "9B9305C21C96DDB278CFEFF0E234C5639137F6EF81F2FD6E633E6162BE7B1FAD"
+    },
+    {
+      "path": "System.Net.ServicePoint.dll",
+      "size": 47376,
+      "sha256": "9ADA4A40B19B4ED6F3B58310CBB8172035E4E243CB7125B8DDF8F613A7339EE9"
+    },
+    {
+      "path": "System.Net.Sockets.dll",
+      "size": 547104,
+      "sha256": "A8EA98FB87C95144AB63D8FEE95AA22B505FCB9A8F1803CE21DB5DB543387A2E"
+    },
+    {
+      "path": "System.Net.WebClient.dll",
+      "size": 170256,
+      "sha256": "4CC8AA9A8E65170A326E5BD03330C1EE538C7C3E7504B05069457CF39FC40AAE"
+    },
+    {
+      "path": "System.Net.WebHeaderCollection.dll",
+      "size": 67856,
+      "sha256": "2884F5704965E2B4F1183514C756F08EF0D2CB63051245C2168838C62BAC731C"
+    },
+    {
+      "path": "System.Net.WebProxy.dll",
+      "size": 43280,
+      "sha256": "B815F78738865E6C323381785B44E7BA1A1BC90B3FB9B8202ED7A49F1506795B"
+    },
+    {
+      "path": "System.Net.WebSockets.Client.dll",
+      "size": 100640,
+      "sha256": "D120793E8DDD015DC7D322928B8D57E73110AB90367B209BB957BDAF3CC07A84"
+    },
+    {
+      "path": "System.Net.WebSockets.dll",
+      "size": 190760,
+      "sha256": "87722C8474FEC490CD582BC1EC2A813FB95B6A8BB7B28D9F47E698E6A4D3B53E"
+    },
+    {
+      "path": "System.Numerics.dll",
+      "size": 15664,
+      "sha256": "E016E732262AA4BFD7B811FDC3CE806E99400681C94D1DF6FEC43D11CB73AC82"
+    },
+    {
+      "path": "System.Numerics.Vectors.dll",
+      "size": 16144,
+      "sha256": "EE7E8AD39B706C4B989728170BFC439ADDCCB6F6F917EF1D85ECA976EE0326A6"
+    },
+    {
+      "path": "System.ObjectModel.dll",
+      "size": 80168,
+      "sha256": "277876F71F296B5C57F3B2E7AF8FF629F36AEE6278CA7283093AD6BB2DEB769D"
+    },
+    {
+      "path": "System.Printing.dll",
+      "size": 977160,
+      "sha256": "4E37849E8BDE732D2C106C0C62153AAE7EBAC3436D5FBF2B8F950D335CCC0F97"
+    },
+    {
+      "path": "System.Private.CoreLib.dll",
+      "size": 13175096,
+      "sha256": "763A511B552C878179A5DBD12D0E9AD1E7D9A0F1049D8ACC315DC59185ED0A67"
+    },
+    {
+      "path": "System.Private.DataContractSerialization.dll",
+      "size": 2083128,
+      "sha256": "FED819B76ACE7C6FB3636FDDB73946ED89F87483599084E6F278738E52663CD8"
+    },
+    {
+      "path": "System.Private.Uri.dll",
+      "size": 260384,
+      "sha256": "CF48661D75043DAD9ABCE6D7C7A0B746981A9ADC0A7F29D32C07A4642D4363ED"
+    },
+    {
+      "path": "System.Private.Xml.dll",
+      "size": 7997752,
+      "sha256": "53BD165C05DBBAFA6EAF15885C12120CD90006FC5E427408E396362EB759BA06"
+    },
+    {
+      "path": "System.Private.Xml.Linq.dll",
+      "size": 403744,
+      "sha256": "0C85A973E69F150C3A1EEFE9F6620FF93F553E50BA297FA06B75E999579E07C0"
+    },
+    {
+      "path": "System.Reflection.DispatchProxy.dll",
+      "size": 76072,
+      "sha256": "14D910F61C2A447F37456E94E6CEA12EC69EE83D2538792BD07A03B595C24667"
+    },
+    {
+      "path": "System.Reflection.dll",
+      "size": 16656,
+      "sha256": "181FCD0B528E221EC8CE6F28A1FFF3EA9EC3D808F640E7597F6EA2775F7C192D"
+    },
+    {
+      "path": "System.Reflection.Emit.dll",
+      "size": 129320,
+      "sha256": "592028A73ED40D6FB68451CB5D6F59C778645A134E69E4D5F0D6EB892F7AAFD3"
+    },
+    {
+      "path": "System.Reflection.Emit.ILGeneration.dll",
+      "size": 16168,
+      "sha256": "AC2AEDFC67BEA9905A14D3DFB02C7CE91342E24CC60D10430D74646DA912624F"
+    },
+    {
+      "path": "System.Reflection.Emit.Lightweight.dll",
+      "size": 16136,
+      "sha256": "313F99DF38B3F02382DD917A9311C3325B3713A1A3416C54EEAC63281484C094"
+    },
+    {
+      "path": "System.Reflection.Extensions.dll",
+      "size": 15632,
+      "sha256": "FF7705ED944898E8676AB5F7FEF1FF2304EAA5FE4F5CA25343C88682F2F46B70"
+    },
+    {
+      "path": "System.Reflection.Metadata.dll",
+      "size": 1116432,
+      "sha256": "901917E257DC3DEB22D9B3676D9C4C4B421EF23FBC8A3BB19521C261A06400EC"
+    },
+    {
+      "path": "System.Reflection.Primitives.dll",
+      "size": 16144,
+      "sha256": "A511A481875BBAE4E273A02B83B1FC2BA4FA5BCD00A52B3796FC08E02465B2F3"
+    },
+    {
+      "path": "System.Reflection.TypeExtensions.dll",
+      "size": 43280,
+      "sha256": "CCCC9270B23394127163928EB74DE483D4BA02D4127AB22BBF937E1F4532B2AD"
+    },
+    {
+      "path": "System.Resources.Extensions.dll",
+      "size": 137480,
+      "sha256": "9E66DE2EE237DC9D5933641F95361D49B926DFC4352733FF1F2633052CE5547E"
+    },
+    {
+      "path": "System.Resources.Reader.dll",
+      "size": 15632,
+      "sha256": "46B67EC6B2AA8A2AEAE1F23BBED01DC7F80B029ECC1510B60BFED1E62898B6A3"
+    },
+    {
+      "path": "System.Resources.ResourceManager.dll",
+      "size": 16144,
+      "sha256": "09BFCD20AFB027D356E0B549DB6D886EC2B2A28123CD417110A6E0875205457B"
+    },
+    {
+      "path": "System.Resources.Writer.dll",
+      "size": 51472,
+      "sha256": "B32D269AD4C7A9639597070EE7ED3BAF15B94DBCC85A62F9417C16C3375F374B"
+    },
+    {
+      "path": "System.Runtime.CompilerServices.Unsafe.dll",
+      "size": 15648,
+      "sha256": "0DA9383B6699E2AEBB8A06A54A1EE54BA7480D5A72A2B65378CD0265697B9E3C"
+    },
+    {
+      "path": "System.Runtime.CompilerServices.VisualC.dll",
+      "size": 31016,
+      "sha256": "53AF1DED5181685219A68064285ACF38A5B1D09E0910BC46C31AA661812DA4EE"
+    },
+    {
+      "path": "System.Runtime.dll",
+      "size": 43832,
+      "sha256": "006DFAEBAF946607EAF5363B873169D0AD2410C0D983CDE5BB4F380A17288C5E"
+    },
+    {
+      "path": "System.Runtime.Extensions.dll",
+      "size": 18224,
+      "sha256": "6C713710FC654901B7CAD237F51486E44B78435CBB772DE6837289C9F6E73CA0"
+    },
+    {
+      "path": "System.Runtime.Handles.dll",
+      "size": 15632,
+      "sha256": "11EF76BB59E480BCC2BE1857B86DD5688E5A6DC7FEB6609C5E1228112F51FD90"
+    },
+    {
+      "path": "System.Runtime.InteropServices.dll",
+      "size": 96568,
+      "sha256": "E11EDFA5364DBD4F6C815D7E5DF4584D8880DFA0EC1698C026B5FFB05E2ED958"
+    },
+    {
+      "path": "System.Runtime.InteropServices.JavaScript.dll",
+      "size": 51496,
+      "sha256": "4F74FCD7907E4A58AAC37B467F837D959B418FD42198B1DEA91CB7548AD77D86"
+    },
+    {
+      "path": "System.Runtime.InteropServices.RuntimeInformation.dll",
+      "size": 15672,
+      "sha256": "D1FB9205855284CD4721FE2670866BCBD76899EA11E7F86F772FB9839E88E88E"
+    },
+    {
+      "path": "System.Runtime.Intrinsics.dll",
+      "size": 17184,
+      "sha256": "B458E6FC412B3E2744C81410FCE91A015F901E75DF16C330A87B5F24FED2C6A2"
+    },
+    {
+      "path": "System.Runtime.Loader.dll",
+      "size": 16160,
+      "sha256": "1A5688CFBFE1EF6748DF49AE3D72DBB15B22E093C2BCDD854A8A8D510B3668B5"
+    },
+    {
+      "path": "System.Runtime.Numerics.dll",
+      "size": 330024,
+      "sha256": "4722C2728CF03C4E9DCF03D2FDD22E8FCDFA4BBCB18C3CAA7B2DDBCC1DC84131"
+    },
+    {
+      "path": "System.Runtime.Serialization.dll",
+      "size": 17184,
+      "sha256": "2AF89C91ED8D4952C9D512D62BAD9456C108084B28888C431E955BB5E4E5E3A3"
+    },
+    {
+      "path": "System.Runtime.Serialization.Formatters.dll",
+      "size": 309544,
+      "sha256": "7D71A611C75867BF4432CDB5DD5C55C7D39757AE2C0385CD2327C4D4D9064F14"
+    },
+    {
+      "path": "System.Runtime.Serialization.Json.dll",
+      "size": 16144,
+      "sha256": "9C68D7557955681858F83213453F1D9A7DBA387A866B58E2E0D13EC9FE64A22C"
+    },
+    {
+      "path": "System.Runtime.Serialization.Primitives.dll",
+      "size": 39224,
+      "sha256": "5EC645B5DA1BAAD555F927FEACB9A6862F5EA8D2473977EEA0ED6BD75D586362"
+    },
+    {
+      "path": "System.Runtime.Serialization.Xml.dll",
+      "size": 17184,
+      "sha256": "59892FC8461F10462E081A72491686845EF37A6CEF7BAC3114944A46BB6D0421"
+    },
+    {
+      "path": "System.Security.AccessControl.dll",
+      "size": 231720,
+      "sha256": "EB53E57EB88EA6FA2871D18D933EF235B0BC91C0D05C81731758B8870E1D9D43"
+    },
+    {
+      "path": "System.Security.Claims.dll",
+      "size": 100648,
+      "sha256": "657BBC98A2C35D3949049EC7C4CAD86D0BB98EF3AF763262C32D79F9DAC6B051"
+    },
+    {
+      "path": "System.Security.Cryptography.Algorithms.dll",
+      "size": 17704,
+      "sha256": "F3BA6463E58ADEA78C3404E15EE2ABB8DBDB0D3EA13D30173433BE61DE10C009"
+    },
+    {
+      "path": "System.Security.Cryptography.Cng.dll",
+      "size": 16672,
+      "sha256": "18610E49853B8F3A0C955149F6748ED5FEA54C2B5ED47523F14C74C69F6D1CA6"
+    },
+    {
+      "path": "System.Security.Cryptography.Csp.dll",
+      "size": 16176,
+      "sha256": "5E250B59460B3BEB2703075444DC57DFD02484DFA02B7097040DFFC0E1317DD3"
+    },
+    {
+      "path": "System.Security.Cryptography.dll",
+      "size": 2050320,
+      "sha256": "EF71999D2701F546B8EF755D8D17DC6C88CCC89ADBAD4471F2F2406492233095"
+    },
+    {
+      "path": "System.Security.Cryptography.Encoding.dll",
+      "size": 16144,
+      "sha256": "6A8AAF97B4A2A9686A9651193660A3B03E8D611CB0F2405D13BF7914DCD7F8BB"
+    },
+    {
+      "path": "System.Security.Cryptography.OpenSsl.dll",
+      "size": 15664,
+      "sha256": "A7FA7C3A46E62EA0611BC996BF753167415EB2A1B503D9CF81E11C57049501F3"
+    },
+    {
+      "path": "System.Security.Cryptography.Pkcs.dll",
+      "size": 760088,
+      "sha256": "1EFCE97FFA77325BB16DB57A18F00151ED8984E5C8AB544133B1795506674AE7"
+    },
+    {
+      "path": "System.Security.Cryptography.Primitives.dll",
+      "size": 16160,
+      "sha256": "34A35578FB50DF80007DD78044C4743508C184A2311D33EDB1921DC94EB9CB34"
+    },
+    {
+      "path": "System.Security.Cryptography.ProtectedData.dll",
+      "size": 55560,
+      "sha256": "790B72108A60078F30E5CE6C71B753B4D101898C542CD34DC1D02C778841E6FD"
+    },
+    {
+      "path": "System.Security.Cryptography.X509Certificates.dll",
+      "size": 17168,
+      "sha256": "8B8C70003CA6379591E3EC82572E2CD181958E1D2F84D74C110E5ED879D562DC"
+    },
+    {
+      "path": "System.Security.Cryptography.Xml.dll",
+      "size": 457000,
+      "sha256": "965A947A5606324E68AF2323D8B4595CC615510D9CB6958256B7CFC7DD020534"
+    },
+    {
+      "path": "System.Security.dll",
+      "size": 18704,
+      "sha256": "78B00968DFCF93D22B1315C7939DB3163B0E8479EF7D3C703F8BC1B95F386DB9"
+    },
+    {
+      "path": "System.Security.Permissions.dll",
+      "size": 186640,
+      "sha256": "A77CFB9AFCD5A265C7112EA78AC56134C76F1AA636CD00CDD761B4ADCBA80E5E"
+    },
+    {
+      "path": "System.Security.Principal.dll",
+      "size": 15648,
+      "sha256": "CE4BBC355CEC7E09041A51E5DDE150C265B0B00F1E681BA85CF26E17DF37A14A"
+    },
+    {
+      "path": "System.Security.Principal.Windows.dll",
+      "size": 186656,
+      "sha256": "7E9CAD3D9867C9D3AF369B07E6E03F113465EED5DCD3E558F2540B2F06C1D397"
+    },
+    {
+      "path": "System.Security.SecureString.dll",
+      "size": 15664,
+      "sha256": "060B2CCD4077A8F515BF5E9FF5484CEA6BF9A673B09AFFE9509CE4E1C4B43E76"
+    },
+    {
+      "path": "System.ServiceModel.Web.dll",
+      "size": 17168,
+      "sha256": "2D19A8FFC30671649FE2CE2D6175474480A33B489DF8384A0BAB3165F4AC4E5A"
+    },
+    {
+      "path": "System.ServiceProcess.dll",
+      "size": 16176,
+      "sha256": "ADB17BCCC64212467AA2F85D42A726ACB4A4790254D668C9C11C44301B76DE14"
+    },
+    {
+      "path": "System.Text.Encoding.CodePages.dll",
+      "size": 862480,
+      "sha256": "B768F8C8D304B6EF1F4D32BE693F7FE4F67255B32A0FA2C3FF88EFC2089E358C"
+    },
+    {
+      "path": "System.Text.Encoding.dll",
+      "size": 16184,
+      "sha256": "86ADB9A3BAF117056A07478CE212A3470FB7980A22C4BB7EC3A5B7C72BD5BBA9"
+    },
+    {
+      "path": "System.Text.Encoding.Extensions.dll",
+      "size": 16184,
+      "sha256": "F29DF61BE4F41569E87A51B776009E81EB4C849DAF4863B9B1C51FA402C23646"
+    },
+    {
+      "path": "System.Text.Encodings.Web.dll",
+      "size": 133384,
+      "sha256": "2462E840C80F25587C81DCE63E71AF15CFC30EF358D114B9FC38385DB820BFBD"
+    },
+    {
+      "path": "System.Text.Json.dll",
+      "size": 1501456,
+      "sha256": "C09411A8E99D4FD178551BBE8F4130FBF07EA81C9058314A6ADD72CDA3058709"
+    },
+    {
+      "path": "System.Text.RegularExpressions.dll",
+      "size": 1022216,
+      "sha256": "2D2BE8E5901B2AAB9E7CB792566332F03B6A2AC52D65DC37499E0926993901D1"
+    },
+    {
+      "path": "System.Threading.AccessControl.dll",
+      "size": 84232,
+      "sha256": "427E2FD8E6FF4FF58F047CAF04DF082C5AB2CC8C1E0CB8D0C3EBFD0E8E8AC63E"
+    },
+    {
+      "path": "System.Threading.Channels.dll",
+      "size": 133392,
+      "sha256": "A1C12272CF261256D3F71013959F1AB6F7F22188E2F6F45861F88FE3B18E613B"
+    },
+    {
+      "path": "System.Threading.dll",
+      "size": 84256,
+      "sha256": "99DAF1391E63E96CDEFFA5AA2DDBDBEEFBE83630799018826EDC59FA1A55680A"
+    },
+    {
+      "path": "System.Threading.Overlapped.dll",
+      "size": 16144,
+      "sha256": "C723F411FCB9B5DE435DE95D25A73B2A721983E38B8FD1696DDFFF337C1C9B1C"
+    },
+    {
+      "path": "System.Threading.Tasks.Dataflow.dll",
+      "size": 489768,
+      "sha256": "9EB0AC13AEECD68BFED84CF6A496249AC7F9A99D073F67724072970630918BA0"
+    },
+    {
+      "path": "System.Threading.Tasks.dll",
+      "size": 17192,
+      "sha256": "3B90E8E88F5F69A81F3F68FD9025A01F58996F483792A5BDCFC55746C6581445"
+    },
+    {
+      "path": "System.Threading.Tasks.Extensions.dll",
+      "size": 16168,
+      "sha256": "74BC6E9A35D390BA4B7426CFC400753971F49721EEC0EDC56D6DA34008F773DE"
+    },
+    {
+      "path": "System.Threading.Tasks.Parallel.dll",
+      "size": 133392,
+      "sha256": "41B4918060A75C7CD6159D650602F9AB25191B519017F39B15058EC8206BC67B"
+    },
+    {
+      "path": "System.Threading.Thread.dll",
+      "size": 16144,
+      "sha256": "DB4DB2C5730A9C20E3963016F191227931D2245D4B11877E7A0DFEBDF9BF8BEC"
+    },
+    {
+      "path": "System.Threading.ThreadPool.dll",
+      "size": 16160,
+      "sha256": "7C1AA7FA86A11362CD1977337F311C2C9C860967D40309CA1C75EB6C2E9C1EFF"
+    },
+    {
+      "path": "System.Threading.Timer.dll",
+      "size": 15632,
+      "sha256": "812121CF2B434EF8BB2F043F1232D1858B2D8599DB5DC9BB0E67911BA80DD4EB"
+    },
+    {
+      "path": "System.Transactions.dll",
+      "size": 16688,
+      "sha256": "43502E2EC07B92CED9EFDFCC2D87469FB4F918AA0B8AA073506F704A98E118DD"
+    },
+    {
+      "path": "System.Transactions.Local.dll",
+      "size": 661792,
+      "sha256": "02F4599FE6BA803B801A4BC47E3B5436C474B2A62DAA24BE44E2A4D8C1738587"
+    },
+    {
+      "path": "System.ValueTuple.dll",
+      "size": 15656,
+      "sha256": "986FC1BAD5053B132437B045383C8F1072276A91F9CE4B2973EE46DFDCBB21F1"
+    },
+    {
+      "path": "System.Web.dll",
+      "size": 15656,
+      "sha256": "B427DA13FA75DA544AAFAF0BC85F168C5783286E323F053FA6F8B718ACE240FA"
+    },
+    {
+      "path": "System.Web.HttpUtility.dll",
+      "size": 59696,
+      "sha256": "B2AA41D1E997E423004487FD4A7E5C98974766ED7C68AEBD299374FF46CDAB1A"
+    },
+    {
+      "path": "System.Windows.Controls.Ribbon.dll",
+      "size": 1452312,
+      "sha256": "BAC2093D816F976775EC813333F24B7F790FF40652D700353D21E254AE2E512D"
+    },
+    {
+      "path": "System.Windows.dll",
+      "size": 16160,
+      "sha256": "E261B06455668A981B9A84DE286630DC89307B15AC3460024A9ECA491152A023"
+    },
+    {
+      "path": "System.Windows.Extensions.dll",
+      "size": 117016,
+      "sha256": "C300116BCB6BB3EAA0249B1174D8C2F54ED710F6E332308F5A999708B9D2F0D3"
+    },
+    {
+      "path": "System.Windows.Forms.Design.dll",
+      "size": 5564696,
+      "sha256": "61C30BD6230C7B09418935B77C1919295FAEB10622D5735BE36DD64137DE0604"
+    },
+    {
+      "path": "System.Windows.Forms.Design.Editors.dll",
+      "size": 16680,
+      "sha256": "4500BFEFC590DFF7D68FB7CCE44A462762638DFF9F52E484A803282573E5F361"
+    },
+    {
+      "path": "System.Windows.Forms.dll",
+      "size": 13564168,
+      "sha256": "BAD5EBCB8609610D52AE2604AE8553F42EE5F34D8DA87AB7D14DE069C1F9F82F"
+    },
+    {
+      "path": "System.Windows.Forms.Primitives.dll",
+      "size": 3012872,
+      "sha256": "5B28AC467C0504689352BC4F4D9EB0FB69626FACF3DE65D4BF502563FE4823BF"
+    },
+    {
+      "path": "System.Windows.Input.Manipulations.dll",
+      "size": 137496,
+      "sha256": "A95618F47CA43F92DAAF49334FE94F49458034E79B11012C1076954C68BCC9E4"
+    },
+    {
+      "path": "System.Windows.Presentation.dll",
+      "size": 30984,
+      "sha256": "8436E70E8747CA84B8913E051E9FC9ABAB73E68A361931D1B393082A7F28CDA7"
+    },
+    {
+      "path": "System.Xaml.dll",
+      "size": 1423640,
+      "sha256": "B9BF261CD58E71580339F9AB39DE0CCB89B2A302DD79D2733BD329DDE77825F3"
+    },
+    {
+      "path": "System.Xml.dll",
+      "size": 23848,
+      "sha256": "991A34411053F0A26E1A130C683927FF6E55984899995DAF28E7F4552C842F5C"
+    },
+    {
+      "path": "System.Xml.Linq.dll",
+      "size": 16184,
+      "sha256": "8273567F0910023AC5A380EDE791E954D3ED24262608073F7B4629AF7D033D4A"
+    },
+    {
+      "path": "System.Xml.ReaderWriter.dll",
+      "size": 22304,
+      "sha256": "4CCE339BAE5BC0043BD4CB07BFA2D5790CC5F055C85D8A4350F1D0FB9036F92E"
+    },
+    {
+      "path": "System.Xml.Serialization.dll",
+      "size": 16648,
+      "sha256": "4944E5150D29A4FF7348A0D26977E51F2BC076211C536B8F95F5F0668DBC993A"
+    },
+    {
+      "path": "System.Xml.XDocument.dll",
+      "size": 16144,
+      "sha256": "3497902C2D82515A4FE8B48947F86496E971BC6F6393BB862207411B363403DA"
+    },
+    {
+      "path": "System.Xml.XmlDocument.dll",
+      "size": 16144,
+      "sha256": "6565F4DE881B9F5EB1C3C2F50B376586318C4AF443F9013E89AB3DCF9BCCFCDF"
+    },
+    {
+      "path": "System.Xml.XmlSerializer.dll",
+      "size": 18192,
+      "sha256": "BD2B286EB0BEF3DBAB09287454F891C3C195EDFFB79885C7D9D4AF423468236E"
+    },
+    {
+      "path": "System.Xml.XPath.dll",
+      "size": 16184,
+      "sha256": "929C331EDE2E3C198E4778E242403611725980FB7DFDB0B71953D4E49AE99A63"
+    },
+    {
+      "path": "System.Xml.XPath.XDocument.dll",
+      "size": 30992,
+      "sha256": "405681A3C0FA0A57E98F378FF7C80A3F6B34BFBE81B29844D63656531C3E54FE"
+    },
+    {
+      "path": "UIAutomationClient.dll",
+      "size": 416024,
+      "sha256": "FEB956C97507A34864116CC4FDB3033F22B41D7507139E2894C15C45BA30179D"
+    },
+    {
+      "path": "UIAutomationClientSideProviders.dll",
+      "size": 870696,
+      "sha256": "E0C936467B5085268E8853E73FED10AC18AAC2E4B28647F4109ADFAE107D4213"
+    },
+    {
+      "path": "UIAutomationProvider.dll",
+      "size": 59656,
+      "sha256": "3EC7BAC4107E8033A2F1ACA98DC179537BDDEA3079E9C85ACD348441B5570BB1"
+    },
+    {
+      "path": "UIAutomationTypes.dll",
+      "size": 313624,
+      "sha256": "FA3C4C11A1F051D8A7BBAA40A7B0BEDAD73FD7CFE60090E6172146544A3B919A"
+    },
+    {
+      "path": "vcruntime140_cor3.dll",
+      "size": 122984,
+      "sha256": "5FCFB928E5156C542C75A7E841CEAADC799B06D01F7CC70FB98AB5DBFD40D7E8"
+    },
+    {
+      "path": "Vortice.Direct3D11.dll",
+      "size": 352256,
+      "sha256": "64F27B64F36280851B87A6E65AC049165C45F36E942F416750055A93263DBFD3"
+    },
+    {
+      "path": "Vortice.DirectX.dll",
+      "size": 282112,
+      "sha256": "E4D202A7E56F5365C7C8A646B2D949431A656314008738ED1A53868EE8959CE2"
+    },
+    {
+      "path": "Vortice.DXGI.dll",
+      "size": 103424,
+      "sha256": "7FBC745E749F1077B204E68ACF6DD54404D391EDCE4AD538C35AB0B23BECA1EF"
+    },
+    {
+      "path": "Vortice.Mathematics.dll",
+      "size": 127488,
+      "sha256": "7E39D23CE33CAD021E197739DDADCDA386478A1098810AA6B3138984F94D59F6"
+    },
+    {
+      "path": "WebView2Loader.dll",
+      "size": 165968,
+      "sha256": "462B36FD1BE6CA9F7563466A89E57C41EF4A4DEF3E0A84FA885D203AEA4A3AAF"
+    },
+    {
+      "path": "WindowsBase.dll",
+      "size": 2255112,
+      "sha256": "E0F01120D8FD9D8A115E350605EBE0EB2FB81198854BD3E4CF2A8A6D1360FE27"
+    },
+    {
+      "path": "WindowsFormsIntegration.dll",
+      "size": 211216,
+      "sha256": "D18229BBD75083F976D51F61D6F142A8CB5289DE37D13667A9CF01EDCA11B73C"
+    },
+    {
+      "path": "WinRT.Runtime.dll",
+      "size": 528944,
+      "sha256": "BCF3A14E8712A90837FC5C0D8C8A24696AF2BD7F74E9767597EC81EDEDFB23DB"
+    },
+    {
+      "path": "wpfgfx_cor3.dll",
+      "size": 1953544,
+      "sha256": "B1A768E1072915DC20C4CC3A11F9B0323324FDE8E47B0E3582FDFF6F06141665"
+    },
+    {
+      "path": "Assets/owlrec.ico",
+      "size": 72014,
+      "sha256": "48D4F057013AAF9624C101393F87491FE051730DB03437C26AFC5E1F76179A0B"
+    },
+    {
+      "path": "Config/darktide_patterns.json",
+      "size": 778,
+      "sha256": "14A1E828053EECE78D2DE9D89889D8B2CCC6D9170E66AC30192881F2ED7CF268"
+    },
+    {
+      "path": "runtimes/win-x64/native/WebView2Loader.dll",
+      "size": 165968,
+      "sha256": "462B36FD1BE6CA9F7563466A89E57C41EF4A4DEF3E0A84FA885D203AEA4A3AAF"
+    },
+    {
+      "path": "wwwroot/index.html",
+      "size": 993,
+      "sha256": "04C052C2D75387B861D08BC7BD405746357EFA79701B8D85244C221A7209807D"
+    },
+    {
+      "path": "wwwroot/owlrec-logo.png",
+      "size": 5253,
+      "sha256": "93EE7622B008677A610BFE63ACE41ABB37648DE7FADE0731D58192548B6F7D98"
+    },
+    {
+      "path": "wwwroot/assets/index-DrqJEscY.css",
+      "size": 96512,
+      "sha256": "5CD9FC2462BA05F5C645432E0D64D78EFF33D91577800FC1356EBC326D9D12E3"
+    },
+    {
+      "path": "wwwroot/assets/index-R3fWfUw6.js",
+      "size": 578218,
+      "sha256": "A5EC6148D1987F1EC28C64F2E728F67DFAF9E7E0B75BAD110BC9667000B8F1BE"
+    },
+    {
+      "path": "zh-Hans/Microsoft.VisualBasic.Forms.resources.dll",
+      "size": 25384,
+      "sha256": "350F446FB8A4E3CC2F69A42F2A240B6BD225EF0951AFAFBB9A18684B87778E6A"
+    },
+    {
+      "path": "zh-Hans/PresentationCore.resources.dll",
+      "size": 100648,
+      "sha256": "3D57724CF0D08EBC878E9B094118DFEE284DF4EC97B99F0A79C7296364F6A7A6"
+    },
+    {
+      "path": "zh-Hans/PresentationFramework.resources.dll",
+      "size": 183576,
+      "sha256": "33F625367855050087CF86DD7715D1280639BEDBE6953CF841D9592BD0D8D7A3"
+    },
+    {
+      "path": "zh-Hans/PresentationUI.resources.dll",
+      "size": 43296,
+      "sha256": "4C237A3CA8C422D6A83E7AE46702100DE9C5F4A0C417B91EA7F458B667CFDAA3"
+    },
+    {
+      "path": "zh-Hans/ReachFramework.resources.dll",
+      "size": 37160,
+      "sha256": "C2D08234000D9DA76F2A7E6861D07A714ED49FB05CB3F078478A52E389BD7733"
+    },
+    {
+      "path": "zh-Hans/System.Windows.Controls.Ribbon.resources.dll",
+      "size": 18728,
+      "sha256": "C9902C7A1E0DDDB037D0737BD328837A4075ECD17A74D9B32ED65FAC86ADB821"
+    },
+    {
+      "path": "zh-Hans/System.Windows.Forms.Design.resources.dll",
+      "size": 145168,
+      "sha256": "87BAC9CBBD5053E8D304D19CD7428BE75DC69AC71E70F175446118222C227565"
+    },
+    {
+      "path": "zh-Hans/System.Windows.Forms.Primitives.resources.dll",
+      "size": 16144,
+      "sha256": "9491545F42709636C57BAC59DBC0FC4481830621639A1C3106839C26B2AF8A91"
+    },
+    {
+      "path": "zh-Hans/System.Windows.Forms.resources.dll",
+      "size": 319800,
+      "sha256": "229A3D3136D356C389F20AE0769A0E64AFC218A5F4D9CCF263DCC192B2164E10"
+    },
+    {
+      "path": "zh-Hans/System.Windows.Input.Manipulations.resources.dll",
+      "size": 16648,
+      "sha256": "468E10C1F5DDCE2FA5425E36289D6208CA6BFEDADB0EAE9D97A31380544F7727"
+    },
+    {
+      "path": "zh-Hans/System.Xaml.resources.dll",
+      "size": 61224,
+      "sha256": "190086F4A791C8136356D1BBC0A3F31560A6D7D33A5CBD7E26C427CCA367617A"
+    },
+    {
+      "path": "zh-Hans/UIAutomationClient.resources.dll",
+      "size": 19744,
+      "sha256": "2AE8963409ECAA1049A50CCABF4E6780D31ED9B238022C76FB7B76132E9A6E6C"
+    },
+    {
+      "path": "zh-Hans/UIAutomationClientSideProviders.resources.dll",
+      "size": 20768,
+      "sha256": "689709F547D186BEA993C76E7B33D5EB6D473FC65A8157931EC53F675DC7D1A3"
+    },
+    {
+      "path": "zh-Hans/UIAutomationProvider.resources.dll",
+      "size": 15624,
+      "sha256": "ADA60E8CF893D49D15CBB56C21EE647555B3B852BC49EBA9D867D09C6EBD8A5A"
+    },
+    {
+      "path": "zh-Hans/UIAutomationTypes.resources.dll",
+      "size": 18728,
+      "sha256": "325A87BDFC4ECA2158672D392778188A5F01533315FA3F18503F80D5420D2A47"
+    },
+    {
+      "path": "zh-Hans/WindowsBase.resources.dll",
+      "size": 79120,
+      "sha256": "761FDD2614F74D9AA89EF1179489BF6E8E21504888FD14BCE7B267E273F64EE9"
+    },
+    {
+      "path": "zh-Hans/WindowsFormsIntegration.resources.dll",
+      "size": 16144,
+      "sha256": "A54D474EA9A2413B8B5114A19B5915EF31246C813020A45C62625D3ED178E10B"
+    },
+    {
+      "path": "zh-Hant/Microsoft.VisualBasic.Forms.resources.dll",
+      "size": 25376,
+      "sha256": "3AE97024AE40C11FF9F4DAB808F4E82ACE7E36FCF19B993B9C9FDFF03D8F6B5D"
+    },
+    {
+      "path": "zh-Hant/PresentationCore.resources.dll",
+      "size": 101656,
+      "sha256": "F249D7D4D52B9047BFF1EFEFA0F104EBC9C8D57FE080C0A01986B0FBAA8BDF4D"
+    },
+    {
+      "path": "zh-Hant/PresentationFramework.resources.dll",
+      "size": 184072,
+      "sha256": "042D30FCF1E56EFB2FE1F3760B3C23A16CA943F62A8C85EE10C42E24F882B862"
+    },
+    {
+      "path": "zh-Hant/PresentationUI.resources.dll",
+      "size": 43272,
+      "sha256": "AF841A9BF478734CE38F16CD1DBED04B86F8C2C8117B6EDCC46DF2DB783A2D01"
+    },
+    {
+      "path": "zh-Hant/ReachFramework.resources.dll",
+      "size": 37688,
+      "sha256": "47E5DD9331F5F9655AFC61E68E874497248A9D10EAC69E6FF5D6376877AC5129"
+    },
+    {
+      "path": "zh-Hant/System.Windows.Controls.Ribbon.resources.dll",
+      "size": 18712,
+      "sha256": "E068FA596C20B76C206D17C79F97D8F524FC8B4AD421CABA85C9EAE39B6C78A5"
+    },
+    {
+      "path": "zh-Hant/System.Windows.Forms.Design.resources.dll",
+      "size": 145208,
+      "sha256": "0B6B751009273ED37525A9BC1012944D96B80ECABB7A23FAFAFD9FFE33B5AACF"
+    },
+    {
+      "path": "zh-Hant/System.Windows.Forms.Primitives.resources.dll",
+      "size": 16136,
+      "sha256": "A6467915AE3DC22F6B4846B439968588554BF3AA3811692BE9FCB6AEAAC28174"
+    },
+    {
+      "path": "zh-Hant/System.Windows.Forms.resources.dll",
+      "size": 325384,
+      "sha256": "13E8F19E6CA1A2DEBE5B0088221FF56683145610090286DE6E00EA029E2871B2"
+    },
+    {
+      "path": "zh-Hant/System.Windows.Input.Manipulations.resources.dll",
+      "size": 16648,
+      "sha256": "E0FA21E8ABB7B1F5178FF3D4230D6F363B691BBB8EF66D15224A203E10F05FB2"
+    },
+    {
+      "path": "zh-Hant/System.Xaml.resources.dll",
+      "size": 60688,
+      "sha256": "DA3406AF41E7DB875CBB2B21F24A71752838FC223C4B85572FB10C01B73839F2"
+    },
+    {
+      "path": "zh-Hant/UIAutomationClient.resources.dll",
+      "size": 19720,
+      "sha256": "313BB3AC095ECBD8E9128A35CFBF68C1C2117BEB354D089CCBBEB721B213FD9B"
+    },
+    {
+      "path": "zh-Hant/UIAutomationClientSideProviders.resources.dll",
+      "size": 20776,
+      "sha256": "37AD9FEECC5B5FE08BC747448E46B1D1A493887194AB652C787A79D5354F4722"
+    },
+    {
+      "path": "zh-Hant/UIAutomationProvider.resources.dll",
+      "size": 15624,
+      "sha256": "7B91C56CCABCF9A267D44DDE20C190C46BB16088B7FA53444A7E5BA74EBFCDE6"
+    },
+    {
+      "path": "zh-Hant/UIAutomationTypes.resources.dll",
+      "size": 18728,
+      "sha256": "08F1500B71304DE285E1DC93BA6625B31C81CD38E71C0FFF0636547140A6EDC7"
+    },
+    {
+      "path": "zh-Hant/WindowsBase.resources.dll",
+      "size": 80648,
+      "sha256": "17E4E567E145EDD7810A8ACFA00F1A0013B92C26717A784064E3A43C47B51F25"
+    },
+    {
+      "path": "zh-Hant/WindowsFormsIntegration.resources.dll",
+      "size": 16168,
+      "sha256": "CA12E9D6CA6FE0D8ADB4F2FEF82B7E285E5D74B27C243A2724FE2546103AADB4"
+    }
+  ]
 }
