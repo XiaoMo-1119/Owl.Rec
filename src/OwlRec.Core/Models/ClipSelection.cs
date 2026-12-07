@@ -1,5 +1,7 @@
 namespace OwlRec.Core.Models;
 
+public sealed record SelectionNames(string Fallback, Dictionary<string, string> Events);
+
 public sealed record VideoRange(double StartSeconds, double EndSeconds,
     double? GameStartSeconds = null, double? GameEndSeconds = null, string? SegmentId = null)
 {
@@ -15,7 +17,7 @@ internal static class ClipSelection
             throw new ArgumentException("無效的片段範圍。");
     }
 
-    internal static void Rebase(ClipRecord source, ClipRecord output, IReadOnlyList<VideoRange> ranges)
+    internal static void Rebase(ClipRecord source, ClipRecord output, IReadOnlyList<VideoRange> ranges, SelectionNames? names)
     {
         var meta = source.Metadata?.ForVideoRange(ranges[0].StartSeconds, ranges[0].EndSeconds);
         if (meta != null && source.Metadata?.Chapters is { Count: > 0 } && ranges[0].SegmentId != null)
@@ -39,6 +41,7 @@ internal static class ClipSelection
         output.Metadata = meta;
 
         // Events in a discarded overlap belong on the surviving copy of the same game time.
+        var selected = new List<TimelineEvent>();
         foreach (var ev in source.Events)
         {
             var gameTime = ev.GameTimeSeconds;
@@ -69,13 +72,24 @@ internal static class ClipSelection
 
                 if (local.HasValue)
                 {
-                    output.Events.Add(ev with { Id = Guid.NewGuid().ToString("N"), ClipId = output.Id,
-                        OffsetSeconds = position + local.Value });
+                    selected.Add(ev with { OffsetSeconds = position + local.Value });
                     break;
                 }
                 position += r.Duration;
             }
         }
-        output.Events.Sort((a, b) => a.OffsetSeconds.CompareTo(b.OffsetSeconds));
+        var ordered = selected.OrderBy(ev => ev.OffsetSeconds).ToList();
+        var eventNames = ordered.Select(ev => names?.Events?.GetValueOrDefault(ev.Id) ?? ev.Label)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var subject = source.Metadata?.ChampionName?.Trim();
+        if (string.IsNullOrEmpty(subject)) subject = source.GameName.Trim();
+        var summary = eventNames.Count == 0 ? names?.Fallback : string.Join("+", eventNames);
+        output.Title = string.IsNullOrWhiteSpace(summary) ? source.Title :
+            string.IsNullOrEmpty(subject) ? summary : $"{subject} · {summary}";
+        output.Events = ordered.Select(ev => ev with
+        {
+            Id = Guid.NewGuid().ToString("N"), ClipId = output.Id
+        }).ToList();
     }
 }

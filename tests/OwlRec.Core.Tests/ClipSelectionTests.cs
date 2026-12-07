@@ -31,7 +31,8 @@ public class ClipSelectionTests
             new VideoRange(3, 10, 3, 10, "first"),
             new VideoRange(15, 20, 10, 15, "first"),
             new VideoRange(25, 30, 25, 30, "third")
-        ]);
+        ], new SelectionNames("片段", new() { ["e2"] = "助攻", ["e3"] = "陣亡", ["e4"] = "勝利" }));
+        Assert.Equal("通用遊戲 · 助攻+陣亡+勝利", result.Title);
         Assert.Equal(3, source.Metadata.Chapters.Count);
         Assert.Equal(2, result.Metadata!.Chapters.Count);
         Assert.Equal("A · B", result.Metadata.Chapters[0].Label);
@@ -40,6 +41,33 @@ public class ClipSelectionTests
         Assert.Equal(17, result.Metadata.Chapters[1].EndSeconds);
         Assert.Equal(new double[] { 4, 5, 17 }, result.Events.Select(e => e.OffsetSeconds));
         Assert.All(result.Events, ev => Assert.Equal(result.Id, ev.ClipId));
+    }
+
+    [Fact]
+    public void TitleUsesOnlySelectedEventsInPlaybackOrderAndDoesNotChangeTheSource()
+    {
+        var source = new ClipRecord
+        {
+            GameId = "lol", GameName = "英雄聯盟", Title = "亞菲利歐 · 勝利 (2/1/0) (Discord 10MB)",
+            Metadata = new ClipMetadata { ChampionName = "亞菲利歐" },
+            Events = [
+                new("d", "s", TimelineEventType.Death, "陣亡 (溫泉防禦塔)", 39, DateTimeOffset.UtcNow),
+                new("k", "s", TimelineEventType.Kill, "擊殺 路西恩（電腦）", 38, DateTimeOffset.UtcNow),
+                new("k2", "s", TimelineEventType.Kill, "擊殺 拉克絲", 47, DateTimeOffset.UtcNow),
+                new("v", "s", TimelineEventType.Victory, "遊戲勝利", 60, DateTimeOffset.UtcNow)
+            ]
+        };
+        var names = System.Text.Json.JsonSerializer.Deserialize<SelectionNames>(
+            """{"fallback":"片段","events":{"k":"擊殺","k2":"擊殺","d":"陣亡","v":"勝利"}}""", OwlJsonOptions.Default);
+        var output = new ClipRecord();
+        ClipSelection.Rebase(source, output, [new VideoRange(0, 52)], names);
+        Assert.Equal("亞菲利歐 · 擊殺+陣亡", output.Title);
+        Assert.Equal(3, output.Events.Count);
+        Assert.Equal("擊殺 路西恩（電腦）", output.Events[0].Label);
+        Assert.EndsWith("(Discord 10MB)", source.Title);
+        var empty = new ClipRecord();
+        ClipSelection.Rebase(source, empty, [new VideoRange(0, 30)], names);
+        Assert.Equal("亞菲利歐 · 片段", empty.Title);
     }
 
     [Fact]

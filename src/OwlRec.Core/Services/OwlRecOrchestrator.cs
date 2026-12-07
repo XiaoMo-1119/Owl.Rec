@@ -770,7 +770,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     }
 
     public async Task<ClipRecord> ExportSelectionAsync(string clipId, IReadOnlyList<VideoRange> ranges,
-        double? targetSizeMb, bool clipboardOnly, IProgress<double>? progress = null, CancellationToken ct = default)
+        double? targetSizeMb, bool clipboardOnly, SelectionNames? names, IProgress<double>? progress = null, CancellationToken ct = default)
     {
         ClipSelection.Validate(ranges);
         if (targetSizeMb is not (null or 10 or 25)) throw new ArgumentOutOfRangeException(nameof(targetSizeMb));
@@ -784,7 +784,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         var id = Guid.NewGuid().ToString("N");
         var dir = Path.GetDirectoryName(source.FilePath) ?? _settings.OutputDirectory;
         var suffix = targetSizeMb.HasValue ? $"dc{targetSizeMb}mb" : "trim";
-        var name = $"{Path.GetFileNameWithoutExtension(source.FilePath)}_{suffix}_{id[..8]}.mp4";
+        var output = new ClipRecord
+        {
+            Id = id, GameId = source.GameId, GameName = source.GameName, ClipType = ClipType.TrimmedExport
+        };
+        string name;
         if (clipboardOnly)
         {
             dir = Path.Combine(_paths.DataRoot, "Clipboard");
@@ -798,14 +802,16 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
             name = $"Owl.Rec-{id}.mp4";
         }
+        else
+        {
+            ClipSelection.Rebase(source, output, ranges, names);
+            var stem = SanitizeFileName(output.Title);
+            if (stem.Length > 100) stem = stem[..(char.IsHighSurrogate(stem[99]) ? 99 : 100)];
+            name = $"{stem}_{suffix}_{id[..8]}.mp4";
+        }
         var path = Path.Combine(dir, name);
         var thumb = Path.Combine(_paths.ThumbnailsDir, $"{id}.jpg");
-        var output = new ClipRecord
-        {
-            Id = id, GameId = source.GameId, GameName = source.GameName, FilePath = path,
-            Title = targetSizeMb.HasValue ? $"{source.Title} (Discord {targetSizeMb}MB)" : $"{source.Title} (剪輯)",
-            ClipType = ClipType.TrimmedExport
-        };
+        output.FilePath = path;
         try
         {
             await exporter.ExportSelectionAsync(source.FilePath, path, ranges, targetSizeMb, encoder, progress, ct);
@@ -816,7 +822,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             await exporter.GenerateThumbnailAsync(path, thumb, output.DurationSeconds * 0.25, ct);
             output.ThumbnailPath = File.Exists(thumb) ? thumb : string.Empty;
-            ClipSelection.Rebase(source, output, ranges);
             output.Metadata ??= new ClipMetadata();
             output.Metadata.EncoderUsed = encoder;
             output.Metadata.ShareTargetMb = targetSizeMb;

@@ -79,7 +79,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.7.2";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.7.3";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -284,9 +284,11 @@ public sealed class WebBridgeService
                     ?? throw new InvalidOperationException("無效的片段範圍。");
                 var jobId = GetString(p, "jobId");
                 var clipboardOnly = p.GetProperty("clipboardOnly").GetBoolean();
+                var names = p.TryGetProperty("names", out var labels)
+                    ? labels.Deserialize<SelectionNames>(OwlJsonOptions.Default) : null;
                 double? limit = p.TryGetProperty("targetSizeMb", out var mb) ? mb.GetDouble() : null;
                 var progress = new Progress<double>(pct => PushEvent("export:progress", new { percent = pct, mode = "selection", jobId }));
-                var result = await _orchestrator.ExportSelectionAsync(GetString(p, "clipId"), ranges, limit, clipboardOnly, progress);
+                var result = await _orchestrator.ExportSelectionAsync(GetString(p, "clipId"), ranges, limit, clipboardOnly, names, progress);
                 if (clipboardOnly) await CopyFileAsync(result.FilePath);
                 return result;
             }

@@ -21,7 +21,7 @@ import { VideoPlayer } from '../components/VideoPlayer';
 import { useI18n } from '../i18n';
 import type { ClipRecord } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
-import { formatEventLabel } from '../utils/eventLabels';
+import { formatEventLabel, selectionNames } from '../utils/eventLabels';
 import { buildHighlightReel, selectionRanges, buildMatchTimeline, gameTimeAt, matchEventTime, segmentAt, videoTimeAt, type MatchSegment } from '../utils/matchTimeline';
 
 interface ClipDetailPageProps {
@@ -32,7 +32,7 @@ interface ClipDetailPageProps {
   mediaServerBaseUrl: string;
   onBack: () => void;
   onClipUpdated: (clip: ClipRecord) => void;
-  onClipDeleted: (clipId: string) => void;
+  onDeleteClip: (target: ClipRecord) => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -44,7 +44,7 @@ export function ClipDetailPage({
   mediaServerBaseUrl,
   onBack,
   onClipUpdated,
-  onClipDeleted,
+  onDeleteClip,
   onNotify,
 }: ClipDetailPageProps) {
   const { t, language } = useI18n();
@@ -65,7 +65,8 @@ export function ClipDetailPage({
   const [titleDraft, setTitleDraft] = useState(clip.title);
 
   const [recentOpen, setRecentOpen] = useState(false);
-  const [confirmFavDeleteOpen, setConfirmFavDeleteOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ClipRecord | null>(null);
+  const [deletingId, setDeletingId] = useState<string>();
   const [retryTick, setRetryTick] = useState(0);
 
   const sourceChapters = useMemo(() => clip.clipType === 'TrimmedExport' && !clip.metadata?.hasRebasedChapters
@@ -282,25 +283,30 @@ export function ClipDetailPage({
       t(copy ? 'clip.copySelection' : 'clip.saveSelection');
     onNotify(t('clip.background'));
     try {
-      await selectionExports.enqueue(label, clip.id, ranges, copy, limit);
+      await selectionExports.enqueue(label, clip.id, ranges, copy, limit,
+        copy ? undefined : selectionNames(clip, language));
       onNotify(copy ? t('clip.copiedToast') : t('clip.done'));
     } catch (error) {
       onNotify(t('clip.exportFailed', { err: error instanceof Error ? error.message : String(error) }));
     }
   };
 
-  const performDelete = async () => {
-    setConfirmFavDeleteOpen(false);
-    await api.deleteClip(clip.id);
-    onClipDeleted(clip.id);
+  const performDelete = async (target: ClipRecord) => {
+    if (deletingId) return;
+    setDeletingId(target.id);
+    try {
+      await onDeleteClip(target);
+      setDeleteTarget(null);
+    } catch {
+      onNotify(t('clip.deleteFailed'));
+    } finally {
+      setDeletingId(undefined);
+    }
   };
 
-  const handleDelete = () => {
-    if (clip.isFavorite) {
-      setConfirmFavDeleteOpen(true);
-      return;
-    }
-    void performDelete();
+  const handleDelete = (target: ClipRecord) => {
+    if (target.isFavorite) setDeleteTarget(target);
+    else void performDelete(target);
   };
 
   const refreshClipStatus = async (bumpRetry: boolean) => {
@@ -401,7 +407,8 @@ export function ClipDetailPage({
           </button>
 
           <button
-            onClick={handleDelete}
+            onClick={() => handleDelete(clip)}
+            disabled={!!deletingId}
             className="btn-press flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#F03A38]/12 hover:bg-[#F03A38]/20 border border-[#F03A38]/30 text-xs font-semibold text-[#F03A38] cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
@@ -442,7 +449,7 @@ export function ClipDetailPage({
             onSeek={seekPlayer}
             onRetryLoad={() => void handleRetryLoad()}
             onMediaError={() => void handleMediaErrorVerify()}
-            onRemoveMissing={handleDelete}
+            onRemoveMissing={() => handleDelete(clip)}
           />
 
           <EventTimeline
@@ -529,16 +536,24 @@ export function ClipDetailPage({
               <div className="space-y-1 max-h-60 overflow-y-auto">
                 {!recentExports.length && <p className="text-xs text-[#9B9C9E]">{t('clip.emptyRecent')}</p>}
                 {recentExports.map((item) => (
-                  <button key={item.id} onClick={() => void handleCopyFile(item.id)} title={t('clip.copyDiscord')}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 bg-white/[0.04] hover:bg-white/[0.1] text-left cursor-pointer">
-                    <span className="flex-1 min-w-0">
-                      <span className="block truncate text-xs text-white">{item.title}</span>
-                      <span className="block text-[10px] text-[#82DBF7]">
-                        {new Date(item.createdAtUtc).toLocaleTimeString(language)} · {formatDuration(item.durationSeconds)} · {formatBytes(item.fileSizeBytes)}
+                  <div key={item.id} className="flex items-center rounded-md bg-white/[0.04] pr-1">
+                    <button type="button" onClick={() => void handleCopyFile(item.id)} title={t('clip.copyDiscord')}
+                      disabled={deletingId === item.id}
+                      className="flex flex-1 min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 hover:bg-white/[0.08] text-left cursor-pointer">
+                      <span className="flex-1 min-w-0">
+                        <span className="block truncate text-xs text-white">{item.title}</span>
+                        <span className="block truncate text-[10px] text-[#82DBF7]">
+                          {new Date(item.createdAtUtc).toLocaleTimeString(language)} · {formatDuration(item.durationSeconds)} · {formatBytes(item.fileSizeBytes)}
+                        </span>
                       </span>
-                    </span>
-                    <Copy size={14} className="text-[#A6B0F2]" />
-                  </button>
+                      <Copy size={14} className="shrink-0 text-[#A6B0F2]" />
+                    </button>
+                    <button type="button" onClick={() => handleDelete(item)} disabled={!!deletingId}
+                      title={t('clip.delete')} aria-label={t('clip.deleteNamed', { title: item.title })}
+                      className="btn-press shrink-0 rounded-md p-2 text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-40">
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
@@ -654,15 +669,16 @@ export function ClipDetailPage({
 
 
       <FavoriteDeleteConfirmModal
-        open={confirmFavDeleteOpen}
+        open={!!deleteTarget}
+        busy={!!deletingId}
         title={t('library.favDeleteTitle')}
         message={t(trashRetentionDays === 0 ? 'library.favDeleteSinglePerm' : 'library.favDeleteSingle', {
-          title: clip.title,
+          title: deleteTarget?.title ?? '',
         })}
         confirmLabel={t('library.favDeleteConfirm')}
         cancelLabel={t('library.cancel')}
-        onCancel={() => setConfirmFavDeleteOpen(false)}
-        onConfirm={() => void performDelete()}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => { if (deleteTarget) void performDelete(deleteTarget); }}
       />
     </div>
   );

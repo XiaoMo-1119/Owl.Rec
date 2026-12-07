@@ -1,5 +1,5 @@
-import { victoryLabel } from '../i18n';
-import type { AppLanguage } from '../types/models';
+import { labelsFor, victoryLabel } from '../i18n';
+import type { AppLanguage, ClipRecord, TimelineEvent } from '../types/models';
 
 const TURRET_P0_RE = /_P0(?:_|$)/i;
 const INTERNAL_TURRET_RE = /^(?:Turret_|(?:Order|Chaos)Turret(?:Shrine|_))/i;
@@ -7,6 +7,39 @@ const INTERNAL_MINION_RE = /^(?:Minion_|(?:Order|Chaos|Super|Cannon)Minion_)/i;
 const INTERNAL_INHIB_RE = /^(?:Barracks_|Inhibitor_|Inhib_)/i;
 const INTERNAL_ENTITY_RE =
   /(?:^(?:Turret|Minion|SRU|HA_AP|TFT\d*|Barracks|Inhibitor|Inhib|Nexus|OrderTurret|ChaosTurret|Cherry|Strawberry|Kiwi|NPC|Monster|Creep)_|(?:_L\d+_P\d+|_\d{5,}))/i;
+
+export interface SelectionNames {
+  fallback: string;
+  events: Record<string, string>;
+}
+
+// Send short names by source event ID. The exporter decides which events survived the cut.
+export function selectionNames(clip: ClipRecord, language: AppLanguage): SelectionNames {
+  const labels = labelsFor(language);
+  const shortName = ({ eventType, label }: TimelineEvent) => {
+    if (eventType === 'Victory') return labels['library.victory'];
+    if (eventType === 'Bookmark') return labels['clip.bookmarkName'];
+    if (clip.gameId === 'lol') {
+      switch (eventType) {
+        case 'Kill': return labels['games.evt.kills'];
+        case 'Death': return labels['games.evt.deaths'];
+        case 'Assist': return labels['games.evt.assists'];
+        case 'Objective':
+          if (/飛龍|小[龍龙]|dragon/i.test(label)) return labels['clip.dragon'];
+          if (/巴龍|大龙|baron/i.test(label)) return labels['clip.baron'];
+          if (/[預预]示者|先[鋒锋]|herald/i.test(label)) return labels['clip.herald'];
+          if (/幼[蟲虫]|巢[蟲虫]|void\s*grub|horde/i.test(label)) return labels['clip.voidgrub'];
+          break;
+      }
+    }
+    // Other games reuse Kill and Assist for events such as round wins and level-ups.
+    return formatEventLabel(label, language).replace(/\s*[(（].*$/, '').replace(/\s+PENTA$/i, '').trim();
+  };
+  return {
+    fallback: labels['clip.segmentName'],
+    events: Object.fromEntries(clip.events.map((event) => [event.id, shortName(event)])),
+  };
+}
 
 function mapRiotEntityName(raw: string, language: AppLanguage): string {
   const s = raw.trim();

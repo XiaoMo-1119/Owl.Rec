@@ -493,7 +493,7 @@ export function App() {
     const res = await api.deleteClip(clip.id);
     setAllKnownClips((prev) => prev.filter((c) => c.id !== clip.id));
     setUsedStorageBytes(res.usedStorageBytes);
-    if (selectedClip?.id === clip.id) setSelectedClip(null);
+    setSelectedClip((current) => current?.id === clip.id ? null : current);
     await reloadAllClips();
   };
 
@@ -645,11 +645,7 @@ export function App() {
                     setSelectedClip((prev) => (prev && prev.id === updated.id ? updated : prev));
                     setAllKnownClips((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
                   }}
-                  onClipDeleted={(id) => {
-                    setSelectedClip(null);
-                    setAllKnownClips((prev) => prev.filter((c) => c.id !== id));
-                    void reloadAllClips();
-                  }}
+                  onDeleteClip={handleDeleteClip}
                   onNotify={notify}
                 />
               ) : tab === 'library' ? (

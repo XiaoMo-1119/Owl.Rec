@@ -412,6 +412,14 @@ const DICT = {
     'clip.addFavorite': '加入收藏',
     'clip.openFolder': '資料夾',
     'clip.delete': '刪除',
+    'clip.deleteNamed': '刪除「{title}」',
+    'clip.deleteFailed': '刪除影片失敗，請稍後再試',
+    'clip.segmentName': '片段',
+    'clip.bookmarkName': '書籤',
+    'clip.dragon': '飛龍',
+    'clip.baron': '巴龍',
+    'clip.herald': '預示者',
+    'clip.voidgrub': '虛空幼蟲',
     'clip.copiedToast': '已複製影片檔案，可直接在 Discord 貼上傳送',
     'clip.exportSection': '匯出片段',
     'clip.copySelection': '複製片段',
@@ -887,6 +895,14 @@ const DICT = {
     'clip.addFavorite': '加入收藏',
     'clip.openFolder': '文件夹',
     'clip.delete': '删除',
+    'clip.deleteNamed': '删除“{title}”',
+    'clip.deleteFailed': '删除视频失败，请稍后重试',
+    'clip.segmentName': '片段',
+    'clip.bookmarkName': '书签',
+    'clip.dragon': '小龙',
+    'clip.baron': '大龙',
+    'clip.herald': '峡谷先锋',
+    'clip.voidgrub': '虚空巢虫',
     'clip.copiedToast': '已复制视频文件，可直接在 Discord 粘贴发送',
     'clip.exportSection': '导出片段',
     'clip.copySelection': '复制片段',
@@ -1361,6 +1377,14 @@ const DICT = {
     'clip.addFavorite': 'Add to Favorites',
     'clip.openFolder': 'Folder',
     'clip.delete': 'Delete',
+    'clip.deleteNamed': 'Delete “{title}”',
+    'clip.deleteFailed': 'Could not delete the video. Please try again.',
+    'clip.segmentName': 'Clip',
+    'clip.bookmarkName': 'Bookmark',
+    'clip.dragon': 'Dragon',
+    'clip.baron': 'Baron',
+    'clip.herald': 'Rift Herald',
+    'clip.voidgrub': 'Voidgrubs',
     'clip.copiedToast': 'Copied video file — paste directly into Discord',
     'clip.exportSection': 'Export Clip',
     'clip.copySelection': 'Copy Clip',
@@ -1439,6 +1463,7 @@ const DICT = {
 } as const;
 
 export const victoryLabel = (language: AppLanguage) => DICT[language]['games.evt.victory'];
+export const labelsFor = (language: AppLanguage) => DICT[language];
 
 export type TranslationKey = keyof (typeof DICT)['zh-TW'];
 

@@ -267,8 +267,8 @@ export const api = {
   emptyTrash: () =>
     bridge.invoke<{ deletedCount: number; usedStorageBytes: number }>('clips:emptyTrash'),
   exportSelection: (jobId: string, clipId: string, ranges: import('../utils/matchTimeline').VideoRange[],
-    clipboardOnly: boolean, targetSizeMb?: number) =>
-    bridge.invoke<ClipRecord>('clips:exportSelection', { jobId, clipId, ranges, clipboardOnly, targetSizeMb }),
+    clipboardOnly: boolean, targetSizeMb?: number, names?: import('../utils/eventLabels').SelectionNames) =>
+    bridge.invoke<ClipRecord>('clips:exportSelection', { jobId, clipId, ranges, clipboardOnly, targetSizeMb, names }),
 
   listEditorProjects: () => bridge.invoke<EditorProject[]>('editor:listProjects'),
   saveEditorProject: (project: EditorProject) => bridge.invoke<EditorProject>('editor:saveProject', project),

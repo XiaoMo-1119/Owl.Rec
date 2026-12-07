@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, bridge } from '../api/bridge';
 import type { VideoRange } from './matchTimeline';
+import type { SelectionNames } from './eventLabels';
 
 interface ExportJob {
   id: string;
@@ -17,13 +18,13 @@ export function useSelectionExports() {
       job.id === event.jobId ? { ...job, percent: Math.min(99, Math.round(event.percent)) } : job));
   }), []);
 
-  const enqueue = useCallback((label: string, clipId: string, ranges: VideoRange[], copy: boolean, limit?: number) => {
+  const enqueue = useCallback((label: string, clipId: string, ranges: VideoRange[], copy: boolean, limit?: number, names?: SelectionNames) => {
     const id = crypto.randomUUID();
     setJobs((list) => [...list, { id, label }]);
     const task = tail.current.then(async () => {
       setJobs((list) => list.map((job) => job.id === id ? { ...job, percent: 0 } : job));
       try {
-        return await api.exportSelection(id, clipId, ranges, copy, limit);
+        return await api.exportSelection(id, clipId, ranges, copy, limit, names);
       } finally {
         setJobs((list) => list.filter((job) => job.id !== id));
       }
