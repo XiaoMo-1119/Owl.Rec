@@ -91,9 +91,9 @@
     border: 1px solid rgba(255, 255, 255, 0.16);
   }
 
-  /* Keep the library grid and list aligned with their filter icons. */
+  /* Both library views use purple until the game reports a result. */
   .clip-card[data-clip-type] {
-    --clip-accent: var(--dpm-cyan);
+    --clip-accent: #c084fc;
     --neon-color: var(--clip-accent);
     --neon-glow: color-mix(in srgb, var(--clip-accent) 65%, transparent);
     --neon-bottom-color: var(--neon-color);
@@ -104,6 +104,15 @@
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.10), 0 6px 20px rgba(0, 0, 0, 0.25);
   }
 
+  .clip-card[data-result="Win"] {
+    --clip-accent: var(--dpm-cyan);
+  }
+
+  .clip-card[data-result="Lose"] {
+    --clip-accent: var(--dpm-loss);
+  }
+
+  /* Exports keep their own color even when they inherit a match result. */
   .clip-card[data-clip-type="TrimmedExport"] {
     --clip-accent: var(--color-emerald-300);
   }

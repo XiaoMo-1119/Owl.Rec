@@ -22,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatBytes, formatDuration } from '../api/bridge';
-import { ClipCard, groupClipEvents } from '../components/ClipCard';
+import { ClipCard, getMatchResult, groupClipEvents } from '../components/ClipCard';
 import { EventIcon, getEventVisual } from '../components/EventIcon';
 import { FavoriteDeleteConfirmModal } from '../components/FavoriteDeleteConfirmModal';
 import { GameIcon } from '../components/GameIcon';
@@ -120,7 +120,7 @@ function MatchRow({
     const elapsedDays = (Date.now() - new Date(clip.deletedAtUtc).getTime()) / 86400000;
     return Math.max(0, Math.ceil(trashRetentionDays - elapsedDays));
   })();
-  const result = clip.metadata?.result;
+  const result = getMatchResult(clip);
   const isWin = result === 'Win';
   const hasKda = clip.metadata?.kills !== undefined && clip.metadata?.kills !== null;
   const chapterCount = clip.metadata?.chapters?.length ?? 0;
@@ -153,6 +153,7 @@ function MatchRow({
     <div
       onClick={() => (selectionMode ? onToggleSelect(clip.id) : onOpenClip(clip))}
       data-clip-type={clip.clipType}
+      data-result={result}
       className={`clip-card neon-edge-left group min-h-[76px] rounded-md border flex items-stretch cursor-pointer ${
         isSelected ? 'ring-2 ring-[#A6B0F2] border-[#A6B0F2]/60' : 'border-white/[0.09]'
       }`}
@@ -255,7 +256,7 @@ function MatchRow({
             {result && (
               <span
                 className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-px rounded mt-0.5 ${
-                  isWin ? 'bg-[#4AC97E]/15 text-[#4AC97E]' : 'bg-[#F03A38]/15 text-[#F03A38]'
+                  isWin ? 'bg-[#82DBF7]/15 text-[#82DBF7]' : 'bg-[#F03A38]/15 text-[#F03A38]'
                 }`}
               >
                 {isWin ? t('library.victory') : t('library.defeat')}
@@ -567,8 +568,9 @@ export function LibraryPage({
       }
       g.clips.push(clip);
       g.totalBytes += clip.fileSizeBytes;
-      if (clip.metadata?.result === 'Win') g.wins++;
-      if (clip.metadata?.result === 'Lose') g.losses++;
+      const result = getMatchResult(clip);
+      if (result === 'Win') g.wins++;
+      if (result === 'Lose') g.losses++;
     }
     return groups;
   }, [clips, language, t]);
@@ -1064,7 +1066,7 @@ export function LibraryPage({
                       {group.clips.length}
                     </span>
                     {group.wins > 0 && (
-                      <span className="px-2 py-0.5 rounded bg-[#4AC97E]/15 text-[#4AC97E] font-semibold">
+                      <span className="px-2 py-0.5 rounded bg-[#82DBF7]/15 text-[#82DBF7] font-semibold">
                         {group.wins}W
                       </span>
                     )}

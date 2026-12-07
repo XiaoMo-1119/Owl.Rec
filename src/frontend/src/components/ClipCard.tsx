@@ -23,6 +23,14 @@ interface ClipCardProps {
   onPermanentDelete?: (clip: ClipRecord) => void;
 }
 
+export function getMatchResult(clip: ClipRecord): 'Win' | 'Lose' | undefined {
+  const result = clip.metadata?.result?.trim().toLowerCase();
+  if (result === 'win' || result === 'victory') return 'Win';
+  if (result === 'lose' || result === 'loss' || result === 'defeat') return 'Lose';
+  if (!result && clip.events.some(event => event.eventType === 'Victory')) return 'Win';
+  return undefined;
+}
+
 export function groupClipEvents(events: TimelineEvent[]) {
   return events.reduce<{ sample: TimelineEvent; count: number }[]>((acc, ev) => {
     const key = `${ev.eventType}:${ev.eventType === 'Objective' ? ev.label : ''}`;
@@ -96,6 +104,7 @@ export function ClipCard({
     <div
       onClick={selectionMode ? () => onToggleSelect(clip.id) : undefined}
       data-clip-type={clip.clipType}
+      data-result={getMatchResult(clip)}
       className={`clip-card neon-edge-bottom group relative rounded-md flex flex-col ${
         isSelected
           ? 'ring-2 ring-[#A6B0F2] border-[#A6B0F2]/60'
