@@ -424,7 +424,8 @@ public sealed class ClipExporter
         double? targetSizeMb,
         string encoder,
         IProgress<double>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        int? sessionAudioTracks = null)
     {
         if (segments.Count == 0)
         {
@@ -436,14 +437,16 @@ public sealed class ClipExporter
         var h = Math.Max(360, targetHeight - (targetHeight % 2));
 
         var validSegments = segments
-            .Where(s => !string.IsNullOrWhiteSpace(s.FilePath) && File.Exists(s.FilePath) && s.TrimEndSeconds > s.TrimStartSeconds + 0.08)
+            .Where(s => !string.IsNullOrWhiteSpace(s.FilePath) && File.Exists(s.FilePath) &&
+                        s.TrimEndSeconds > s.TrimStartSeconds + (sessionAudioTracks.HasValue ? 0 : 0.08))
             .ToList();
         if (validSegments.Count == 0)
         {
             throw new InvalidOperationException("找不到可匯出的有效來源影片檔。");
         }
 
-        var totalDuration = validSegments.Sum(s => Math.Max(0.1, s.TrimEndSeconds - s.TrimStartSeconds));
+        var minimumDuration = sessionAudioTracks.HasValue ? 0 : 0.1;
+        var totalDuration = validSegments.Sum(s => Math.Max(minimumDuration, s.TrimEndSeconds - s.TrimStartSeconds));
         var audioKbps = targetSizeMb.HasValue && totalDuration > 90 ? 96 : 160;
         var videoKbps = 12000;
         if (targetSizeMb.HasValue && targetSizeMb.Value > 0)
@@ -493,12 +496,11 @@ public sealed class ClipExporter
             {
                 ct.ThrowIfCancellationRequested();
                 var seg = validSegments[i];
-                var segDur = Math.Max(0.1, seg.TrimEndSeconds - seg.TrimStartSeconds);
-                var ss = Math.Max(0, seg.TrimStartSeconds).ToString("F3", CultureInfo.InvariantCulture);
-                var durStr = segDur.ToString("F3", CultureInfo.InvariantCulture);
+                var segDur = Math.Max(minimumDuration, seg.TrimEndSeconds - seg.TrimStartSeconds);
+                var ss = Math.Max(0, seg.TrimStartSeconds).ToString("F6", CultureInfo.InvariantCulture);
+                var durStr = segDur.ToString("F6", CultureInfo.InvariantCulture);
                 var partPath = Path.Combine(workDir, $"part_{i:D3}.ts");
 
-                var hasAudio = await HasAudioStreamAsync(seg.FilePath, ct);
                 var volStr = Math.Clamp(seg.Volume, 0.0, 2.0).ToString("F2", CultureInfo.InvariantCulture);
                 var partIdx = i;
                 var segProgress = new Progress<double>(pct =>
@@ -508,7 +510,20 @@ public sealed class ClipExporter
                 });
 
                 string args;
-                if (hasAudio)
+                if (sessionAudioTracks is int audioTracks)
+                {
+                    var inputTracks = await CountAudioStreamsAsync(seg.FilePath, ct);
+                    var inputs = $"-ss {ss} -t {durStr} -i \"{seg.FilePath}\"";
+                    if (inputTracks < audioTracks)
+                        inputs += " -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=48000";
+                    var audioMaps = string.Join(' ', Enumerable.Range(0, audioTracks).Select(track =>
+                        track < inputTracks ? $"-map 0:a:{track}" : "-map 1:a:0"));
+                    var audio = audioTracks == 0 ? "-an" : $"-af apad -c:a aac -ar 48000 -ac 2 -b:a {audioKbps}k";
+                    args = $"-y -hide_banner -loglevel error {inputs} -map 0:v:0 {audioMaps} " +
+                        $"-vf \"{vf}\" -c:v {enc} {encPreset} -b:v {videoKbps}k -maxrate {(int)(videoKbps * 1.15)}k -bufsize {videoKbps * 2}k " +
+                        $"{audio} -t {durStr} -f mpegts -progress pipe:1 \"{partPath}\"";
+                }
+                else if (await HasAudioStreamAsync(seg.FilePath, ct))
                 {
                     var af = Math.Abs(seg.Volume - 1.0) > 0.02 ? $"-af \"volume={volStr}\"" : string.Empty;
                     args =

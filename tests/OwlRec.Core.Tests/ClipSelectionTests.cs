@@ -6,6 +6,45 @@ namespace OwlRec.Core.Tests;
 public class ClipSelectionTests
 {
     [Fact]
+    public void SessionSelectionRebasesEventsFromMixedFilesAndDiscardsGaps()
+    {
+        var start = new DateTimeOffset(2026, 12, 8, 2, 0, 0, TimeSpan.FromHours(8));
+        var first = new ClipRecord
+        {
+            GameName = "Game",
+            Metadata = new ClipMetadata { GameSessionId = "session", RecordedAtUtc = start },
+            Events =
+            [
+                new("kill", "a", TimelineEventType.Kill, "Kill", 4, start.AddSeconds(4)),
+                new("gap", "a", TimelineEventType.Death, "Gap", 8, start.AddSeconds(8))
+            ]
+        };
+        var second = new ClipRecord
+        {
+            Metadata = new ClipMetadata
+            {
+                GameSessionId = "session",
+                Chapters = [new("chapter", "Objective", 5, 10, 12, 17, start.AddSeconds(12))]
+            },
+            Events =
+            [
+                new("duplicate", "b", TimelineEventType.Kill, "Kill", 1, start.AddSeconds(4)),
+                new("objective", "b", TimelineEventType.Objective, "Objective", 7, start.AddSeconds(14))
+            ]
+        };
+        var output = new ClipRecord();
+        ClipSelection.RebaseSession(first, output,
+            [(first, new VideoRange(2, 6, 2, 6)), (second, new VideoRange(6, 9, 13, 16))],
+            [first, second], null);
+        Assert.Equal("Game · Kill+Objective", output.Title);
+        Assert.Equal(new double[] { 2, 5 }, output.Events.Select(ev => ev.OffsetSeconds));
+        Assert.Equal(new double[] { 4, 14 }, output.Events.Select(ev => ev.GameTimeSeconds!.Value));
+        Assert.Equal(7, output.Metadata!.Chapters[^1].EndSeconds);
+        Assert.Null(output.Metadata.GameSessionId);
+        Assert.Equal("session", first.Metadata!.GameSessionId);
+    }
+
+    [Fact]
     public void OverlapRetainsEventsFromSkippedFramesAndRebasesOnlySelectedChapters()
     {
         var source = new ClipRecord

@@ -160,7 +160,7 @@ function MatchRow({
   const eventSummary = eventLabels.join('\n');
 
   const grouped = sessionFileCount > 1;
-  const typeText = grouped ? t('session.recordings', { n: sessionFileCount }) : getClipTypeLabel(clip, t);
+  const typeText = grouped ? t('session.editorTitle') : getClipTypeLabel(clip, t);
 
   const diffMin = Math.max(0, Math.floor((Date.now() - new Date(clip.createdAtUtc).getTime()) / 60000));
   const relTime =

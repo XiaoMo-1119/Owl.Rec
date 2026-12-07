@@ -72,7 +72,7 @@ export function ClipCard({
   const champIconUrl = useChampionIconUrl(clip.metadata?.championId, clip.metadata?.championName);
 
   const grouped = sessionFileCount > 1;
-  const typeLabel = grouped ? t('session.recordings', { n: sessionFileCount }) : getClipTypeLabel(clip, t);
+  const typeLabel = grouped ? t('session.editorTitle') : getClipTypeLabel(clip, t);
 
   const thumbUrl = clip.thumbnailPath ? `${mediaServerBaseUrl}/thumb/${clip.id}` : '';
   const locale = language === 'en' ? 'en-US' : language === 'zh-CN' ? 'zh-CN' : 'zh-TW';

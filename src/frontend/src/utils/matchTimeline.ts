@@ -145,6 +145,7 @@ export interface VideoRange {
   gameStartSeconds?: number;
   gameEndSeconds?: number;
   segmentId?: string;
+  sourceClipId?: string;
 }
 
 export function selectionRanges(playback: { slices: MatchSlice[] } | undefined, start: number, end: number): VideoRange[] {

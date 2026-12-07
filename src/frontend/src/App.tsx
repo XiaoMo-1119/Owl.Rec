@@ -684,8 +684,9 @@ export function App() {
                 <GameSessionPage
                   clips={selectedSessionClips}
                   mediaServerBaseUrl={mediaBaseUrl}
+                  selectionExports={selectionExports}
                   onBack={() => setSelectedSessionKey(undefined)}
-                  onOpenClip={setSelectedClip}
+                  onNotify={notify}
                 />
               ) : tab === 'library' ? (
                 <LibraryPage

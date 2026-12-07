@@ -124,11 +124,12 @@ export function TitleBar({
           <div className="flex items-center gap-1.5">
             <button
               onClick={onTriggerReplayOrBookmark}
+              disabled={!isRecording && status.isSavingReplay}
               title={`${t(isRecording ? 'title.bookmark' : 'sidebar.saveReplay')} (${settings.hotkeys.saveReplay})`}
               className="btn-press dpm-gold-cta h-7 px-2.5 rounded-md flex items-center gap-1.5 text-[11px] font-bold whitespace-nowrap cursor-pointer"
             >
               <Bookmark className="w-3 h-3 fill-current shrink-0" />
-              <span>{isRecording ? t('title.bookmark') : t('sidebar.saveReplay')}</span>
+              <span>{isRecording ? t('title.bookmark') : status.isSavingReplay ? t('title.savingReplay') : t('sidebar.saveReplay')}</span>
               <kbd className="font-mono-stats text-[9.5px] px-1 py-px rounded bg-black/25 text-current/90">
                 {settings.hotkeys.saveReplay}
               </kbd>

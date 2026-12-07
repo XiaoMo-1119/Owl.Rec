@@ -179,6 +179,7 @@ export interface RecorderStatusSnapshot {
   bufferDurationSeconds: number;
   matchElapsedSeconds: number;
   isManualRecording: boolean;
+  isSavingReplay?: boolean;
   lastError?: string | null;
   ffmpegReady: boolean;
   ffmpegPath: string;

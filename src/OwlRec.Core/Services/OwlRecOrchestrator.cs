@@ -54,7 +54,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private List<string> _availableEncoders = [];
     private int _webhookPort;
     private bool _isManualRecording;
-    private int _manualTogglePending;
     private int _replayOrBookmarkPending;
     private bool _isStandbyMode;
     private string? _lastError;
@@ -191,6 +190,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             BufferDurationSeconds = _recorder.CurrentBufferedSeconds,
             MatchElapsedSeconds = matchElapsed,
             IsManualRecording = _isManualRecording,
+            IsSavingReplay = Volatile.Read(ref _replayOrBookmarkPending) != 0,
             LastError = _lastError,
             FfmpegReady = _ffmpegLocation.IsReady,
             FfmpegPath = _ffmpegLocation.FfmpegPath,
@@ -607,7 +607,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public async Task ToggleManualRecordingAsync(CancellationToken ct = default)
     {
-        if (Interlocked.CompareExchange(ref _manualTogglePending, 1, 0) != 0) return;
         try
         {
             await ToggleManualRecordingCoreAsync(ct);
@@ -615,10 +614,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             ReportRecordingError(ex);
-        }
-        finally
-        {
-            Interlocked.Exchange(ref _manualTogglePending, 0);
         }
     }
 
@@ -778,9 +773,18 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public async Task<ClipRecord?> TriggerReplayOrBookmarkAsync(CancellationToken ct = default)
     {
-        if (Interlocked.CompareExchange(ref _replayOrBookmarkPending, 1, 0) != 0) return null;
+        var acceptedReplay = false;
         try
         {
+            if (_recorder.IsRunning && (_isManualRecording ||
+                _recorder.CurrentMode is RecordingMode.FullMatch or RecordingMode.FullGame))
+            {
+                AddManualBookmark();
+                return null;
+            }
+            if (Interlocked.CompareExchange(ref _replayOrBookmarkPending, 1, 0) != 0) return null;
+            acceptedReplay = true;
+            PublishStatus();
             return await TriggerReplayOrBookmarkCoreAsync(ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -790,7 +794,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
         finally
         {
-            Interlocked.Exchange(ref _replayOrBookmarkPending, 0);
+            if (acceptedReplay)
+            {
+                Interlocked.Exchange(ref _replayOrBookmarkPending, 0);
+                PublishStatus();
+            }
         }
     }
 
@@ -982,6 +990,27 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         var source = await _clipRepo.GetClipByIdAsync(clipId, ct)
             ?? throw new InvalidOperationException("找不到指定的影片。");
         if (!File.Exists(source.FilePath)) throw new FileNotFoundException("找不到影片檔案。");
+        var sessionSelection = ranges.Any(range => range.SourceClipId is not null);
+        List<ClipRecord> sessionClips = [];
+        List<(ClipRecord Clip, VideoRange Range)> parts = [];
+        if (sessionSelection)
+        {
+            var sessionId = source.Metadata?.GameSessionId;
+            if (string.IsNullOrEmpty(sessionId) || source.ClipType == ClipType.TrimmedExport || source.DeletedAtUtc.HasValue)
+                throw new InvalidOperationException("找不到這次遊戲的錄影。");
+            sessionClips = (await _clipRepo.GetClipsAsync(new ClipQueryFilter { GameId = source.GameId, Search = sessionId }, ct))
+                .Where(clip => clip.GameId == source.GameId && clip.ClipType != ClipType.TrimmedExport &&
+                               clip.Metadata?.GameSessionId == sessionId)
+                .ToList();
+            var byId = sessionClips.ToDictionary(clip => clip.Id, StringComparer.Ordinal);
+            foreach (var range in ranges)
+            {
+                if (range.SourceClipId is null || !byId.TryGetValue(range.SourceClipId, out var member) ||
+                    !File.Exists(member.FilePath) || range.EndSeconds > member.DurationSeconds + 0.001)
+                    throw new InvalidOperationException("有片段已移除或超出錄影範圍，請重新選取。");
+                parts.Add((member, range));
+            }
+        }
 
         var exporter = new ClipExporter(_ffmpegLocation.FfmpegPath, _ffmpegLocation.FfprobePath);
         var codec = targetSizeMb.HasValue || clipboardOnly ? VideoCodec.H264 : _settings.VideoCodec;
@@ -1009,7 +1038,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
         else
         {
-            ClipSelection.Rebase(source, output, ranges, names);
+            if (sessionSelection)
+                ClipSelection.RebaseSession(source, output, parts, sessionClips, names);
+            else
+                ClipSelection.Rebase(source, output, ranges, names);
             var stem = SanitizeFileName(output.Title);
             if (stem.Length > 100) stem = stem[..(char.IsHighSurrogate(stem[99]) ? 99 : 100)];
             name = $"{stem}_{suffix}_{id[..8]}.mp4";
@@ -1019,7 +1051,33 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         output.FilePath = path;
         try
         {
-            await exporter.ExportSelectionAsync(source.FilePath, path, ranges, targetSizeMb, encoder, progress, ct);
+            if (sessionSelection && parts.Any(part => part.Clip.Id != parts[0].Clip.Id))
+            {
+                var dimensions = _settings.Resolution switch
+                {
+                    VideoResolutionPreset.P720 => (Width: 1280, Height: 720),
+                    VideoResolutionPreset.P1440 => (Width: 2560, Height: 1440),
+                    VideoResolutionPreset.P2160 => (Width: 3840, Height: 2160),
+                    _ => (Width: 1920, Height: 1080)
+                };
+                var segments = parts.Select(part => new EditorSegment
+                {
+                    FilePath = part.Clip.FilePath,
+                    TrimStartSeconds = part.Range.StartSeconds,
+                    TrimEndSeconds = part.Range.EndSeconds
+                }).ToList();
+                var tracks = 0;
+                foreach (var file in segments.Select(seg => seg.FilePath).Distinct(StringComparer.OrdinalIgnoreCase))
+                    tracks = Math.Max(tracks, await exporter.CountAudioStreamsAsync(file, ct));
+                tracks = Math.Min(tracks, targetSizeMb.HasValue ? 1 : 2);
+                await exporter.ExportMontageAsync(segments, path, dimensions.Width, dimensions.Height,
+                    _settings.Fps, targetSizeMb, encoder, progress, ct, sessionAudioTracks: tracks);
+            }
+            else
+            {
+                var input = sessionSelection ? parts[0].Clip.FilePath : source.FilePath;
+                await exporter.ExportSelectionAsync(input, path, ranges, targetSizeMb, encoder, progress, ct);
+            }
             output.DurationSeconds = await exporter.ProbeDurationSecondsAsync(path, ct);
             if (output.DurationSeconds <= 0) throw new InvalidOperationException("片段沒有可播放的畫面。");
             output.FileSizeBytes = new FileInfo(path).Length;
@@ -1030,7 +1088,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             output.Metadata ??= new ClipMetadata();
             output.Metadata.EncoderUsed = encoder;
             output.Metadata.ShareTargetMb = targetSizeMb;
-            if (targetSizeMb.HasValue) output.Metadata.AudioTrackCount = Math.Min(1, output.Metadata.AudioTrackCount);
+            output.Metadata.AudioTrackCount = await exporter.CountAudioStreamsAsync(path, ct);
         }
         catch
         {

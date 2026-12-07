@@ -1,5 +1,5 @@
 import type { ClipRecord, TimelineEvent } from '../types/models';
-import { mergeMatchRanges, segmentAt } from './matchTimeline';
+import { mergeMatchRanges, segmentAt, videoTimeAt, type MatchSegment, type MatchTimeline } from './matchTimeline';
 
 export function gameSessionKey(clip: ClipRecord): string | undefined {
   const session = clip.metadata?.gameSessionId;
@@ -139,4 +139,27 @@ export function buildGameSessionTimeline(clips: ClipRecord[], clock?: 'session' 
   }
   const events = [...taggedEvents.values()].sort((a, b) => a.offsetSeconds - b.offsetSeconds);
   return { timeline, events, matches, clock: match?.startUtc ?? 'session' as const };
+}
+
+export function sessionPlayback(timeline: MatchTimeline, from = 0, to = timeline.duration): MatchSegment | undefined {
+  let duration = 0;
+  const slices = timeline.segments.flatMap(segment => segment.slices.flatMap(slice => {
+    const gameStart = Math.max(from, slice.gameStart);
+    const gameEnd = Math.min(to, slice.gameEnd);
+    if (gameEnd - gameStart < 0.001) return [];
+    const videoStart = videoTimeAt(slice, gameStart);
+    const videoEnd = videoTimeAt(slice, gameEnd);
+    const playbackStart = duration;
+    duration += videoEnd - videoStart;
+    return [{ ...slice, gameStart, gameEnd, videoStart, videoEnd, playbackStart, playbackEnd: duration }];
+  }));
+  if (!slices.length) return undefined;
+  return {
+    id: `session:${from}:${to}`,
+    gameStart: slices[0].gameStart,
+    gameEnd: slices[slices.length - 1].gameEnd,
+    labels: [],
+    slices,
+    duration,
+  };
 }

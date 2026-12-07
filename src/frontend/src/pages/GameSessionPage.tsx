@@ -1,33 +1,39 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronRight, Film } from 'lucide-react';
-import { formatBytes, formatDuration } from '../api/bridge';
+import { ArrowLeft, Copy, Play, Scissors, Send } from 'lucide-react';
+import { formatDuration } from '../api/bridge';
 import { EventTimeline } from '../components/EventTimeline';
 import { GameIcon } from '../components/GameIcon';
 import { VideoPlayer } from '../components/VideoPlayer';
 import { useI18n } from '../i18n';
 import type { ClipRecord } from '../types/models';
-import { getClipTypeLabel } from '../utils/clipTypeLabel';
-import { buildGameSessionTimeline } from '../utils/gameSessions';
+import { selectionNames } from '../utils/eventLabels';
+import { buildGameSessionTimeline, sessionPlayback } from '../utils/gameSessions';
 import { gameTimeAt, videoTimeAt, type MatchSegment } from '../utils/matchTimeline';
+import type { useSelectionExports } from '../utils/useSelectionExports';
 
 interface GameSessionPageProps {
   clips: ClipRecord[];
   mediaServerBaseUrl: string;
+  selectionExports: ReturnType<typeof useSelectionExports>;
   onBack: () => void;
-  onOpenClip: (clip: ClipRecord) => void;
+  onNotify: (message: string) => void;
 }
 
-export function GameSessionPage({ clips, mediaServerBaseUrl, onBack, onOpenClip }: GameSessionPageProps) {
-  const { t } = useI18n();
+export function GameSessionPage({ clips, mediaServerBaseUrl, selectionExports, onBack, onNotify }: GameSessionPageProps) {
+  const { t, language } = useI18n();
   const videoRef = useRef<HTMLVideoElement>(null);
   const pendingSeek = useRef<{ clipId: string; time: number; play: boolean } | null>(null);
   const loadedSource = useRef('');
   const [clock, setClock] = useState<'session' | number>();
   const [cursor, setCursor] = useState<{ id: string; slice: number }>();
   const [sourceTime, setSourceTime] = useState<number>();
+  const [trim, setTrim] = useState<{ start: number; end: number }>();
   const session = useMemo(() => buildGameSessionTimeline(clips, clock), [clips, clock]);
   const byId = useMemo(() => new Map(clips.map(clip => [clip.id, clip])), [clips]);
-  const segment = session?.timeline.segments.find(item => item.id === cursor?.id) ?? session?.timeline.segments[0];
+  const all = useMemo(() => session && sessionPlayback(session.timeline), [session]);
+  const trimmed = useMemo(() => trim && session ? sessionPlayback(session.timeline, trim.start, trim.end) : undefined, [session, trim]);
+  const segment = cursor?.id === trimmed?.id && trimmed ? trimmed :
+    session?.timeline.segments.find(item => item.id === cursor?.id) ?? all;
   const sliceIndex = cursor?.id === segment?.id && segment ? Math.min(cursor?.slice ?? 0, segment.slices.length - 1) : 0;
   const slice = segment?.slices[sliceIndex];
   const clip = slice?.sourceClipId ? byId.get(slice.sourceClipId) : undefined;
@@ -37,6 +43,7 @@ export function GameSessionPage({ clips, mediaServerBaseUrl, onBack, onOpenClip 
   const playerTime = slice ? slice.playbackStart + position - slice.videoStart : 0;
   const matchIndex = session?.matches.findIndex(item => item.startUtc === session.clock) ?? -1;
   const clockLabel = matchIndex < 0 ? t('session.gameTime') : t('session.matchTime', { n: matchIndex + 1 });
+  const selection = trim ? trimmed : segment;
 
   const applySeek = (time: number, play: boolean) => {
     const video = videoRef.current;
@@ -112,9 +119,48 @@ export function GameSessionPage({ clips, mediaServerBaseUrl, onBack, onOpenClip 
     pendingSeek.current = null;
     const mode = value === 'session' ? 'session' : Number(value);
     setClock(mode);
+    setTrim(undefined);
     const next = buildGameSessionTimeline(clips, mode);
-    const first = next?.timeline.segments[0];
+    const first = next && sessionPlayback(next.timeline);
     if (first) goTo(first, 0, first.slices[0].videoStart, false);
+  };
+
+  const toggleTrim = () => {
+    if (!segment) return;
+    if (trim) {
+      if (segment === trimmed && all) goTo(all, 0, all.slices[0].videoStart, false);
+      setTrim(undefined);
+    } else {
+      setTrim({ start: segment.gameStart, end: segment.gameEnd });
+    }
+  };
+
+  const changeTrim = (start: number, end: number) => {
+    if (segment === trimmed && all) goTo(all, 0, all.slices[0].videoStart, false);
+    setTrim({ start, end });
+  };
+
+  const exportCurrent = async (copy = false, limit?: number) => {
+    if (!selection || !session) return;
+    const first = byId.get(selection.slices[0].sourceClipId ?? '');
+    if (!first) return;
+    const ranges = selection.slices.map(part => ({
+      sourceClipId: part.sourceClipId,
+      startSeconds: part.videoStart,
+      endSeconds: part.videoEnd,
+      gameStartSeconds: part.gameStart,
+      gameEndSeconds: part.gameEnd,
+      segmentId: part.segmentId,
+    }));
+    const label = limit ? t('clip.discordExportTitle', { mb: limit }) : t(copy ? 'clip.copySelection' : 'clip.exportSection');
+    onNotify(t('clip.background'));
+    try {
+      await selectionExports.enqueue(label, first.id, ranges, copy, limit,
+        copy ? undefined : selectionNames({ ...first, events: session.events }, language));
+      onNotify(copy ? t('clip.copiedToast') : t('clip.done'));
+    } catch (error) {
+      onNotify(t('clip.exportFailed', { err: error instanceof Error ? error.message : String(error) }));
+    }
   };
 
   useEffect(() => {
@@ -140,7 +186,7 @@ export function GameSessionPage({ clips, mediaServerBaseUrl, onBack, onOpenClip 
         {clips[0] && <GameIcon gameId={clips[0].gameId} size={26} />}
         <div className="min-w-0">
           <h2 className="truncate text-base font-bold text-white">{clips[0]?.gameName}</h2>
-          <p className="mt-0.5 text-xs text-[#9B9C9E]">{t('session.recordings', { n: clips.length })}</p>
+          <p className="mt-0.5 text-xs text-[#9B9C9E]">{t('session.editorTitle')}</p>
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
@@ -167,13 +213,13 @@ export function GameSessionPage({ clips, mediaServerBaseUrl, onBack, onOpenClip 
                 <EventTimeline
                   duration={segment.duration}
                   currentTime={playerTime}
-                  trimStart={0}
-                  trimEnd={segment.duration}
-                  trimEnabled={false}
+                  trimStart={trim?.start ?? 0}
+                  trimEnd={trim?.end ?? session.timeline.duration}
+                  trimEnabled={Boolean(trim)}
                   events={session.events}
                   matchTimeline={session.timeline}
                   matchTime={gameTimeAt(slice, position)}
-                  activeSegment={segment}
+                  activeSegment={session.timeline.segments.find(item => item.id === slice.segmentId)}
                   timelineLabel={clockLabel}
                   timelineControls={session.matches.length > 0 && (
                     <select
@@ -191,7 +237,10 @@ export function GameSessionPage({ clips, mediaServerBaseUrl, onBack, onOpenClip 
                   onSelectChapter={() => {}}
                   onSelectSegment={selectSegment}
                   onSeek={seek}
-                  onTrimChange={() => {}}
+                  onTrimChange={changeTrim}
+                  onToggleTrim={toggleTrim}
+                  onSaveTrim={() => void exportCurrent()}
+                  saveTrimDisabled={!trimmed}
                 />
               </>
             ) : (
@@ -199,25 +248,44 @@ export function GameSessionPage({ clips, mediaServerBaseUrl, onBack, onOpenClip 
             )}
           </section>
           <aside className="min-w-0">
-            <h3 className="mb-2 text-xs font-semibold text-[#CDCECF]">{t('session.sourceFiles')}</h3>
-            <div className="space-y-1.5">
-              {clips.map(item => (
-                <button
-                  type="button"
-                  key={item.id}
-                  title={t('session.openSource')}
-                  onClick={() => onOpenClip(item)}
-                  className={`dpm-glass btn-press flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left hover:bg-white/10 ${item.id === clip?.id ? 'border-[#A6B0F2]/50' : ''}`}
-                >
-                  <Film className="h-4 w-4 shrink-0 text-[#A6B0F2]" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-xs font-semibold text-white">{item.title}</span>
-                    <span className="mt-0.5 block truncate text-[11px] text-[#9B9C9E]">
-                      {getClipTypeLabel(item, t)} · {formatDuration(item.durationSeconds)} · {formatBytes(item.fileSizeBytes)}
-                    </span>
-                  </span>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-[#9B9C9E]" />
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 pb-1 text-xs font-semibold text-[#CDCECF]">
+                <h3>{t('clip.exportSection')}</h3>
+                <span className="font-mono-stats text-[#82DBF7]">{formatDuration(selection?.duration ?? 0)}</span>
+              </div>
+              {trim ? (
+                <button type="button" disabled={!trimmed}
+                  onClick={() => trimmed && goTo(trimmed, 0, trimmed.slices[0].videoStart, true)}
+                  className="btn-press flex w-full items-center justify-center gap-2 rounded-md border border-white/15 px-3 py-2.5 text-xs font-semibold hover:bg-white/10 disabled:opacity-40">
+                  <Play className="h-4 w-4" /> {t('session.previewSelection')}
                 </button>
+              ) : segment && all && segment.id !== all.id && (
+                <button type="button" onClick={() => goTo(all, 0, all.slices[0].videoStart, true)}
+                  className="btn-press flex w-full items-center justify-center gap-2 rounded-md border border-white/15 px-3 py-2.5 text-xs font-semibold hover:bg-white/10">
+                  <Play className="h-4 w-4" /> {t('session.playAll')}
+                </button>
+              )}
+              <button type="button" disabled={!selection} onClick={() => void exportCurrent()}
+                className="btn-press dpm-gold-cta flex w-full items-center justify-center gap-2 rounded-md px-3 py-2.5 text-xs font-bold disabled:opacity-40">
+                <Scissors className="h-4 w-4" /> {t('clip.exportSection')}
+              </button>
+              <button type="button" disabled={!selection} onClick={() => void exportCurrent(true)}
+                className="btn-press flex w-full items-center justify-center gap-2 rounded-md border border-white/15 px-3 py-2.5 text-xs font-semibold hover:bg-white/10 disabled:opacity-40">
+                <Copy className="h-4 w-4" /> {t('clip.copySelection')}
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                {[10, 25].map(limit => (
+                  <button key={limit} type="button" disabled={!selection} onClick={() => void exportCurrent(false, limit)}
+                    className="btn-press flex items-center justify-center gap-1.5 rounded-md border border-white/15 px-2 py-2.5 text-xs font-semibold hover:bg-white/10 disabled:opacity-40">
+                    <Send className="h-3.5 w-3.5 shrink-0 text-[#82DBF7]" /> Discord {limit} MB
+                  </button>
+                ))}
+              </div>
+              {selectionExports.jobs.map(job => (
+                <div key={job.id} className="flex justify-between gap-2 text-xs text-[#82DBF7]">
+                  <span>{job.label}</span>
+                  <span>{job.percent != null ? `${job.percent}%` : t('clip.background')}</span>
+                </div>
               ))}
             </div>
           </aside>

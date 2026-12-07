@@ -150,6 +150,16 @@ public sealed class ClipExporterIntegrationTests : IDisposable
         Assert.True(await exporter.HasAudioStreamAsync(montageOut));
         var montageDur = await exporter.ProbeDurationSecondsAsync(montageOut);
         Assert.InRange(montageDur, 3.3, 4.8);
+
+        var sessionOut = Path.Combine(_tempDir, "session.mp4");
+        await exporter.ExportMontageAsync(
+            [
+                new EditorSegment { FilePath = dual, TrimStartSeconds = 0.55, TrimEndSeconds = 1.55 },
+                new EditorSegment { FilePath = silentClip, TrimStartSeconds = 0.75, TrimEndSeconds = 1.5 }
+            ],
+            sessionOut, 1280, 720, 30, null, "libx264", sessionAudioTracks: 2);
+        Assert.InRange(await exporter.ProbeDurationSecondsAsync(sessionOut), 1.70, 1.90);
+        Assert.Equal(2, await exporter.CountAudioStreamsAsync(sessionOut, default));
     }
 
     public void Dispose()

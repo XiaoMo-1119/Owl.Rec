@@ -28,6 +28,7 @@ interface EventTimelineProps {
   onTrimChange: (startVideoSec: number, endVideoSec: number) => void;
   onToggleTrim?: () => void;
   onSaveTrim?: () => void;
+  saveTrimDisabled?: boolean;
 }
 
 function formatRulerTick(seconds: number): string {
@@ -60,6 +61,7 @@ export function EventTimeline({
   onTrimChange,
   onToggleTrim,
   onSaveTrim,
+  saveTrimDisabled = false,
 }: EventTimelineProps) {
   const { t, language } = useI18n();
   const trackRef = useRef<HTMLDivElement>(null);
@@ -289,7 +291,8 @@ export function EventTimeline({
               <button
                 type="button"
                 onClick={onSaveTrim}
-                className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold bg-[#4AC97E]/20 hover:bg-[#4AC97E]/32 border-[#4AC97E]/65 text-[#6EE7B7] shadow-[0_0_14px_rgba(74,201,126,0.35)] cursor-pointer"
+                disabled={saveTrimDisabled}
+                className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold bg-[#4AC97E]/20 hover:bg-[#4AC97E]/32 border-[#4AC97E]/65 text-[#6EE7B7] shadow-[0_0_14px_rgba(74,201,126,0.35)] cursor-pointer disabled:opacity-40"
               >
                 <Check className="w-3 h-3" />
                 <span>{t('clip.saveTrimBtn')}</span>
