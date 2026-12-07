@@ -9,7 +9,7 @@ import { bumpGameIconVersion, configureGameIconServer } from './components/GameI
 import { Sidebar, type NavTab } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { UpdateReadyModal } from './components/UpdateReadyModal';
-import { I18nProvider, useI18n } from './i18n';
+import { I18nProvider, labelsFor, useI18n } from './i18n';
 import { ClipDetailPage } from './pages/ClipDetailPage';
 import { EditorPage } from './pages/EditorPage';
 import { GamesPage } from './pages/GamesPage';
@@ -622,7 +622,8 @@ export function App() {
             {status.lastError && (
               <div className="shrink-0 mx-6 mt-3 px-3.5 py-2 rounded-md dpm-glass neon-edge-left neon-edge-left--loss flex items-center gap-2 text-xs text-[#FCA5A5]">
                 <AlertTriangle className="w-4 h-4 text-[#F03A38] shrink-0" />
-                <span className="truncate">{status.lastError}</span>
+                <span className="truncate">{status.lastError === 'WGC_WINDOW_UNAVAILABLE' || status.lastError === 'WGC_CAPTURE_FAILED'
+                  ? labelsFor(settings.language)[status.lastError] : status.lastError}</span>
               </div>
             )}
 

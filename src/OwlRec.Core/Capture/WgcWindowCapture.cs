@@ -84,6 +84,8 @@ public sealed class WgcWindowCapture : IAsyncDisposable
             return instance;
         }
 
+        instance.DisposeSync();
+        instance._cts.Dispose();
         return null;
     }
 
@@ -93,17 +95,17 @@ public sealed class WgcWindowCapture : IAsyncDisposable
     /// </summary>
     public static IntPtr ResolveBestWindowHandle(int? processId, IntPtr hintHwnd)
     {
-        if (IsCapturableWindow(hintHwnd))
-        {
-            return hintHwnd;
-        }
-
         if (processId is not > 0)
         {
             return IntPtr.Zero;
         }
 
         var targetPid = (uint)processId.Value;
+        if (IsCapturableWindow(hintHwnd) && GetWindowThreadProcessId(hintHwnd, out var owner) != 0 &&
+            owner == targetPid)
+        {
+            return hintHwnd;
+        }
         IntPtr bestHwnd = IntPtr.Zero;
         long bestArea = 0;
 
@@ -272,7 +274,6 @@ public sealed class WgcWindowCapture : IAsyncDisposable
         catch (Exception ex)
         {
             error ??= $"WGC 初始化異常：{ex.Message}";
-            DisposeSync();
             return false;
         }
     }
@@ -456,6 +457,7 @@ public sealed class WgcWindowCapture : IAsyncDisposable
         _cts.Cancel();
         try { _session?.Dispose(); } catch { }
         try { _framePool?.Dispose(); } catch { }
+        try { _winrtDevice?.Dispose(); } catch { }
         try { _stagingTexture?.Dispose(); } catch { }
         try { _d3dContext?.Dispose(); } catch { }
         try { _d3dDevice?.Dispose(); } catch { }

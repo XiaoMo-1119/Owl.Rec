@@ -36,6 +36,9 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     private bool _disposed;
 
     public bool IsRunning => _ffmpegProcess is { HasExited: false };
+    internal bool IsWindowCapture => _wgcCapture is not null;
+    internal const string WindowUnavailable = "WGC_WINDOW_UNAVAILABLE";
+    internal const string WindowCaptureFailed = "WGC_CAPTURE_FAILED";
     public string ActiveEncoder => _activeEncoder;
     public RecordingMode CurrentMode => _currentMode;
     public string CurrentSessionId => _sessionId;
@@ -99,9 +102,14 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
                 _fullMatchPin = null;
             }
 
-            var canTryZeroCopy = (settings.CaptureSource != CaptureSourceMode.GameWindowWgc ||
-                                  (targetWindowHandle == IntPtr.Zero && targetProcessId is not > 0)) &&
-                                 settings.Resolution != VideoResolutionPreset.P720 &&
+            if (settings.CaptureSource == CaptureSourceMode.GameWindowWgc)
+            {
+                if (!await TryLaunchPipelineAsync(settings, targetWindowHandle, targetProcessId, false, false, ct))
+                    throw new InvalidOperationException(WindowCaptureFailed);
+                return;
+            }
+
+            var canTryZeroCopy = settings.Resolution != VideoResolutionPreset.P720 &&
                                  (_activeEncoder is "h264_nvenc" or "h264_amf" or "hevc_nvenc" or "hevc_amf");
 
             var started = false;
@@ -124,6 +132,11 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
                 throw new InvalidOperationException("無法啟動錄影管線（DXGI 與 GDI 皆啟動失敗）。");
             }
         }
+        catch
+        {
+            await StopInternalAsync();
+            throw;
+        }
         finally
         {
             _lifecycleGate.Release();
@@ -139,18 +152,12 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         CancellationToken ct)
     {
         var resolvedPid = targetProcessId;
-        if ((!resolvedPid.HasValue || resolvedPid.Value <= 0) && targetWindowHandle != IntPtr.Zero)
+        var useWgc = settings.CaptureSource == CaptureSourceMode.GameWindowWgc;
+        if (!useWgc && resolvedPid is not > 0 && targetWindowHandle != IntPtr.Zero)
         {
             GetWindowThreadProcessId(targetWindowHandle, out var pid);
             if (pid > 0) resolvedPid = (int)pid;
         }
-
-        _audioMixer = new WasapiAudioPipeMixer();
-        _audioMixer.Start(settings.Audio, resolvedPid);
-
-        var useWgc = !useGdigrabFallback &&
-                     settings.CaptureSource == CaptureSourceMode.GameWindowWgc &&
-                     (targetWindowHandle != IntPtr.Zero || resolvedPid is > 0);
 
         if (useWgc)
         {
@@ -161,28 +168,19 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
                 resolvedHwnd = WgcWindowCapture.ResolveBestWindowHandle(resolvedPid, targetWindowHandle);
             }
 
-            if (resolvedHwnd != IntPtr.Zero)
+            if (resolvedHwnd == IntPtr.Zero) throw new InvalidOperationException(WindowUnavailable);
+            targetWindowHandle = resolvedHwnd;
+            _wgcCapture = WgcWindowCapture.TryStart(resolvedHwnd, settings.Fps, out var wgcError);
+            if (_wgcCapture is null)
             {
-                _wgcCapture = WgcWindowCapture.TryStart(resolvedHwnd, settings.Fps, out var wgcError);
-                if (_wgcCapture is null)
-                {
-                    if (!string.IsNullOrWhiteSpace(wgcError))
-                    {
-                        WriteDiagnosticLog($"WGC window capture failed ({wgcError}); falling back to DXGI monitor capture.");
-                    }
-                    useWgc = false;
-                }
-                else
-                {
-                    _wgcCapture.CaptureStopped += msg => RecorderError?.Invoke(msg);
-                }
+                WriteDiagnosticLog($"WGC window capture failed: {wgcError}");
+                throw new InvalidOperationException(WindowCaptureFailed);
             }
-            else
-            {
-                WriteDiagnosticLog("WGC window capture could not resolve a visible game window (HWND=0); falling back to DXGI monitor capture.");
-                useWgc = false;
-            }
+            _wgcCapture.CaptureStopped += msg => RecorderError?.Invoke(msg);
         }
+
+        _audioMixer = new WasapiAudioPipeMixer();
+        _audioMixer.Start(settings.Audio, resolvedPid);
 
         var monitorIndex = settings.CaptureSource == CaptureSourceMode.SpecificMonitorDxgi
             ? settings.MonitorIndex
@@ -195,6 +193,9 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         }
 
         var monitor = monitors.Count > monitorIndex ? monitors[monitorIndex] : new MonitorInfo(0, "Default", 1920, 1080, true);
+        var input = _wgcCapture is { } capture
+            ? new WindowInput(capture.Width, capture.Height, capture.Fps, capture.PipePath) : null;
+        if (input != null) monitor = monitor with { Width = input.Width, Height = input.Height };
         var (targetW, targetH) = ResolveTargetDimensions(settings.Resolution, monitor);
         if (settings.Resolution == VideoResolutionPreset.P2160 &&
             (targetW != monitor.Width || targetH != monitor.Height))
@@ -208,7 +209,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             monitorIndex,
             targetW,
             targetH,
-            useWgc ? _wgcCapture : null,
+            input,
             useZeroCopyGpu,
             useGdigrabFallback,
             _audioMixer.SystemPipePath,
@@ -771,13 +772,15 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         return (Math.Max(2, scaledW & ~1), Math.Max(2, targetH & ~1));
     }
 
+    internal sealed record WindowInput(int Width, int Height, int Fps, string PipePath);
+
     internal static string BuildFfmpegArguments(
         AppSettings settings,
         string encoder,
         int monitorIndex,
         int targetW,
         int targetH,
-        WgcWindowCapture? wgc,
+        WindowInput? wgc,
         bool useZeroCopyGpu,
         bool useGdigrabFallback,
         string? sysPipe,
@@ -792,8 +795,9 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
 
         // Video input (FFmpeg 9.1 rejects -thread_queue_size on lavfi/non-demuxer inputs; do not pass it as an input option)
         string? videoFilter;
-        if (wgc is not null)
+        if (settings.CaptureSource == CaptureSourceMode.GameWindowWgc)
         {
+            if (wgc is null) throw new InvalidOperationException(WindowUnavailable);
             args.Add($"-f rawvideo -pix_fmt bgra -s {wgc.Width}x{wgc.Height} -r {wgc.Fps} -i \"{wgc.PipePath}\"");
             videoFilter = wgc.Width != targetW || wgc.Height != targetH
                 ? $"scale={targetW}:{targetH}:flags=fast_bilinear,format=nv12"

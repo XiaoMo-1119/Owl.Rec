@@ -167,7 +167,7 @@ public class SettingsAndAudioTests
         var dimensions = UnifiedSegmentRecorder.ResolveTargetDimensions(VideoResolutionPreset.P2160, new MonitorInfo(0, "test", 3840, 2160, true));
         Assert.Equal((3840, 2160), dimensions);
 
-        var settings = new AppSettings { Resolution = VideoResolutionPreset.P2160 };
+        var settings = new AppSettings { Resolution = VideoResolutionPreset.P2160, CaptureSource = CaptureSourceMode.AutoGameMonitorDxgi };
         var args = UnifiedSegmentRecorder.BuildFfmpegArguments(
             settings, "libx264", 0, dimensions.Width, dimensions.Height, null,
             useZeroCopyGpu: false, useGdigrabFallback: false,

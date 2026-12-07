@@ -15,11 +15,35 @@ public sealed class FfmpegArgumentsTests : IDisposable
         Directory.CreateDirectory(_tempDir);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WgcCannotSubstituteDesktopWhenWindowIsMissing(bool gdi)
+    {
+        var settings = new AppSettings { CaptureSource = CaptureSourceMode.GameWindowWgc };
+        var error = Assert.Throws<InvalidOperationException>(() => UnifiedSegmentRecorder.BuildFfmpegArguments(
+            settings, "libx264", 0, 1280, 720, null, false, gdi, null, null, _tempDir));
+        Assert.Equal(UnifiedSegmentRecorder.WindowUnavailable, error.Message);
+    }
+
+    [Fact]
+    public async Task WgcWithoutGameLeavesRecorderStopped()
+    {
+        await using var recorder = new UnifiedSegmentRecorder(new AppPaths(_tempDir), new MonitorLocator());
+        var settings = new AppSettings { CaptureSource = CaptureSourceMode.GameWindowWgc };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => recorder.StartAsync(
+            "unused.exe", "unused.exe", settings, [], "generic", "test", RecordingMode.FullMatch, IntPtr.Zero));
+        Assert.Equal(UnifiedSegmentRecorder.WindowUnavailable, error.Message);
+        Assert.False(recorder.IsRunning);
+        Assert.Null(recorder.MatchStartUtc);
+    }
+
     [Fact]
     public void BuildFfmpegArgumentsUsesDirectZeroCopyWithoutScaleD3d11OrHwdownload()
     {
         var settings = new AppSettings
         {
+            CaptureSource = CaptureSourceMode.AutoGameMonitorDxgi,
             Fps = 60,
             Resolution = VideoResolutionPreset.P1080,
             VideoBitrateKbps = 12000,
@@ -59,6 +83,7 @@ public sealed class FfmpegArgumentsTests : IDisposable
 
         var settings = new AppSettings
         {
+            CaptureSource = CaptureSourceMode.AutoGameMonitorDxgi,
             Fps = 60,
             Resolution = VideoResolutionPreset.P1080,
             VideoBitrateKbps = 12000,
@@ -106,6 +131,7 @@ public sealed class FfmpegArgumentsTests : IDisposable
     {
         var settings = new AppSettings
         {
+            CaptureSource = CaptureSourceMode.AutoGameMonitorDxgi,
             Fps = 60,
             Resolution = VideoResolutionPreset.P1080,
             VideoBitrateKbps = 12000,
@@ -145,24 +171,18 @@ public sealed class FfmpegArgumentsTests : IDisposable
         var encoder = EncoderProber.ResolveEncoder(EncoderPreference.Auto, VideoCodec.H264, available);
 
         var rawArgs = UnifiedSegmentRecorder.BuildFfmpegArguments(
-            settings, encoder, 0, 1280, 720, null,
+            settings, encoder, 0, 1280, 720, new UnifiedSegmentRecorder.WindowInput(1280, 720, 60, "-"),
             useZeroCopyGpu: false, useGdigrabFallback: false,
             null, null, _tempDir);
 
-        // Verify simulated WGC rawvideo BGRA stream works seamlessly with real FFmpeg output arguments
-        var outputStartIdx = rawArgs.IndexOf("-vf", StringComparison.Ordinal);
-        Assert.True(outputStartIdx > 0);
-        var outputPart = rawArgs[outputStartIdx..].Replace("hwdownload,format=bgra,", string.Empty);
-
-        var testArgs =
-            "-y -hide_banner -loglevel error " +
-            "-f rawvideo -pix_fmt bgra -s 1280x720 -r 60 -i - " +
-            outputPart;
+        Assert.Contains("-f rawvideo", rawArgs);
+        Assert.DoesNotContain("ddagrab", rawArgs);
+        Assert.DoesNotContain("gdigrab", rawArgs);
 
         using var proc = Process.Start(new ProcessStartInfo
         {
             FileName = loc.FfmpegPath,
-            Arguments = testArgs,
+            Arguments = rawArgs,
             RedirectStandardInput = true,
             RedirectStandardError = true,
             UseShellExecute = false,

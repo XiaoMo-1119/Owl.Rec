@@ -99,6 +99,14 @@ public sealed class GameDetectionManager : IAsyncDisposable
             {
                 var settings = _getSettings();
                 var detected = DetectRunningGame(settings);
+                // Games often create their window several seconds after the process starts.
+                // Leave a new PID pending for the next scan, but keep a minimized game attached.
+                if (settings.CaptureSource == CaptureSourceMode.GameWindowWgc && detected is not null &&
+                    detected.ProcessId != CurrentGame?.ProcessId)
+                {
+                    var hwnd = WgcWindowCapture.ResolveBestWindowHandle(detected.ProcessId, detected.MainWindowHandle);
+                    detected = hwnd == IntPtr.Zero ? null : detected with { MainWindowHandle = hwnd };
+                }
 
                 ActiveGameProcess? previous;
                 bool changed = false;

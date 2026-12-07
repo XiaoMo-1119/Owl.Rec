@@ -248,6 +248,33 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
         }
         _settings = _settingsStore.Save(updated);
+        if (_settings.CaptureSource == CaptureSourceMode.GameWindowWgc && _recorder.IsRunning && !_recorder.IsWindowCapture)
+        {
+            // A running FFmpeg process keeps its original input, even after settings change.
+            var mode = _recorder.CurrentMode;
+            var saved = await _recorder.StopAndFinalizeMatchAsync();
+            _coalescer.FlushNow();
+            _completedHighlights.Clear();
+            CleanupActiveHighlightSession();
+            if (saved is not null)
+                await PersistAndNotifyClipAsync(saved, "已儲存先前的錄影", ct, emitToast: false);
+            try
+            {
+                var game = _currentGame ?? throw new InvalidOperationException(UnifiedSegmentRecorder.WindowUnavailable);
+                await _recorder.StartAsync(_ffmpegLocation.FfmpegPath, _ffmpegLocation.FfprobePath, _settings,
+                    _availableEncoders, game.Profile.GameId, game.Profile.DisplayName, mode, game.MainWindowHandle, ct, game.ProcessId);
+                if (_isManualRecording) _manualStartUtc = _recorder.MatchStartUtc;
+                _lastError = null;
+            }
+            catch (InvalidOperationException ex) when (IsWindowError(ex.Message))
+            {
+                ReportWindowError(ex.Message);
+            }
+        }
+        else if (_settings.CaptureSource != CaptureSourceMode.GameWindowWgc && IsWindowError(_lastError))
+        {
+            _lastError = null;
+        }
         _recorder.UpdateLiveSettings(_settings);
         if (_currentGame is not null)
         {
@@ -389,6 +416,19 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
+    private static bool IsWindowError(string? message) =>
+        message is UnifiedSegmentRecorder.WindowUnavailable or UnifiedSegmentRecorder.WindowCaptureFailed;
+
+    private void ReportWindowError(string message)
+    {
+        _isStandbyMode = false;
+        _isManualRecording = false;
+        _manualStartUtc = null;
+        _manualReturnMode = null;
+        _lastError = message;
+        PublishStatus();
+    }
+
     public async Task StartManualBufferAsync(CancellationToken ct = default)
     {
         await _opGate.WaitAsync(ct);
@@ -432,6 +472,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 $"按 {_settings.Hotkeys.SaveReplay} 儲存精彩重播（前 {_settings.ReplayBufferSeconds}s / 後 {_settings.ReplayPostSeconds}s）",
                 "info"));
             PublishStatus();
+        }
+        catch (InvalidOperationException ex) when (IsWindowError(ex.Message))
+        {
+            ReportWindowError(ex.Message);
         }
         finally
         {
@@ -618,6 +662,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 $"按 {_settings.Hotkeys.SaveReplay} 標記書籤 · 按 {_settings.Hotkeys.ToggleRecording} 停止並儲存",
                 "record"));
             PublishStatus();
+        }
+        catch (InvalidOperationException ex) when (IsWindowError(ex.Message))
+        {
+            ReportWindowError(ex.Message);
         }
         finally
         {
@@ -1429,6 +1477,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
 
             PublishStatus();
+        }
+        catch (InvalidOperationException ex) when (IsWindowError(ex.Message))
+        {
+            ReportWindowError(ex.Message);
         }
         finally
         {

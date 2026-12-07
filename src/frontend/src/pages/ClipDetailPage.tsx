@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   Check,
@@ -64,10 +65,52 @@ export function ClipDetailPage({
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(clip.title);
 
-  const [recentOpen, setRecentOpen] = useState(false);
+  const recentButton = useRef<HTMLButtonElement>(null);
+  const recentMenu = useRef<HTMLDivElement>(null);
+  const [recentPosition, setRecentPosition] = useState<React.CSSProperties | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ClipRecord | null>(null);
   const [deletingId, setDeletingId] = useState<string>();
   const [retryTick, setRetryTick] = useState(0);
+
+  const toggleRecent = () => {
+    const rect = recentButton.current?.getBoundingClientRect();
+    if (!rect || recentPosition) {
+      setRecentPosition(null);
+      return;
+    }
+    const below = window.innerHeight - rect.bottom;
+    const above = below < 230 && rect.top > below;
+    setRecentPosition({
+      left: rect.left, width: rect.width,
+      ...(above ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
+      maxHeight: Math.min(300, (above ? rect.top : below) - 16),
+    });
+  };
+
+  useEffect(() => {
+    if (!recentPosition || deleteTarget) return;
+    const closeOutside = (event: Event) => {
+      if (event.target instanceof Node &&
+          (recentButton.current?.contains(event.target) || recentMenu.current?.contains(event.target))) return;
+      setRecentPosition(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setRecentPosition(null);
+        recentButton.current?.focus();
+      }
+    };
+    window.addEventListener('pointerdown', closeOutside);
+    window.addEventListener('scroll', closeOutside, true);
+    window.addEventListener('resize', closeOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', closeOutside);
+      window.removeEventListener('scroll', closeOutside, true);
+      window.removeEventListener('resize', closeOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [recentPosition, deleteTarget]);
 
   const sourceChapters = useMemo(() => clip.clipType === 'TrimmedExport' && !clip.metadata?.hasRebasedChapters
     ? []
@@ -526,14 +569,17 @@ export function ClipDetailPage({
                 <span className="shrink-0">{job.percent == null ? t('clip.queued') : job.percent + '%'}</span>
               </div>
             ))}
-            <button onClick={() => setRecentOpen(!recentOpen)} aria-expanded={recentOpen}
+            <button ref={recentButton} onClick={toggleRecent} aria-expanded={!!recentPosition}
+              aria-controls={recentPosition ? 'recent-compressions' : undefined}
               className="flex items-center gap-2 w-full py-1 text-xs font-semibold text-[#CDCECF] hover:text-white cursor-pointer">
-              <ChevronDown size={14} className={recentOpen ? 'rotate-180' : ''} />
+              <ChevronDown size={14} className={recentPosition ? 'rotate-180' : ''} />
               {t('clip.recent')}
               <span className="ml-auto text-[#A6B0F2]">{recentExports.length}</span>
             </button>
-            {recentOpen && (
-              <div className="space-y-1 max-h-60 overflow-y-auto">
+            {recentPosition && createPortal(
+              <div id="recent-compressions" ref={recentMenu} style={recentPosition}
+                role="region" aria-label={t('clip.recent')}
+                className="fixed z-[9000] space-y-1 overflow-y-auto overscroll-contain rounded-lg border border-white/15 bg-[#101420] p-1.5 shadow-2xl">
                 {!recentExports.length && <p className="text-xs text-[#9B9C9E]">{t('clip.emptyRecent')}</p>}
                 {recentExports.map((item) => (
                   <div key={item.id} className="flex items-center rounded-md bg-white/[0.04] pr-1">
@@ -555,7 +601,8 @@ export function ClipDetailPage({
                     </button>
                   </div>
                 ))}
-              </div>
+              </div>,
+              document.body
             )}
           </div>
 
