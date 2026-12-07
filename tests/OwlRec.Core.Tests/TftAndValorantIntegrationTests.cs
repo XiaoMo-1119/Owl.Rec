@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using OwlRec.Core.Games;
 using OwlRec.Core.Models;
@@ -7,6 +8,117 @@ namespace OwlRec.Core.Tests;
 
 public class TftAndValorantIntegrationTests
 {
+    [Fact]
+    public async Task StandaloneTft_FinalizesTwoMatchesWhenReturningToTheSameClient()
+    {
+        await using var integration = new TeamfightTacticsIntegration();
+        var starts = new List<MatchInfo>();
+        var ends = new List<MatchResultInfo>();
+        integration.MatchStarted += starts.Add;
+        integration.MatchEnded += ends.Add;
+        var now = DateTimeOffset.Parse("2026-12-07T17:00:03Z");
+
+        integration.ProcessStandaloneLogLine("LogLoad: LoadMap: /Mode_Bootstrap/Bootstrap?listen", now);
+        Assert.Empty(starts);
+        Assert.Empty(ends);
+
+        const string entered = "LogGlobalStatus: UPendingNetGame::TravelCompleted Pending net game travel completed";
+        integration.ProcessStandaloneLogLine($"[2026.12.07-17.00.00:000][437]{entered}", now);
+        integration.ProcessStandaloneLogLine(entered, now.AddMinutes(2));
+        Assert.Equal(3, Assert.Single(starts).GameTimeSeconds);
+
+        integration.ProcessStandaloneLogLine("TFT: [Client] TFTLobbySubsystem_123: Successfully left game", now.AddMinutes(15));
+        integration.ProcessStandaloneLogLine("LogLoad: LoadMap: /Mode_Bootstrap/Bootstrap?listen", now.AddMinutes(15));
+        Assert.Equal(903, Assert.Single(ends).GameTimeSeconds);
+
+        integration.ProcessStandaloneLogLine(entered, now.AddMinutes(17));
+        Assert.Equal(2, starts.Count);
+        integration.ProcessStandaloneLogLine("TFT: Error: [Client] TFTLobbySubsystem_123: Failed to leave in-progress game", now.AddMinutes(36));
+        Assert.Single(ends);
+        integration.ProcessStandaloneLogLine("LogLoad: LoadMap: /Mode_Bootstrap/Bootstrap?listen", now.AddMinutes(36));
+        Assert.Equal(2, ends.Count);
+        Assert.Equal(1140, ends[1].GameTimeSeconds);
+        Assert.Same(ends[1], integration.LastMatchResult);
+
+        await integration.StopMonitoringAsync();
+        Assert.Equal(2, ends.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StandaloneTft_RestoresOnlyTheCurrentMatchFromAnExistingLog(bool inMatch)
+    {
+        await using var integration = new TeamfightTacticsIntegration();
+        var starts = new List<MatchInfo>();
+        var ends = new List<MatchResultInfo>();
+        integration.MatchStarted += starts.Add;
+        integration.MatchEnded += ends.Add;
+
+        var tail = new RiotLogTail(Environment.ProcessId);
+        var file = Path.GetTempFileName();
+        const string enter = "LogGlobalStatus: UPendingNetGame::TravelCompleted Pending net game travel completed";
+        const string leave = "LogLoad: LoadMap: /Mode_Bootstrap/Bootstrap?listen";
+        string WithTime(double offset, string message) =>
+            $"[{tail.ProcessStartUtc.AddSeconds(offset).ToString("yyyy.MM.dd-HH.mm.ss:fff", CultureInfo.InvariantCulture)}][  0]{message}";
+
+        try
+        {
+            var history = new List<string> { WithTime(-60, enter), WithTime(-1, enter), WithTime(-0.5, leave) };
+            if (inMatch) history.Add(WithTime(0, enter));
+            await File.WriteAllLinesAsync(file, history);
+            File.SetCreationTimeUtc(file, tail.ProcessStartUtc.UtcDateTime.AddDays(-1));
+
+            await integration.RestoreStandaloneMatchAsync(new FileInfo(file), tail, CancellationToken.None);
+
+            Assert.Equal(inMatch ? 1 : 0, starts.Count);
+            Assert.Empty(ends);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task Tft_IgnoresStaleLiveSnapshotsAfterLocalPlacementAndStartsNextMatch()
+    {
+        await using var integration = new TeamfightTacticsIntegration();
+        var starts = new List<MatchInfo>();
+        var ends = new List<MatchResultInfo>();
+        integration.MatchStarted += starts.Add;
+        integration.MatchEnded += ends.Add;
+        var now = DateTimeOffset.Parse("2026-12-07T17:00:00Z");
+
+        integration.ProcessLiveClientSnapshot("""{"gameData":{"gameMode":"TFT","gameTime":900}}""", now);
+        integration.ProcessLogLine("Final placement: 8", now.AddSeconds(1));
+        integration.ProcessLiveClientSnapshot("""{"gameData":{"gameMode":"TFT","gameTime":902}}""", now.AddSeconds(2));
+        Assert.Single(starts);
+        Assert.Equal("Lose", Assert.Single(ends).Metadata?.Result);
+
+        integration.ProcessLiveClientSnapshot("""{"gameData":{"gameMode":"TFT","gameTime":2}}""", now.AddMinutes(1));
+        Assert.Equal(2, starts.Count);
+        Assert.Single(ends);
+        Assert.Null(integration.LastMatchResult);
+    }
+
+    [Fact]
+    public async Task Tft_CombinesCarouselBannerAndStageIntoOneMarkerAcrossSources()
+    {
+        await using var integration = new TeamfightTacticsIntegration();
+        var markers = new List<DetectedGameEvent>();
+        integration.GameEventDetected += markers.Add;
+        var now = DateTimeOffset.Parse("2026-12-07T17:00:00Z");
+
+        integration.ProcessLogLine("Carousel", now);
+        integration.ProcessLogLine("Stage 2-4", now.AddSeconds(1));
+        integration.ProcessLogLine("Round 2-4", now.AddSeconds(2));
+        integration.ProcessLogLine("Carousel", now.AddSeconds(3));
+        await integration.StopMonitoringAsync();
+
+        Assert.Equal("選秀 (Stage 2-4)", Assert.Single(markers).Label);
+    }
+
     [Fact]
     public void TftEventParser_ParsesLiveClientStartEndAndLogEvents()
     {
@@ -81,11 +193,10 @@ public class TftAndValorantIntegrationTests
         Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionStage, "4-6", t0, elapsedSeconds: 0));
         Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionStage, "4-6", t0.AddSeconds(1), elapsedSeconds: 1));
 
-        // Legitimate Stage 1-1 -> 2-frame confirmation emits Stage 1-1 + Carousel
+        // The confirmed opening round gets one combined objective marker.
         Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionStage, "1-1", t0.AddSeconds(2), elapsedSeconds: 2));
         var s11 = parser.ParseHudRegion(TftEventParser.RegionStage, "1-1", t0.AddSeconds(3), elapsedSeconds: 3);
-        Assert.Contains(s11, e => e.EventType == TimelineEventType.Objective && e.Label == "Stage 1-1");
-        Assert.Contains(s11, e => e.EventType == TimelineEventType.Objective && e.Label == "選秀 (Stage 1-1)");
+        Assert.Equal("選秀 (Stage 1-1)", Assert.Single(s11).Label);
 
         // Live Client API: initial Lv.3 + 100 HP baseline, then Level Up to Lv.4
         var lv3Json = """
@@ -141,6 +252,8 @@ public class TftAndValorantIntegrationTests
         parser.ParseHudRegion(TftEventParser.RegionStage, "2-4", t0.AddSeconds(300), elapsedSeconds: 300);
         var s24 = parser.ParseHudRegion(TftEventParser.RegionStage, "2-4", t0.AddSeconds(301), elapsedSeconds: 301);
         Assert.Contains(s24, e => e.EventType == TimelineEventType.Objective && e.Label == "選秀 (Stage 2-4)");
+        Assert.DoesNotContain(s24, e => e.Label == "Stage 2-4");
+        Assert.Null(parser.ParseLogLine("Stage 2-4", t0.AddSeconds(302)));
 
         // Backwards stage jump 2-4 -> 2-1 must be rejected!
         Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionStage, "2-1", t0.AddSeconds(310), elapsedSeconds: 310));

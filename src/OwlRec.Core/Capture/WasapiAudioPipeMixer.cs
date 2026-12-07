@@ -283,23 +283,29 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
         }
     }
 
-    private sealed class AudioSourceStream : IDisposable
+    internal sealed class AudioSourceStream : IDisposable
     {
         private readonly IWaveIn _capture;
         private readonly BufferedWaveProvider _buffer;
         private readonly ISampleProvider _resampled;
         private readonly float _volume;
         private readonly object _readGate = new();
+        private readonly int _prebufferBytes;
+        private readonly byte[] _discardBuffer;
+        private bool _primed;
 
         private AudioSourceStream(IWaveIn capture, float volume)
         {
             _capture = capture;
             _volume = Math.Clamp(volume, 0f, 2f);
 
-            _buffer = new BufferedWaveProvider(capture.WaveFormat)
+            var format = capture.WaveFormat;
+            _prebufferBytes = format.ConvertLatencyToByteSize(80);
+            var maxBufferBytes = format.ConvertLatencyToByteSize(240);
+            _discardBuffer = new byte[maxBufferBytes];
+            _buffer = new BufferedWaveProvider(format)
             {
-                DiscardOnBufferOverflow = true,
-                BufferDuration = TimeSpan.FromMilliseconds(600),
+                BufferLength = maxBufferBytes,
                 ReadFully = false
             };
 
@@ -322,14 +328,14 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
 
             _capture.DataAvailable += (_, e) =>
             {
-                if (e.BytesRecorded <= 0) return;
+                var bytes = e.BytesRecorded - e.BytesRecorded % format.BlockAlign;
+                if (bytes <= 0) return;
                 lock (_readGate)
                 {
-                    if (_buffer.BufferedDuration.TotalMilliseconds > 240)
-                    {
-                        _buffer.ClearBuffer();
-                    }
-                    _buffer.AddSamples(e.Buffer, 0, e.BytesRecorded);
+                    var keep = Math.Min(bytes, maxBufferBytes);
+                    var overflow = _buffer.BufferedBytes + keep - maxBufferBytes;
+                    if (overflow > 0) _buffer.Read(_discardBuffer, 0, overflow);
+                    _buffer.AddSamples(e.Buffer, bytes - keep, keep);
                 }
             };
 
@@ -381,7 +387,11 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
             int read;
             lock (_readGate)
             {
+                // WASAPI can deliver several 20 ms frames in one callback. Build a small reserve
+                // before reading and refill it after a gap instead of padding between callbacks.
+                if (!_primed && _buffer.BufferedBytes < _prebufferBytes) return 0;
                 read = _resampled.Read(dest, 0, count);
+                _primed = read == count;
             }
 
             if (read > 0 && Math.Abs(_volume - 1.0f) > 0.001f)

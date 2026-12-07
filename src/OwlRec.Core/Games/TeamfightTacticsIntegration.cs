@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -51,6 +52,7 @@ public sealed class TftEventParser
     private static readonly Regex ScoreboardHpToken = new(@"\b(1[0-2]\d|[1-9]?\d)\b", LogOptions);
 
     private readonly Dictionary<string, DateTimeOffset> _hudCooldowns = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<(int Stage, int Round)> _carouselStages = [];
     private (int Stage, int Round)? _lastConfirmedStage;
     private (int Stage, int Round)? _pendingStage;
     private int _pendingStageConfirmations;
@@ -76,6 +78,7 @@ public sealed class TftEventParser
     private void ResetMatchState()
     {
         _hudCooldowns.Clear();
+        _carouselStages.Clear();
         _lastConfirmedStage = null;
         _pendingStage = null;
         _pendingStageConfirmations = 0;
@@ -98,6 +101,15 @@ public sealed class TftEventParser
         _ended = false;
     }
 
+    internal void MarkMatchEnded() => _ended = true;
+
+    internal void ResetForLogStart()
+    {
+        ResetMatchState();
+        // The Live Client can still be serving the previous match while the new log is opening.
+        _ended = _lastGameTime.HasValue;
+    }
+
     public TftLiveClientFrame? ParseLiveClientJson(string json, DateTimeOffset timestampUtc)
     {
         try
@@ -117,6 +129,7 @@ public sealed class TftEventParser
             {
                 ResetMatchState();
             }
+            if (_ended) return null;
             _lastGameTime = gameTime ?? _lastGameTime;
 
             var activePlayer = RiotLocalClient.Property(root, "activePlayer");
@@ -187,7 +200,7 @@ public sealed class TftEventParser
 
             MatchInfo? start = null;
             MatchResultInfo? end = null;
-            if (!_started && !_ended && (hasStart || gameTime > 0))
+            if (!_started && !_ended && gameEnd.ValueKind != JsonValueKind.Object && (hasStart || gameTime > 0))
             {
                 _started = true;
                 start = new MatchInfo(Id, Name, $"{Name} 對局", metadata, timestampUtc, gameTime);
@@ -237,6 +250,12 @@ public sealed class TftEventParser
         if (stage.Success)
         {
             var normalized = stage.Groups[1].Value.Replace(" ", "").Replace('–', '-').Replace('—', '-');
+            var parts = normalized.Split('-');
+            if (int.TryParse(parts[0], out var stageNumber) && int.TryParse(parts[1], out var roundNumber) &&
+                IsCarouselRound(stageNumber, roundNumber))
+            {
+                return ParseCarouselStage(stageNumber, roundNumber, timestampUtc);
+            }
             return new DetectedGameEvent(Id, TimelineEventType.Objective, $"Stage {normalized}", timestampUtc);
         }
         var objective = Objective.Match(line);
@@ -434,11 +453,13 @@ public sealed class TftEventParser
         _pendingStage = null;
         _pendingStageConfirmations = 0;
 
-        events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, $"Stage {stageKey}", timestampUtc));
-        if (((stage == 1 && round == 1) || (stage >= 2 && round == 4)) &&
-            AllowHudEvent("carousel", timestampUtc, 35))
+        if (IsCarouselRound(stage, round))
         {
-            events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, $"選秀 (Stage {stageKey})", timestampUtc));
+            if (ParseCarouselStage(stage, round, timestampUtc) is { } carousel) events.Add(carousel);
+        }
+        else
+        {
+            events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, $"Stage {stageKey}", timestampUtc));
         }
 
         if (((stage == 2 && round == 1) || (stage == 3 && round == 2) || (stage == 4 && round == 2)) &&
@@ -449,6 +470,14 @@ public sealed class TftEventParser
 
         return events;
     }
+
+    private static bool IsCarouselRound(int stage, int round) =>
+        (stage == 1 && round == 1) || (stage >= 2 && round == 4);
+
+    private DetectedGameEvent? ParseCarouselStage(int stage, int round, DateTimeOffset timestampUtc) =>
+        _carouselStages.Add((stage, round))
+            ? new DetectedGameEvent(Id, TimelineEventType.Objective, $"選秀 (Stage {stage}-{round})", timestampUtc)
+            : null;
 
     private IReadOnlyList<DetectedGameEvent> ParseScoreboardRegion(string text, DateTimeOffset timestampUtc, double? elapsedSeconds)
     {
@@ -690,6 +719,8 @@ public sealed class TftEventParser
 public sealed class TeamfightTacticsIntegration : IGameIntegration
 {
     private const string Endpoint = "https://127.0.0.1:2999/liveclientdata/allgamedata";
+    private enum StandaloneBoundary { None, EnteredMatch, LeftMatch }
+
     private static readonly IReadOnlyList<NormalizedRect> HudRegions =
     [
         new NormalizedRect(0.38, 0.00, 0.11, 0.05), // 0: Top-center Stage badge ONLY (1-1, 2-1, etc.)
@@ -708,18 +739,24 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
     private DateTimeOffset? _matchStartUtc;
     private ClipMetadata? _metadata;
     private MatchResultInfo? _pendingEnd;
+    private DetectedGameEvent? _pendingCarousel;
+    private DateTimeOffset? _lastCarouselMarkerUtc;
+    private bool _lastCarouselMarkerHadStage;
+    private bool _hasLiveMatchClock;
+    private bool _inStandaloneMatch;
     private bool _matchEnded;
     private bool _disposed;
 
     public string GameId => TftEventParser.Id;
+    internal MatchResultInfo? LastMatchResult { get; private set; }
     public event Action<MatchInfo>? MatchStarted;
     public event Action<MatchResultInfo>? MatchEnded;
     public event Action<DetectedGameEvent>? GameEventDetected;
 
     public Task StartMonitoringAsync(int processId, CancellationToken ct = default) =>
-        StartMonitoringAsync(processId, executablePath: null, ct);
+        StartMonitoringAsync(processId, executablePath: null, standaloneClient: false, ct);
 
-    internal async Task StartMonitoringAsync(int processId, string? executablePath, CancellationToken ct = default)
+    internal async Task StartMonitoringAsync(int processId, string? executablePath, bool standaloneClient, CancellationToken ct = default)
     {
         await _lifecycleGate.WaitAsync(ct);
         try
@@ -730,7 +767,12 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
             _ocr.Reset();
             _metadata = null;
             _matchEnded = false;
-            _monitor.Start(token => PollAsync(processId, GetLogDirectories(executablePath), new RiotLogTail(processId), token), ct);
+            _inStandaloneMatch = false;
+            LastMatchResult = null;
+            var standaloneLog = standaloneClient
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TFT", "Saved", "Logs", "TFT.log")
+                : null;
+            _monitor.Start(token => PollAsync(processId, executablePath, standaloneLog, new RiotLogTail(processId), token), ct);
         }
         finally
         {
@@ -764,64 +806,61 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
 
         if (_matchStartUtc.HasValue)
         {
-            var now = DateTimeOffset.UtcNow;
-            CompleteMatch(_pendingEnd ?? new MatchResultInfo(
-                GameId, TftEventParser.Name, $"{TftEventParser.Name} 對局",
-                BuildMetadata(null, now), now, Elapsed(now)));
+            CompleteMatch(_inStandaloneMatch ? BuildExitResult(DateTimeOffset.UtcNow) :
+                _pendingEnd ?? BuildExitResult(DateTimeOffset.UtcNow));
         }
     }
 
-    private async Task PollAsync(int processId, IReadOnlyList<string> logDirectories, RiotLogTail tail, CancellationToken ct)
+    private async Task PollAsync(int processId, string? executablePath, string? standaloneLog, RiotLogTail tail, CancellationToken ct)
     {
+        var logDirectories = standaloneLog is null ? GetLogDirectories(executablePath) : [];
+        if (standaloneLog is not null)
+            await RestoreStandaloneMatchAsync(new FileInfo(standaloneLog), tail, ct);
+
         while (!ct.IsCancellationRequested)
         {
-            try
+            if (standaloneLog is null)
             {
-                var json = await _http.GetStringAsync(Endpoint, ct);
-                var frame = _parser.ParseLiveClientJson(json, DateTimeOffset.UtcNow);
-                if (frame is not null)
+                try
                 {
-                    if (frame.MatchStarted is { } start)
-                    {
-                        if (_pendingEnd is { } previousEnd) CompleteMatch(previousEnd);
-                        StartMatch(start);
-                    }
-                    if (_matchStartUtc.HasValue)
-                    {
-                        _metadata = frame.Metadata;
-                        _pendingEnd ??= frame.MatchEnded;
-                        if (frame.Events is { Count: > 0 })
-                        {
-                            foreach (var ev in frame.Events)
-                            {
-                                EmitDetectedEvent(ev);
-                            }
-                        }
-                    }
+                    var json = await _http.GetStringAsync(Endpoint, ct);
+                    ProcessLiveClientSnapshot(json, DateTimeOffset.UtcNow);
                 }
-            }
-            catch (HttpRequestException) { }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                catch (HttpRequestException) { }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
 
-            await tail.ReadNewLinesAsync(FindLatestLog(logDirectories), HandleLogLine, ct);
+                await tail.ReadNewLinesAsync(FindLatestLog(logDirectories), line => ProcessLogLine(line, DateTimeOffset.UtcNow), ct);
+            }
+            else
+            {
+                await tail.ReadNewLinesAsync(new FileInfo(standaloneLog), line => ProcessStandaloneLogLine(line, DateTimeOffset.UtcNow),
+                    ct, readExistingFile: true);
+            }
 
             try
             {
                 var now = DateTimeOffset.UtcNow;
-                var hudRegions = await _ocr.ScanProcessRegionsIndexedAsync(processId, HudRegions, ct);
-                foreach (var (regionIndex, hudText, unchanged) in hudRegions)
+                if (!_matchEnded && (standaloneLog is null || _inStandaloneMatch))
                 {
-                    var elapsed = _matchStartUtc.HasValue ? Elapsed(now) : _metadata?.MatchDurationSeconds;
-                    foreach (var hudEv in _parser.ParseHudRegion(regionIndex, hudText, now, elapsed, isUnchanged: unchanged))
+                    var hudRegions = await _ocr.ScanProcessRegionsIndexedAsync(processId, HudRegions, ct);
+                    foreach (var (regionIndex, hudText, unchanged) in hudRegions)
                     {
-                        EmitDetectedEvent(hudEv);
+                        if (_matchEnded) break;
+                        var elapsed = _matchStartUtc.HasValue ? Elapsed(now) : _metadata?.MatchDurationSeconds;
+                        foreach (var hudEv in _parser.ParseHudRegion(regionIndex, hudText, now, elapsed, isUnchanged: unchanged))
+                        {
+                            EmitDetectedEvent(hudEv);
+                        }
                     }
                 }
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
 
+            if (_pendingCarousel is { } carousel && DateTimeOffset.UtcNow >= carousel.TimestampUtc.AddSeconds(5))
+                EmitPendingCarousel();
+
             // Give the log a moment to supply a placement after the live client announces GameEnd.
-            if (_pendingEnd is { } end && DateTimeOffset.UtcNow >= end.TimestampUtc.AddSeconds(4))
+            if (standaloneLog is null && _pendingEnd is { } end && DateTimeOffset.UtcNow >= end.TimestampUtc.AddSeconds(4))
             {
                 GameEventDetected?.Invoke(new DetectedGameEvent(
                     GameId, TimelineEventType.MissionEnd, "對局結束", end.TimestampUtc, end.Metadata, end.GameTimeSeconds));
@@ -839,34 +878,162 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
         }
     }
 
-    private void HandleLogLine(string line)
+    internal async Task RestoreStandaloneMatchAsync(FileInfo file, RiotLogTail tail, CancellationToken ct)
     {
-        var now = DateTimeOffset.UtcNow;
+        // The client reuses TFT.log across matches, and its creation time can predate this process.
+        // Recover only the current match from log boundaries written since this process started.
+        var cutoff = tail.ProcessStartUtc.AddSeconds(-2);
+        var latestBoundary = StandaloneBoundary.None;
+        string? latestLine = null;
+        await tail.ReadNewLinesAsync(file, line =>
+        {
+            var boundary = ReadStandaloneBoundary(line);
+            if (boundary == StandaloneBoundary.None || boundary == latestBoundary ||
+                ReadStandaloneLogTime(line) is not { } timestamp || timestamp < cutoff) return;
+            latestBoundary = boundary;
+            latestLine = line;
+        }, ct, readExistingFile: true);
+        if (latestBoundary == StandaloneBoundary.EnteredMatch)
+            ProcessStandaloneLogLine(latestLine!, DateTimeOffset.UtcNow);
+    }
+
+    private static StandaloneBoundary ReadStandaloneBoundary(string line)
+    {
+        if (line.Contains("LogGlobalStatus: UPendingNetGame::TravelCompleted Pending net game travel completed", StringComparison.Ordinal))
+            return StandaloneBoundary.EnteredMatch;
+
+        if (line.Contains("LogLoad: LoadMap: /Mode_Bootstrap/Bootstrap", StringComparison.Ordinal) ||
+            (line.Contains("TFT: [Client] TFTLobbySubsystem_", StringComparison.Ordinal) &&
+             line.EndsWith(": Successfully left game", StringComparison.Ordinal)))
+            return StandaloneBoundary.LeftMatch;
+
+        return StandaloneBoundary.None;
+    }
+
+    internal void ProcessStandaloneLogLine(string line, DateTimeOffset now)
+    {
+        switch (ReadStandaloneBoundary(line))
+        {
+            case StandaloneBoundary.EnteredMatch when !_inStandaloneMatch:
+                _inStandaloneMatch = true;
+                _parser = new TftEventParser();
+                var startedAt = ReadStandaloneLogTime(line) is { } loggedStart && loggedStart <= now ? loggedStart : now;
+                StartMatch(new MatchInfo(GameId, TftEventParser.Name, $"{TftEventParser.Name} 對局",
+                    new ClipMetadata { GameMode = "TFT" }, now, (now - startedAt).TotalSeconds));
+                break;
+            case StandaloneBoundary.LeftMatch when _inStandaloneMatch:
+                _inStandaloneMatch = false;
+                var endedAt = ReadStandaloneLogTime(line) is { } loggedEnd && loggedEnd <= now ? loggedEnd : now;
+                CompleteMatch(BuildExitResult(endedAt));
+                break;
+        }
+    }
+
+    private static DateTimeOffset? ReadStandaloneLogTime(string line) =>
+        line.Length > 24 && line[0] == '[' && line[24] == ']' &&
+        DateTimeOffset.TryParseExact(line.AsSpan(1, 23), "yyyy.MM.dd-HH.mm.ss:fff", CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal, out var time) ? time : null;
+
+    internal void ProcessLiveClientSnapshot(string json, DateTimeOffset now)
+    {
+        var frame = _parser.ParseLiveClientJson(json, now);
+        if (frame is null) return;
+
+        if (frame.MatchStarted is { } start)
+        {
+            if (_matchStartUtc.HasValue && (_hasLiveMatchClock || _pendingEnd is not null))
+            {
+                // A reset game clock can be the first signal that the previous match was left.
+                CompleteMatch(_pendingEnd ?? BuildExitResult(now.AddSeconds(-(start.GameTimeSeconds ?? 0))),
+                    liveClientAlreadyStartedAnotherMatch: true);
+            }
+            StartMatch(start);
+        }
+        if (!_matchStartUtc.HasValue) return;
+
+        _metadata = frame.Metadata;
+        _hasLiveMatchClock |= frame.Metadata.MatchDurationSeconds.HasValue;
+        _pendingEnd ??= frame.MatchEnded;
+        if (frame.Events is { Count: > 0 })
+        {
+            foreach (var ev in frame.Events) EmitDetectedEvent(ev);
+        }
+    }
+
+    internal void ProcessLogLine(string line, DateTimeOffset now)
+    {
         var detected = _parser.ParseLogLine(line, now);
         if (detected is null) return;
+        if (_matchEnded && detected.EventType == TimelineEventType.MissionStart)
+        {
+            _parser.ResetForLogStart();
+            StartMatch(new MatchInfo(GameId, TftEventParser.Name, $"{TftEventParser.Name} 對局", null, now));
+        }
         EmitDetectedEvent(detected);
     }
 
     private void EmitDetectedEvent(DetectedGameEvent detected)
     {
         var now = detected.TimestampUtc;
-        if (_matchEnded && detected.EventType != TimelineEventType.MissionStart && detected.Label != "Stage 1-1") return;
+        if (_matchEnded) return;
+        if (_inStandaloneMatch && _pendingEnd is not null) return;
         if (detected.EventType == TimelineEventType.MissionStart && _matchStartUtc.HasValue) return;
 
         if (!_matchStartUtc.HasValue)
             StartMatch(new MatchInfo(GameId, TftEventParser.Name, $"{TftEventParser.Name} 對局", _metadata, now));
 
-        var gameTime = _pendingEnd?.GameTimeSeconds ?? Elapsed(now);
+        if (detected.EventType == TimelineEventType.Objective)
+        {
+            if (detected.Label == "選秀")
+            {
+                if (_lastCarouselMarkerUtc is null || now - _lastCarouselMarkerUtc >= TimeSpan.FromSeconds(35))
+                    _pendingCarousel ??= detected;
+                return;
+            }
+            if (detected.Label.StartsWith("選秀 (Stage ", StringComparison.Ordinal))
+            {
+                _pendingCarousel = null;
+                if (!_lastCarouselMarkerHadStage && now - _lastCarouselMarkerUtc < TimeSpan.FromSeconds(35)) return;
+                _lastCarouselMarkerUtc = now;
+                _lastCarouselMarkerHadStage = true;
+            }
+        }
+
+        var gameTime = _pendingEnd?.GameTimeSeconds ?? detected.GameTimeSeconds ?? Elapsed(now);
         var metadata = BuildMetadata(detected.MetadataSnapshot?.Result, now);
         GameEventDetected?.Invoke(detected with { MetadataSnapshot = metadata, GameTimeSeconds = gameTime });
         if (detected.EventType == TimelineEventType.MissionEnd)
         {
-            CompleteMatch(new MatchResultInfo(GameId, TftEventParser.Name,
-                $"{TftEventParser.Name} · {detected.Label}", metadata, now, gameTime));
+            var result = new MatchResultInfo(GameId, TftEventParser.Name,
+                $"{TftEventParser.Name} · {detected.Label}", metadata, now, gameTime);
+            if (_inStandaloneMatch) _pendingEnd = result;
+            else CompleteMatch(result);
         }
     }
 
     private double Elapsed(DateTimeOffset now) => Math.Max(0, (now - (_matchStartUtc ?? now)).TotalSeconds);
+
+    private MatchResultInfo BuildExitResult(DateTimeOffset now)
+    {
+        var duration = Elapsed(now);
+        var metadata = BuildMetadata(_pendingEnd?.Metadata?.Result, now);
+        metadata.MatchDurationSeconds = duration;
+        return new MatchResultInfo(GameId, TftEventParser.Name, _pendingEnd?.TitleHint ?? $"{TftEventParser.Name} 對局",
+            metadata, now, duration);
+    }
+
+    private void EmitPendingCarousel()
+    {
+        if (_pendingCarousel is not { } carousel) return;
+        _pendingCarousel = null;
+        _lastCarouselMarkerUtc = carousel.TimestampUtc;
+        _lastCarouselMarkerHadStage = false;
+        GameEventDetected?.Invoke(carousel with
+        {
+            MetadataSnapshot = BuildMetadata(null, carousel.TimestampUtc),
+            GameTimeSeconds = Elapsed(carousel.TimestampUtc)
+        });
+    }
 
     private ClipMetadata BuildMetadata(string? result, DateTimeOffset now) => new()
     {
@@ -883,19 +1050,26 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
             return;
         }
 
+        _ocr.Reset();
         _matchEnded = false;
+        LastMatchResult = null;
+        _metadata = start.Metadata;
         _matchStartUtc = start.TimestampUtc.AddSeconds(-(start.GameTimeSeconds ?? 0));
         MatchStarted?.Invoke(start);
     }
 
-    private void CompleteMatch(MatchResultInfo end)
+    private void CompleteMatch(MatchResultInfo end, bool liveClientAlreadyStartedAnotherMatch = false)
     {
+        EmitPendingCarousel();
+        _lastCarouselMarkerUtc = null;
+        _lastCarouselMarkerHadStage = false;
         _matchStartUtc = null;
         _pendingEnd = null;
         _metadata = null;
+        _hasLiveMatchClock = false;
         _matchEnded = true;
-        _parser = new TftEventParser();
-        _ocr.Reset();
+        if (!liveClientAlreadyStartedAnotherMatch) _parser.MarkMatchEnded();
+        LastMatchResult = end;
         MatchEnded?.Invoke(end);
     }
 
@@ -1043,6 +1217,8 @@ internal sealed class RiotLogTail
     private int _lineLength;
     private bool _skipLine;
 
+    internal DateTimeOffset ProcessStartUtc => new(_processStartUtc, TimeSpan.Zero);
+
     public RiotLogTail(int processId)
     {
         _processStartUtc = DateTime.UtcNow;
@@ -1056,7 +1232,7 @@ internal sealed class RiotLogTail
         catch (System.ComponentModel.Win32Exception) { }
     }
 
-    public async Task ReadNewLinesAsync(FileInfo? file, Action<string> onLine, CancellationToken ct)
+    public async Task ReadNewLinesAsync(FileInfo? file, Action<string> onLine, CancellationToken ct, bool readExistingFile = false)
     {
         if (file is null) return;
         try
@@ -1067,7 +1243,7 @@ internal sealed class RiotLogTail
             {
                 _path = file.FullName;
                 _creationTimeUtc = file.CreationTimeUtc;
-                _offset = _creationTimeUtc >= _processStartUtc.AddSeconds(-2) ? 0 : stream.Length;
+                _offset = readExistingFile || _creationTimeUtc >= _processStartUtc.AddSeconds(-2) ? 0 : stream.Length;
                 _lineLength = 0;
                 _skipLine = false;
             }

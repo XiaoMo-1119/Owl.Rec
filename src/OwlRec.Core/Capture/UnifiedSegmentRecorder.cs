@@ -21,6 +21,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
 
     private Process? _ffmpegProcess;
     private WasapiAudioPipeMixer? _audioMixer;
+    private readonly HashSet<long> _registeredSegmentIndices = [];
     private WgcWindowCapture? _wgcCapture;
     private CancellationTokenSource? _monitorCts;
     private Task? _monitorTask;
@@ -605,6 +606,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             var gameId = _currentGameId;
             var gameName = _currentGameName;
 
+            keepBufferRunning &= IsRunning;
             if (!keepBufferRunning) await StopFfmpegGracefullyAsync();
 
             ClipRecord? savedMatch = null;
@@ -681,7 +683,12 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             }
             catch
             {
-                try { _ffmpegProcess.Kill(entireProcessTree: true); } catch { }
+                try
+                {
+                    _ffmpegProcess.Kill(entireProcessTree: true);
+                    await _ffmpegProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2));
+                }
+                catch { }
             }
         }
 
@@ -700,6 +707,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             _audioMixer = null;
         }
 
+        RegisterNewSegments();
         _ringBuffer.FinalizeAll(DateTimeOffset.UtcNow);
     }
 
@@ -724,6 +732,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
 
     private Task CleanupBufferFilesAsync()
     {
+        lock (_registeredSegmentIndices) _registeredSegmentIndices.Clear();
         _ringBuffer.ClearAll(deleteFiles: true);
         if (!string.IsNullOrEmpty(_sessionBufferDir) && Directory.Exists(_sessionBufferDir))
         {
@@ -734,7 +743,6 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
 
     private async Task MonitorSegmentsLoopAsync(CancellationToken ct, List<string> stderrLines)
     {
-        var seenIndices = new HashSet<long>();
         var retentionFloorSeconds = 60;
 
         while (!ct.IsCancellationRequested)
@@ -751,6 +759,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             var retention = TimeSpan.FromSeconds(retentionFloorSeconds);
             try
             {
+                RegisterNewSegments();
                 if (_ffmpegProcess is { HasExited: true } && !ct.IsCancellationRequested)
                 {
                     string reason;
@@ -758,28 +767,6 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
                     WriteDiagnosticLog($"FFmpeg exited unexpectedly (exit={_ffmpegProcess.ExitCode}): {reason}");
                     RecorderError?.Invoke(string.IsNullOrWhiteSpace(reason) ? "FFmpeg 錄影進程意外中止" : $"錄影進程意外中止：{reason}");
                     break;
-                }
-
-                if (Directory.Exists(_sessionBufferDir))
-                {
-                    var files = Directory.GetFiles(_sessionBufferDir, "seg_*.ts");
-                    Array.Sort(files, StringComparer.OrdinalIgnoreCase);
-
-                    foreach (var file in files)
-                    {
-                        var name = Path.GetFileNameWithoutExtension(file);
-                        if (name.Length > 4 && long.TryParse(name[4..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var idx))
-                        {
-                            if (seenIndices.Add(idx))
-                            {
-                                var created = File.GetCreationTimeUtc(file);
-                                var startUtc = created > DateTime.MinValue
-                                    ? new DateTimeOffset(created, TimeSpan.Zero)
-                                    : DateTimeOffset.UtcNow;
-                                _ringBuffer.RegisterActiveSegment(idx, file, startUtc);
-                            }
-                        }
-                    }
                 }
 
                 if (_currentMode is not (RecordingMode.FullMatch or RecordingMode.FullGame))
@@ -796,6 +783,28 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             catch
             {
                 await Task.Delay(500, ct);
+            }
+        }
+    }
+
+    private void RegisterNewSegments()
+    {
+        lock (_registeredSegmentIndices)
+        {
+            if (!Directory.Exists(_sessionBufferDir)) return;
+            var files = Directory.GetFiles(_sessionBufferDir, "seg_*.ts");
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var file in files)
+            {
+                var name = Path.GetFileNameWithoutExtension(file);
+                if (!long.TryParse(name.AsSpan(4), NumberStyles.Integer, CultureInfo.InvariantCulture, out var index) ||
+                    _registeredSegmentIndices.Contains(index)) continue;
+
+                var created = File.GetCreationTimeUtc(file);
+                var startUtc = created > DateTime.MinValue ? new DateTimeOffset(created, TimeSpan.Zero) : DateTimeOffset.UtcNow;
+                _ringBuffer.RegisterActiveSegment(index, file, startUtc);
+                _registeredSegmentIndices.Add(index);
             }
         }
     }

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Data.Sqlite;
+using NAudio.Wave;
 using OwlRec.Core.Capture;
 using OwlRec.Core.Games;
 using OwlRec.Core.Models;
@@ -10,6 +11,67 @@ namespace OwlRec.Core.Tests;
 
 public class SettingsAndAudioTests
 {
+    [Fact]
+    public void WasapiAudioSource_KeepsFramesContinuousAcrossBatchedCallbacks()
+    {
+        var capture = new TestAudioCapture();
+        using var source = WasapiAudioPipeMixer.AudioSourceStream.FromCapture(capture, 1f);
+        var frame = new float[WasapiAudioPipeMixer.SampleRate * WasapiAudioPipeMixer.Channels / 50];
+
+        capture.Push(40, 0.25f);
+        Assert.Equal(0, source.ReadScaledSamples(frame, frame.Length));
+        capture.Push(40, 0.25f);
+
+        for (var batch = 0; batch < 5; batch++)
+        {
+            for (var tick = 0; tick < 2; tick++)
+            {
+                Assert.Equal(frame.Length, source.ReadScaledSamples(frame, frame.Length));
+                Assert.All(frame, sample => Assert.Equal(0.25f, sample));
+            }
+            capture.Push(40, 0.25f);
+        }
+    }
+
+    [Fact]
+    public void WasapiAudioSource_OnlyDiscardsOldestAudioWhenTheBufferOverflows()
+    {
+        var capture = new TestAudioCapture();
+        using var source = WasapiAudioPipeMixer.AudioSourceStream.FromCapture(capture, 1f);
+        var frame = new float[WasapiAudioPipeMixer.SampleRate * WasapiAudioPipeMixer.Channels / 50];
+
+        capture.Push(80, 0.25f);
+        capture.Push(180, 0.5f);
+
+        for (var tick = 0; tick < 12; tick++)
+        {
+            var expected = tick < 3 ? 0.25f : 0.5f;
+            Assert.Equal(frame.Length, source.ReadScaledSamples(frame, frame.Length));
+            Assert.All(frame, sample => Assert.Equal(expected, sample));
+        }
+        Assert.Equal(0, source.ReadScaledSamples(frame, frame.Length));
+    }
+
+    private sealed class TestAudioCapture : IWaveIn
+    {
+        public WaveFormat WaveFormat { get; set; } = WaveFormat.CreateIeeeFloatWaveFormat(
+            WasapiAudioPipeMixer.SampleRate, WasapiAudioPipeMixer.Channels);
+
+        public event EventHandler<WaveInEventArgs>? DataAvailable;
+        public event EventHandler<StoppedEventArgs>? RecordingStopped;
+
+        public void Push(int milliseconds, float sample)
+        {
+            var bytes = new byte[WaveFormat.ConvertLatencyToByteSize(milliseconds)];
+            MemoryMarshal.Cast<byte, float>(bytes).Fill(sample);
+            DataAvailable?.Invoke(this, new WaveInEventArgs(bytes, bytes.Length));
+        }
+
+        public void StartRecording() { }
+        public void StopRecording() => RecordingStopped?.Invoke(this, new StoppedEventArgs());
+        public void Dispose() { }
+    }
+
     [Fact]
     public async Task SavingRecordingModeUpdatesTheAlreadyDetectedGame()
     {

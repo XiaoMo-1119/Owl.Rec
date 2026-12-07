@@ -1773,7 +1773,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         if (_activeIntegration == _lolIntegration)
             await _lolIntegration.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath, probeTftOnly: false, ct);
         else if (_activeIntegration == _tftIntegration)
-            await _tftIntegration.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath, ct);
+            await _tftIntegration.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath,
+                standaloneClient: game.ProcessName.Equals("TFTClient-Win64-Shipping", StringComparison.OrdinalIgnoreCase), ct);
         else if (_activeIntegration == _cs2Integration)
             await _cs2Integration.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath, ct);
         else
@@ -1785,6 +1786,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         await _opGate.WaitAsync();
         try
         {
+            if (_currentGame?.ProcessId != game.ProcessId) return;
             if (_pendingModePromptGame is not null)
             {
                 _pendingModePromptGame = null;
@@ -1795,12 +1797,14 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (_activeIntegration is not null)
             {
                 var integration = _activeIntegration;
+                _activeIntegration = null;
                 DetachIntegration(integration);
                 if (UsesBufferedFullMatch(integration.GameId))
                     integration.MatchEnded += CaptureResult;
                 try { await integration.StopMonitoringAsync(); }
+                catch (Exception ex) { ReportRecordingError(ex); }
                 finally { integration.MatchEnded -= CaptureResult; }
-                _activeIntegration = null;
+                if (integration == _tftIntegration) result ??= _tftIntegration.LastMatchResult;
             }
 
             CompleteGameMatchClock(result, result?.TimestampUtc ?? DateTimeOffset.UtcNow);
@@ -1815,7 +1819,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 await FlushHighlightsAsync();
             }
 
-            if (_recorder.IsRunning)
+            if (_recorder.IsRunning || _recorder.MatchStartUtc.HasValue)
             {
                 var saved = await _recorder.StopAndFinalizeMatchAsync();
                 if (saved is not null)
@@ -1828,22 +1832,34 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 }
             }
 
-            CleanupActiveHighlightSession();
-            _recorder.GameMatchClock = null;
-            _clipsWaitingForMatchDuration.Clear();
-            _currentGame = null;
-            _gameSession = null;
-            _isManualRecording = false;
-            _isStandbyMode = false;
-            _manualStartUtc = null;
-            _manualReturnMode = null;
-            PublishStatus();
-
             void CaptureResult(MatchResultInfo end) => result = end;
+        }
+        catch (Exception ex)
+        {
+            ReportRecordingError(ex);
         }
         finally
         {
-            _opGate.Release();
+            try
+            {
+                if (_currentGame?.ProcessId == game.ProcessId)
+                {
+                    CleanupActiveHighlightSession();
+                    _recorder.GameMatchClock = null;
+                    _clipsWaitingForMatchDuration.Clear();
+                    _currentGame = null;
+                    _gameSession = null;
+                    _isManualRecording = false;
+                    _isStandbyMode = false;
+                    _manualStartUtc = null;
+                    _manualReturnMode = null;
+                    PublishStatus();
+                }
+            }
+            finally
+            {
+                _opGate.Release();
+            }
         }
     }
 
@@ -2003,6 +2019,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (!UsesBufferedFullMatch(info.GameId)) CleanupActiveHighlightSession();
             if (_currentGame.Profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights)
             {
+                if (info.GameId == "tft" && !_recorder.IsRunning && !_isManualRecording)
+                    await StartGameCaptureAsync(_currentGame, RecordingMode.ReplayBufferAndHighlights, CancellationToken.None);
+
                 if (_activeHighlightSession is null)
                     StartNewHighlightSession(info.GameId, info.GameName, info.Metadata, matchStartUtc);
                 else if (info.Metadata is not null)
@@ -2112,10 +2131,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         try
         {
             await FlushHighlightsAsync();
-            if (_currentGame?.Profile.RecordingMode == RecordingMode.FullMatch && _recorder.IsRunning && !_isManualRecording)
+            if (_currentGame?.Profile.RecordingMode == RecordingMode.FullMatch && _recorder.MatchStartUtc.HasValue && !_isManualRecording)
             {
-                if (keepBufferRunning && !_recorder.MatchStartUtc.HasValue) return;
-                var endUtc = keepBufferRunning ? result.TimestampUtc : (DateTimeOffset?)null;
+                var endUtc = keepBufferRunning || result.GameId == "tft" ? result.TimestampUtc : (DateTimeOffset?)null;
                 var saved = await _recorder.FinalizeMatchAsync(result.TitleHint, result.Metadata, endUtc, keepBufferRunning);
                 if (saved is not null)
                 {
@@ -2274,7 +2292,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private async Task HandleCoalescedHighlightAsync(CoalescedHighlightWindow window)
     {
-        if (!_recorder.IsRunning) return;
+        if (!_recorder.IsRunning && !(window.GameId == "tft" && IsCurrentGame("tft"))) return;
 
         var gameName = _currentGame?.Profile.DisplayName ?? window.GameId;
         var summary = string.Join(" · ", window.Events.Select(e => e.Label).Distinct().Take(3));
