@@ -102,7 +102,7 @@ function MatchPortrait({ clip }: { clip: ClipRecord }) {
   if (url && url !== failedUrl) {
     return (
       <img src={url} alt={champion?.championName || clip.gameName} onError={() => setFailedUrl(url)}
-        className="match-portrait rounded border border-[#C89B3C]/70 object-cover bg-[#0D0F10] shadow" />
+        className="match-portrait rounded object-cover bg-[#0D0F10]" />
     );
   }
   return (
@@ -205,7 +205,7 @@ function MatchRow({
             <img
               src={thumbUrl}
               alt={clip.title}
-              className={`clip-thumb-img w-full h-full object-cover ${clip.fileMissing ? 'opacity-35 grayscale' : ''}`}
+              className={`w-full h-full object-cover ${clip.fileMissing ? 'opacity-35 grayscale' : ''}`}
               loading="lazy"
             />
           ) : (

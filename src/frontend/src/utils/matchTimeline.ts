@@ -159,6 +159,7 @@ export function selectionRanges(playback: { slices: MatchSlice[] } | undefined, 
     const endSeconds = slice.videoStart + (to - slice.playbackStart);
     return [{
       startSeconds, endSeconds, segmentId: slice.segmentId,
+      ...(slice.sourceClipId ? { sourceClipId: slice.sourceClipId } : {}),
       gameStartSeconds: gameTimeAt(slice, startSeconds), gameEndSeconds: gameTimeAt(slice, endSeconds),
     }];
   });

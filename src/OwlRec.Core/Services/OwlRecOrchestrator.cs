@@ -850,6 +850,14 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         var gameId = _currentGame?.Profile.GameId ?? "generic";
         var gameName = _currentGame?.Profile.DisplayName ?? (_isStandbyMode ? "待機錄影" : "即時重播");
 
+        var acceptedTitle = _settings.Language switch
+        {
+            "en" => "Replay marked",
+            "zh-CN" => "已标记即时回放",
+            _ => "已標記即時重播"
+        };
+        ToastRequested?.Invoke(new ToastNotificationEvent(acceptedTitle, string.Empty, "bookmark"));
+
         if (postSec > 0) await Task.Delay(TimeSpan.FromSeconds(postSec), ct);
 
         var end = triggerUtc.AddSeconds(postSec);
@@ -875,13 +883,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             if (clip is not null)
             {
-                var summary = _settings.Language switch
-                {
-                    "en" => "Replay saved",
-                    "zh-CN" => "已保存回放",
-                    _ => "已儲存重播"
-                };
-                await PersistAndNotifyClipAsync(clip, summary, ct, isAutoEvent: false);
+                await PersistAndNotifyClipAsync(clip, string.Empty, ct, emitToast: false);
             }
             else
             {

@@ -12,6 +12,12 @@ export interface LibraryEntry {
   members: ClipRecord[];
 }
 
+export function gameSessionRepresentative(clips: ClipRecord[]) {
+  return clips.find(c => !c.fileMissing && c.clipType === 'AutoHighlight')
+    ?? clips.find(c => !c.fileMissing && c.clipType === 'FullMatch')
+    ?? clips.find(c => !c.fileMissing) ?? clips[0];
+}
+
 export function groupGameSessionClips(clips: ClipRecord[], enabled: boolean): LibraryEntry[] {
   const groups = new Map<string, ClipRecord[]>();
   for (const clip of clips) {
@@ -23,9 +29,7 @@ export function groupGameSessionClips(clips: ClipRecord[], enabled: boolean): Li
   }
   return [...groups].map(([key, members]) => {
     if (members.length === 1) return { key, clip: members[0], members };
-    const representative = members.find(c => !c.fileMissing && c.clipType === 'AutoHighlight')
-      ?? members.find(c => !c.fileMissing && c.clipType === 'FullMatch')
-      ?? members.find(c => !c.fileMissing) ?? members[0];
+    const representative = gameSessionRepresentative(members);
     const session = buildGameSessionTimeline(members);
     return {
       key,

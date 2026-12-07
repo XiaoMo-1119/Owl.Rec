@@ -33,7 +33,10 @@ public partial class ToastWindow : Window
             {
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
             };
-            fadeOut.Completed += (_, _) => Hide();
+            fadeOut.Completed += (_, _) =>
+            {
+                if (!_hideTimer.IsEnabled) Hide();
+            };
             BeginAnimation(OpacityProperty, fadeOut);
         };
     }
@@ -147,8 +150,7 @@ public partial class ToastWindow : Window
 
         ApplyNativeScale(scale);
 
-        Left = Math.Max(workArea.Left + 8, workArea.Right - Width - 16);
-        Top = Math.Clamp(workArea.Top + 16 + Math.Max(0, topOffset), workArea.Top + 8, Math.Max(workArea.Top + 8, workArea.Bottom - Height - 8));
+        SetVerticalOffset(topOffset);
 
         _hideTimer.Stop();
         BeginAnimation(OpacityProperty, null);
@@ -159,6 +161,13 @@ public partial class ToastWindow : Window
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
         });
         _hideTimer.Start();
+    }
+
+    public void SetVerticalOffset(double topOffset)
+    {
+        var workArea = SystemParameters.WorkArea;
+        Left = Math.Max(workArea.Left + 8, workArea.Right - Width - 16);
+        Top = Math.Clamp(workArea.Top + 16 + Math.Max(0, topOffset), workArea.Top + 8, Math.Max(workArea.Top + 8, workArea.Bottom - Height - 8));
     }
 
     [DllImport("user32.dll")]

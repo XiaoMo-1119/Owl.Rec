@@ -267,17 +267,17 @@ export function VideoPlayer({
       {!playing && !showMissingOverlay && (
         <button
           onClick={onTogglePlayback}
-          className="absolute w-14 h-14 rounded-full bg-gradient-to-br from-[#6366F1] via-[#7C6BF6] to-[#8B5CF6] border border-white/40 flex items-center justify-center text-white shadow-[0_10px_30px_rgba(99,102,241,0.55)] hover:brightness-110 active:brightness-95 transition-[filter,box-shadow] duration-150 cursor-pointer"
+          className="btn-press absolute w-14 h-14 rounded-full bg-gradient-to-br from-[#6366F1] via-[#7C6BF6] to-[#8B5CF6] border border-white/40 hover:border-white/70 flex items-center justify-center text-white shadow-[0_10px_30px_rgba(99,102,241,0.55)] cursor-pointer"
           title={t('player.play')}
         >
           <Play className="w-6 h-6 fill-white stroke-white ml-0.5" strokeWidth={1.5} />
         </button>
       )}
 
-      {/* Custom Frosted Control Dock */}
+      {/* Playback controls */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`absolute bottom-3 left-3 right-3 dpm-glass-popover rounded-lg px-3.5 py-2.5 space-y-2 transition-opacity duration-200 ${
+        className={`absolute bottom-3 left-3 right-3 video-control-surface rounded-lg px-3.5 py-2.5 space-y-2 transition-opacity duration-200 ${
           controlsVisible || !playing ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
@@ -287,7 +287,7 @@ export function VideoPlayer({
           onMouseDown={startScrub}
           className="relative h-2.5 flex items-center cursor-pointer group/seek"
         >
-          <div className="w-full h-1 group-hover/seek:h-1.5 rounded-full bg-white/[0.15] overflow-hidden transition-[height] duration-150">
+          <div className="w-full h-1.5 rounded-full bg-white/[0.15] group-hover/seek:bg-white/[0.22] overflow-hidden transition-colors">
             <div
               style={{ width: `${pct}%` }}
               className="h-full bg-gradient-to-r from-[#818CF8] via-[#A6B0F2] to-[#82DBF7] shadow-[0_0_10px_rgba(130,219,247,0.65)]"
@@ -295,7 +295,7 @@ export function VideoPlayer({
           </div>
           <div
             style={{ left: `${pct}%` }}
-            className="absolute -translate-x-1/2 w-3 h-3 rounded-full bg-white shadow-[0_0_10px_rgba(166,176,242,0.9)] opacity-0 group-hover/seek:opacity-100 transition-opacity"
+            className="absolute -ml-1.5 w-3 h-3 rounded-full bg-white shadow-[0_0_10px_rgba(166,176,242,0.9)] opacity-0 group-hover/seek:opacity-100 transition-opacity"
           />
         </div>
 
@@ -370,7 +370,7 @@ export function VideoPlayer({
                 {playbackRate}x
               </button>
               {speedOpen && (
-                <div className="modal-enter dpm-glass-popover absolute bottom-full right-0 mb-2 py-1 rounded-md min-w-[76px] max-h-56 overflow-y-auto z-30">
+                <div className="tab-fade video-control-surface absolute bottom-full right-0 mb-2 py-1 rounded-md min-w-[76px] max-h-56 overflow-y-auto z-30">
                   {SPEED_PRESETS.map((r) => (
                     <button
                       key={r}

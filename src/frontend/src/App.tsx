@@ -12,8 +12,7 @@ import { TitleBar } from './components/TitleBar';
 import { UpdateReadyModal } from './components/UpdateReadyModal';
 import { I18nProvider, labelsFor, useI18n } from './i18n';
 import { ClipDetailPage } from './pages/ClipDetailPage';
-import { GameSessionPage } from './pages/GameSessionPage';
-import { gameSessionKey } from './utils/gameSessions';
+import { gameSessionKey, gameSessionRepresentative } from './utils/gameSessions';
 import { EditorPage } from './pages/EditorPage';
 import { GamesPage } from './pages/GamesPage';
 import { LibraryPage, type LibraryFilterTab } from './pages/LibraryPage';
@@ -302,6 +301,7 @@ export function App() {
   const selectedSessionClips = useMemo(() => selectedSessionKey
     ? allKnownClips.filter(clip => !clip.deletedAtUtc && gameSessionKey(clip) === selectedSessionKey)
     : [], [allKnownClips, selectedSessionKey]);
+  const detailClip = selectedClip ?? gameSessionRepresentative(selectedSessionClips);
 
   const openLibraryClip = (clip: ClipRecord) => {
     const key = selectedType === 'TRASH' ? undefined : gameSessionKey(clip);
@@ -662,30 +662,25 @@ export function App() {
                   : selectedSessionClips.length ? `session-${selectedSessionKey}` : tab : tab}
                 className="page-enter h-full w-full"
               >
-                {tab === 'library' && selectedClip ? (
+                {tab === 'library' && detailClip ? (
                 <ClipDetailPage
-                  clip={selectedClip}
+                  clip={detailClip}
+                  sessionClips={!selectedClip && selectedSessionClips.length > 1 ? selectedSessionClips : undefined}
                   selectionExports={selectionExports}
                   recentExports={allKnownClips.filter((item) =>
                     item.clipType === 'TrimmedExport' && !item.fileMissing && !item.deletedAtUtc)
                     .sort((a, b) => Date.parse(b.createdAtUtc) - Date.parse(a.createdAtUtc)).slice(0, 8)}
                   trashRetentionDays={settings.trashRetentionDays ?? 7}
                   mediaServerBaseUrl={mediaBaseUrl}
-                  onBack={() => setSelectedClip(null)}
+                  onBack={() => selectedClip ? setSelectedClip(null) : setSelectedSessionKey(undefined)}
                   onOpenClip={setSelectedClip}
                   onClipUpdated={(updated) => {
                     setSelectedClip((prev) => (prev && prev.id === updated.id ? updated : prev));
                     setAllKnownClips((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
                   }}
                   onDeleteClip={handleDeleteClip}
-                  onNotify={notify}
-                />
-              ) : tab === 'library' && selectedSessionClips.length > 0 ? (
-                <GameSessionPage
-                  clips={selectedSessionClips}
-                  mediaServerBaseUrl={mediaBaseUrl}
-                  selectionExports={selectionExports}
-                  onBack={() => setSelectedSessionKey(undefined)}
+                  onDeleteClipsBatch={handleDeleteClipsBatch}
+                  onSetFavoriteBatch={handleSetFavoriteBatch}
                   onNotify={notify}
                 />
               ) : tab === 'library' ? (

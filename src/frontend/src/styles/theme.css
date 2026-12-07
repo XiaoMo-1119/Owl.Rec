@@ -91,6 +91,13 @@
     border: 1px solid rgba(255, 255, 255, 0.16);
   }
 
+  /* Keep playback controls and the timeline on a flat surface. */
+  .video-control-surface {
+    background-color: #0e1220;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+  }
+
   /* Both library views use purple until the game reports a result. */
   .clip-card[data-clip-type] {
     --clip-accent: #c084fc;
@@ -99,8 +106,6 @@
     --neon-bottom-color: var(--neon-color);
     --neon-bottom-glow: var(--neon-glow);
     background: linear-gradient(90deg, color-mix(in srgb, var(--clip-accent) 14%, transparent) 0%, rgba(16, 20, 32, 0.62) 38%, rgba(14, 18, 28, 0.72) 100%);
-    backdrop-filter: blur(16px) saturate(135%);
-    -webkit-backdrop-filter: blur(16px) saturate(135%);
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.10), 0 6px 20px rgba(0, 0, 0, 0.25);
   }
 
@@ -302,13 +307,13 @@
     background: #ffe09e;
   }
 
-  /* Emil Kowalski tactile button press */
+  /* Keep button geometry fixed when pressed, including at fractional zoom. */
   .btn-press {
-    transition: transform 150ms var(--ease-out), background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease;
   }
 
   .btn-press:active:not(:disabled) {
-    transform: scale(0.97);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.34);
   }
 
   .modal-enter {
@@ -324,11 +329,11 @@
   }
 
   .clip-card {
-    transition: transform 160ms var(--ease-out), border-color 160ms ease, background-color 160ms ease;
+    transition: border-color 160ms ease, background-color 160ms ease;
   }
 
   .card-hover-lift {
-    transition: transform 160ms var(--ease-out), border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+    transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
   }
 
   .lang-glow-frame {
@@ -336,10 +341,6 @@
     padding: 2px;
     background: linear-gradient(135deg, rgba(166, 176, 242, 0.45), rgba(130, 219, 247, 0.35), rgba(192, 132, 252, 0.4));
     box-shadow: 0 0 16px rgba(130, 219, 247, 0.2), inset 0 0 10px rgba(166, 176, 242, 0.14);
-  }
-
-  .clip-thumb-img {
-    transition: transform 220ms var(--ease-out);
   }
 
   .mode-card-unsupported {
@@ -386,16 +387,10 @@
 
 @media (hover: hover) and (pointer: fine) {
   .clip-card:hover {
-    transform: translateY(-1px);
     border-color: rgba(255, 255, 255, 0.18);
   }
 
-  .clip-card:hover .clip-thumb-img {
-    transform: scale(1.02);
-  }
-
   .card-hover-lift:hover {
-    transform: translateY(-2px);
     border-color: rgba(166, 176, 242, 0.34);
     box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42), 0 0 16px rgba(129, 140, 248, 0.12);
   }
@@ -405,7 +400,6 @@
   .btn-press,
   .clip-card,
   .card-hover-lift,
-  .clip-thumb-img,
   .modal-enter,
   .page-enter,
   .tab-fade {

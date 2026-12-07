@@ -481,7 +481,6 @@ const DICT = {
     'session.matchTime': '對局 {n} 時間',
     'session.playAll': '播放全部片段',
     'session.previewSelection': '預覽裁切區間',
-    'session.noPlayableVideo': '目前沒有可播放的片段。',
 
     // Modals
     'close.title': '關閉 Owl.Rec 視窗',
@@ -975,7 +974,6 @@ const DICT = {
     'session.matchTime': '对局 {n} 时间',
     'session.playAll': '播放全部片段',
     'session.previewSelection': '预览裁切区间',
-    'session.noPlayableVideo': '当前没有可播放的片段。',
 
     'close.title': '关闭 Owl.Rec 窗口',
     'close.desc': '要将 Owl.Rec 缩小到系统托盘继续后台检测录制，还是直接退出程序？',
@@ -1468,7 +1466,6 @@ const DICT = {
     'session.matchTime': 'Match {n} time',
     'session.playAll': 'Play all segments',
     'session.previewSelection': 'Preview selection',
-    'session.noPlayableVideo': 'No playable segments.',
 
     'close.title': 'Close Owl.Rec Window',
     'close.desc': 'Minimize Owl.Rec to the system tray to keep detecting games, or exit completely?',

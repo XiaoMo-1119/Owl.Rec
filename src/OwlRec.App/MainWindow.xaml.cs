@@ -36,6 +36,7 @@ public partial class MainWindow : Window
     private readonly TrayIconService _trayService;
     private readonly SoundFeedbackService _soundService;
     private readonly ToastWindow _toastWindow;
+    private readonly ToastWindow _automaticToastWindow;
     private readonly ModePickerWindow _modePickerWindow;
     private readonly WebBridgeService _bridge;
     private GlobalHotkeyService? _hotkeys;
@@ -70,7 +71,11 @@ public partial class MainWindow : Window
         _trayService = new TrayIconService();
         _soundService = new SoundFeedbackService();
         _toastWindow = new ToastWindow();
+        _automaticToastWindow = new ToastWindow();
         _modePickerWindow = new ModePickerWindow();
+        _toastWindow.IsVisibleChanged += (_, _) => PositionToastWindows();
+        _modePickerWindow.IsVisibleChanged += (_, _) => PositionToastWindows();
+        _modePickerWindow.SizeChanged += (_, _) => PositionToastWindows();
         _modePickerWindow.OptionClicked += _ =>
         {
             if (_orchestrator.CurrentSettings.EnableSoundFeedback)
@@ -97,8 +102,7 @@ public partial class MainWindow : Window
                     "en" => ("OSD Scale Preview", $"Current OSD scale: {scale}% · In-game sample"),
                     _ => ("通知縮放預覽", $"目前 OSD 比例 {scale}% · 遊戲內通知範例")
                 };
-                var offset = _modePickerWindow.IsVisible ? _modePickerWindow.ActualHeight + 8 : 0;
-                _toastWindow.ShowToast(title, subtitle, "info", offset, scale);
+                ShowOverlayToast(_toastWindow, title, subtitle, "info", scale);
             }));
 
         _orchestrator.StatusChanged += OnStatusChanged;
@@ -760,12 +764,27 @@ public partial class MainWindow : Window
         if (showToast)
         {
             var notifyScale = settings.NotificationScalePercent;
-            Dispatcher.BeginInvoke(() =>
-            {
-                var offset = _modePickerWindow.IsVisible ? _modePickerWindow.ActualHeight + 8 : 0;
-                _toastWindow.ShowToast(toast.Title, toast.Subtitle, toast.AccentKind, offset, notifyScale);
-            });
+            var window = category == ToastCategory.Manual ? _toastWindow : _automaticToastWindow;
+            Dispatcher.BeginInvoke(() => ShowOverlayToast(window, toast.Title, toast.Subtitle, toast.AccentKind, notifyScale));
         }
+    }
+
+    private void ShowOverlayToast(ToastWindow window, string title, string subtitle, string accent, int scale)
+    {
+        window.ShowToast(title, subtitle, accent, GetToastOffset(window), scale);
+        PositionToastWindows();
+    }
+
+    private double GetToastOffset(ToastWindow window)
+    {
+        var offset = _modePickerWindow.IsVisible ? _modePickerWindow.ActualHeight + 8 : 0;
+        return window == _automaticToastWindow && _toastWindow.IsVisible ? offset + _toastWindow.Height : offset;
+    }
+
+    private void PositionToastWindows()
+    {
+        if (_toastWindow.IsVisible) _toastWindow.SetVerticalOffset(GetToastOffset(_toastWindow));
+        if (_automaticToastWindow.IsVisible) _automaticToastWindow.SetVerticalOffset(GetToastOffset(_automaticToastWindow));
     }
 
     private void OnModePromptRequested(GameModePromptEvent prompt)
@@ -845,6 +864,7 @@ public partial class MainWindow : Window
         _hotkeys?.Dispose();
         _trayService.Dispose();
         _toastWindow.Close();
+        _automaticToastWindow.Close();
         _modePickerWindow.Close();
         await _mediaServer.DisposeAsync();
         await _orchestrator.DisposeAsync();

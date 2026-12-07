@@ -117,7 +117,7 @@ export function ClipCard({
           <img
             src={thumbUrl}
             alt={clip.title}
-            className={`clip-thumb-img w-full h-full object-cover ${clip.fileMissing ? 'opacity-40 grayscale' : ''}`}
+            className={`w-full h-full object-cover ${clip.fileMissing ? 'opacity-40 grayscale' : ''}`}
             loading="lazy"
           />
         ) : (
@@ -200,7 +200,7 @@ export function ClipCard({
               <img
                 src={champIconUrl}
                 alt={clip.metadata?.championName ?? 'Champion'}
-                className="w-10 h-10 rounded border border-[#C89B3C]/80 object-cover shadow-md shrink-0 bg-[#0D0F10]"
+                className="w-10 h-10 rounded object-cover shrink-0 bg-[#0D0F10]"
               />
             )}
             <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-[#060708]/85 text-[#E8E8E8] font-medium truncate max-w-[150px]">
