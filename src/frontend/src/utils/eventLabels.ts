@@ -41,6 +41,28 @@ export function selectionNames(clip: ClipRecord, language: AppLanguage): Selecti
   };
 }
 
+// Older exports stored each short label only once. Upgrade the display only
+// when the stored title still matches the old generated title exactly.
+export function withExportCounts(clip: ClipRecord): ClipRecord {
+  if (clip.clipType !== 'TrimmedExport' || clip.events.length < 2) return clip;
+  const subject = clip.metadata?.championName?.trim() || clip.gameName.trim();
+  const prefix = subject ? subject + ' · ' : '';
+  if (!clip.title.startsWith(prefix)) return clip;
+  const ordered = [...clip.events].sort((a, b) => a.offsetSeconds - b.offsetSeconds);
+  for (const language of ['zh-TW', 'zh-CN', 'en'] as const) {
+    const { events } = selectionNames(clip, language);
+    const counts = new Map<string, number>();
+    for (const event of ordered) {
+      const label = events[event.id].trim();
+      if (label) counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    if (prefix + [...counts.keys()].join('+') !== clip.title) continue;
+    const summary = [...counts].map(([label, n]) => n > 1 ? label + 'x' + n : label).join('+');
+    return { ...clip, title: prefix + summary };
+  }
+  return clip;
+}
+
 function mapRiotEntityName(raw: string, language: AppLanguage): string {
   const s = raw.trim();
   if (!s) return s;

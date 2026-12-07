@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { version as buildVersion } from '../package.json';
 import { useSelectionExports } from './utils/useSelectionExports';
+import { withExportCounts } from './utils/eventLabels';
 import { api, bridge } from './api/bridge';
 import { CloseConfirmModal } from './components/CloseConfirmModal';
 import { DisclaimerModal } from './components/DisclaimerModal';
@@ -124,8 +125,8 @@ export function App() {
       api.listClips({}),
       api.listClips({ trashOnly: true }),
     ]);
-    setAllKnownClips(allRes.clips);
-    setTrashedClips(trashRes.clips);
+    setAllKnownClips(allRes.clips.map(withExportCounts));
+    setTrashedClips(trashRes.clips.map(withExportCounts));
     setUsedStorageBytes(allRes.usedStorageBytes);
   }, []);
 
@@ -223,7 +224,8 @@ export function App() {
       setAllKnownClips((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
       void reloadAllClips();
     });
-    const offUpdated = bridge.on<ClipRecord>('clip:updated', (updated) => {
+    const offUpdated = bridge.on<ClipRecord>('clip:updated', (record) => {
+      const updated = withExportCounts(record);
       setAllKnownClips((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
       setSelectedClip((cur) => (cur && cur.id === updated.id ? updated : cur));
     });

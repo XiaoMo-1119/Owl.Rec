@@ -56,9 +56,6 @@ export function ClipCard({
     const elapsedDays = (Date.now() - new Date(clip.deletedAtUtc).getTime()) / 86400000;
     return Math.max(0, Math.ceil(trashRetentionDays - elapsedDays));
   })();
-  const result = clip.metadata?.result;
-  const isWin = result === 'Win';
-  const isLose = result === 'Lose';
   const hasKda = clip.metadata?.kills !== undefined && clip.metadata?.kills !== null;
   const chapterCount = clip.metadata?.chapters?.length ?? 0;
 
@@ -86,16 +83,6 @@ export function ClipCard({
   });
 
   const groupedEvents = groupClipEvents(clip.events);
-  const rowWash = isWin ? 'dpm-row-win' : isLose ? 'dpm-row-loss' : 'dpm-row-neutral';
-  const neonBottomClass = isWin
-    ? 'neon-edge-bottom--win'
-    : isLose
-    ? 'neon-edge-bottom--loss'
-    : clip.isFavorite || clip.clipType === 'ManualReplay'
-    ? 'neon-edge-bottom--gold'
-    : clip.clipType === 'AutoHighlight'
-    ? 'neon-edge-bottom--violet'
-    : 'neon-edge-bottom--cyan';
 
   const handlePrimaryClick = () => {
     if (selectionMode) {
@@ -108,7 +95,8 @@ export function ClipCard({
   return (
     <div
       onClick={selectionMode ? () => onToggleSelect(clip.id) : undefined}
-      className={`clip-card neon-edge-bottom ${neonBottomClass} group relative rounded-md ${rowWash} flex flex-col ${
+      data-clip-type={clip.clipType}
+      className={`clip-card neon-edge-bottom group relative rounded-md flex flex-col ${
         isSelected
           ? 'ring-2 ring-[#A6B0F2] border-[#A6B0F2]/60'
           : 'border border-white/[0.09]'

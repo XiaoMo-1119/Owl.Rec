@@ -61,13 +61,31 @@ public class ClipSelectionTests
             """{"fallback":"片段","events":{"k":"擊殺","k2":"擊殺","d":"陣亡","v":"勝利"}}""", OwlJsonOptions.Default);
         var output = new ClipRecord();
         ClipSelection.Rebase(source, output, [new VideoRange(0, 52)], names);
-        Assert.Equal("亞菲利歐 · 擊殺+陣亡", output.Title);
+        Assert.Equal("亞菲利歐 · 擊殺x2+陣亡", output.Title);
         Assert.Equal(3, output.Events.Count);
         Assert.Equal("擊殺 路西恩（電腦）", output.Events[0].Label);
         Assert.EndsWith("(Discord 10MB)", source.Title);
         var empty = new ClipRecord();
         ClipSelection.Rebase(source, empty, [new VideoRange(0, 30)], names);
         Assert.Equal("亞菲利歐 · 片段", empty.Title);
+    }
+
+    [Fact]
+    public void CountsOnlySelectedObjectivesAndCountsBoundaryEventsOnce()
+    {
+        var source = new ClipRecord
+        {
+            Metadata = new ClipMetadata { ChampionName = "亞菲利歐" },
+            Events = Enumerable.Range(1, 4).Select(i => new TimelineEvent(
+                $"g{i}", "s", TimelineEventType.Objective, "擊殺虛空幼蟲", i, DateTimeOffset.UtcNow)).ToList()
+        };
+        var names = new SelectionNames("片段", source.Events.ToDictionary(ev => ev.Id, _ => "虛空幼蟲"));
+        var output = new ClipRecord();
+        ClipSelection.Rebase(source, output, [new VideoRange(0, 2), new VideoRange(2, 3)], names);
+        Assert.Equal("亞菲利歐 · 虛空幼蟲x3", output.Title);
+        Assert.Equal(3, output.Events.Count);
+        ClipSelection.Rebase(source, output, [new VideoRange(0, 1)], names);
+        Assert.Equal("亞菲利歐 · 虛空幼蟲", output.Title);
     }
 
     [Fact]

@@ -122,17 +122,6 @@ function MatchRow({
   })();
   const result = clip.metadata?.result;
   const isWin = result === 'Win';
-  const isLose = result === 'Lose';
-  const rowClass = isWin ? 'dpm-row-win' : isLose ? 'dpm-row-loss' : 'dpm-row-neutral';
-  const neonLeftClass = isWin
-    ? 'neon-edge-left--win'
-    : isLose
-    ? 'neon-edge-left--loss'
-    : clip.isFavorite || clip.clipType === 'ManualReplay'
-    ? 'neon-edge-left--gold'
-    : clip.clipType === 'AutoHighlight'
-    ? 'neon-edge-left--purple'
-    : 'neon-edge-left--cyan';
   const hasKda = clip.metadata?.kills !== undefined && clip.metadata?.kills !== null;
   const chapterCount = clip.metadata?.chapters?.length ?? 0;
   const groupedEvents = groupClipEvents(clip.events);
@@ -163,7 +152,8 @@ function MatchRow({
   return (
     <div
       onClick={() => (selectionMode ? onToggleSelect(clip.id) : onOpenClip(clip))}
-      className={`clip-card neon-edge-left ${neonLeftClass} group min-h-[76px] rounded-md ${rowClass} border flex items-stretch cursor-pointer ${
+      data-clip-type={clip.clipType}
+      className={`clip-card neon-edge-left group min-h-[76px] rounded-md border flex items-stretch cursor-pointer ${
         isSelected ? 'ring-2 ring-[#A6B0F2] border-[#A6B0F2]/60' : 'border-white/[0.09]'
       }`}
     >
@@ -930,8 +920,8 @@ export function LibraryPage({
                   }`}
                 >
                   {tab.id === 'ALL' && <Film className="w-3 h-3 text-[#A6B0F2]" />}
-                  {tab.id === 'RECORDINGS' && <Video className="w-3 h-3 text-emerald-300" />}
-                  {tab.id === 'TrimmedExport' && <Scissors className="w-3 h-3 text-[#82DBF7]" />}
+                  {tab.id === 'RECORDINGS' && <Video className="w-3 h-3 text-[var(--dpm-cyan)]" />}
+                  {tab.id === 'TrimmedExport' && <Scissors className="w-3 h-3 text-emerald-300" />}
                   {tab.id === 'FAVORITES' && <Star className="w-3 h-3 text-[#FFD47D]" />}
                   {tab.label}
                 </button>

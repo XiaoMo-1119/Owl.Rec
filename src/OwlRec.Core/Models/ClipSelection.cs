@@ -81,7 +81,9 @@ internal static class ClipSelection
         var ordered = selected.OrderBy(ev => ev.OffsetSeconds).ToList();
         var eventNames = ordered.Select(ev => names?.Events?.GetValueOrDefault(ev.Id) ?? ev.Label)
             .Where(name => !string.IsNullOrWhiteSpace(name))
-            .Select(name => name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            .GroupBy(name => name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.Count() > 1 ? $"{group.Key}x{group.Count()}" : group.Key)
+            .ToList();
         var subject = source.Metadata?.ChampionName?.Trim();
         if (string.IsNullOrEmpty(subject)) subject = source.GameName.Trim();
         var summary = eventNames.Count == 0 ? names?.Fallback : string.Join("+", eventNames);
