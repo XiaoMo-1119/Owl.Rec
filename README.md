@@ -33,7 +33,7 @@
 
 ## ⭐ Star 趨勢
 
-如果 **Owl.Rec** 幫你留住了精彩的五連殺與殘局瞬間，歡迎在 GitHub 上點亮 Star！這是對獨立開發者最直接的支持，也能讓更多玩家認識它。
+如果 **Owl.Rec** 幫你留住了精彩的五連殺與殘局瞬間，歡迎在 GitHub 上點亮 Star！這是對這個軟體最直接的支持，也能讓更多玩家認識它。
 
 <a href="https://www.star-history.com/#XiaoMo-1119/Owl.Rec&Date">
   <picture>
