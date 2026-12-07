@@ -195,7 +195,7 @@ Owl.Rec 建置於優秀的開源生態之上：[FFmpeg](https://ffmpeg.org/)、[
 
 <a name="credits"></a>
 
-- [@stevennnccc](https://github.com/stevennnccc)
+- <a href="https://github.com/stevennnccc"><img src="docs/images/contributors/stevennnccc.jpg" width="48" height="48" align="middle" alt=""> @stevennnccc</a>
 
 歡迎透過 [GitHub Issues](https://github.com/XiaoMo-1119/Owl.Rec/issues) 回報問題或建議支援的新遊戲；如果這款免費軟體對您有幫助，也歡迎請作者喝杯咖啡：
 
