@@ -76,7 +76,6 @@ public class SettingsAndAudioTests
         Assert.Equal(13, s.SettingsSchemaVersion);
         Assert.Equal(CaptureSourceMode.GameWindowWgc, s.CaptureSource);
         Assert.False(s.OutputDirectoryIsCustom);
-        Assert.Equal("rows", s.LibraryViewMode);
         Assert.False(s.DisclaimerAccepted);
         Assert.True(s.EnableManualToastOverlay);
         Assert.True(s.EnableDetectionToast);
@@ -424,22 +423,21 @@ public class SettingsAndAudioTests
     }
 
     [Fact]
-    public async Task ResetSettings_NormalizesViewModeAndPreservesDisclaimerConsent()
+    public async Task ResetSettings_IgnoresLegacyGridPreferenceAndPreservesDisclaimerConsent()
     {
         var root = Path.Combine(Path.GetTempPath(), $"owlrec_rst_{Guid.NewGuid():N}");
         try
         {
-            await using var orchestrator = new OwlRec.Core.Services.OwlRecOrchestrator(new AppPaths(root));
-            var s = orchestrator.CurrentSettings;
-            s.DisclaimerAccepted = true;
-            s.LibraryViewMode = "GRID";
-            var saved = await orchestrator.SaveSettingsAsync(s);
-            Assert.Equal("grid", saved.LibraryViewMode);
-            Assert.True(saved.DisclaimerAccepted);
+            var paths = new AppPaths(root);
+            paths.EnsureDirectories();
+            await File.WriteAllTextAsync(paths.SettingsPath,
+                """{"libraryViewMode":"grid","disclaimerAccepted":true}""");
+            await using var orchestrator = new OwlRec.Core.Services.OwlRecOrchestrator(paths);
+            Assert.True(orchestrator.CurrentSettings.DisclaimerAccepted);
 
             var reset = await orchestrator.ResetSettingsToDefaultsAsync();
-            Assert.Equal("rows", reset.LibraryViewMode);
             Assert.True(reset.DisclaimerAccepted);
+            Assert.DoesNotContain("libraryViewMode", await File.ReadAllTextAsync(paths.SettingsPath));
         }
         finally
         {

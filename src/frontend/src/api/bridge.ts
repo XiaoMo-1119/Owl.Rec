@@ -178,7 +178,6 @@ class OwlRecBridge {
           gitHubRepo: 'XiaoMo-1119/Owl.Rec',
           autoCheckUpdates: true,
           uiZoomPercent: 100,
-          libraryViewMode: 'rows',
           disclaimerAccepted: true,
           closeBehavior: 'Ask',
           gameProfiles: [

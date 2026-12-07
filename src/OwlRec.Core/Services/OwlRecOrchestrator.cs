@@ -2133,6 +2133,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     mergedMeta.MissionName ??= existing.Metadata?.MissionName;
                     mergedMeta.SessionId = session.SessionId;
                     mergedMeta.GameSessionId = existing.Metadata?.GameSessionId;
+                    mergedMeta.GameSessionRecordingMode = existing.Metadata?.GameSessionRecordingMode;
                     mergedMeta.GameSessionStartedAtUtc = existing.Metadata?.GameSessionStartedAtUtc;
                     mergedMeta.MatchStartedAtUtc = existing.Metadata?.MatchStartedAtUtc;
                     mergedMeta.Chapters = session.Chapters.ToList();
@@ -2438,6 +2439,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
         var meta = session.LatestMetadata ?? new ClipMetadata();
         meta.SessionId = session.SessionId;
+        meta.GameSessionRecordingMode = RecordingMode.ReplayBufferAndHighlights;
         if (_recorder.GameMatchClock is { } clock && string.Equals(clock.GameId, gameId, StringComparison.OrdinalIgnoreCase))
             meta.MatchStartedAtUtc = clock.StartUtc;
         ApplyGameSessionMetadata(meta, gameId);
@@ -2590,6 +2592,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     {
         if (_gameSession is not { } session || !IsCurrentGame(gameId)) return;
         metadata.GameSessionId = session.Id;
+        metadata.GameSessionRecordingMode ??= _currentGame?.Profile.RecordingMode;
         metadata.GameSessionStartedAtUtc = session.StartedAtUtc;
     }
 

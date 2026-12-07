@@ -10,8 +10,6 @@ import {
   Download,
   Ellipsis,
   Film,
-  LayoutGrid,
-  List,
   Loader2,
   Play,
   RotateCcw,
@@ -23,12 +21,11 @@ import {
   X,
 } from 'lucide-react';
 import { formatBytes, formatDuration } from '../api/bridge';
-import { ClipCard, getMatchResult, groupClipEvents } from '../components/ClipCard';
 import { EventIcon, getEventVisual } from '../components/EventIcon';
 import { FavoriteDeleteConfirmModal } from '../components/FavoriteDeleteConfirmModal';
 import { GameIcon } from '../components/GameIcon';
 import { useI18n } from '../i18n';
-import type { ClipRecord, DownloadProgress, GameProfile, RecorderStatusSnapshot } from '../types/models';
+import type { ClipRecord, DownloadProgress, GameProfile, RecorderStatusSnapshot, TimelineEvent } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
 import { getClipTypeLabel } from '../utils/clipTypeLabel';
 import { groupGameSessionClips, type LibraryEntry } from '../utils/gameSessions';
@@ -48,16 +45,14 @@ interface LibraryPageProps {
   selectedType: LibraryFilterTab;
   searchQuery: string;
   focusSearchTick?: number;
-  viewMode: 'rows' | 'grid';
   ffmpegDownloading: DownloadProgress | null;
   onSelectGame: (gameId: string) => void;
   onSelectType: (t: LibraryFilterTab) => void;
   onSearchChange: (q: string) => void;
-  onChangeViewMode: (mode: 'rows' | 'grid') => void;
   onOpenClip: (clip: ClipRecord) => void;
-  onToggleFavorite: (clip: ClipRecord) => void;
+  onToggleFavorite: (clip: ClipRecord, members: ClipRecord[]) => Promise<void>;
   onSetFavoriteBatch: (clipIds: string[], isFavorite: boolean) => Promise<void>;
-  onCopyFile: (clip: ClipRecord) => void;
+  onCopyFile: (clip: ClipRecord, members: ClipRecord[]) => Promise<void>;
   onDeleteClip: (clip: ClipRecord) => void;
   onDeleteClipsBatch: (clipIds: string[]) => Promise<void>;
   onRestoreClip: (clip: ClipRecord) => void;
@@ -95,6 +90,25 @@ const typeTextColor = {
   ManualReplay: 'text-violet-300',
 };
 
+function getMatchResult(clip: ClipRecord): 'Win' | 'Lose' | undefined {
+  const result = clip.metadata?.result?.trim().toLowerCase();
+  if (result === 'win' || result === 'victory') return 'Win';
+  if (result === 'lose' || result === 'loss' || result === 'defeat') return 'Lose';
+  if (!result && clip.events.some(event => event.eventType === 'Victory')) return 'Win';
+  return undefined;
+}
+
+function groupClipEvents(events: TimelineEvent[]) {
+  const groups = new Map<string, { sample: TimelineEvent; count: number }>();
+  for (const event of events) {
+    const key = `${event.eventType}:${event.eventType === 'Objective' ? event.label : ''}`;
+    const group = groups.get(key);
+    if (group) group.count++;
+    else groups.set(key, { sample: event, count: 1 });
+  }
+  return Array.from(groups.values());
+}
+
 function MatchPortrait({ clip }: { clip: ClipRecord }) {
   const champion = clip.gameId === 'lol' ? clip.metadata : undefined;
   const url = useChampionIconUrl(champion?.championId, champion?.championName);
@@ -118,7 +132,7 @@ function MatchRow({
   mediaServerBaseUrl,
   selectionMode,
   isSelected,
-  sessionFileCount = 1,
+  members,
   isTrashMode = false,
   trashRetentionDays = 7,
   onToggleSelect,
@@ -133,18 +147,20 @@ function MatchRow({
   mediaServerBaseUrl: string;
   selectionMode: boolean;
   isSelected: boolean;
-  sessionFileCount?: number;
+  members: ClipRecord[];
   isTrashMode?: boolean;
   trashRetentionDays?: number;
-  onToggleSelect: (id: string) => void;
+  onToggleSelect: () => void;
   onOpenClip: (clip: ClipRecord) => void;
-  onToggleFavorite: (clip: ClipRecord) => void;
-  onCopyFile: (clip: ClipRecord) => void;
-  onDeleteClip: (clip: ClipRecord) => void;
+  onToggleFavorite: () => Promise<void>;
+  onCopyFile: () => Promise<void>;
+  onDeleteClip: () => void;
   onRestoreClip?: (clip: ClipRecord) => void;
   onPermanentDeleteClip?: (clip: ClipRecord) => void;
 }) {
   const { t, language } = useI18n();
+  const [copying, setCopying] = useState(false);
+  const [updatingFavorite, setUpdatingFavorite] = useState(false);
   const daysLeft = (() => {
     if (!isTrashMode || !clip.deletedAtUtc) return trashRetentionDays;
     const elapsedDays = (Date.now() - new Date(clip.deletedAtUtc).getTime()) / 86400000;
@@ -159,8 +175,7 @@ function MatchRow({
     formatEventLabel(sample.label, language) + (count > 1 ? ` x${count}` : ''));
   const eventSummary = eventLabels.join('\n');
 
-  const grouped = sessionFileCount > 1;
-  const typeText = grouped ? t('session.editorTitle') : getClipTypeLabel(clip, t);
+  const typeText = getClipTypeLabel(clip, t, members);
 
   const diffMin = Math.max(0, Math.floor((Date.now() - new Date(clip.createdAtUtc).getTime()) / 60000));
   const relTime =
@@ -174,7 +189,7 @@ function MatchRow({
 
   return (
     <div
-      onClick={() => (selectionMode ? onToggleSelect(clip.id) : onOpenClip(clip))}
+      onClick={() => (selectionMode ? onToggleSelect() : onOpenClip(clip))}
       data-clip-type={clip.clipType}
       data-result={result}
       className={`clip-card match-row neon-edge-left group h-[80px] rounded-md border flex items-stretch cursor-pointer ${
@@ -187,7 +202,7 @@ function MatchRow({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onToggleSelect(clip.id);
+              onToggleSelect();
             }}
             className={`w-5 h-5 shrink-0 rounded flex items-center justify-center border transition-colors ${
               isSelected
@@ -311,12 +326,21 @@ function MatchRow({
             {formatBytes(clip.fileSizeBytes)}
           </span>
 
-          {!selectionMode && !isTrashMode && !grouped && (
+          {!selectionMode && !isTrashMode && (
             <div className="flex items-center gap-0.5">
               <button
-                onClick={(e) => {
+                type="button"
+                title={t('clip.favorite')}
+                aria-pressed={clip.isFavorite}
+                disabled={updatingFavorite}
+                onClick={async (e) => {
                   e.stopPropagation();
-                  onToggleFavorite(clip);
+                  setUpdatingFavorite(true);
+                  try {
+                    await onToggleFavorite();
+                  } finally {
+                    setUpdatingFavorite(false);
+                  }
                 }}
                 className={`btn-press p-1.5 rounded hover:bg-white/[0.08] cursor-pointer ${
                   clip.isFavorite ? 'text-[#FFD47D]' : 'text-[#9B9C9E] hover:text-[#FFD47D]'
@@ -325,18 +349,28 @@ function MatchRow({
                 <Star className={`w-3.5 h-3.5 ${clip.isFavorite ? 'fill-current' : ''}`} />
               </button>
               <button
-                onClick={(e) => {
+                type="button"
+                title={t('clip.copyNamed', { title: clip.title })}
+                disabled={clip.fileMissing || copying}
+                onClick={async (e) => {
                   e.stopPropagation();
-                  onCopyFile(clip);
+                  setCopying(true);
+                  try {
+                    await onCopyFile();
+                  } finally {
+                    setCopying(false);
+                  }
                 }}
-                className="btn-press p-1.5 rounded hover:bg-white/[0.08] text-[#9B9C9E] hover:text-white cursor-pointer"
+                className="btn-press p-1.5 rounded hover:bg-white/[0.08] text-[#9B9C9E] hover:text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                <Copy className="w-3.5 h-3.5" />
+                {copying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Copy className="w-3.5 h-3.5" />}
               </button>
               <button
+                type="button"
+                title={t('clip.delete')}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onDeleteClip(clip);
+                  onDeleteClip();
                 }}
                 className="btn-press p-1.5 rounded hover:bg-[#F03A38]/15 text-[#9B9C9E] hover:text-[#F03A38] cursor-pointer"
               >
@@ -394,12 +428,10 @@ export function LibraryPage({
   selectedType,
   searchQuery,
   focusSearchTick = 0,
-  viewMode,
   ffmpegDownloading,
   onSelectGame,
   onSelectType,
   onSearchChange,
-  onChangeViewMode,
   onOpenClip,
   onToggleFavorite,
   onSetFavoriteBatch,
@@ -526,7 +558,14 @@ export function LibraryPage({
     return availableGames.find((g) => g.id === lastPickedGameId) ?? availableGames[0] ?? null;
   }, [selectedGame, lastPickedGameId, availableGames]);
 
-  const visibleIdSet = useMemo(() => new Set(clips.map((c) => c.id)), [clips]);
+  const recordingEntries = useMemo(() => groupGameSessionClips(allKnownClips, true), [allKnownClips]);
+  const libraryEntries = useMemo(() => {
+    if (isTrashMode) return groupGameSessionClips(clips, false);
+    const matchedIds = new Set(clips.map(clip => clip.id));
+    return recordingEntries.filter(entry => entry.members.some(clip => matchedIds.has(clip.id)));
+  }, [clips, isTrashMode, recordingEntries]);
+  const visibleClips = useMemo(() => libraryEntries.flatMap(entry => entry.members), [libraryEntries]);
+  const visibleIdSet = useMemo(() => new Set(visibleClips.map(c => c.id)), [visibleClips]);
   const activeSelectedIds = useMemo(
     () => Array.from(selectedIds).filter((id) => visibleIdSet.has(id)),
     [selectedIds, visibleIdSet]
@@ -534,16 +573,16 @@ export function LibraryPage({
 
   // Select All excludes favorited clips UNLESS currently viewing FAVORITES or TRASH tab
   const selectAllCandidates = useMemo(
-    () => (selectedType === 'FAVORITES' || selectedType === 'TRASH' ? clips : clips.filter((c) => !c.isFavorite)),
-    [clips, selectedType]
+    () => (selectedType === 'FAVORITES' || selectedType === 'TRASH' ? visibleClips : visibleClips.filter(c => !c.isFavorite)),
+    [visibleClips, selectedType]
   );
 
   const isAllCandidatesSelected =
     selectAllCandidates.length > 0 && selectAllCandidates.every((c) => selectedIds.has(c.id));
 
   const selectedClips = useMemo(
-    () => clips.filter((c) => activeSelectedIds.includes(c.id)),
-    [clips, activeSelectedIds]
+    () => visibleClips.filter(c => activeSelectedIds.includes(c.id)),
+    [visibleClips, activeSelectedIds]
   );
 
   const selectedTotalBytes = useMemo(
@@ -554,7 +593,6 @@ export function LibraryPage({
   const allSelectedAreFavorites =
     selectedClips.length > 0 && selectedClips.every((c) => c.isFavorite);
 
-  const libraryEntries = useMemo(() => groupGameSessionClips(clips, !isTrashMode), [clips, isTrashMode]);
   const sessionGroups = useMemo(() => {
     const groups: {
       key: string;
@@ -620,12 +658,17 @@ export function LibraryPage({
     setSelectedIds(new Set());
   };
 
-  const handleRequestDeleteClip = (clip: ClipRecord) => {
-    if (!isTrashMode && clip.isFavorite) {
+  const handleRequestDeleteClip = (clip: ClipRecord, members: ClipRecord[]) => {
+    if (members.length > 1) {
+      const ids = members.map(member => member.id);
+      const favCount = members.filter(member => member.isFavorite).length;
+      if (favCount) setPendingFavDelete({ mode: 'batch', ids, favCount, permanent: false });
+      else void executeBatchDelete(ids, false);
+    } else if (clip.isFavorite) {
       setPendingFavDelete({ mode: 'single', clip });
-      return;
+    } else {
+      onDeleteClip(clip);
     }
-    onDeleteClip(clip);
   };
 
   const executeBatchDelete = async (ids: string[], permanent: boolean) => {
@@ -865,27 +908,8 @@ export function LibraryPage({
             </div>
           </div>
 
-          {/* Right Controls: View Switch + Selection Mode */}
+          {/* Selection Mode */}
           <div className="flex items-center gap-2">
-            <div className="flex items-center bg-white/[0.03] p-0.5 rounded-md border border-white/[0.08]">
-              <button
-                onClick={() => onChangeViewMode('rows')}
-                className={`btn-press p-1.5 rounded cursor-pointer ${
-                  viewMode === 'rows' ? 'bg-white/[0.1] text-white' : 'text-[#686B6E] hover:text-white'
-                }`}
-              >
-                <List className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => onChangeViewMode('grid')}
-                className={`btn-press p-1.5 rounded cursor-pointer ${
-                  viewMode === 'grid' ? 'bg-white/[0.1] text-white' : 'text-[#686B6E] hover:text-white'
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
             {clips.length > 0 && (
               <button
                 onClick={() => (selectionMode ? exitSelectionMode() : setSelectionMode(true))}
@@ -1074,7 +1098,7 @@ export function LibraryPage({
             </p>
           </div>
         ) : (
-          <div key={`${selectedType}-${selectedGame}-${viewMode}`} className="tab-fade space-y-6 max-w-6xl mx-auto">
+          <div key={`${selectedType}-${selectedGame}`} className="tab-fade space-y-6 max-w-6xl mx-auto">
             {sessionGroups.map((group) => (
               <section key={group.key} className="space-y-2.5">
                 <div className="flex items-center justify-between gap-3 px-0.5 pb-1.5 border-b border-white/[0.07]">
@@ -1104,51 +1128,27 @@ export function LibraryPage({
                   </div>
                 </div>
 
-                {viewMode === 'grid' ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                    {group.entries.map(({ key, clip, members }) => (
-                      <ClipCard
-                        key={key}
-                        clip={clip}
-                        mediaServerBaseUrl={mediaServerBaseUrl}
-                        selectionMode={selectionMode}
-                        isSelected={members.every(member => selectedIds.has(member.id))}
-                        sessionFileCount={members.length}
-                        isTrashMode={isTrashMode}
-                        trashRetentionDays={trashRetentionDays}
-                        onToggleSelect={() => toggleSelect(members)}
-                        onOpen={onOpenClip}
-                        onToggleFavorite={onToggleFavorite}
-                        onCopyFile={onCopyFile}
-                        onDelete={handleRequestDeleteClip}
-                        onRestore={onRestoreClip}
-                        onPermanentDelete={onPermanentDeleteClip}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    {group.entries.map(({ key, clip, members }) => (
-                      <MatchRow
-                        key={key}
-                        clip={clip}
-                        mediaServerBaseUrl={mediaServerBaseUrl}
-                        selectionMode={selectionMode}
-                        isSelected={members.every(member => selectedIds.has(member.id))}
-                        sessionFileCount={members.length}
-                        isTrashMode={isTrashMode}
-                        trashRetentionDays={trashRetentionDays}
-                        onToggleSelect={() => toggleSelect(members)}
-                        onOpenClip={onOpenClip}
-                        onToggleFavorite={onToggleFavorite}
-                        onCopyFile={onCopyFile}
-                        onDeleteClip={handleRequestDeleteClip}
-                        onRestoreClip={onRestoreClip}
-                        onPermanentDeleteClip={onPermanentDeleteClip}
-                      />
-                    ))}
-                  </div>
-                )}
+                <div className="space-y-1.5">
+                  {group.entries.map(({ key, clip, members }) => (
+                    <MatchRow
+                      key={key}
+                      clip={clip}
+                      members={members}
+                      mediaServerBaseUrl={mediaServerBaseUrl}
+                      selectionMode={selectionMode}
+                      isSelected={members.every(member => selectedIds.has(member.id))}
+                      isTrashMode={isTrashMode}
+                      trashRetentionDays={trashRetentionDays}
+                      onToggleSelect={() => toggleSelect(members)}
+                      onOpenClip={onOpenClip}
+                      onToggleFavorite={() => onToggleFavorite(clip, members)}
+                      onCopyFile={() => onCopyFile(clip, members)}
+                      onDeleteClip={() => handleRequestDeleteClip(clip, members)}
+                      onRestoreClip={onRestoreClip}
+                      onPermanentDeleteClip={onPermanentDeleteClip}
+                    />
+                  ))}
+                </div>
               </section>
             ))}
           </div>

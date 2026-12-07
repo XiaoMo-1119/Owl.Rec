@@ -89,6 +89,7 @@ internal static class ClipSelection
     {
         var meta = representative.Metadata?.Copy() ?? new ClipMetadata();
         meta.GameSessionId = null;
+        meta.GameSessionRecordingMode = null;
         meta.GameSessionStartedAtUtc = null;
         meta.MatchStartedAtUtc = null;
         meta.MatchDurationSeconds = null;

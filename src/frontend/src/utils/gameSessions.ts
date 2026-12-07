@@ -14,6 +14,7 @@ export interface LibraryEntry {
 
 export function gameSessionRepresentative(clips: ClipRecord[]) {
   return clips.find(c => !c.fileMissing && c.clipType === 'AutoHighlight')
+    ?? clips.find(c => !c.fileMissing && c.clipType === 'FullMatch' && c.metadata?.recordingMode !== 'ManualOnly')
     ?? clips.find(c => !c.fileMissing && c.clipType === 'FullMatch')
     ?? clips.find(c => !c.fileMissing) ?? clips[0];
 }
@@ -38,7 +39,8 @@ export function groupGameSessionClips(clips: ClipRecord[], enabled: boolean): Li
         ...representative,
         createdAtUtc: members[0].createdAtUtc,
         fileSizeBytes: members.reduce((sum, c) => sum + c.fileSizeBytes, 0),
-        durationSeconds: session?.timeline.segments.reduce((sum, segment) => sum + segment.duration, 0) ?? 0,
+        durationSeconds: session?.timeline.segments.reduce((sum, segment) => sum + segment.duration, 0)
+          ?? representative.durationSeconds,
         events: session?.events ?? representative.events,
         isFavorite: members.every(c => c.isFavorite),
       },

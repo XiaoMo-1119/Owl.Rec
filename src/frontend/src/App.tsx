@@ -12,7 +12,8 @@ import { TitleBar } from './components/TitleBar';
 import { UpdateReadyModal } from './components/UpdateReadyModal';
 import { I18nProvider, labelsFor, useI18n } from './i18n';
 import { ClipDetailPage } from './pages/ClipDetailPage';
-import { gameSessionKey, gameSessionRepresentative } from './utils/gameSessions';
+import { buildGameSessionTimeline, gameSessionKey, gameSessionRepresentative, sessionPlayback } from './utils/gameSessions';
+import { selectionRanges } from './utils/matchTimeline';
 import { EditorPage } from './pages/EditorPage';
 import { GamesPage } from './pages/GamesPage';
 import { LibraryPage, type LibraryFilterTab } from './pages/LibraryPage';
@@ -493,26 +494,48 @@ export function App() {
     await api.applyPendingUpdateRestart();
   };
 
-  const handleToggleFavorite = async (clip: ClipRecord) => {
-    const nextFav = !clip.isFavorite;
-    await api.toggleFavorite(clip.id, nextFav);
-    setAllKnownClips((prev) => prev.map((c) => (c.id === clip.id ? { ...c, isFavorite: nextFav } : c)));
-    setSelectedClip((cur) => (cur && cur.id === clip.id ? { ...cur, isFavorite: nextFav } : cur));
-  };
-
   const handleSetFavoriteBatch = async (clipIds: string[], isFavorite: boolean) => {
     await api.setFavoriteBatch(clipIds, isFavorite);
     const idSet = new Set(clipIds);
     setAllKnownClips((prev) => prev.map((c) => (idSet.has(c.id) ? { ...c, isFavorite } : c)));
-    if (selectedClip && idSet.has(selectedClip.id)) {
-      setSelectedClip({ ...selectedClip, isFavorite });
-    }
-    notify(isFavorite ? `已收藏 ${clipIds.length} 部影片` : `已取消收藏 ${clipIds.length} 部影片`);
+    setSelectedClip(current => current && idSet.has(current.id) ? { ...current, isFavorite } : current);
+    const labels = labelsFor(settings?.language ?? 'zh-TW');
+    notify(labels[isFavorite ? 'library.favoriteAddedCount' : 'library.favoriteRemovedCount']
+      .replace('{n}', String(clipIds.length)));
   };
 
-  const handleCopyFile = async (clip: ClipRecord) => {
-    await api.copyToClipboard(clip.id);
-    notify('已複製影片檔案，可直接貼上 Discord');
+  const handleToggleFavorite = async (clip: ClipRecord, members: ClipRecord[]) => {
+    const nextFav = !clip.isFavorite;
+    try {
+      if (members.length > 1) {
+        await handleSetFavoriteBatch(members.map(item => item.id), nextFav);
+      } else {
+        await api.toggleFavorite(clip.id, nextFav);
+        setAllKnownClips(prev => prev.map(c => c.id === clip.id ? { ...c, isFavorite: nextFav } : c));
+        setSelectedClip(cur => cur?.id === clip.id ? { ...cur, isFavorite: nextFav } : cur);
+      }
+    } catch {
+      notify(labelsFor(settings?.language ?? 'zh-TW')['library.favoriteFailed']);
+    }
+  };
+
+  const handleCopyFile = async (clip: ClipRecord, members: ClipRecord[]) => {
+    const labels = labelsFor(settings?.language ?? 'zh-TW');
+    const session = members.length > 1 ? buildGameSessionTimeline(members) : null;
+    const playback = session ? sessionPlayback(session.timeline) : undefined;
+    const ranges = playback ? selectionRanges(playback, 0, playback.duration) : [];
+    const firstSource = ranges[0]?.sourceClipId;
+    try {
+      if (firstSource) {
+        notify(labels['clip.background']);
+        await selectionExports.enqueue(labels['clip.copySelection'], firstSource, ranges, true);
+      } else {
+        await api.copyToClipboard(clip.id);
+      }
+      notify(labels['clip.copiedToast']);
+    } catch {
+      notify(labels['clip.copyFailed']);
+    }
   };
 
   const handleDeleteClip = async (clip: ClipRecord) => {
@@ -521,11 +544,6 @@ export function App() {
     setUsedStorageBytes(res.usedStorageBytes);
     setSelectedClip((current) => current?.id === clip.id ? null : current);
     await reloadAllClips();
-  };
-
-  const handleChangeLibraryViewMode = (mode: 'rows' | 'grid') => {
-    if (!settings || settings.libraryViewMode === mode) return;
-    void handleSaveSettings({ ...settings, libraryViewMode: mode });
   };
 
   const handleDeleteClipsBatch = async (clipIds: string[]) => {
@@ -696,12 +714,10 @@ export function App() {
                   selectedType={selectedType}
                   searchQuery={searchQuery}
                   focusSearchTick={focusSearchTick}
-                  viewMode={settings.libraryViewMode === 'grid' ? 'grid' : 'rows'}
                   ffmpegDownloading={ffmpegDownloading}
                   onSelectGame={setSelectedGame}
                   onSelectType={setSelectedType}
                   onSearchChange={setSearchQuery}
-                  onChangeViewMode={handleChangeLibraryViewMode}
                   onOpenClip={openLibraryClip}
                   onToggleFavorite={handleToggleFavorite}
                   onSetFavoriteBatch={handleSetFavoriteBatch}

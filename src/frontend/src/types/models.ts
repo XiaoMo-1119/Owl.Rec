@@ -57,6 +57,7 @@ export interface ClipMetadata {
   fps: number;
   sessionId?: string | null;
   gameSessionId?: string | null;
+  gameSessionRecordingMode?: RecordingMode | null;
   gameSessionStartedAtUtc?: string | null;
   matchStartedAtUtc?: string | null;
   recordedAtUtc?: string | null;
@@ -160,7 +161,6 @@ export interface AppSettings {
   gitHubRepo: string;
   autoCheckUpdates: boolean;
   uiZoomPercent: number;
-  libraryViewMode: 'rows' | 'grid';
   disclaimerAccepted: boolean;
   closeBehavior: CloseWindowBehavior;
   windowWidth?: number | null;
