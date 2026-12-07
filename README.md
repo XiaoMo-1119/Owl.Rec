@@ -16,7 +16,7 @@
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/xiaomo1119)
 
-[特性](#-特性) · [實機截圖](#-實機介面截圖) · [支援遊戲](#-支援遊戲) · [下載](#-下載與安裝) · [快速上手](#-快速上手) · [快捷鍵](#-快捷鍵) · [免責聲明](#-免責聲明)
+[特性](#-特性) · [實機截圖](#-實機介面截圖) · [支援遊戲](#-支援遊戲) · [下載](#-下載與安裝) · [快速上手](#-快速上手) · [快捷鍵](#-快捷鍵) · [免責聲明](#disclaimer)
 
 </div>
 
@@ -177,6 +177,8 @@ Owl.Rec 嚴格遵守以下技術邊界：
 - **零記憶體讀取（Zero Process Memory Reading）**：絕不呼叫 `ReadProcessMemory` 或解析遊戲內部指標。
 - **零系統掛鉤（Zero DirectX / API Hooking）**：不掛鉤 `d3d11.dll`、`dxgi.dll` 或任何 Win32 API。
 - **純外部安全來源**：畫面依賴作業系統標準 DXGI / WGC、音訊依賴 WASAPI Audio Session 隔離、對局資訊則嚴格限制為遊戲廠商公開之本機 HTTP API、遊戲自寫之本機文字日誌，以及針對遊戲視窗區域的 `Windows.Media.Ocr` 螢幕影像辨識。
+
+<a name="disclaimer"></a>
 
 ## ⚖️ 免責聲明
 

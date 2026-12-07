@@ -16,7 +16,7 @@
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/xiaomo1119)
 
-[特性](#-特性) · [实机截图](#-实机界面截图) · [支持游戏](#-支持游戏) · [下载](#-下载与安装) · [快速上手](#-快速上手) · [快捷键](#-快捷键) · [免责声明](#-免责声明)
+[特性](#-特性) · [实机截图](#-实机界面截图) · [支持游戏](#-支持游戏) · [下载](#-下载与安装) · [快速上手](#-快速上手) · [快捷键](#-快捷键) · [免责声明](#disclaimer)
 
 </div>
 
@@ -155,6 +155,8 @@
 Owl.Rec 严格恪守以下安全红线：
 - **零 DLL 注入**、**零进程内存读取**、**零 DirectX / API Hooking**。
 - 仅依赖 Windows 标准图形与音频采集接口（DXGI / WGC / WASAPI），以及官方公开本地 HTTP 接口、本地日志与 Windows 原生前台 OCR。
+
+<a name="disclaimer"></a>
 
 ## ⚖️ 免责声明
 

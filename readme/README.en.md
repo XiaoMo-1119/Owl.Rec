@@ -16,7 +16,7 @@
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/xiaomo1119)
 
-[Features](#-features) · [Screenshots](#-ui-screenshots) · [Supported Games](#-supported-games) · [Download](#-download--installation) · [Quick Start](#-quick-start) · [Hotkeys](#-keyboard-shortcuts) · [Disclaimer](#-disclaimer)
+[Features](#-features) · [Screenshots](#-ui-screenshots) · [Supported Games](#-supported-games) · [Download](#-download--installation) · [Quick Start](#-quick-start) · [Hotkeys](#-keyboard-shortcuts) · [Disclaimer](#disclaimer)
 
 </div>
 
@@ -156,6 +156,8 @@ Owl.Rec strictly enforces:
 - **Zero DirectX / API Hooking**
 
 All video/audio capture uses standard OS APIs (DXGI / WGC / WASAPI), while game detection reads only official local HTTP APIs, game-written log files, or foreground window imagery via `Windows.Media.Ocr`.
+
+<a name="disclaimer"></a>
 
 ## ⚖️ Disclaimer
 
