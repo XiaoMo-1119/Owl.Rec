@@ -464,7 +464,7 @@ public sealed class GitHubUpdateService
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("Owl.Rec/2.1.0");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("Owl.Rec");
             http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
             using var resp = await http.GetAsync(apiUrl, ct);

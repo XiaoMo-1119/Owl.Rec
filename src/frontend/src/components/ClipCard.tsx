@@ -267,15 +267,15 @@ export function ClipCard({
         </div>
 
         {/* Footer */}
-        <div className="pt-2 border-t border-white/[0.07] flex items-center justify-between text-[11px] text-[#9B9C9E]">
-          <div className="flex items-center gap-2 font-mono-stats">
-            <span>{dateStr}</span>
-            <span>·</span>
-            <span className="text-[#82DBF7]">{formatBytes(clip.fileSizeBytes)}</span>
+        <div className="mt-auto flex min-h-8 shrink-0 items-center justify-between gap-1.5 whitespace-nowrap border-t border-white/[0.07] pt-2 text-[11px] text-[#9B9C9E]">
+          <div className="flex min-w-0 items-center gap-1.5 font-mono-stats">
+            <span className="truncate" title={dateStr}>{dateStr}</span>
+            <span className="shrink-0">·</span>
+            <span className="shrink-0 text-[#82DBF7]">{formatBytes(clip.fileSizeBytes)}</span>
           </div>
 
           {!selectionMode && !isTrashMode && (
-            <div className="flex items-center gap-0.5">
+            <div className="flex shrink-0 items-center gap-0.5">
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -300,7 +300,7 @@ export function ClipCard({
           )}
 
           {!selectionMode && isTrashMode && (
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -309,7 +309,7 @@ export function ClipCard({
                 className="btn-press flex items-center gap-1 px-2 py-0.5 rounded bg-[#4AC97E]/15 hover:bg-[#4AC97E]/25 border border-[#4AC97E]/40 text-[#4AC97E] text-[10.5px] font-semibold cursor-pointer"
                 title={t('library.restore')}
               >
-                <RotateCcw className="w-3 h-3" />
+                <RotateCcw className="w-3 h-3 shrink-0" />
                 {t('library.restore')}
               </button>
               <button

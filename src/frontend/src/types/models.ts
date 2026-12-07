@@ -56,6 +56,7 @@ export interface ClipMetadata {
   matchDurationSeconds?: number | null;
   chapters?: HighlightChapter[];
   hasRebasedChapters?: boolean;
+  recordingStartGameSeconds?: number | null;
 }
 
 export interface ClipRecord {

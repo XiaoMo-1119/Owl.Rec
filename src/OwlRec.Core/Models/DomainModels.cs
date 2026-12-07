@@ -133,6 +133,7 @@ public sealed class ClipMetadata
     public int Fps { get; set; }
     public string? SessionId { get; set; }
     public double? MatchDurationSeconds { get; set; }
+    public double? RecordingStartGameSeconds { get; set; }
     public List<HighlightChapter> Chapters { get; set; } = [];
     public bool HasRebasedChapters { get; set; }
 
@@ -141,6 +142,7 @@ public sealed class ClipMetadata
         var metadata = (ClipMetadata)MemberwiseClone();
         metadata.Chapters = [];
         metadata.HasRebasedChapters = true;
+        metadata.RecordingStartGameSeconds += startSeconds;
 
         foreach (var chapter in Chapters ?? [])
         {
@@ -213,6 +215,12 @@ public sealed class GameProfile
     public int PreRollSeconds { get; set; } = 30;
     public int PostRollSeconds { get; set; } = 8;
     public string? ExecutablePath { get; set; }
+
+    public bool IsEventEnabled(TimelineEventType eventType) =>
+        EventFilter.IsEnabled(eventType == TimelineEventType.Multikill &&
+            string.Equals(GameId, "lol", StringComparison.OrdinalIgnoreCase)
+                ? TimelineEventType.Kill
+                : eventType);
 
     public static bool SupportsAutoEvents(string? gameId)
     {

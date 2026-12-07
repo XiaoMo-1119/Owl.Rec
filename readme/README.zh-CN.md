@@ -147,7 +147,7 @@
 ```powershell
 .\scripts\setup-ffmpeg.ps1
 .\scripts\dev.ps1
-.\scripts\build-release.ps1 -Version "2.6.0" -CleanDist
+.\scripts\build-release.ps1
 ```
 
 ## 🛡️ 系统架构与防作弊原则

@@ -9,10 +9,9 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $appProj = Join-Path $repoRoot "src\OwlRec.App\OwlRec.App.csproj"
 $pkgJson = Join-Path $repoRoot "src\frontend\package.json"
+$pkgLock = Join-Path $repoRoot "src\frontend\package-lock.json"
 $issFile = Join-Path $repoRoot "installer\Owl.Rec.iss"
 $bridgeCs = Join-Path $repoRoot "src\OwlRec.App\Services\WebBridgeService.cs"
-$appTsx = Join-Path $repoRoot "src\frontend\src\App.tsx"
-$bridgeTs = Join-Path $repoRoot "src\frontend\src\api\bridge.ts"
 
 [xml]$projXml = Get-Content $appProj
 $currentStr = ($projXml.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
@@ -57,6 +56,12 @@ Update-TextFile $pkgJson {
     [regex]::Replace($s, '"version"\s*:\s*"[^"]+"', "`"version`": `"$nextVer`"")
 }
 
+Update-TextFile $pkgLock {
+    param($s)
+    # npm stores the project version at the top level and in the root package entry.
+    [regex]::new('"version"[ \t]*:[ \t]*"[^"]+"').Replace($s, "`"version`": `"$nextVer`"", 2)
+}
+
 Update-TextFile $issFile {
     param($s)
     [regex]::Replace($s, '#define\s+MyAppVersion\s+"[^"]+"', "#define MyAppVersion `"$nextVer`"")
@@ -65,18 +70,6 @@ Update-TextFile $issFile {
 Update-TextFile $bridgeCs {
     param($s)
     [regex]::Replace($s, 'return v is not null \? \$"\{v\.Major\}\.\{v\.Minor\}\.\{v\.Build\}" : "[^"]+";', "return v is not null ? `$`"{{v.Major}}.{{v.Minor}}.{{v.Build}}`" : `"$nextVer`";") -replace '\{\{', '{' -replace '\}\}', '}'
-}
-
-Update-TextFile $appTsx {
-    param($s)
-    $s = [regex]::Replace($s, "useState\('[\d\.]+'\)", "useState('$nextVer')")
-    $s = [regex]::Replace($s, "setAppVersion\(boot\.appVersion \|\| '[\d\.]+'\)", "setAppVersion(boot.appVersion || '$nextVer')")
-    $s
-}
-
-Update-TextFile $bridgeTs {
-    param($s)
-    [regex]::Replace($s, "appVersion:\s*'[\d\.]+'", "appVersion: '$nextVer'")
 }
 
 Write-Output $nextVer

@@ -3,6 +3,7 @@ import {
   Award,
   Bomb,
   Bookmark,
+  Bug,
   Castle,
   Compass,
   Crosshair,
@@ -43,6 +44,7 @@ export interface EventVisual {
     | 'dragon'
     | 'baron'
     | 'herald'
+    | 'voidgrub'
     | 'turret'
     | 'carousel'
     | 'augment'
@@ -83,14 +85,16 @@ export function getEventVisual(eventType: TimelineEventType, label = ''): EventV
         borderClass: 'border-purple-500/35',
       };
     }
-    if (
-      label.includes('預示者') ||
-      label.includes('先锋') ||
-      label.includes('幼蟲') ||
-      label.includes('巢虫') ||
-      lower.includes('herald') ||
-      lower.includes('horde')
-    ) {
+    if (/幼[蟲虫]|巢[蟲虫]|void\s*grub|horde/i.test(label)) {
+      return {
+        kind: 'voidgrub',
+        color: '#5EEAD4',
+        bgClass: 'bg-teal-500/15',
+        textClass: 'text-teal-300',
+        borderClass: 'border-teal-500/35',
+      };
+    }
+    if (/[預预]示者|先[鋒锋]|herald/i.test(label)) {
       return {
         kind: 'herald',
         color: '#A78BFA',
@@ -424,6 +428,8 @@ export function EventIcon({ eventType, label = '', size = 13, className = '' }: 
   }
 
   switch (visual.kind) {
+    case 'voidgrub':
+      return <Bug size={size} className={className} />;
     case 'headshot':
       return <Crosshair size={size} className={className} />;
     case 'knockdown':

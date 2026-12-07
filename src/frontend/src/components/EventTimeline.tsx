@@ -4,6 +4,7 @@ import { formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { HighlightChapter, TimelineEvent } from '../types/models';
 import { formatEventLabel } from '../utils/eventLabels';
+import { matchEventTime, segmentAt, type MatchSegment, type MatchTimeline } from '../utils/matchTimeline';
 import { EventIcon, getEventVisual } from './EventIcon';
 
 interface EventTimelineProps {
@@ -14,7 +15,12 @@ interface EventTimelineProps {
   trimEnabled: boolean;
   events: TimelineEvent[];
   chapters?: HighlightChapter[];
-  matchDurationSeconds?: number | null;
+  matchTimeline?: MatchTimeline;
+  hasMatchTimeline?: boolean;
+  matchTime?: number;
+  activeSegment?: MatchSegment;
+  onSwitchTimeline: () => void;
+  onSelectSegment: (segment: MatchSegment, gameTime: number, play: boolean) => void;
   onSeek: (videoTime: number) => void;
   onTrimChange: (startVideoSec: number, endVideoSec: number) => void;
   onToggleTrim: () => void;
@@ -38,7 +44,12 @@ export function EventTimeline({
   trimEnabled,
   events,
   chapters = [],
-  matchDurationSeconds,
+  matchTimeline,
+  hasMatchTimeline,
+  matchTime,
+  activeSegment,
+  onSwitchTimeline,
+  onSelectSegment,
   onSeek,
   onTrimChange,
   onToggleTrim,
@@ -61,20 +72,20 @@ export function EventTimeline({
     };
   }, []);
 
-  const timelineTotal = duration > 0 ? duration : 0.1;
-  const toPercent = (videoSeconds: number) => Math.min(100, Math.max(0, (videoSeconds / timelineTotal) * 100));
-  const currentChapter = chapters.find((ch, idx) =>
-    currentTime >= ch.startSeconds && (currentTime < ch.endSeconds || idx === chapters.length - 1)
-  );
-  let gameTime: number | undefined;
-  if (currentChapter?.gameStartSeconds != null && currentChapter.gameEndSeconds != null) {
-    const elapsed = currentTime - currentChapter.startSeconds;
-    const span = Math.max(0.001, currentChapter.endSeconds - currentChapter.startSeconds);
-    const progress = Math.min(1, elapsed / span);
-    gameTime = currentChapter.gameStartSeconds + progress * (currentChapter.gameEndSeconds - currentChapter.gameStartSeconds);
-  }
+  const timelineTotal = matchTimeline?.duration ?? Math.max(0.1, duration);
+  const toPercent = (seconds: number) => Math.min(100, Math.max(0, (seconds / timelineTotal) * 100));
+  const eventPosition = (event: TimelineEvent) => matchTimeline ? matchEventTime(matchTimeline, event) : event.offsetSeconds;
 
-  const clientXToVideoTime = (clientX: number): number => {
+  const seekTimeline = (seconds: number) => {
+    if (!matchTimeline) {
+      onSeek(seconds);
+      return;
+    }
+    const segment = segmentAt(matchTimeline, seconds);
+    if (segment) onSelectSegment(segment, seconds, false);
+  };
+
+  const clientXToTimelineTime = (clientX: number): number => {
     const el = trackRef.current;
     if (!el) return 0;
     const rect = el.getBoundingClientRect();
@@ -91,7 +102,7 @@ export function EventTimeline({
     const grabOffset = e.clientX - (handleRect.left + handleRect.width / 2);
     const minLength = Math.min(0.5, timelineTotal);
     const moveHandle = (clientX: number) => {
-      const vSec = clientXToVideoTime(clientX - grabOffset);
+      const vSec = clientXToTimelineTime(clientX - grabOffset);
       if (which === 'start') {
         onTrimChange(Math.max(0, Math.min(vSec, trimEnd - minLength)), trimEnd);
       } else {
@@ -125,7 +136,7 @@ export function EventTimeline({
 
     scrubCleanupRef.current?.();
 
-    const seekAtClientX = (clientX: number) => onSeek(clientXToVideoTime(clientX));
+    const seekAtClientX = (clientX: number) => seekTimeline(clientXToTimelineTime(clientX));
 
     seekAtClientX(e.clientX);
     setIsScrubbing(true);
@@ -215,7 +226,9 @@ export function EventTimeline({
 
   const tooltipPlacementStyle = (() => {
     if (!hoveredEvent) return undefined;
-    const pct = toPercent(hoveredEvent.offsetSeconds);
+    const time = eventPosition(hoveredEvent);
+    if (time == null) return undefined;
+    const pct = toPercent(time);
     if (pct < 30) return { left: '0px' };
     if (pct > 70) return { right: '0px' };
     return { left: `${pct}%`, transform: 'translateX(-50%)' };
@@ -227,13 +240,10 @@ export function EventTimeline({
       {/* Top Status Strip: Playback vs In-Game Time + On-Demand Trim Toggle */}
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono-stats">
-          <span className="text-white font-semibold">{formatDuration(currentTime)} / {formatDuration(timelineTotal)}</span>
-          {gameTime != null && (
-            <span className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[10px] text-[#FFD47D]">
-              {t('clip.gameTime')} {formatDuration(gameTime)}
-              {matchDurationSeconds ? ` / ${t('clip.matchLabel')} ${formatDuration(matchDurationSeconds)}` : ''}
-            </span>
-          )}
+          <span className="text-white font-semibold">
+            {matchTimeline && <span className="mr-2 text-[#FFD47D]">{t('clip.matchLabel')}</span>}
+            {formatDuration(matchTimeline ? matchTime ?? 0 : currentTime)} / {formatDuration(timelineTotal)}
+          </span>
         </div>
 
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-[11px] font-mono-stats text-[#9B9C9E]">
@@ -246,6 +256,15 @@ export function EventTimeline({
             </span>
           )}
           <div className="flex items-center gap-2 whitespace-nowrap">
+            {hasMatchTimeline && !trimEnabled && (
+              <button
+                type="button"
+                onClick={onSwitchTimeline}
+                className="btn-press rounded border border-white/[0.1] bg-white/[0.05] px-2.5 py-1 font-semibold text-[#E8E8E8] hover:bg-white/[0.09] cursor-pointer"
+              >
+                {t(matchTimeline ? 'clip.videoTimeline' : 'clip.matchTimeline')}
+              </button>
+            )}
             <button
               type="button"
               onClick={onToggleTrim}
@@ -278,10 +297,26 @@ export function EventTimeline({
         <div
           ref={trackRef}
           onMouseDown={startScrubPlayhead}
-          className="relative h-[38px] rounded bg-[#0A0C0F] border border-white/[0.08] cursor-pointer overflow-visible"
+          className={`relative h-[38px] rounded bg-[#0A0C0F] border border-white/[0.08] overflow-visible ${matchTimeline ? '' : 'cursor-pointer'}`}
         >
           {/* Highlight chapters on the video timeline */}
-          {chapters.length > 0 ? (
+          {matchTimeline ? matchTimeline.segments.map((segment) => {
+            const label = segment.labels.map((value) => formatEventLabel(value, language)).join(' · ') || t('clip.recordedSegment');
+            return (
+              <button
+                type="button"
+                key={segment.id}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={() => onSelectSegment(segment, segment.gameStart, true)}
+                aria-pressed={activeSegment?.id === segment.id}
+                title={`${label} (${formatDuration(segment.gameStart)} - ${formatDuration(segment.gameEnd)})`}
+                style={{ left: `${toPercent(segment.gameStart)}%`, width: `${toPercent(segment.gameEnd) - toPercent(segment.gameStart)}%` }}
+                className={`absolute top-1 bottom-0 cursor-pointer rounded-t-[3px] border-t border-x ${activeSegment?.id === segment.id
+                  ? 'border-[#A6B0F2]/70 bg-[#A6B0F2]/24 hover:bg-[#A6B0F2]/35'
+                  : 'border-white/[0.20] bg-white/[0.12] hover:bg-white/[0.22]'}`}
+              />
+            );
+          }) : chapters.length > 0 ? (
             chapters.map((ch, idx) => {
               const leftPct = toPercent(ch.startSeconds);
               const widthPct = Math.max(0, toPercent(ch.endSeconds) - leftPct);
@@ -322,7 +357,9 @@ export function EventTimeline({
 
           {/* Centered Event Icons inside Slim Track */}
           {events.map((ev) => {
-            const leftPct = toPercent(ev.offsetSeconds);
+            const time = eventPosition(ev);
+            if (time == null) return null;
+            const leftPct = toPercent(time);
             const visual = getEventVisual(ev.eventType, ev.label);
             return (
               <button
@@ -330,7 +367,7 @@ export function EventTimeline({
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onSeek(ev.offsetSeconds);
+                  seekTimeline(time);
                 }}
                 onMouseEnter={() => handleMarkerEnter(ev)}
                 onMouseLeave={handleMarkerLeave}
@@ -355,14 +392,14 @@ export function EventTimeline({
               </span>
               <span className="truncate">{formatEventLabel(hoveredEvent.label, language)}</span>
               <span className="font-mono-stats text-[#82DBF7] shrink-0">
-                {formatDuration(hoveredEvent.offsetSeconds)}
+                {formatDuration(eventPosition(hoveredEvent) ?? hoveredEvent.offsetSeconds)}
               </span>
             </div>
           )}
 
           {/* Crimson Playhead Needle (non-blocking) + Bottom Draggable Grab Tab */}
           <div
-            style={{ left: `${toPercent(currentTime)}%` }}
+            style={{ left: `${toPercent(matchTimeline ? matchTime ?? 0 : currentTime)}%` }}
             className="absolute top-0 bottom-0 -translate-x-1/2 w-[2px] bg-[#E51E52] pointer-events-none z-15"
           >
             <div
@@ -398,7 +435,27 @@ export function EventTimeline({
       </div>
 
       {/* Chapter Quick Chips */}
-      {chapters.length > 1 && (
+      {matchTimeline ? (
+        <div className="flex items-center gap-1.5 overflow-x-auto pt-1 border-t border-white/[0.06]">
+          {matchTimeline.segments.map((segment, idx) => (
+            <button
+              type="button"
+              key={segment.id}
+              onClick={() => onSelectSegment(segment, segment.gameStart, true)}
+              aria-pressed={activeSegment?.id === segment.id}
+              className={`btn-press flex shrink-0 items-center gap-1.5 rounded border px-2 py-0.5 text-[10px] cursor-pointer ${activeSegment?.id === segment.id
+                ? 'border-[#A6B0F2]/50 bg-[#A6B0F2]/20 text-white'
+                : 'border-white/[0.08] bg-[#0D0F10] text-[#CDCECF] hover:bg-white/[0.06]'}`}
+            >
+              <span className="font-mono-stats text-[#A6B0F2]">#{idx + 1}</span>
+              <span className="max-w-[180px] truncate">
+                {segment.labels.map((label) => formatEventLabel(label, language)).join(' · ') || t('clip.recordedSegment')}
+              </span>
+              <span className="font-mono-stats text-[#FFD47D]">{formatDuration(segment.gameStart)}</span>
+            </button>
+          ))}
+        </div>
+      ) : chapters.length > 1 && (
         <div className="flex items-center gap-1.5 overflow-x-auto pt-1 border-t border-white/[0.06]">
           {chapters.map((ch, idx) => (
             <button

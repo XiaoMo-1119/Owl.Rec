@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -21,6 +21,7 @@ import { useI18n } from '../i18n';
 import type { ClipRecord } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
 import { formatEventLabel } from '../utils/eventLabels';
+import { buildMatchTimeline, gameTimeAt, matchEventTime, segmentAt, videoTimeAt, type MatchSegment } from '../utils/matchTimeline';
 
 interface ClipDetailPageProps {
   clip: ClipRecord;
@@ -51,6 +52,9 @@ export function ClipDetailPage({
   const [trimEnabled, setTrimEnabled] = useState(false);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(Math.max(0.1, clip.durationSeconds));
+  const [showVideoTimeline, setShowVideoTimeline] = useState(false);
+  const [selectedSegmentId, setSelectedSegmentId] = useState<string>();
+  const playbackSliceRef = useRef(0);
 
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(clip.title);
@@ -63,6 +67,87 @@ export function ClipDetailPage({
   const [confirmFavDeleteOpen, setConfirmFavDeleteOpen] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
 
+  const chapters = useMemo(() => clip.clipType === 'TrimmedExport' && !clip.metadata?.hasRebasedChapters
+    ? []
+    : clip.metadata?.chapters ?? [], [clip.clipType, clip.metadata]);
+  const matchTimeline = useMemo(() => buildMatchTimeline(clip, chapters, duration), [clip, chapters, duration]);
+  const visibleMatchTimeline = !trimEnabled && !showVideoTimeline ? matchTimeline ?? undefined : undefined;
+  const activeSegment = visibleMatchTimeline?.segments.find(({ id }) => id === selectedSegmentId) ?? visibleMatchTimeline?.segments[0];
+  const activeSlice = activeSegment?.slices[playbackSliceRef.current] ?? activeSegment?.slices[0];
+  const playerDuration = activeSegment?.duration ?? duration;
+  const playerTime = activeSlice
+    ? activeSlice.playbackStart + Math.max(0, Math.min(currentTime, activeSlice.videoEnd) - activeSlice.videoStart)
+    : currentTime;
+
+  const seekTo = (seconds: number) => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.currentTime = Math.min(duration, Math.max(0, seconds));
+    setCurrentTime(video.currentTime);
+  };
+
+  const seekPlayer = (seconds: number) => {
+    if (!activeSegment) {
+      seekTo(seconds);
+      return;
+    }
+    const time = Math.max(0, Math.min(seconds, activeSegment.duration));
+    const index = activeSegment.slices.findIndex((slice) => time < slice.playbackEnd);
+    playbackSliceRef.current = index < 0 ? activeSegment.slices.length - 1 : index;
+    const slice = activeSegment.slices[playbackSliceRef.current];
+    seekTo(Math.min(slice.videoEnd, slice.videoStart + time - slice.playbackStart));
+  };
+
+  const selectSegment = (segment: MatchSegment, gameTime: number, play: boolean) => {
+    const video = videoRef.current;
+    if (!video || clip.fileMissing) return;
+    const index = segment.slices.findIndex((slice) => gameTime < slice.gameEnd);
+    playbackSliceRef.current = index < 0 ? segment.slices.length - 1 : index;
+    const slice = segment.slices[playbackSliceRef.current];
+    setSelectedSegmentId(segment.id);
+    seekTo(videoTimeAt(slice, gameTime));
+    if (play) void video.play().catch(() => {});
+  };
+
+  const togglePlayback = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (!video.paused) {
+      video.pause();
+      return;
+    }
+    if (activeSegment && playerTime >= playerDuration - 0.001) seekPlayer(0);
+    void video.play().catch(() => {});
+  };
+
+  const handlePlaybackTime = (seconds: number) => {
+    const video = videoRef.current;
+    if (!video || !activeSegment) {
+      setCurrentTime(seconds);
+      return;
+    }
+    if (video.seeking) return;
+    if (playbackSliceRef.current >= activeSegment.slices.length) playbackSliceRef.current = 0;
+    const slice = activeSegment.slices[playbackSliceRef.current];
+    if (seconds < slice.videoStart) {
+      seekTo(slice.videoStart);
+    } else if (seconds >= slice.videoEnd || video.ended) {
+      const nextSlice = activeSegment.slices[playbackSliceRef.current + 1];
+      if (nextSlice && (!video.paused || video.ended)) {
+        const resume = video.ended;
+        playbackSliceRef.current += 1;
+        seekTo(nextSlice.videoStart);
+        if (resume) void video.play().catch(() => {});
+      } else {
+        if (!nextSlice) video.pause();
+        if (seconds > slice.videoEnd) seekTo(slice.videoEnd);
+        else setCurrentTime(slice.videoEnd);
+      }
+    } else {
+      setCurrentTime(seconds);
+    }
+  };
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -73,13 +158,14 @@ export function ClipDetailPage({
   useEffect(() => {
     activeClipIdRef.current = clip.id;
     retrySeqRef.current += 1;
-    setTitleDraft(clip.title);
     const dur = Math.max(0.1, clip.durationSeconds);
     setDuration(dur);
     setTrimEnabled(false);
     setTrimStart(0);
     setTrimEnd(dur);
-  }, [clip.id, clip.durationSeconds, clip.title]);
+  }, [clip.id, clip.durationSeconds]);
+
+  useEffect(() => setTitleDraft(clip.title), [clip.id, clip.title]);
 
   useEffect(() => {
     return bridge.on<{ percent: number }>('export:progress', (p) => {
@@ -97,14 +183,13 @@ export function ClipDetailPage({
       if (e.code === 'Space') {
         if (target?.closest('button, a, select')) return;
         e.preventDefault();
-        if (vid.paused) vid.play();
-        else vid.pause();
+        togglePlayback();
       } else if (e.code === 'ArrowLeft') {
         e.preventDefault();
-        vid.currentTime = Math.max(0, vid.currentTime - 5);
+        seekPlayer(playerTime - 5);
       } else if (e.code === 'ArrowRight') {
         e.preventDefault();
-        vid.currentTime = Math.min(duration, vid.currentTime + 5);
+        seekPlayer(playerTime + 5);
       } else if (trimEnabled && e.key.toLowerCase() === 'i') {
         setTrimStart(Math.max(0, Math.min(vid.currentTime, trimEnd - Math.min(0.5, duration))));
       } else if (trimEnabled && e.key.toLowerCase() === 'o') {
@@ -114,22 +199,19 @@ export function ClipDetailPage({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [duration, trimEnabled, trimStart, trimEnd]);
+  });
 
   const handleToggleTrim = () => {
+    videoRef.current?.pause();
     if (trimEnabled) {
       setTrimStart(0);
       setTrimEnd(duration);
+      if (!showVideoTimeline && matchTimeline) {
+        const segment = matchTimeline.segments.find(({ id }) => id === selectedSegmentId) ?? matchTimeline.segments[0];
+        selectSegment(segment, segment.gameStart, false);
+      }
     }
     setTrimEnabled(!trimEnabled);
-  };
-
-  const seekTo = (seconds: number) => {
-    const video = videoRef.current;
-    if (video) {
-      video.currentTime = Math.min(duration, Math.max(0, seconds));
-      setCurrentTime(video.currentTime);
-    }
   };
 
   const handleSaveTitle = async () => {
@@ -220,10 +302,6 @@ export function ClipDetailPage({
   const handleRetryLoad = () => refreshClipStatus(true);
   const handleMediaErrorVerify = () => refreshClipStatus(false);
 
-  // Older exports inherited source chapters without recording the trim start.
-  const chapters = clip.clipType === 'TrimmedExport' && !clip.metadata?.hasRebasedChapters
-    ? []
-    : clip.metadata?.chapters ?? [];
   const champIconUrl = useChampionIconUrl(clip.metadata?.championId, clip.metadata?.championName);
   const videoSrc = `${mediaServerBaseUrl}/media/${clip.id}?v=${encodeURIComponent(clip.filePath)}_${Math.round(clip.fileSizeBytes)}_${retryTick}`;
 
@@ -314,12 +392,18 @@ export function ClipDetailPage({
           <VideoPlayer
             src={videoSrc}
             videoRef={videoRef}
-            duration={duration}
-            currentTime={currentTime}
+            duration={playerDuration}
+            currentTime={playerTime}
             fileMissing={clip.fileMissing}
             filePath={clip.filePath}
             onLoadedMetadata={(d) => {
               setDuration(d);
+              if (activeSlice && videoRef.current) {
+                videoRef.current.currentTime = Math.min(activeSlice.videoStart, d);
+                setCurrentTime(videoRef.current.currentTime);
+              } else {
+                setCurrentTime(videoRef.current?.currentTime ?? 0);
+              }
               if (trimEnabled) {
                 setTrimStart((start) => Math.min(start, Math.max(0, d - Math.min(d, 0.5))));
                 setTrimEnd((end) => Math.min(end, d));
@@ -327,7 +411,10 @@ export function ClipDetailPage({
                 setTrimEnd(d);
               }
             }}
-            onTimeUpdate={setCurrentTime}
+            onTimeUpdate={handlePlaybackTime}
+            trackPlaybackBounds={Boolean(activeSegment)}
+            onTogglePlayback={togglePlayback}
+            onSeek={seekPlayer}
             onRetryLoad={() => void handleRetryLoad()}
             onMediaError={() => void handleMediaErrorVerify()}
             onRemoveMissing={handleDelete}
@@ -341,7 +428,19 @@ export function ClipDetailPage({
             trimEnabled={trimEnabled}
             events={clip.events}
             chapters={chapters}
-            matchDurationSeconds={clip.metadata?.matchDurationSeconds}
+            matchTimeline={visibleMatchTimeline}
+            hasMatchTimeline={Boolean(matchTimeline)}
+            matchTime={activeSlice ? gameTimeAt(activeSlice, currentTime) : undefined}
+            activeSegment={activeSegment}
+            onSelectSegment={selectSegment}
+            onSwitchTimeline={() => {
+              videoRef.current?.pause();
+              if (showVideoTimeline && matchTimeline) {
+                const segment = matchTimeline.segments.find(({ id }) => id === selectedSegmentId) ?? matchTimeline.segments[0];
+                selectSegment(segment, segment.gameStart, false);
+              }
+              setShowVideoTimeline(!showVideoTimeline);
+            }}
             onSeek={seekTo}
             onTrimChange={(s, e) => {
               setTrimStart(s);
@@ -397,7 +496,7 @@ export function ClipDetailPage({
               disabled={Boolean(clip.fileMissing)}
               onClick={() => {
                 if (!trimEnabled) {
-                  setTrimEnabled(true);
+                  handleToggleTrim();
                   onNotify(t('clip.enableTrimHint'));
                   return;
                 }
@@ -446,7 +545,7 @@ export function ClipDetailPage({
           </div>
 
           {/* Stitched Match Highlight Chapters */}
-          {chapters.length > 1 && (
+          {!visibleMatchTimeline && chapters.length > 1 && (
             <div className="border-t border-white/[0.08] pt-4 space-y-2">
               <div className="flex items-center justify-between">
                 <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.chapters')}</h4>
@@ -471,6 +570,7 @@ export function ClipDetailPage({
                     </button>
                     <button
                       onClick={() => {
+                        videoRef.current?.pause();
                         const end = Math.min(duration, ch.endSeconds);
                         const start = Math.max(0, Math.min(ch.startSeconds, end - Math.min(0.5, duration)));
                         setTrimEnabled(true);
@@ -500,11 +600,17 @@ export function ClipDetailPage({
             ) : (
               <div className="space-y-1.5">
                 {clip.events.map((ev) => {
+                  const gameTime = visibleMatchTimeline ? matchEventTime(visibleMatchTimeline, ev) : undefined;
+                  const segment = visibleMatchTimeline && gameTime != null ? segmentAt(visibleMatchTimeline, gameTime) : undefined;
+                  if (visibleMatchTimeline && !segment) return null;
                   const visual = getEventVisual(ev.eventType, ev.label);
                   return (
                     <button
                       key={ev.id}
-                      onClick={() => seekTo(ev.offsetSeconds)}
+                      onClick={() => {
+                        if (segment && gameTime != null) selectSegment(segment, gameTime, false);
+                        else seekTo(ev.offsetSeconds);
+                      }}
                       className="btn-press dpm-glass w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md hover:bg-white/[0.07] text-left cursor-pointer"
                     >
                       <span className={`inline-flex items-center gap-1.5 text-xs font-medium min-w-0 ${visual.textClass}`}>
@@ -512,7 +618,7 @@ export function ClipDetailPage({
                         <span className="text-white truncate">{formatEventLabel(ev.label, language)}</span>
                       </span>
                       <span className="text-[11px] font-mono-stats text-[#82DBF7]">
-                        {formatDuration(ev.offsetSeconds)}
+                        {formatDuration(gameTime ?? ev.offsetSeconds)}
                       </span>
                     </button>
                   );

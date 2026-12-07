@@ -11,6 +11,7 @@ public sealed class ClipMetadataTests
         var source = new ClipMetadata
         {
             MatchDurationSeconds = 600,
+            RecordingStartGameSeconds = 180,
             Chapters =
             [
                 new HighlightChapter("1", "First", 0, 40, 180, 220),
@@ -24,6 +25,8 @@ public sealed class ClipMetadataTests
         Assert.True(trimmed.HasRebasedChapters);
         Assert.False(source.HasRebasedChapters);
         Assert.Equal(600, trimmed.MatchDurationSeconds);
+        Assert.Equal(205, trimmed.RecordingStartGameSeconds);
+        Assert.Equal(180, source.RecordingStartGameSeconds);
         Assert.Collection(trimmed.Chapters,
             chapter => Assert.Equal(new HighlightChapter("1", "First", 0, 15, 205, 220), chapter),
             chapter => Assert.Equal(new HighlightChapter("2", "Second", 15, 30, 200, 215), chapter));

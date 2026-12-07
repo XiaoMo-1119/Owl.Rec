@@ -5,7 +5,7 @@ import { api } from '../api/bridge';
 import { EditableNumberValue } from '../components/EditableNumberValue';
 import { GameIcon } from '../components/GameIcon';
 import { SelectDropdown } from '../components/SelectDropdown';
-import { useI18n } from '../i18n';
+import { useI18n, type TranslationKey } from '../i18n';
 import type {
   AppSettings,
   DarktideDiagnosticEntry,
@@ -75,6 +75,69 @@ const MODE_VISUALS: Record<
     activeDot: 'bg-[#F03A38] shadow-[0_0_8px_rgba(240,58,56,0.85)]',
     activeDesc: 'text-[#FCA5A5]/80',
   },
+};
+
+const EVENT_RULES: Record<string, readonly (readonly [keyof GameProfile['eventFilter'], TranslationKey])[] | undefined> = {
+  lol: [
+    ['recordKills', 'games.evt.kills'],
+    ['recordDeaths', 'games.evt.deaths'],
+    ['recordAssists', 'games.evt.assists'],
+    ['recordObjectives', 'games.evt.epicMonsters'],
+  ],
+  tft: [
+    ['recordMultikills', 'games.tft.multikills'],
+    ['recordAssists', 'games.tft.assists'],
+    ['recordKills', 'games.tft.kills'],
+    ['recordDeaths', 'games.tft.deaths'],
+    ['recordObjectives', 'games.tft.objectives'],
+  ],
+  riot_valorant: [
+    ['recordKills', 'games.val.kills'],
+    ['recordDeaths', 'games.val.deaths'],
+    ['recordMultikills', 'games.val.multikills'],
+    ['recordObjectives', 'games.val.objectives'],
+  ],
+  riot_lor: [
+    ['recordKills', 'games.lor.kills'],
+    ['recordDeaths', 'games.lor.deaths'],
+    ['recordMultikills', 'games.lor.multikills'],
+    ['recordObjectives', 'games.lor.objectives'],
+  ],
+  apex_legends: [
+    ['recordKills', 'games.apex.kills'],
+    ['recordDeaths', 'games.apex.deaths'],
+    ['recordAssists', 'games.apex.assists'],
+    ['recordMultikills', 'games.apex.multikills'],
+    ['recordObjectives', 'games.apex.objectives'],
+  ],
+  overwatch2: [
+    ['recordKills', 'games.ow2.kills'],
+    ['recordDeaths', 'games.ow2.deaths'],
+    ['recordAssists', 'games.ow2.assists'],
+    ['recordMultikills', 'games.ow2.multikills'],
+    ['recordObjectives', 'games.ow2.objectives'],
+  ],
+  cs2: [
+    ['recordKills', 'games.cs2.kills'],
+    ['recordDeaths', 'games.cs2.deaths'],
+    ['recordAssists', 'games.cs2.assists'],
+    ['recordMultikills', 'games.cs2.multikills'],
+    ['recordObjectives', 'games.cs2.objectives'],
+  ],
+  pubg: [
+    ['recordKills', 'games.pubg.kills'],
+    ['recordDeaths', 'games.pubg.deaths'],
+    ['recordAssists', 'games.pubg.assists'],
+    ['recordMultikills', 'games.pubg.multikills'],
+    ['recordObjectives', 'games.pubg.objectives'],
+  ],
+  r6_siege: [
+    ['recordKills', 'games.r6.kills'],
+    ['recordDeaths', 'games.r6.deaths'],
+    ['recordAssists', 'games.r6.assists'],
+    ['recordMultikills', 'games.r6.multikills'],
+    ['recordObjectives', 'games.r6.objectives'],
+  ],
 };
 
 export function GamesPage({
@@ -494,7 +557,6 @@ export function GamesPage({
         <div className="max-w-5xl mx-auto space-y-5">
           <div className="sm:pr-64">
             <h1 className="text-base font-bold text-white">{t('games.title')}</h1>
-            <p className="text-xs text-[#9B9C9E] mt-0.5">{t('games.subtitle')}</p>
           </div>
 
       <label className="dpm-glass card-hover-lift rounded-md px-4 py-3 flex items-center justify-between cursor-pointer">
@@ -587,16 +649,8 @@ export function GamesPage({
         ) : (
         filteredProfiles.map((profile) => {
           const gid = profile.gameId.toLowerCase();
-          const hasRichEvents =
-            gid === 'lol' ||
-            gid === 'tft' ||
-            gid === 'riot_valorant' ||
-            gid === 'riot_lor' ||
-            gid === 'apex_legends' ||
-            gid === 'overwatch2' ||
-            gid === 'cs2' ||
-            gid === 'pubg' ||
-            gid === 'r6_siege';
+          const eventItems = Object.hasOwn(EVENT_RULES, gid) ? EVENT_RULES[gid] ?? [] : [];
+          const hasRichEvents = eventItems.length > 0;
           const isHighlighted = highlightedGameId === profile.gameId;
           const neonEdge =
             gid === 'lol' || gid === 'tft' || gid === 'cs2' || gid === 'pubg'
@@ -608,76 +662,6 @@ export function GamesPage({
               : gid === 'overwatch2'
               ? 'neon-edge-left--gold'
               : 'neon-edge-left--purple';
-          const eventItems: readonly (readonly [keyof GameProfile['eventFilter'], string])[] =
-            gid === 'tft'
-              ? [
-                  ['recordKills', t('games.tft.kills')],
-                  ['recordDeaths', t('games.tft.deaths')],
-                  ['recordMultikills', t('games.tft.multikills')],
-                  ['recordObjectives', t('games.tft.objectives')],
-                  ['recordAssists', t('games.tft.assists')],
-                ]
-              : gid === 'riot_valorant'
-              ? [
-                  ['recordKills', t('games.val.kills')],
-                  ['recordMultikills', t('games.val.multikills')],
-                  ['recordObjectives', t('games.val.objectives')],
-                  ['recordDeaths', t('games.val.deaths')],
-                ]
-              : gid === 'riot_lor'
-              ? [
-                  ['recordKills', t('games.lor.kills')],
-                  ['recordMultikills', t('games.lor.multikills')],
-                  ['recordObjectives', t('games.lor.objectives')],
-                  ['recordDeaths', t('games.lor.deaths')],
-                ]
-              : gid === 'apex_legends'
-              ? [
-                  ['recordKills', t('games.apex.kills')],
-                  ['recordMultikills', t('games.apex.multikills')],
-                  ['recordObjectives', t('games.apex.objectives')],
-                  ['recordDeaths', t('games.apex.deaths')],
-                  ['recordAssists', t('games.apex.assists')],
-                ]
-              : gid === 'overwatch2'
-              ? [
-                  ['recordKills', t('games.ow2.kills')],
-                  ['recordMultikills', t('games.ow2.multikills')],
-                  ['recordObjectives', t('games.ow2.objectives')],
-                  ['recordDeaths', t('games.ow2.deaths')],
-                  ['recordAssists', t('games.ow2.assists')],
-                ]
-              : gid === 'cs2'
-              ? [
-                  ['recordKills', t('games.cs2.kills')],
-                  ['recordMultikills', t('games.cs2.multikills')],
-                  ['recordObjectives', t('games.cs2.objectives')],
-                  ['recordDeaths', t('games.cs2.deaths')],
-                  ['recordAssists', t('games.cs2.assists')],
-                ]
-              : gid === 'pubg'
-              ? [
-                  ['recordKills', t('games.pubg.kills')],
-                  ['recordMultikills', t('games.pubg.multikills')],
-                  ['recordObjectives', t('games.pubg.objectives')],
-                  ['recordDeaths', t('games.pubg.deaths')],
-                  ['recordAssists', t('games.pubg.assists')],
-                ]
-              : gid === 'r6_siege'
-              ? [
-                  ['recordKills', t('games.r6.kills')],
-                  ['recordMultikills', t('games.r6.multikills')],
-                  ['recordObjectives', t('games.r6.objectives')],
-                  ['recordDeaths', t('games.r6.deaths')],
-                  ['recordAssists', t('games.r6.assists')],
-                ]
-              : [
-                  ['recordKills', t('games.evt.kills')],
-                  ['recordMultikills', t('games.evt.multikills')],
-                  ['recordObjectives', t('games.evt.objectives')],
-                  ['recordDeaths', t('games.evt.deaths')],
-                  ['recordAssists', t('games.evt.assists')],
-                ];
           return (
             <div
               key={profile.gameId}
@@ -805,13 +789,7 @@ export function GamesPage({
                           />
                           <span className="text-xs font-semibold truncate">{opt.label}</span>
                         </span>
-                        {unsupported ? (
-                          <span className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[10px] font-medium text-[#686B6E] shrink-0">
-                            {t('games.mode.unsupportedBadge')}
-                          </span>
-                        ) : (
-                          active && <span className={`size-2 rounded-full shrink-0 ${visual.activeDot}`} />
-                        )}
+                        {active && <span className={`size-2 rounded-full shrink-0 ${visual.activeDot}`} />}
                       </div>
                       <p
                         className={`text-[11px] leading-snug text-pretty ${
@@ -833,7 +811,7 @@ export function GamesPage({
                 <div className="pt-3 border-t border-white/[0.07] space-y-3">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="text-[#9B9C9E] mr-1">{t('games.triggerEvents')}</span>
-                    {eventItems.map(([key, label]) => {
+                    {eventItems.map(([key, labelKey]) => {
                       const enabled = Boolean(profile.eventFilter[key]);
                       return (
                         <button
@@ -841,6 +819,7 @@ export function GamesPage({
                           type="button"
                           role="switch"
                           aria-checked={enabled}
+                          title={gid === 'lol' && key === 'recordKills' ? t('games.evt.killsHint') : undefined}
                           onClick={() => {
                             const nextChecked = !enabled;
                             updateProfile(profile.gameId, (p) => ({
@@ -861,7 +840,7 @@ export function GamesPage({
                                 : 'bg-white/[0.14]'
                             }`}
                           />
-                          <span>{label}</span>
+                          <span>{t(labelKey)}</span>
                         </button>
                       );
                     })}

@@ -291,7 +291,7 @@ function MatchRow({
         </div>
 
         {/* Size + Quick Actions */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
           {isTrashMode && (
             <span className="px-1.5 py-0.5 rounded bg-[#F03A38]/16 border border-[#F03A38]/40 text-[10px] font-mono-stats font-semibold text-[#FCA5A5]">
               {t('library.daysRemaining', { n: daysLeft })}

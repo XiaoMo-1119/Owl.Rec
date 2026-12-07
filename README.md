@@ -167,7 +167,7 @@ Owl.Rec 針對下列 **10 款遊戲** 內建專門的外部對局與事件辨識
 .\scripts\dev.ps1
 
 # 3. 正式發布建置與產出安裝包 + 差異補丁（dist\）
-.\scripts\build-release.ps1 -Version "2.6.0" -CleanDist
+.\scripts\build-release.ps1
 ```
 
 ## 🛡️ 系統架構與防作弊原則

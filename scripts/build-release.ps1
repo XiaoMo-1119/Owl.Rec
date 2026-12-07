@@ -35,7 +35,10 @@ foreach ($islName in @("ChineseTraditional.isl", "ChineseSimplified.isl")) {
 # Read <Version> from OwlRec.App.csproj
 [xml]$projXml = Get-Content $appProj
 $appVersion = ($projXml.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
-if ([string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = "2.0.0" }
+if ([string]::IsNullOrWhiteSpace($appVersion)) { throw "OwlRec.App.csproj does not specify a release version." }
+if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$appVersion") {
+    throw "GitHub tag '$env:GITHUB_REF_NAME' does not match version v$appVersion."
+}
 
 Write-Host "[Owl.Rec] 目標版本：v$appVersion" -ForegroundColor Cyan
 

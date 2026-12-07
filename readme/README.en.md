@@ -145,7 +145,7 @@ Requires **.NET 8 SDK**, **Node.js 20+**, and **Inno Setup 6**:
 ```powershell
 .\scripts\setup-ffmpeg.ps1
 .\scripts\dev.ps1
-.\scripts\build-release.ps1 -Version "2.6.0" -CleanDist
+.\scripts\build-release.ps1
 ```
 
 ## 🛡️ Architecture & Anti-Cheat Guarantee

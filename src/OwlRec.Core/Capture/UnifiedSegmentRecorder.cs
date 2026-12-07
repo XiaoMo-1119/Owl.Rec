@@ -40,6 +40,8 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     public RecordingMode CurrentMode => _currentMode;
     public string CurrentSessionId => _sessionId;
     public DateTimeOffset? MatchStartUtc => _fullMatchStartUtc;
+    internal sealed record MatchClock(string GameId, DateTimeOffset StartUtc, double? DurationSeconds = null);
+    internal MatchClock? GameMatchClock { get; set; }
     public double CurrentBufferedSeconds => IsRunning ? _ringBuffer.GetCurrentBufferedSeconds(DateTimeOffset.UtcNow) : 0;
 
     public void UpdateLiveSettings(AppSettings settings) => _settings = settings;
@@ -341,6 +343,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
 
         var probedDuration = await exporter.ProbeDurationSecondsAsync(mp4Path, ct);
         var actualStart = firstSegStart.Value;
+        var duration = probedDuration > 0 ? probedDuration : Math.Max(1, (endUtc - actualStart).TotalSeconds);
 
         List<TimelineEvent> eventsToAttach;
         if (explicitEvents is not null)
@@ -383,6 +386,16 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             : (_settings.Audio.CaptureSystemAudio || _settings.Audio.CaptureMicrophone ? 1 : 0);
 
         metadata ??= new ClipMetadata();
+        if (_currentMode != RecordingMode.FullGame && GameMatchClock is { } clock &&
+            string.Equals(gameId, clock.GameId, StringComparison.OrdinalIgnoreCase))
+        {
+            var gameStart = (actualStart - clock.StartUtc).TotalSeconds;
+            if (gameStart + duration > 0 && (clock.DurationSeconds is not double matchEnd || gameStart < matchEnd))
+            {
+                metadata.RecordingStartGameSeconds = gameStart;
+                metadata.MatchDurationSeconds ??= clock.DurationSeconds;
+            }
+        }
         metadata.AudioTrackCount = audioTrackCount;
         metadata.EncoderUsed = _activeEncoder;
         metadata.Resolution = _settings.Resolution.ToString();
@@ -397,7 +410,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             FilePath = mp4Path,
             ThumbnailPath = File.Exists(thumbPath) ? thumbPath : string.Empty,
             CreatedAtUtc = DateTimeOffset.UtcNow,
-            DurationSeconds = probedDuration > 0 ? probedDuration : Math.Max(1, (endUtc - actualStart).TotalSeconds),
+            DurationSeconds = duration,
             FileSizeBytes = fileInfo.Exists ? fileInfo.Length : 0,
             ClipType = clipType,
             IsFavorite = false,

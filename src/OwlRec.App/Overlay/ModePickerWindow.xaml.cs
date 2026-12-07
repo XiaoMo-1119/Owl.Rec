@@ -83,9 +83,9 @@ public partial class ModePickerWindow : Window
         GameTitleText.Text = gameName;
         PromptHintText.Text = language switch
         {
-            "zh-CN" => "按 Ctrl+1~5 或鼠标点击选择，再按 Ctrl+Enter 或点确认（未确认前不会消失）",
-            "en" => "Press Ctrl+1~5 or click a mode, then press Ctrl+Enter or click confirm",
-            _ => "按 Ctrl+1~5 或滑鼠點擊選擇，再按 Ctrl+Enter 或點確認（確認前不會自動消失）"
+            "zh-CN" => "点击选项或按 Ctrl+1~5，再按 Ctrl+Enter 确认",
+            "en" => "Click a mode or press Ctrl+1–5, then confirm with Ctrl+Enter",
+            _ => "點選模式或按 Ctrl+1～5，再按 Ctrl+Enter 確認"
         };
 
         Opt1Text.Text = language switch
@@ -109,9 +109,9 @@ public partial class ModePickerWindow : Window
         };
         Opt2Text.Text = language switch
         {
-            "zh-CN" => "完整对局",
-            "en" => "Full Match",
-            _ => "完整對局"
+            "zh-CN" => "对局回合",
+            "en" => "Match & Round",
+            _ => "對局回合"
         };
         Opt3Text.Text = language switch
         {

@@ -25,6 +25,9 @@ interface VideoPlayerProps {
   filePath?: string;
   onLoadedMetadata: (durationSec: number) => void;
   onTimeUpdate: (timeSec: number) => void;
+  onTogglePlayback: () => void;
+  onSeek: (timeSec: number) => void;
+  trackPlaybackBounds: boolean;
   onRetryLoad?: () => void;
   onMediaError?: () => void;
   onRemoveMissing?: () => void;
@@ -41,6 +44,9 @@ export function VideoPlayer({
   filePath,
   onLoadedMetadata,
   onTimeUpdate,
+  onTogglePlayback,
+  onSeek,
+  trackPlaybackBounds,
   onRetryLoad,
   onMediaError,
   onRemoveMissing,
@@ -50,6 +56,7 @@ export function VideoPlayer({
   const progressRef = useRef<HTMLDivElement>(null);
   const hideTimerRef = useRef<number | null>(null);
   const autoVerifiedSrcRef = useRef<string | null>(null);
+  const timeUpdateRef = useRef(onTimeUpdate);
 
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -64,6 +71,20 @@ export function VideoPlayer({
     setMediaError(false);
     autoVerifiedSrcRef.current = null;
   }, [src, fileMissing]);
+
+  useEffect(() => { timeUpdateRef.current = onTimeUpdate; }, [onTimeUpdate]);
+
+  useEffect(() => {
+    if (!playing || !trackPlaybackBounds) return;
+    let frameId: number;
+    const tick = () => {
+      const video = videoRef.current;
+      if (video && !video.seeking && !video.paused) timeUpdateRef.current(video.currentTime);
+      frameId = requestAnimationFrame(tick);
+    };
+    frameId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frameId);
+  }, [playing, trackPlaybackBounds, videoRef]);
 
   const showMissingOverlay = fileMissing || mediaError;
 
@@ -98,17 +119,8 @@ export function VideoPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing]);
 
-  const togglePlay = () => {
-    const vid = videoRef.current;
-    if (!vid) return;
-    if (vid.paused) void vid.play();
-    else vid.pause();
-  };
-
   const skip = (deltaSec: number) => {
-    const vid = videoRef.current;
-    if (!vid) return;
-    vid.currentTime = Math.min(safeDuration, Math.max(0, vid.currentTime + deltaSec));
+    onSeek(currentTime + deltaSec);
   };
 
   const toggleMute = () => {
@@ -147,12 +159,10 @@ export function VideoPlayer({
 
   const seekFromClientX = (clientX: number) => {
     const bar = progressRef.current;
-    const vid = videoRef.current;
-    if (!bar || !vid) return;
+    if (!bar) return;
     const rect = bar.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    vid.currentTime = ratio * safeDuration;
-    onTimeUpdate(vid.currentTime);
+    onSeek(ratio * duration);
   };
 
   const startScrub = (e: React.MouseEvent) => {
@@ -179,11 +189,14 @@ export function VideoPlayer({
       <video
         ref={videoRef}
         src={fileMissing ? undefined : src}
-        onClick={togglePlay}
+        onClick={onTogglePlayback}
         onDoubleClick={() => void toggleFullscreen()}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
+        onEnded={(e) => {
+          setPlaying(false);
+          onTimeUpdate(e.currentTarget.currentTime);
+        }}
         onError={() => {
           setPlaying(false);
           setMediaError(true);
@@ -253,7 +266,7 @@ export function VideoPlayer({
       {/* Center Play Overlay when Paused (Crisp blue-violet button without blur smear) */}
       {!playing && !showMissingOverlay && (
         <button
-          onClick={togglePlay}
+          onClick={onTogglePlayback}
           className="absolute w-14 h-14 rounded-full bg-gradient-to-br from-[#6366F1] via-[#7C6BF6] to-[#8B5CF6] border border-white/40 flex items-center justify-center text-white shadow-[0_10px_30px_rgba(99,102,241,0.55)] hover:brightness-110 active:brightness-95 transition-[filter,box-shadow] duration-150 cursor-pointer"
           title={t('player.play')}
         >
@@ -290,7 +303,7 @@ export function VideoPlayer({
         <div className="flex items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-1.5">
             <button
-              onClick={togglePlay}
+              onClick={onTogglePlayback}
               className="btn-press w-7 h-7 rounded-md bg-white/[0.08] hover:bg-white/[0.15] text-white flex items-center justify-center cursor-pointer"
               title={playing ? t('player.pause') : t('player.play')}
             >
