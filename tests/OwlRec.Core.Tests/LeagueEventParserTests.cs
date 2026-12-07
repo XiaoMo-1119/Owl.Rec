@@ -57,7 +57,7 @@ public sealed class LeagueEventParserTests
         Assert.Equal("Jinx", frame1.Metadata.ChampionId);
         Assert.Equal(1245.5, frame1.Metadata.MatchDurationSeconds);
         Assert.Equal(7, frame1.Metadata.Kills);
-        Assert.Equal(4, frame1.NewEvents.Count);
+        Assert.Equal(5, frame1.NewEvents.Count);
         Assert.Equal(TimelineEventType.Kill, frame1.NewEvents[0].EventType);
         Assert.Equal(812.4, frame1.NewEvents[0].GameTimeSeconds);
         Assert.Equal(now.AddSeconds(-433.1), frame1.NewEvents[0].TimestampUtc, TimeSpan.FromMilliseconds(1));
@@ -67,9 +67,25 @@ public sealed class LeagueEventParserTests
         Assert.Equal(1102.0, frame1.NewEvents[2].GameTimeSeconds);
         Assert.Equal(TimelineEventType.Death, frame1.NewEvents[3].EventType);
 
+        var victory = Assert.Single(frame1.NewEvents, ev => ev.EventType == TimelineEventType.Victory);
+        Assert.Equal(1245.5, victory.GameTimeSeconds);
+        Assert.Equal(now, victory.TimestampUtc);
+
         // Second poll with same fixture yields zero duplicate events
         var frame2 = parser.ParseAllGameData(SampleFixture, now.AddSeconds(1));
         Assert.Empty(frame2.NewEvents);
+    }
+
+    [Theory]
+    [InlineData("Lose")]
+    [InlineData("")]
+    [InlineData("Unknown")]
+    public void OtherResultsEndMatchWithoutVictory(string result)
+    {
+        var frame = new LeagueEventParser().ParseAllGameData(
+            SampleFixture.Replace("Win", result, StringComparison.Ordinal), DateTimeOffset.UtcNow);
+        Assert.True(frame.GameEnded);
+        Assert.DoesNotContain(frame.NewEvents, ev => ev.EventType == TimelineEventType.Victory);
     }
 
     [Fact]
@@ -91,7 +107,7 @@ public sealed class LeagueEventParserTests
         Assert.Equal(1, handler.Requests);
         Assert.Equal(1, starts);
         Assert.Equal(1, ends);
-        Assert.Equal(4, events.Count);
+        Assert.Equal(5, events.Count);
         Assert.All(events, ev => Assert.True(ev.SuppressNotification));
     }
 

@@ -85,18 +85,10 @@ export function getEventVisual(eventType: TimelineEventType, label = ''): EventV
         borderClass: 'border-purple-500/35',
       };
     }
-    if (/幼[蟲虫]|巢[蟲虫]|void\s*grub|horde/i.test(label)) {
+    const isGrub = /幼[蟲虫]|巢[蟲虫]|void\s*grub|horde/i.test(label);
+    if (isGrub || /[預预]示者|先[鋒锋]|herald/i.test(label)) {
       return {
-        kind: 'voidgrub',
-        color: '#5EEAD4',
-        bgClass: 'bg-teal-500/15',
-        textClass: 'text-teal-300',
-        borderClass: 'border-teal-500/35',
-      };
-    }
-    if (/[預预]示者|先[鋒锋]|herald/i.test(label)) {
-      return {
-        kind: 'herald',
+        kind: isGrub ? 'voidgrub' : 'herald',
         color: '#A78BFA',
         bgClass: 'bg-violet-500/15',
         textClass: 'text-violet-300',
@@ -215,6 +207,14 @@ export function getEventVisual(eventType: TimelineEventType, label = ''): EventV
   }
 
   switch (eventType) {
+    case 'Victory':
+      return {
+        kind: 'victoryCrown',
+        color: '#FACC15',
+        bgClass: 'bg-yellow-500/15',
+        textClass: 'text-yellow-300',
+        borderClass: 'border-yellow-500/40',
+      };
     case 'Kill':
       if (label.includes('爆頭') || label.includes('爆头') || lower.includes('headshot')) {
         return {

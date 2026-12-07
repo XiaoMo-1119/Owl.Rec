@@ -45,10 +45,22 @@ try {
         & git -C $tempRepo config user.email $userEmail
     }
 
-    & git -C $tempRepo add -A
-    & git -C $tempRepo commit -m $CommitMessage | Out-Null
     & git -C $tempRepo remote add origin $remoteUrl
-    & git -C $tempRepo push --force origin $BranchName
+    if ($LASTEXITCODE -ne 0) { throw "Cannot configure the updates remote." }
+    # Keep previous releases reachable and fail safely if another publisher wins the race.
+    $remoteHead = & git -C $tempRepo ls-remote --heads origin "refs/heads/$BranchName"
+    if ($LASTEXITCODE -ne 0) { throw "Cannot check the updates branch." }
+    if ($remoteHead) {
+        & git -C $tempRepo fetch --depth=1 --no-tags --filter=blob:none origin "refs/heads/$BranchName"
+        if ($LASTEXITCODE -ne 0) { throw "Cannot fetch the updates branch." }
+        & git -C $tempRepo update-ref HEAD FETCH_HEAD
+        if ($LASTEXITCODE -ne 0) { throw "Cannot set the previous release as parent." }
+    }
+    & git -C $tempRepo add -A
+    if ($LASTEXITCODE -ne 0) { throw "Cannot stage the updates payload." }
+    & git -C $tempRepo commit -m $CommitMessage | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Cannot commit the updates payload." }
+    & git -C $tempRepo push origin $BranchName
 
     if ($LASTEXITCODE -ne 0) {
         throw "推送 $BranchName 分支失敗。"
@@ -56,7 +68,9 @@ try {
     Write-Host "[Owl.Rec] 已推送增量更新分支 '$BranchName' (v$appVersion)" -ForegroundColor Green
 }
 finally {
-    if (Test-Path $tempRepo) {
-        Remove-Item -Recurse -Force $tempRepo -ErrorAction SilentlyContinue
+    if ((Test-Path -LiteralPath $tempRepo) -and
+        (Resolve-Path -LiteralPath $tempRepo).Path -eq [IO.Path]::GetFullPath($tempRepo) -and
+        -not (Get-Item -LiteralPath $tempRepo).LinkType) {
+        Remove-Item -LiteralPath $tempRepo -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

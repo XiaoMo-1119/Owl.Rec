@@ -194,6 +194,7 @@ class OwlRecBridge {
                 recordDeaths: true,
                 recordAssists: true,
                 recordMultikills: true,
+                recordVictory: true,
                 recordObjectives: true,
               },
               preRollSeconds: 30,
@@ -265,10 +266,9 @@ export const api = {
     bridge.invoke<{ deletedCount: number; usedStorageBytes: number }>('clips:permanentDeleteBatch', { clipIds }),
   emptyTrash: () =>
     bridge.invoke<{ deletedCount: number; usedStorageBytes: number }>('clips:emptyTrash'),
-  trimClip: (clipId: string, startSeconds: number, endSeconds: number, lossless: boolean) =>
-    bridge.invoke<ClipRecord>('clips:trim', { clipId, startSeconds, endSeconds, lossless }),
-  exportDiscord: (clipId: string, startSeconds: number, endSeconds: number, targetSizeMb: number) =>
-    bridge.invoke<ClipRecord>('clips:exportDiscord', { clipId, startSeconds, endSeconds, targetSizeMb }),
+  exportSelection: (jobId: string, clipId: string, ranges: import('../utils/matchTimeline').VideoRange[],
+    clipboardOnly: boolean, targetSizeMb?: number) =>
+    bridge.invoke<ClipRecord>('clips:exportSelection', { jobId, clipId, ranges, clipboardOnly, targetSizeMb }),
 
   listEditorProjects: () => bridge.invoke<EditorProject[]>('editor:listProjects'),
   saveEditorProject: (project: EditorProject) => bridge.invoke<EditorProject>('editor:saveProject', project),

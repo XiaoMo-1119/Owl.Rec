@@ -14,6 +14,7 @@ export type TimelineEventType =
   | 'Bookmark'
   | 'MissionStart'
   | 'MissionEnd'
+  | 'Victory'
   | 'Custom';
 export type RecorderState = 'Idle' | 'Buffering' | 'RecordingMatch' | 'Error';
 export type CloseWindowBehavior = 'Ask' | 'HideToTray' | 'ExitApp';
@@ -55,6 +56,7 @@ export interface ClipMetadata {
   sessionId?: string | null;
   matchDurationSeconds?: number | null;
   chapters?: HighlightChapter[];
+  shareTargetMb?: number | null;
   hasRebasedChapters?: boolean;
   recordingStartGameSeconds?: number | null;
 }
@@ -82,6 +84,7 @@ export interface GameEventFilter {
   recordDeaths: boolean;
   recordAssists: boolean;
   recordMultikills: boolean;
+  recordVictory: boolean;
   recordObjectives: boolean;
 }
 

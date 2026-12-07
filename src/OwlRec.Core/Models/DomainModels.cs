@@ -77,7 +77,8 @@ public enum TimelineEventType
     Bookmark,
     MissionStart,
     MissionEnd,
-    Custom
+    Custom,
+    Victory
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -135,6 +136,7 @@ public sealed class ClipMetadata
     public double? MatchDurationSeconds { get; set; }
     public double? RecordingStartGameSeconds { get; set; }
     public List<HighlightChapter> Chapters { get; set; } = [];
+    public double? ShareTargetMb { get; set; }
     public bool HasRebasedChapters { get; set; }
 
     internal ClipMetadata ForVideoRange(double startSeconds, double endSeconds)
@@ -190,6 +192,7 @@ public sealed class GameEventFilter
     public bool RecordDeaths { get; set; } = true;
     public bool RecordAssists { get; set; } = true;
     public bool RecordMultikills { get; set; } = true;
+    public bool RecordVictory { get; set; } = true;
     public bool RecordObjectives { get; set; } = true;
 
     public bool IsEnabled(TimelineEventType eventType) => eventType switch
@@ -198,6 +201,7 @@ public sealed class GameEventFilter
         TimelineEventType.Death => RecordDeaths,
         TimelineEventType.Assist => RecordAssists,
         TimelineEventType.Multikill => RecordMultikills,
+        TimelineEventType.Victory => RecordVictory,
         TimelineEventType.Objective => RecordObjectives,
         _ => true
     };

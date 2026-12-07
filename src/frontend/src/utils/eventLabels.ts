@@ -1,3 +1,4 @@
+import { victoryLabel } from '../i18n';
 import type { AppLanguage } from '../types/models';
 
 const TURRET_P0_RE = /_P0(?:_|$)/i;
@@ -58,6 +59,8 @@ function mapRiotEntityName(raw: string, language: AppLanguage): string {
  */
 export function formatEventLabel(label: string, language: AppLanguage): string {
   if (!label) return label;
+  if (label.includes(' · ')) return label.split(' · ').map((part) => formatEventLabel(part, language)).join(' · ');
+  if (label === '遊戲勝利') return victoryLabel(language);
 
   const parenMatch = label.match(/^(.+?)\s*\(([^()]+)\)$/);
   if (parenMatch) {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   Copy,
   Edit3,
   FolderOpen,
@@ -10,10 +11,10 @@ import {
   Star,
   Trash2,
 } from 'lucide-react';
-import { api, bridge, formatBytes, formatDuration } from '../api/bridge';
+import { api, formatBytes, formatDuration } from '../api/bridge';
 import { EventIcon, getEventVisual } from '../components/EventIcon';
 import { EventTimeline } from '../components/EventTimeline';
-import { ExportModal } from '../components/ExportModal';
+import type { useSelectionExports } from '../utils/useSelectionExports';
 import { FavoriteDeleteConfirmModal } from '../components/FavoriteDeleteConfirmModal';
 import { GameIcon } from '../components/GameIcon';
 import { VideoPlayer } from '../components/VideoPlayer';
@@ -21,10 +22,12 @@ import { useI18n } from '../i18n';
 import type { ClipRecord } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
 import { formatEventLabel } from '../utils/eventLabels';
-import { buildMatchTimeline, gameTimeAt, matchEventTime, segmentAt, videoTimeAt, type MatchSegment } from '../utils/matchTimeline';
+import { buildHighlightReel, selectionRanges, buildMatchTimeline, gameTimeAt, matchEventTime, segmentAt, videoTimeAt, type MatchSegment } from '../utils/matchTimeline';
 
 interface ClipDetailPageProps {
   clip: ClipRecord;
+  selectionExports: ReturnType<typeof useSelectionExports>;
+  recentExports: ClipRecord[];
   trashRetentionDays?: number;
   mediaServerBaseUrl: string;
   onBack: () => void;
@@ -35,6 +38,8 @@ interface ClipDetailPageProps {
 
 export function ClipDetailPage({
   clip,
+  selectionExports,
+  recentExports,
   trashRetentionDays = 7,
   mediaServerBaseUrl,
   onBack,
@@ -59,25 +64,38 @@ export function ClipDetailPage({
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(clip.title);
 
-  const [exportOpen, setExportOpen] = useState(false);
-  const [exportTitle, setExportTitle] = useState('');
-  const [exportProgress, setExportProgress] = useState(0);
-  const [exportedClip, setExportedClip] = useState<ClipRecord | null>(null);
-  const [exportError, setExportError] = useState<string | null>(null);
+  const [recentOpen, setRecentOpen] = useState(false);
   const [confirmFavDeleteOpen, setConfirmFavDeleteOpen] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
 
-  const chapters = useMemo(() => clip.clipType === 'TrimmedExport' && !clip.metadata?.hasRebasedChapters
+  const sourceChapters = useMemo(() => clip.clipType === 'TrimmedExport' && !clip.metadata?.hasRebasedChapters
     ? []
     : clip.metadata?.chapters ?? [], [clip.clipType, clip.metadata]);
-  const matchTimeline = useMemo(() => buildMatchTimeline(clip, chapters, duration), [clip, chapters, duration]);
+  const matchTimeline = useMemo(() => buildMatchTimeline(clip, sourceChapters, duration), [clip, sourceChapters, duration]);
+  const reel = useMemo(() => matchTimeline && sourceChapters.length > 0 &&
+    sourceChapters.every((chapter) => chapter.gameStartSeconds != null && chapter.gameEndSeconds != null)
+    ? buildHighlightReel(matchTimeline, clip.events) : undefined, [matchTimeline, sourceChapters, clip.events]);
+  const chapters = reel?.chapters ?? sourceChapters;
   const visibleMatchTimeline = !trimEnabled && !showVideoTimeline ? matchTimeline ?? undefined : undefined;
-  const activeSegment = visibleMatchTimeline?.segments.find(({ id }) => id === selectedSegmentId) ?? visibleMatchTimeline?.segments[0];
+  const matchSegment = visibleMatchTimeline?.segments.find(({ id }) => id === selectedSegmentId) ?? visibleMatchTimeline?.segments[0];
+  const activeSegment = matchSegment ?? reel?.playback;
+  const timelineEvents = visibleMatchTimeline ? clip.events : reel?.events ?? clip.events;
   const activeSlice = activeSegment?.slices[playbackSliceRef.current] ?? activeSegment?.slices[0];
   const playerDuration = activeSegment?.duration ?? duration;
   const playerTime = activeSlice
     ? activeSlice.playbackStart + Math.max(0, Math.min(currentTime, activeSlice.videoEnd) - activeSlice.videoStart)
     : currentTime;
+
+  const selectedChapter = matchSegment
+    ? chapters.find((chapter) => chapter.id === matchSegment.id)
+    : chapters.find((chapter) => playerTime >= chapter.startSeconds && playerTime < chapter.endSeconds)
+      ?? (playerTime >= playerDuration - 0.001 ? chapters.at(-1) : undefined);
+  const rangeStart = trimEnabled ? trimStart : matchSegment ? 0 : selectedChapter?.startSeconds ?? 0;
+  const rangeEnd = trimEnabled ? trimEnd : matchSegment ? playerDuration : selectedChapter?.endSeconds ?? playerDuration;
+  const ranges = useMemo(() => selectionRanges(activeSegment, rangeStart, rangeEnd),
+    [activeSegment, rangeStart, rangeEnd]);
+  const canExport = !clip.fileMissing && ranges.length > 0 &&
+    (trimEnabled || !!matchSegment || !chapters.length || !!selectedChapter);
 
   const seekTo = (seconds: number) => {
     const video = videoRef.current;
@@ -167,11 +185,6 @@ export function ClipDetailPage({
 
   useEffect(() => setTitleDraft(clip.title), [clip.id, clip.title]);
 
-  useEffect(() => {
-    return bridge.on<{ percent: number }>('export:progress', (p) => {
-      setExportProgress(p.percent);
-    });
-  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -191,9 +204,9 @@ export function ClipDetailPage({
         e.preventDefault();
         seekPlayer(playerTime + 5);
       } else if (trimEnabled && e.key.toLowerCase() === 'i') {
-        setTrimStart(Math.max(0, Math.min(vid.currentTime, trimEnd - Math.min(0.5, duration))));
+        setTrimStart(Math.max(0, Math.min(playerTime, trimEnd - Math.min(0.5, playerDuration))));
       } else if (trimEnabled && e.key.toLowerCase() === 'o') {
-        setTrimEnd(Math.min(duration, Math.max(vid.currentTime, trimStart + Math.min(0.5, duration))));
+        setTrimEnd(Math.min(playerDuration, Math.max(playerTime, trimStart + Math.min(0.5, playerDuration))));
       }
     };
 
@@ -201,17 +214,39 @@ export function ClipDetailPage({
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
+  const enterVideoTimeline = () => {
+    if (matchSegment && reel) {
+      playbackSliceRef.current = reel.playback.slices.findIndex((slice) =>
+        slice.segmentId === matchSegment.id && slice.videoStart === activeSlice?.videoStart);
+      if (playbackSliceRef.current < 0) playbackSliceRef.current = 0;
+    }
+  };
+
+  const returnToMatch = () => {
+    if (!matchTimeline) return;
+    const segment = matchTimeline.segments.find(({ id }) => id === selectedChapter?.id)
+      ?? matchTimeline.segments.find(({ id }) => id === selectedSegmentId) ?? matchTimeline.segments[0];
+    selectSegment(segment, segment.gameStart, false);
+  };
+
   const handleToggleTrim = () => {
     videoRef.current?.pause();
     if (trimEnabled) {
-      setTrimStart(0);
-      setTrimEnd(duration);
-      if (!showVideoTimeline && matchTimeline) {
-        const segment = matchTimeline.segments.find(({ id }) => id === selectedSegmentId) ?? matchTimeline.segments[0];
-        selectSegment(segment, segment.gameStart, false);
-      }
+      if (!showVideoTimeline && matchTimeline) returnToMatch();
+    } else {
+      enterVideoTimeline();
+      setTrimStart(selectedChapter?.startSeconds ?? 0);
+      setTrimEnd(selectedChapter?.endSeconds ?? reel?.playback.duration ?? duration);
     }
     setTrimEnabled(!trimEnabled);
+  };
+
+  const selectChapter = (chapter: typeof chapters[number]) => {
+    videoRef.current?.pause();
+    setTrimEnabled(true);
+    setTrimStart(chapter.startSeconds);
+    setTrimEnd(chapter.endSeconds);
+    seekPlayer(chapter.startSeconds);
   };
 
   const handleSaveTitle = async () => {
@@ -227,40 +262,30 @@ export function ClipDetailPage({
     onClipUpdated({ ...clip, isFavorite: next });
   };
 
-  const handleCopyFile = async (targetClipId: string) => {
-    await api.copyToClipboard(targetClipId);
-    onNotify(t('clip.copiedToast'));
-  };
-
-  const handleTrim = async (lossless: boolean) => {
-    setExportOpen(true);
-    setExportTitle(lossless ? t('clip.trimLosslessTitle') : t('clip.trimReencodeTitle'));
-    setExportProgress(0);
-    setExportedClip(null);
-    setExportError(null);
-
+  const handleCopyFile = async (id: string) => {
     try {
-      const res = await api.trimClip(clip.id, trimStart, trimEnd, lossless);
-      setExportedClip(res);
-      setExportProgress(100);
-    } catch (err) {
-      setExportError(err instanceof Error ? err.message : String(err));
+      await api.copyToClipboard(id);
+      onNotify(t('clip.copiedToast'));
+    } catch {
+      onNotify(t('clip.copyFailed'));
     }
   };
 
-  const handleDiscordExport = async (targetMb: number) => {
-    setExportOpen(true);
-    setExportTitle(t('clip.discordExportTitle', { mb: targetMb }));
-    setExportProgress(0);
-    setExportedClip(null);
-    setExportError(null);
-
+  const exportSelection = async (copy: boolean, limit?: number) => {
+    if (!canExport) return;
+    if (copy && !limit && ranges.length === 1 && ranges[0].startSeconds === 0 &&
+        Math.abs(ranges[0].endSeconds - duration) < 0.000001) {
+      await handleCopyFile(clip.id);
+      return;
+    }
+    const label = limit ? t('clip.discordExportTitle', { mb: limit }) :
+      t(copy ? 'clip.copySelection' : 'clip.saveSelection');
+    onNotify(t('clip.background'));
     try {
-      const res = await api.exportDiscord(clip.id, trimStart, trimEnd, targetMb);
-      setExportedClip(res);
-      setExportProgress(100);
-    } catch (err) {
-      setExportError(err instanceof Error ? err.message : String(err));
+      await selectionExports.enqueue(label, clip.id, ranges, copy, limit);
+      onNotify(copy ? t('clip.copiedToast') : t('clip.done'));
+    } catch (error) {
+      onNotify(t('clip.exportFailed', { err: error instanceof Error ? error.message : String(error) }));
     }
   };
 
@@ -421,33 +446,32 @@ export function ClipDetailPage({
           />
 
           <EventTimeline
-            duration={duration}
-            currentTime={currentTime}
+            duration={playerDuration}
+            currentTime={playerTime}
             trimStart={trimStart}
             trimEnd={trimEnd}
             trimEnabled={trimEnabled}
-            events={clip.events}
+            events={timelineEvents}
             chapters={chapters}
             matchTimeline={visibleMatchTimeline}
             hasMatchTimeline={Boolean(matchTimeline)}
             matchTime={activeSlice ? gameTimeAt(activeSlice, currentTime) : undefined}
-            activeSegment={activeSegment}
+            activeSegment={matchSegment}
             onSelectSegment={selectSegment}
             onSwitchTimeline={() => {
               videoRef.current?.pause();
-              if (showVideoTimeline && matchTimeline) {
-                const segment = matchTimeline.segments.find(({ id }) => id === selectedSegmentId) ?? matchTimeline.segments[0];
-                selectSegment(segment, segment.gameStart, false);
-              }
+              if (showVideoTimeline) returnToMatch();
+              else enterVideoTimeline();
               setShowVideoTimeline(!showVideoTimeline);
             }}
-            onSeek={seekTo}
+            onSelectChapter={selectChapter}
+            onSeek={seekPlayer}
             onTrimChange={(s, e) => {
               setTrimStart(s);
               setTrimEnd(e);
             }}
             onToggleTrim={handleToggleTrim}
-            onSaveTrim={clip.fileMissing ? undefined : () => void handleTrim(true)}
+            onSaveTrim={canExport ? () => void exportSelection(false) : undefined}
           />
 
           <div className="flex items-center gap-4 text-[11px] text-[#9B9C9E]">
@@ -463,54 +487,61 @@ export function ClipDetailPage({
         <aside className="w-[316px] shrink-0 border-l border-white/[0.09] bg-[#0B0E17]/58 backdrop-blur-xl p-4 overflow-y-auto space-y-5">
           {/* Export */}
           <div className="space-y-2">
-            <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.exportSection')}</h4>
+            <div className="flex items-center justify-between text-xs font-semibold">
+              <h4 className="text-[#CDCECF]">{t('clip.exportSection')}</h4>
+              <span className="font-mono-stats text-[#82DBF7]">{formatDuration(rangeEnd - rangeStart)}</span>
+            </div>
             <button
-              onClick={() => handleCopyFile(clip.id)}
-              disabled={Boolean(clip.fileMissing)}
+              onClick={() => void exportSelection(true)}
+              disabled={!canExport}
               className="btn-press dpm-gold-cta w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Copy className="w-3.5 h-3.5" />
-              {t('clip.copyDiscord')}
+              {t('clip.copySelection')}
             </button>
-
             <div className="grid grid-cols-2 gap-1.5">
-              <button
-                onClick={() => handleDiscordExport(10)}
-                disabled={Boolean(clip.fileMissing)}
-                className="btn-press dpm-glass flex items-center justify-center gap-1.5 py-2 px-2 rounded-md hover:bg-white/[0.08] text-xs font-semibold text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <Send className="w-3.5 h-3.5 text-[#82DBF7]" />
-                {t('clip.discordLimit', { mb: 10 })}
-              </button>
-              <button
-                onClick={() => handleDiscordExport(25)}
-                disabled={Boolean(clip.fileMissing)}
-                className="btn-press dpm-glass flex items-center justify-center gap-1.5 py-2 px-2 rounded-md hover:bg-white/[0.08] text-xs font-semibold text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <Send className="w-3.5 h-3.5 text-[#A6B0F2]" />
-                {t('clip.discordLimit', { mb: 25 })}
-              </button>
+              {[10, 25].map((mb) => (
+                <button key={mb} onClick={() => void exportSelection(false, mb)} disabled={!canExport}
+                  className="btn-press dpm-glass flex items-center justify-center gap-1 py-2 px-1 rounded-md hover:bg-white/[0.08] text-xs font-semibold text-white cursor-pointer disabled:opacity-40">
+                  <Send className="w-3.5 h-3.5 text-[#82DBF7] shrink-0" />
+                  {t('clip.discordLimit', { mb })}
+                </button>
+              ))}
             </div>
-
-            <button
-              disabled={Boolean(clip.fileMissing)}
-              onClick={() => {
-                if (!trimEnabled) {
-                  handleToggleTrim();
-                  onNotify(t('clip.enableTrimHint'));
-                  return;
-                }
-                void handleTrim(true);
-              }}
-              className={`btn-press w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-xs font-bold cursor-pointer border transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
-                trimEnabled
-                  ? 'bg-gradient-to-r from-[#4AC97E]/30 via-[#38BDF8]/24 to-[#4AC97E]/30 hover:from-[#4AC97E]/42 hover:to-[#4AC97E]/42 border-[#4AC97E]/80 text-white shadow-[0_0_20px_rgba(74,201,126,0.48),inset_0_1px_0_rgba(255,255,255,0.2)]'
-                  : 'bg-gradient-to-r from-[#4AC97E]/18 via-[#38BDF8]/14 to-[#4AC97E]/18 hover:from-[#4AC97E]/28 hover:to-[#4AC97E]/28 border-[#4AC97E]/55 text-[#A7F3D0] hover:text-white shadow-[0_0_16px_rgba(74,201,126,0.28)]'
-              }`}
-            >
-              <Scissors className="w-3.5 h-3.5 text-[#6EE7B7]" />
-              {trimEnabled ? t('clip.losslessTrim') : t('clip.trimBtn')}
+            <button disabled={!canExport} onClick={() => void exportSelection(false)}
+              className="btn-press w-full flex items-center justify-center gap-2 py-2 rounded-md border border-emerald-400/40 bg-emerald-400/10 text-xs text-emerald-200 hover:bg-emerald-400/20 cursor-pointer disabled:opacity-40">
+              <Scissors className="w-3.5 h-3.5" />
+              {t('clip.saveSelection')}
             </button>
+            {selectionExports.jobs.map((job) => (
+              <div key={job.id} className="flex gap-2 justify-between text-[11px] text-[#82DBF7]" role="status">
+                <span className="truncate">{job.label}</span>
+                <span className="shrink-0">{job.percent == null ? t('clip.queued') : job.percent + '%'}</span>
+              </div>
+            ))}
+            <button onClick={() => setRecentOpen(!recentOpen)} aria-expanded={recentOpen}
+              className="flex items-center gap-2 w-full py-1 text-xs font-semibold text-[#CDCECF] hover:text-white cursor-pointer">
+              <ChevronDown size={14} className={recentOpen ? 'rotate-180' : ''} />
+              {t('clip.recent')}
+              <span className="ml-auto text-[#A6B0F2]">{recentExports.length}</span>
+            </button>
+            {recentOpen && (
+              <div className="space-y-1 max-h-60 overflow-y-auto">
+                {!recentExports.length && <p className="text-xs text-[#9B9C9E]">{t('clip.emptyRecent')}</p>}
+                {recentExports.map((item) => (
+                  <button key={item.id} onClick={() => void handleCopyFile(item.id)} title={t('clip.copyDiscord')}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 bg-white/[0.04] hover:bg-white/[0.1] text-left cursor-pointer">
+                    <span className="flex-1 min-w-0">
+                      <span className="block truncate text-xs text-white">{item.title}</span>
+                      <span className="block text-[10px] text-[#82DBF7]">
+                        {new Date(item.createdAtUtc).toLocaleTimeString(language)} · {formatDuration(item.durationSeconds)} · {formatBytes(item.fileSizeBytes)}
+                      </span>
+                    </span>
+                    <Copy size={14} className="text-[#A6B0F2]" />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Match / Technical Metadata */}
@@ -558,7 +589,7 @@ export function ClipDetailPage({
                     className="dpm-glass flex items-center justify-between gap-2 px-2.5 py-2 rounded-md"
                   >
                     <button
-                      onClick={() => seekTo(ch.startSeconds)}
+                      onClick={() => seekPlayer(ch.startSeconds)}
                       className="text-left min-w-0 flex-1 cursor-pointer"
                     >
                       <p className="text-xs font-semibold text-white truncate hover:text-[#A6B0F2]">
@@ -569,15 +600,7 @@ export function ClipDetailPage({
                       </p>
                     </button>
                     <button
-                      onClick={() => {
-                        videoRef.current?.pause();
-                        const end = Math.min(duration, ch.endSeconds);
-                        const start = Math.max(0, Math.min(ch.startSeconds, end - Math.min(0.5, duration)));
-                        setTrimEnabled(true);
-                        setTrimStart(start);
-                        setTrimEnd(end);
-                        seekTo(start);
-                      }}
+                      onClick={() => selectChapter(ch)}
                       className="btn-press shrink-0 px-2 py-1 rounded bg-[#A6B0F2]/15 hover:bg-[#A6B0F2]/25 border border-[#A6B0F2]/30 text-[10px] font-semibold text-[#A6B0F2] cursor-pointer"
                     >
                       {t('clip.selectSegment')}
@@ -592,14 +615,14 @@ export function ClipDetailPage({
           <div className="border-t border-white/[0.08] pt-4 space-y-2">
             <div className="flex items-center justify-between">
               <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.timelineEvents')}</h4>
-              <span className="text-[11px] font-mono-stats text-[#9B9C9E]">{clip.events.length}</span>
+              <span className="text-[11px] font-mono-stats text-[#9B9C9E]">{timelineEvents.length}</span>
             </div>
 
-            {clip.events.length === 0 ? (
+            {timelineEvents.length === 0 ? (
               <p className="text-xs text-[#686B6E] py-2">{t('clip.noEvents')}</p>
             ) : (
               <div className="space-y-1.5">
-                {clip.events.map((ev) => {
+                {timelineEvents.map((ev) => {
                   const gameTime = visibleMatchTimeline ? matchEventTime(visibleMatchTimeline, ev) : undefined;
                   const segment = visibleMatchTimeline && gameTime != null ? segmentAt(visibleMatchTimeline, gameTime) : undefined;
                   if (visibleMatchTimeline && !segment) return null;
@@ -609,7 +632,7 @@ export function ClipDetailPage({
                       key={ev.id}
                       onClick={() => {
                         if (segment && gameTime != null) selectSegment(segment, gameTime, false);
-                        else seekTo(ev.offsetSeconds);
+                        else seekPlayer(ev.offsetSeconds);
                       }}
                       className="btn-press dpm-glass w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md hover:bg-white/[0.07] text-left cursor-pointer"
                     >
@@ -629,15 +652,6 @@ export function ClipDetailPage({
         </aside>
       </div>
 
-      <ExportModal
-        open={exportOpen}
-        title={exportTitle}
-        progress={exportProgress}
-        exportedClip={exportedClip}
-        error={exportError}
-        onCopyExported={(id) => handleCopyFile(id)}
-        onClose={() => setExportOpen(false)}
-      />
 
       <FavoriteDeleteConfirmModal
         open={confirmFavDeleteOpen}

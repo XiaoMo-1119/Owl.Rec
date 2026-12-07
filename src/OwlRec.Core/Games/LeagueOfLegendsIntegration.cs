@@ -206,6 +206,11 @@ public sealed class LeagueEventParser
                             gameEnded = true;
                             gameEndResult = GetStr(ev, "Result");
                             metadata.Result = gameEndResult;
+                            if (string.Equals(gameEndResult, "Win", StringComparison.OrdinalIgnoreCase))
+                            {
+                                newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Victory, "遊戲勝利",
+                                    eventTimestamp, metadata, eventGameTime));
+                            }
                             if (eventGameTime.HasValue)
                             {
                                 metadata.MatchDurationSeconds = Math.Max(0, eventGameTime.Value);

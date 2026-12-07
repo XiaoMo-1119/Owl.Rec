@@ -228,44 +228,89 @@ public sealed class ClipExporter
         await RunFfmpegAsync(args, duration, progress, ct);
     }
 
-    public async Task ExportForDiscordAsync(
-        string inputPath,
-        string outputPath,
-        double startSeconds,
-        double endSeconds,
-        double targetSizeMb,
-        string encoder,
-        IProgress<double>? progress = null,
-        CancellationToken ct = default)
-    {
-        var duration = Math.Max(0.5, endSeconds - startSeconds);
-        var ss = Math.Max(0, startSeconds).ToString("F3", CultureInfo.InvariantCulture);
-        var durStr = duration.ToString("F3", CultureInfo.InvariantCulture);
+    public Task ExportForDiscordAsync(string inputPath, string outputPath, double startSeconds,
+        double endSeconds, double targetSizeMb, string encoder, IProgress<double>? progress = null,
+        CancellationToken ct = default) =>
+        ExportSelectionAsync(inputPath, outputPath, [new VideoRange(startSeconds, endSeconds)],
+            targetSizeMb, encoder, progress, ct);
 
+    public async Task ExportSelectionAsync(string inputPath, string outputPath, IReadOnlyList<VideoRange> ranges,
+        double? targetSizeMb, string encoder, IProgress<double>? progress = null, CancellationToken ct = default)
+    {
+        ClipSelection.Validate(ranges);
+        var duration = ranges.Sum(r => r.Duration);
         var dir = Path.GetDirectoryName(outputPath);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
-        // Leave safe margin below Discord's hard 10MB / 25MB limit for MP4 container overhead.
-        var safeTargetMb = targetSizeMb <= 10.5 ? 9.2 : Math.Max(9.2, targetSizeMb - 1.2);
-        var targetBits = safeTargetMb * 1024.0 * 1024.0 * 8.0;
-        var totalKbps = targetBits / duration / 1000.0;
+        var audioKbps = 192;
+        var videoKbps = 16000;
+        var scale = "";
+        if (targetSizeMb is double limit)
+        {
+            var safeMb = limit <= 10.5 ? 9.2 : limit - 1.2;
+            audioKbps = duration <= 60 ? 128 : duration <= 180 ? 96 : 64;
+            videoKbps = (int)Math.Min(24000, Math.Floor(safeMb * 8388.608 / duration - audioKbps));
+            if (videoKbps < 100) throw new InvalidOperationException("片段過長，請縮短片段或提高容量上限。");
+            if (videoKbps < 1800) scale = ",scale=-2:'min(720,ih)'";
+        }
 
-        var audioKbps = duration <= 60 ? 128 : duration <= 180 ? 96 : 64;
-        var videoKbps = Math.Max(220, (int)Math.Floor(totalKbps - audioKbps));
-
-        var scaleFilter = videoKbps < 1800 ? "-vf \"scale=-2:720\"" : string.Empty;
+        // Decode only the selected windows. Rebase each stream before concatenating so no
+        // duplicate frames or keyframe pre-roll from the source enter the shared file.
+        var audioCount = await CountAudioStreamsAsync(inputPath, ct);
+        if (targetSizeMb.HasValue) audioCount = Math.Min(1, audioCount);
+        var inputs = new StringBuilder();
+        var filters = new StringBuilder();
+        var joined = new StringBuilder();
+        for (int i = 0; i < ranges.Count; i++)
+        {
+            var range = ranges[i];
+            var start = range.StartSeconds.ToString("F6", CultureInfo.InvariantCulture);
+            var length = range.Duration.ToString("F6", CultureInfo.InvariantCulture);
+            inputs.Append($"-threads 2 -ss {start} -t {length} -i \"{inputPath}\" ");
+            filters.Append($"[{i}:v:0]setpts=PTS-STARTPTS[v{i}];");
+            joined.Append($"[v{i}]");
+            for (int a = 0; a < audioCount; a++)
+            {
+                filters.Append($"[{i}:a:{a}]asetpts=PTS-STARTPTS[a{i}_{a}];");
+                joined.Append($"[a{i}_{a}]");
+            }
+        }
+        filters.Append(joined).Append($"concat=n={ranges.Count}:v=1:a={audioCount}[v]");
+        var maps = new StringBuilder("-map \"[out]\" ");
+        for (int a = 0; a < audioCount; a++)
+        {
+            filters.Append($"[audio{a}]");
+            maps.Append($"-map \"[audio{a}]\" ");
+        }
+        filters.Append($";[v]null{scale}[out]");
         var enc = string.IsNullOrWhiteSpace(encoder) ? "libx264" : encoder;
-        var preset = enc is "libx264" or "libx265" ? "-preset veryfast" : string.Empty;
-        var tagArg = EncoderProber.IsHevcEncoder(enc) ? "-tag:v hvc1 " : string.Empty;
-
-        // Note: map 0:v:0 and 0:a:0? ensures single clean stereo AAC stream playable inline in Discord.
-        var args =
-            $"-y -hide_banner -loglevel error -ss {ss} -t {durStr} -i \"{inputPath}\" " +
-            $"-map 0:v:0 -map 0:a:0? {scaleFilter} -c:v {enc} {preset} {tagArg}" +
-            $"-b:v {videoKbps}k -maxrate {(int)(videoKbps * 1.15)}k -bufsize {videoKbps * 2}k " +
-            $"-pix_fmt yuv420p -c:a aac -ac 2 -b:a {audioKbps}k -movflags +faststart -progress pipe:1 \"{outputPath}\"";
-
+        var preset = enc is "libx264" or "libx265" ? "-preset veryfast" : "";
+        var tag = EncoderProber.IsHevcEncoder(enc) ? "-tag:v hvc1" : "";
+        var args = $"-y -hide_banner -loglevel error {inputs}-filter_complex \"{filters}\" {maps}" +
+            $"-c:v {enc} {preset} {tag} -b:v {videoKbps}k -maxrate {(int)(videoKbps * 1.15)}k -bufsize {videoKbps * 2}k " +
+            $"-pix_fmt yuv420p -c:a aac -b:a {audioKbps}k -movflags +faststart -progress pipe:1 \"{outputPath}\"";
         await RunFfmpegAsync(args, duration, progress, ct);
+        if (targetSizeMb.HasValue && new FileInfo(outputPath).Length > targetSizeMb.Value * 1024 * 1024)
+            throw new InvalidOperationException("超過容量上限，請縮短片段後重試。");
+    }
+
+    internal async Task<int> CountAudioStreamsAsync(string path, CancellationToken ct)
+    {
+        if (!File.Exists(_ffprobePath))
+        {
+            var info = await ProbeViaFfmpegStderrAsync(path, ct);
+            return Regex.Matches(info, @"Stream\s+#\d+:\d+[^\r\n]*?Audio:", RegexOptions.IgnoreCase).Count;
+        }
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = _ffprobePath,
+            Arguments = $"-v error -select_streams a -show_entries stream=index -of csv=p=0 \"{path}\"",
+            RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true
+        }) ?? throw new InvalidOperationException("無法啟動 FFprobe。");
+        var output = await process.StandardOutput.ReadToEndAsync(ct);
+        await process.WaitForExitAsync(ct);
+        if (process.ExitCode != 0) throw new InvalidOperationException("無法讀取影片音軌。");
+        return output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length;
     }
 
     public async Task<bool> HasAudioStreamAsync(string videoPath, CancellationToken ct = default)

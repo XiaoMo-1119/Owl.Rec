@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { version as buildVersion } from '../package.json';
+import { useSelectionExports } from './utils/useSelectionExports';
 import { api, bridge } from './api/bridge';
 import { CloseConfirmModal } from './components/CloseConfirmModal';
 import { DisclaimerModal } from './components/DisclaimerModal';
@@ -53,6 +54,7 @@ export function App() {
   const [recordingDevices, setRecordingDevices] = useState<AudioDeviceInfo[]>([]);
   const [usedStorageBytes, setUsedStorageBytes] = useState(0);
 
+  const selectionExports = useSelectionExports();
   const [allKnownClips, setAllKnownClips] = useState<ClipRecord[]>([]);
   const [trashedClips, setTrashedClips] = useState<ClipRecord[]>([]);
   const [selectedClip, setSelectedClip] = useState<ClipRecord | null>(null);
@@ -632,6 +634,10 @@ export function App() {
                 {tab === 'library' && selectedClip ? (
                 <ClipDetailPage
                   clip={selectedClip}
+                  selectionExports={selectionExports}
+                  recentExports={allKnownClips.filter((item) => !item.fileMissing && !item.deletedAtUtc &&
+                    item.clipType === 'TrimmedExport' && (item.metadata?.shareTargetMb || /_dc(10|25)mb_[a-f0-9]+\.mp4$/i.test(item.filePath)))
+                    .sort((a, b) => Date.parse(b.createdAtUtc) - Date.parse(a.createdAtUtc)).slice(0, 8)}
                   trashRetentionDays={settings.trashRetentionDays ?? 7}
                   mediaServerBaseUrl={mediaBaseUrl}
                   onBack={() => setSelectedClip(null)}

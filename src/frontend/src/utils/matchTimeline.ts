@@ -1,6 +1,7 @@
 import type { ClipRecord, HighlightChapter, TimelineEvent } from '../types/models';
 
 export interface MatchSlice {
+  segmentId?: string;
   gameStart: number;
   gameEnd: number;
   videoStart: number;
@@ -83,7 +84,7 @@ export function buildMatchTimeline(clip: ClipRecord, chapters: HighlightChapter[
     const gameStart = Math.max(range.gameStart, segment.gameEnd);
     const videoStart = videoTimeAt(range, gameStart);
     const playbackEnd = segment.duration + (range.videoEnd - videoStart);
-    segment.slices.push({ ...range, gameStart, videoStart, playbackStart: segment.duration, playbackEnd });
+    segment.slices.push({ ...range, segmentId: segment.id, gameStart, videoStart, playbackStart: segment.duration, playbackEnd });
     segment.duration = playbackEnd;
     segment.gameEnd = range.gameEnd;
   }
@@ -102,4 +103,57 @@ export function matchEventTime(timeline: MatchTimeline, event: TimelineEvent) {
   if (event.gameTimeSeconds != null && segmentAt(timeline, event.gameTimeSeconds)) return event.gameTimeSeconds;
   const slice = timeline.sourceSlices.find((part) => event.offsetSeconds >= part.videoStart && event.offsetSeconds <= part.videoEnd);
   return slice ? gameTimeAt(slice, event.offsetSeconds) : undefined;
+}
+
+// A compact video timeline for both editing and sharing. Keep the physical file
+// offsets on each slice so preview and exports skip exactly the same frames.
+export function buildHighlightReel(timeline: MatchTimeline, events: TimelineEvent[]) {
+  const slices: MatchSlice[] = [];
+  const chapters: HighlightChapter[] = [];
+  let duration = 0;
+  for (const segment of timeline.segments) {
+    chapters.push({
+      id: segment.id, label: segment.labels.join(' · '),
+      startSeconds: duration, endSeconds: duration + segment.duration,
+      gameStartSeconds: segment.gameStart, gameEndSeconds: segment.gameEnd,
+    });
+    for (const slice of segment.slices) {
+      slices.push({ ...slice, segmentId: segment.id,
+        playbackStart: duration + slice.playbackStart, playbackEnd: duration + slice.playbackEnd });
+    }
+    duration += segment.duration;
+  }
+  const mappedEvents = events.flatMap((ev) => {
+    const gameTime = matchEventTime(timeline, ev);
+    if (gameTime == null) return [];
+    const slice = slices.find((s) => gameTime >= s.gameStart && gameTime <= s.gameEnd);
+    if (!slice) return [];
+    return [{ ...ev, offsetSeconds: slice.playbackStart + (videoTimeAt(slice, gameTime) - slice.videoStart) }];
+  }).sort((a, b) => a.offsetSeconds - b.offsetSeconds);
+  const playback = { slices, duration };
+  return { playback, chapters, events: mappedEvents };
+}
+
+export interface VideoRange {
+  startSeconds: number;
+  endSeconds: number;
+  gameStartSeconds?: number;
+  gameEndSeconds?: number;
+  segmentId?: string;
+}
+
+export function selectionRanges(playback: { slices: MatchSlice[] } | undefined, start: number, end: number): VideoRange[] {
+  if (end <= start) return [];
+  if (!playback) return [{ startSeconds: start, endSeconds: end }];
+  return playback.slices.flatMap((slice) => {
+    const from = Math.max(slice.playbackStart, start);
+    const to = Math.min(slice.playbackEnd, end);
+    if (to - from < 0.000001) return [];
+    const startSeconds = slice.videoStart + (from - slice.playbackStart);
+    const endSeconds = slice.videoStart + (to - slice.playbackStart);
+    return [{
+      startSeconds, endSeconds, segmentId: slice.segmentId,
+      gameStartSeconds: gameTimeAt(slice, startSeconds), gameEndSeconds: gameTimeAt(slice, endSeconds),
+    }];
+  });
 }

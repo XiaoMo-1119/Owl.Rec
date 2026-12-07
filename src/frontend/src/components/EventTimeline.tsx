@@ -20,6 +20,7 @@ interface EventTimelineProps {
   matchTime?: number;
   activeSegment?: MatchSegment;
   onSwitchTimeline: () => void;
+  onSelectChapter: (chapter: HighlightChapter) => void;
   onSelectSegment: (segment: MatchSegment, gameTime: number, play: boolean) => void;
   onSeek: (videoTime: number) => void;
   onTrimChange: (startVideoSec: number, endVideoSec: number) => void;
@@ -49,6 +50,7 @@ export function EventTimeline({
   matchTime,
   activeSegment,
   onSwitchTimeline,
+  onSelectChapter,
   onSelectSegment,
   onSeek,
   onTrimChange,
@@ -460,7 +462,7 @@ export function EventTimeline({
           {chapters.map((ch, idx) => (
             <button
               key={ch.id}
-              onClick={() => onSeek(ch.startSeconds)}
+              onClick={() => trimEnabled ? onSelectChapter(ch) : onSeek(ch.startSeconds)}
               className="btn-press shrink-0 px-2 py-0.5 rounded bg-[#0D0F10] hover:bg-white/[0.06] border border-white/[0.08] text-[10px] text-[#CDCECF] flex items-center gap-1.5 cursor-pointer"
             >
               <span className="font-mono-stats text-[#A6B0F2]">#{idx + 1}</span>

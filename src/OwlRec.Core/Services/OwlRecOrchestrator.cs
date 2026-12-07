@@ -769,97 +769,66 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             Category: ToastCategory.AutoEvent));
     }
 
-    public async Task<ClipRecord> TrimExistingClipAsync(
-        string clipId,
-        double startSeconds,
-        double endSeconds,
-        bool lossless,
-        IProgress<double>? progress = null,
-        CancellationToken ct = default)
+    public async Task<ClipRecord> ExportSelectionAsync(string clipId, IReadOnlyList<VideoRange> ranges,
+        double? targetSizeMb, bool clipboardOnly, IProgress<double>? progress = null, CancellationToken ct = default)
     {
+        ClipSelection.Validate(ranges);
+        if (targetSizeMb is not (null or 10 or 25)) throw new ArgumentOutOfRangeException(nameof(targetSizeMb));
         var source = await _clipRepo.GetClipByIdAsync(clipId, ct)
             ?? throw new InvalidOperationException("找不到指定的影片。");
+        if (!File.Exists(source.FilePath)) throw new FileNotFoundException("找不到影片檔案。");
 
         var exporter = new ClipExporter(_ffmpegLocation.FfmpegPath, _ffmpegLocation.FfprobePath);
-        var encoder = EncoderProber.ResolveEncoder(_settings.EncoderPreference, _settings.VideoCodec, _availableEncoders);
-
-        var outId = Guid.NewGuid().ToString("N");
+        var codec = targetSizeMb.HasValue || clipboardOnly ? VideoCodec.H264 : _settings.VideoCodec;
+        var encoder = EncoderProber.ResolveEncoder(_settings.EncoderPreference, codec, _availableEncoders);
+        var id = Guid.NewGuid().ToString("N");
         var dir = Path.GetDirectoryName(source.FilePath) ?? _settings.OutputDirectory;
-        var outPath = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(source.FilePath)}_trim_{outId[..5]}.mp4");
-        var thumbPath = Path.Combine(_paths.ThumbnailsDir, $"{outId}.jpg");
-
-        await exporter.TrimClipAsync(source.FilePath, outPath, startSeconds, endSeconds, lossless, encoder, progress, ct);
-        var dur = await exporter.ProbeDurationSecondsAsync(outPath, ct);
-        await exporter.GenerateThumbnailAsync(outPath, thumbPath, Math.Max(0.3, dur * 0.25), ct);
-        var exportedEnd = dur > 0 ? Math.Min(endSeconds, startSeconds + dur) : endSeconds;
-
-        var trimmed = new ClipRecord
+        var suffix = targetSizeMb.HasValue ? $"dc{targetSizeMb}mb" : "trim";
+        var name = $"{Path.GetFileNameWithoutExtension(source.FilePath)}_{suffix}_{id[..8]}.mp4";
+        if (clipboardOnly)
         {
-            Id = outId,
-            GameId = source.GameId,
-            GameName = source.GameName,
-            Title = $"{source.Title} (剪輯)",
-            FilePath = outPath,
-            ThumbnailPath = File.Exists(thumbPath) ? thumbPath : string.Empty,
-            CreatedAtUtc = DateTimeOffset.UtcNow,
-            DurationSeconds = dur > 0 ? dur : Math.Max(0.5, endSeconds - startSeconds),
-            FileSizeBytes = new FileInfo(outPath).Length,
-            ClipType = ClipType.TrimmedExport,
-            IsFavorite = false,
-            Metadata = source.Metadata?.ForVideoRange(startSeconds, exportedEnd),
-            Events = source.Events
-                .Where(e => e.OffsetSeconds >= startSeconds && e.OffsetSeconds <= exportedEnd)
-                .Select(e => e with { Id = Guid.NewGuid().ToString("N"), ClipId = outId, OffsetSeconds = e.OffsetSeconds - startSeconds })
-                .ToList()
-        };
-
-        await PersistAndNotifyClipAsync(trimmed, "裁切匯出完成", ct);
-        return trimmed;
-    }
-
-    public async Task<ClipRecord> ExportForDiscordAsync(
-        string clipId,
-        double startSeconds,
-        double endSeconds,
-        double targetSizeMb,
-        IProgress<double>? progress = null,
-        CancellationToken ct = default)
-    {
-        var source = await _clipRepo.GetClipByIdAsync(clipId, ct)
-            ?? throw new InvalidOperationException("找不到指定的影片。");
-
-        var exporter = new ClipExporter(_ffmpegLocation.FfmpegPath, _ffmpegLocation.FfprobePath);
-        // Always encode Discord share exports in H.264 for universal inline Discord playback across all clients.
-        var encoder = EncoderProber.ResolveEncoder(_settings.EncoderPreference, VideoCodec.H264, _availableEncoders);
-
-        var outId = Guid.NewGuid().ToString("N");
-        var dir = Path.GetDirectoryName(source.FilePath) ?? _settings.OutputDirectory;
-        var outPath = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(source.FilePath)}_dc{Math.Round(targetSizeMb)}mb_{outId[..4]}.mp4");
-        var thumbPath = Path.Combine(_paths.ThumbnailsDir, $"{outId}.jpg");
-
-        await exporter.ExportForDiscordAsync(source.FilePath, outPath, startSeconds, endSeconds, targetSizeMb, encoder, progress, ct);
-        var dur = await exporter.ProbeDurationSecondsAsync(outPath, ct);
-        await exporter.GenerateThumbnailAsync(outPath, thumbPath, Math.Max(0.3, dur * 0.25), ct);
-        var exportedEnd = dur > 0 ? Math.Min(endSeconds, startSeconds + dur) : endSeconds;
-
-        var exported = new ClipRecord
+            dir = Path.Combine(_paths.DataRoot, "Clipboard");
+            Directory.CreateDirectory(dir);
+            // The clipboard holds a file reference. Keep it available for later paste.
+            foreach (var old in new DirectoryInfo(dir).EnumerateFiles("Owl.Rec-*.mp4"))
+            {
+                try { if (old.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-1)) old.Delete(); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            name = $"Owl.Rec-{id}.mp4";
+        }
+        var path = Path.Combine(dir, name);
+        var thumb = Path.Combine(_paths.ThumbnailsDir, $"{id}.jpg");
+        var output = new ClipRecord
         {
-            Id = outId,
-            GameId = source.GameId,
-            GameName = source.GameName,
-            Title = $"{source.Title} (Discord {Math.Round(targetSizeMb)}MB)",
-            FilePath = outPath,
-            ThumbnailPath = File.Exists(thumbPath) ? thumbPath : string.Empty,
-            CreatedAtUtc = DateTimeOffset.UtcNow,
-            DurationSeconds = dur > 0 ? dur : Math.Max(0.5, endSeconds - startSeconds),
-            FileSizeBytes = new FileInfo(outPath).Length,
-            ClipType = ClipType.TrimmedExport,
-            IsFavorite = false,
-            Metadata = source.Metadata?.ForVideoRange(startSeconds, exportedEnd)
+            Id = id, GameId = source.GameId, GameName = source.GameName, FilePath = path,
+            Title = targetSizeMb.HasValue ? $"{source.Title} (Discord {targetSizeMb}MB)" : $"{source.Title} (剪輯)",
+            ClipType = ClipType.TrimmedExport
         };
+        try
+        {
+            await exporter.ExportSelectionAsync(source.FilePath, path, ranges, targetSizeMb, encoder, progress, ct);
+            output.DurationSeconds = await exporter.ProbeDurationSecondsAsync(path, ct);
+            if (output.DurationSeconds <= 0) throw new InvalidOperationException("片段沒有可播放的畫面。");
+            output.FileSizeBytes = new FileInfo(path).Length;
+            if (clipboardOnly) return output;
 
-        await PersistAndNotifyClipAsync(exported, $"Discord {Math.Round(targetSizeMb)}MB 匯出完成", ct);
-        return exported;
+            await exporter.GenerateThumbnailAsync(path, thumb, output.DurationSeconds * 0.25, ct);
+            output.ThumbnailPath = File.Exists(thumb) ? thumb : string.Empty;
+            ClipSelection.Rebase(source, output, ranges);
+            output.Metadata ??= new ClipMetadata();
+            output.Metadata.EncoderUsed = encoder;
+            output.Metadata.ShareTargetMb = targetSizeMb;
+            if (targetSizeMb.HasValue) output.Metadata.AudioTrackCount = Math.Min(1, output.Metadata.AudioTrackCount);
+        }
+        catch
+        {
+            try { File.Delete(path); File.Delete(thumb); } catch { }
+            throw;
+        }
+        await PersistAndNotifyClipAsync(output, targetSizeMb.HasValue ? $"Discord {targetSizeMb}MB 匯出完成" : "裁切匯出完成", ct);
+        return output;
     }
 
     public async Task<ClipRecord> ExportMontageAsync(
@@ -2310,7 +2279,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     {
         var accent = ev.EventType switch
         {
-            TimelineEventType.Kill or TimelineEventType.Multikill => "success",
+            TimelineEventType.Kill or TimelineEventType.Multikill or TimelineEventType.Victory => "success",
             TimelineEventType.Death => "error",
             TimelineEventType.Objective or TimelineEventType.Bookmark => "bookmark",
             _ => "info"

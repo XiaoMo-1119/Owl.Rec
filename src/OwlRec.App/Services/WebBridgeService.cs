@@ -79,7 +79,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.7.1";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.7.2";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -105,6 +105,9 @@ public sealed class WebBridgeService
             }
         });
     }
+
+    private Task CopyFileAsync(string path) => _window.Dispatcher.InvokeAsync(() =>
+        System.Windows.Clipboard.SetFileDropList(new StringCollection { path })).Task;
 
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
@@ -275,24 +278,17 @@ public sealed class WebBridgeService
                 return new { deletedCount, usedStorageBytes = usedBytes };
             }
 
-            case "clips:trim":
+            case "clips:exportSelection":
             {
-                var clipId = GetString(p, "clipId");
-                var startSec = p.GetProperty("startSeconds").GetDouble();
-                var endSec = p.GetProperty("endSeconds").GetDouble();
-                var lossless = p.TryGetProperty("lossless", out var l) && l.GetBoolean();
-                var progress = new Progress<double>(pct => PushEvent("export:progress", new { percent = pct, mode = "trim" }));
-                return await _orchestrator.TrimExistingClipAsync(clipId, startSec, endSec, lossless, progress);
-            }
-
-            case "clips:exportDiscord":
-            {
-                var clipId = GetString(p, "clipId");
-                var startSec = p.GetProperty("startSeconds").GetDouble();
-                var endSec = p.GetProperty("endSeconds").GetDouble();
-                var targetMb = p.GetProperty("targetSizeMb").GetDouble();
-                var progress = new Progress<double>(pct => PushEvent("export:progress", new { percent = pct, mode = "discord" }));
-                return await _orchestrator.ExportForDiscordAsync(clipId, startSec, endSec, targetMb, progress);
+                var ranges = p.GetProperty("ranges").Deserialize<List<VideoRange>>(OwlJsonOptions.Default)
+                    ?? throw new InvalidOperationException("無效的片段範圍。");
+                var jobId = GetString(p, "jobId");
+                var clipboardOnly = p.GetProperty("clipboardOnly").GetBoolean();
+                double? limit = p.TryGetProperty("targetSizeMb", out var mb) ? mb.GetDouble() : null;
+                var progress = new Progress<double>(pct => PushEvent("export:progress", new { percent = pct, mode = "selection", jobId }));
+                var result = await _orchestrator.ExportSelectionAsync(GetString(p, "clipId"), ranges, limit, clipboardOnly, progress);
+                if (clipboardOnly) await CopyFileAsync(result.FilePath);
+                return result;
             }
 
             case "editor:listProjects":
@@ -328,12 +324,7 @@ public sealed class WebBridgeService
                     throw new InvalidOperationException("找不到影片檔案。");
                 }
 
-                var filePath = clip.FilePath;
-                await _window.Dispatcher.InvokeAsync(() =>
-                {
-                    var files = new StringCollection { filePath };
-                    System.Windows.Clipboard.SetFileDropList(files);
-                });
+                await CopyFileAsync(clip.FilePath);
                 return new { ok = true };
             }
 

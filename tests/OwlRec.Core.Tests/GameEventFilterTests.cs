@@ -5,6 +5,18 @@ namespace OwlRec.Core.Tests;
 
 public sealed class GameEventFilterTests
 {
+    [Fact]
+    public void VictoryIsEnabledForOldSettingsAndIndependentOfMonsters()
+    {
+        var filter = System.Text.Json.JsonSerializer.Deserialize<GameEventFilter>("{}")!;
+        filter.RecordObjectives = false;
+        Assert.True(filter.IsEnabled(TimelineEventType.Victory));
+        filter.RecordVictory = false;
+        filter.RecordObjectives = true;
+        Assert.False(filter.IsEnabled(TimelineEventType.Victory));
+        Assert.True(filter.IsEnabled(TimelineEventType.Objective));
+    }
+
     [Theory]
     [InlineData("lol", false, true, false)]
     [InlineData("LOL", true, false, true)]

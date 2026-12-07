@@ -82,6 +82,7 @@ const EVENT_RULES: Record<string, readonly (readonly [keyof GameProfile['eventFi
     ['recordKills', 'games.evt.kills'],
     ['recordDeaths', 'games.evt.deaths'],
     ['recordAssists', 'games.evt.assists'],
+    ['recordVictory', 'games.evt.victory'],
     ['recordObjectives', 'games.evt.epicMonsters'],
   ],
   tft: [
@@ -279,6 +280,7 @@ export function GamesPage({
         recordDeaths: true,
         recordAssists: true,
         recordMultikills: true,
+        recordVictory: true,
         recordObjectives: true,
       },
       preRollSeconds: 30,
@@ -428,6 +430,7 @@ export function GamesPage({
           recordDeaths: true,
           recordAssists: true,
           recordMultikills: true,
+          recordVictory: true,
           recordObjectives: true,
         },
         preRollSeconds: 30,

@@ -63,6 +63,30 @@ public sealed class ClipExporterIntegrationTests : IDisposable
         var dcSize = new FileInfo(discordMp4).Length;
         Assert.InRange(dcSize, 10_000, 10L * 1024 * 1024);
 
+        var selection = Path.Combine(_tempDir, "selection.mp4");
+        await exporter.ExportSelectionAsync(mergedMp4, selection,
+            [new VideoRange(0.55, 1.55), new VideoRange(4.1, 4.85)], 25, "libx264");
+        Assert.InRange(await exporter.ProbeDurationSecondsAsync(selection), 1.70, 1.83);
+        Assert.True(await exporter.HasAudioStreamAsync(selection));
+
+        // Installed builds ship FFmpeg alone. Preserve both game and mic tracks on a normal export.
+        var dual = Path.Combine(_tempDir, "dual.mp4");
+        using (var duplicate = Process.Start(new ProcessStartInfo
+        {
+            FileName = loc.FfmpegPath,
+            Arguments = $"-y -hide_banner -loglevel error -i \"{mergedMp4}\" -map 0:v -map 0:a -map 0:a -c copy \"{dual}\"",
+            UseShellExecute = false, CreateNoWindow = true
+        })!)
+        {
+            await duplicate.WaitForExitAsync();
+            Assert.Equal(0, duplicate.ExitCode);
+        }
+        var installed = new ClipExporter(loc.FfmpegPath, Path.Combine(_tempDir, "absent.exe"));
+        var dualOut = Path.Combine(_tempDir, "dual-output.mp4");
+        await installed.ExportSelectionAsync(dual, dualOut, [new VideoRange(0.4, 1.5)], null, "libx264");
+        Assert.Equal(2, await installed.CountAudioStreamsAsync(dualOut, default));
+        Assert.InRange(await installed.ProbeDurationSecondsAsync(dualOut), 1.05, 1.18);
+
         // Stitch two highlight parts into a single match highlight MP4
         var stitchedMp4 = Path.Combine(_tempDir, "stitched_match.mp4");
         await exporter.AppendHighlightToSessionMp4Async([trimmedMp4, trimmedMp4], stitchedMp4);
@@ -84,6 +108,12 @@ public sealed class ClipExporterIntegrationTests : IDisposable
             await silentProc.WaitForExitAsync();
             Assert.Equal(0, silentProc.ExitCode);
         }
+
+        var silentSelection = Path.Combine(_tempDir, "silentSelection.mp4");
+        await exporter.ExportSelectionAsync(silentClip, silentSelection,
+            [new VideoRange(0.2, 0.55), new VideoRange(1.1, 1.65)], null, "libx264");
+        Assert.InRange(await exporter.ProbeDurationSecondsAsync(silentSelection), 0.85, 0.99);
+        Assert.False(await exporter.HasAudioStreamAsync(silentSelection));
 
         var montageOut = Path.Combine(_tempDir, "montage_out.mp4");
         await exporter.ExportMontageAsync(
