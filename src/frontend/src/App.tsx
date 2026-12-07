@@ -304,8 +304,10 @@ export function App() {
 
       if (selectedType === 'FAVORITES') {
         if (!clip.isFavorite) return false;
-      } else if (selectedType !== 'ALL' && selectedType !== 'TRASH') {
-        if (clip.clipType !== selectedType) return false;
+      } else if (selectedType === 'RECORDINGS') {
+        if (clip.clipType === 'TrimmedExport') return false;
+      } else if (selectedType === 'TrimmedExport' && clip.clipType !== 'TrimmedExport') {
+        return false;
       }
 
       if (q) {
@@ -636,12 +638,13 @@ export function App() {
                 <ClipDetailPage
                   clip={selectedClip}
                   selectionExports={selectionExports}
-                  recentExports={allKnownClips.filter((item) => !item.fileMissing && !item.deletedAtUtc &&
-                    item.clipType === 'TrimmedExport' && (item.metadata?.shareTargetMb || /_dc(10|25)mb_[a-f0-9]+\.mp4$/i.test(item.filePath)))
+                  recentExports={allKnownClips.filter((item) =>
+                    item.clipType === 'TrimmedExport' && !item.fileMissing && !item.deletedAtUtc)
                     .sort((a, b) => Date.parse(b.createdAtUtc) - Date.parse(a.createdAtUtc)).slice(0, 8)}
                   trashRetentionDays={settings.trashRetentionDays ?? 7}
                   mediaServerBaseUrl={mediaBaseUrl}
                   onBack={() => setSelectedClip(null)}
+                  onOpenClip={setSelectedClip}
                   onClipUpdated={(updated) => {
                     setSelectedClip((prev) => (prev && prev.id === updated.id ? updated : prev));
                     setAllKnownClips((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));

@@ -32,6 +32,7 @@ interface ClipDetailPageProps {
   trashRetentionDays?: number;
   mediaServerBaseUrl: string;
   onBack: () => void;
+  onOpenClip: (clip: ClipRecord) => void;
   onClipUpdated: (clip: ClipRecord) => void;
   onDeleteClip: (target: ClipRecord) => Promise<void>;
   onNotify: (msg: string) => void;
@@ -44,6 +45,7 @@ export function ClipDetailPage({
   trashRetentionDays = 7,
   mediaServerBaseUrl,
   onBack,
+  onOpenClip,
   onClipUpdated,
   onDeleteClip,
   onNotify,
@@ -570,20 +572,23 @@ export function ClipDetailPage({
               </div>
             ))}
             <button ref={recentButton} onClick={toggleRecent} aria-expanded={!!recentPosition}
-              aria-controls={recentPosition ? 'recent-compressions' : undefined}
+              aria-controls={recentPosition ? 'recent-exports' : undefined}
               className="flex items-center gap-2 w-full py-1 text-xs font-semibold text-[#CDCECF] hover:text-white cursor-pointer">
               <ChevronDown size={14} className={recentPosition ? 'rotate-180' : ''} />
               {t('clip.recent')}
               <span className="ml-auto text-[#A6B0F2]">{recentExports.length}</span>
             </button>
             {recentPosition && createPortal(
-              <div id="recent-compressions" ref={recentMenu} style={recentPosition}
+              <div id="recent-exports" ref={recentMenu} style={recentPosition}
                 role="region" aria-label={t('clip.recent')}
                 className="fixed z-[9000] space-y-1 overflow-y-auto overscroll-contain rounded-lg border border-white/15 bg-[#101420] p-1.5 shadow-2xl">
                 {!recentExports.length && <p className="text-xs text-[#9B9C9E]">{t('clip.emptyRecent')}</p>}
                 {recentExports.map((item) => (
                   <div key={item.id} className="flex items-center rounded-md bg-white/[0.04] pr-1">
-                    <button type="button" onClick={() => void handleCopyFile(item.id)} title={t('clip.copyDiscord')}
+                    <button type="button" onClick={() => {
+                      setRecentPosition(null);
+                      onOpenClip(item);
+                    }} title={item.title} aria-label={t('clip.openNamed', { title: item.title })}
                       disabled={deletingId === item.id}
                       className="flex flex-1 min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 hover:bg-white/[0.08] text-left cursor-pointer">
                       <span className="flex-1 min-w-0">
@@ -592,7 +597,11 @@ export function ClipDetailPage({
                           {new Date(item.createdAtUtc).toLocaleTimeString(language)} · {formatDuration(item.durationSeconds)} · {formatBytes(item.fileSizeBytes)}
                         </span>
                       </span>
-                      <Copy size={14} className="shrink-0 text-[#A6B0F2]" />
+                    </button>
+                    <button type="button" onClick={() => void handleCopyFile(item.id)} disabled={deletingId === item.id}
+                      title={t('clip.copyNamed', { title: item.title })}
+                      className="btn-press shrink-0 rounded-md p-2 text-[#A6B0F2] hover:bg-[#A6B0F2]/15 cursor-pointer disabled:opacity-40">
+                      <Copy size={14} />
                     </button>
                     <button type="button" onClick={() => handleDelete(item)} disabled={!!deletingId}
                       title={t('clip.delete')} aria-label={t('clip.deleteNamed', { title: item.title })}

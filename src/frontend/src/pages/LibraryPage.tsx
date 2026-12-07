@@ -18,6 +18,7 @@ import {
   Search,
   Star,
   Trash2,
+  Video,
   X,
 } from 'lucide-react';
 import { formatBytes, formatDuration } from '../api/bridge';
@@ -26,11 +27,11 @@ import { EventIcon, getEventVisual } from '../components/EventIcon';
 import { FavoriteDeleteConfirmModal } from '../components/FavoriteDeleteConfirmModal';
 import { GameIcon } from '../components/GameIcon';
 import { useI18n } from '../i18n';
-import type { ClipRecord, ClipType, DownloadProgress, GameProfile, RecorderStatusSnapshot } from '../types/models';
+import type { ClipRecord, DownloadProgress, GameProfile, RecorderStatusSnapshot } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
 import { formatEventLabel } from '../utils/eventLabels';
 
-export type LibraryFilterTab = ClipType | 'ALL' | 'FAVORITES' | 'TRASH';
+export type LibraryFilterTab = 'ALL' | 'RECORDINGS' | 'TrimmedExport' | 'FAVORITES' | 'TRASH';
 
 interface LibraryPageProps {
   clips: ClipRecord[];
@@ -439,9 +440,7 @@ export function LibraryPage({
 
   const typeTabs: { id: LibraryFilterTab; label: string }[] = [
     { id: 'ALL', label: t('library.tab.all') },
-    { id: 'AutoHighlight', label: t('library.tab.highlights') },
-    { id: 'ManualReplay', label: t('library.tab.replay') },
-    { id: 'FullMatch', label: t('library.tab.fullMatch') },
+    { id: 'RECORDINGS', label: t('library.tab.recordings') },
     { id: 'TrimmedExport', label: t('library.tab.trimmedExport') },
     { id: 'FAVORITES', label: t('library.tab.favorites') },
     { id: 'TRASH', label: t('library.tab.trash') },
@@ -930,6 +929,8 @@ export function LibraryPage({
                       : 'text-[#9B9C9E] hover:text-white hover:bg-white/[0.04] border border-transparent'
                   }`}
                 >
+                  {tab.id === 'ALL' && <Film className="w-3 h-3 text-[#A6B0F2]" />}
+                  {tab.id === 'RECORDINGS' && <Video className="w-3 h-3 text-emerald-300" />}
                   {tab.id === 'TrimmedExport' && <Scissors className="w-3 h-3 text-[#82DBF7]" />}
                   {tab.id === 'FAVORITES' && <Star className="w-3 h-3 text-[#FFD47D]" />}
                   {tab.label}
