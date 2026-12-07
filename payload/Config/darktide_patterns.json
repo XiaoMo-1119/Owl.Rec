@@ -1,34 +1,23 @@
 {
   "hubPatterns": [
-    "hub_ship",
-    "StateHub",
-    "Mourningstar",
-    "loading_state.*hub"
+    "\\[PresenceManager\\] Activity changed \\w+ -> hub\\b"
+  ],
+  "missionNamePatterns": [
+    "\\[StateLoading\\] \\[_start_loading\\].*mission_name\\((?!nil\\))([\\w-]+)\\)"
   ],
   "missionStartPatterns": [
-    "\\[MissionManager\\].*mission_name[:=]\\s*([\\w\\-]+)",
-    "\\[GameModeManager\\].*StateGameplay",
-    "coop_complete_objective",
-    "MechanismManager.*MISSION_IN_PROGRESS",
-    "level_name[:=]\\s*content/levels/missions/([\\w\\-/]+)"
+    "\\[PresenceManager\\] Activity changed \\w+ -> mission\\b"
   ],
   "missionEndPatterns": [
-    "StateEndOfRound",
-    "end_of_round",
-    "StateMainMenu",
-    "mission_completed",
-    "mission_failed",
-    "\\[MissionManager\\].*end_mission",
-    "MechanismManager.*HUB"
+    "\\[PresenceManager\\] Activity changed (?:mission|end_of_round) -> (?:loading|main_menu)\\b",
+    "\\[MechanismManager\\] Change mechanism .*->\"left_session\""
   ],
   "victoryPatterns": [
     "end_result[:=]\\s*won",
-    "mission_completed",
-    "victory"
+    "mission_completed"
   ],
   "defeatPatterns": [
     "end_result[:=]\\s*lost",
-    "mission_failed",
-    "defeat"
+    "mission_failed"
   ]
 }
