@@ -2,15 +2,15 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <UseWPF>true</UseWPF>
     <SatelliteResourceLanguages>zh-Hant;zh-Hans</SatelliteResourceLanguages>
     <AssemblyName>OwlRec</AssemblyName>
     <RootNamespace>OwlRec.App</RootNamespace>
-    <Version>2.7.7</Version>
-    <AssemblyVersion>2.7.7.0</AssemblyVersion>
-    <FileVersion>2.7.7.0</FileVersion>
+    <Version>2.7.8</Version>
+    <AssemblyVersion>2.7.8.0</AssemblyVersion>
+    <FileVersion>2.7.8.0</FileVersion>
     <Product>Owl.Rec</Product>
     <Company>XiaoMo</Company>
     <ApplicationIcon>Assets\owlrec.ico</ApplicationIcon>

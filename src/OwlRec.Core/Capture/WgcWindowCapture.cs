@@ -8,6 +8,7 @@ using Windows.Foundation.Metadata;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
 using Windows.Graphics.DirectX.Direct3D11;
+using Windows.Security.Authorization.AppCapabilityAccess;
 using WinRT;
 
 namespace OwlRec.Core.Capture;
@@ -60,33 +61,43 @@ public sealed class WgcWindowCapture : IAsyncDisposable
         _fps = Math.Clamp(fps, 15, 144);
     }
 
-    public static WgcWindowCapture? TryStart(IntPtr hwnd, int fps) =>
-        TryStart(hwnd, fps, out _);
-
-    public static WgcWindowCapture? TryStart(IntPtr hwnd, int fps, out string? error)
+    public static async Task<(WgcWindowCapture? Capture, string? Error)> TryStartAsync(
+        IntPtr hwnd, int processId, int fps, Action<string> log, CancellationToken ct = default)
     {
-        error = null;
-        if (hwnd == IntPtr.Zero)
+        if (!GraphicsCaptureSession.IsSupported())
+            return (null, "目前 Windows 環境不支援 Windows.Graphics.Capture。");
+
+        var borderless = false;
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348) &&
+            ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "IsBorderRequired"))
         {
-            error = "找不到目標遊戲視窗控制代碼 (HWND=0)。";
-            return null;
+            try
+            {
+                var access = await GraphicsCaptureAccess.RequestAccessAsync(GraphicsCaptureAccessKind.Borderless)
+                    .AsTask(ct).ConfigureAwait(false);
+                borderless = access == AppCapabilityAccessStatus.Allowed;
+                if (!borderless) log($"WGC borderless capture unavailable: {access}");
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                log($"WGC borderless access request failed: {ex.Message}");
+            }
         }
 
-        if (!GraphicsCaptureSession.IsSupported())
-        {
-            error = "目前 Windows 環境不支援 Windows.Graphics.Capture。";
-            return null;
-        }
+        // The game may have exited or recreated its window during the consent prompt.
+        ct.ThrowIfCancellationRequested();
+        if (hwnd == IntPtr.Zero || GetWindowThreadProcessId(hwnd, out var owner) == 0 || owner != processId)
+            return (null, "找不到目標遊戲視窗。");
 
         var instance = new WgcWindowCapture(hwnd, fps);
-        if (instance.Initialize(out error))
+        if (instance.Initialize(borderless, log, out var error))
         {
-            return instance;
+            return (instance, null);
         }
 
         instance.DisposeSync();
         instance._cts.Dispose();
-        return null;
+        return (null, error);
     }
 
     /// <summary>
@@ -153,7 +164,7 @@ public sealed class WgcWindowCapture : IAsyncDisposable
         return (rect.Right - rect.Left) >= 200 && (rect.Bottom - rect.Top) >= 150;
     }
 
-    private bool Initialize(out string? error)
+    private bool Initialize(bool borderless, Action<string> log, out string? error)
     {
         error = null;
         try
@@ -249,13 +260,17 @@ public sealed class WgcWindowCapture : IAsyncDisposable
             _framePool.FrameArrived += OnFrameArrived;
             _session = _framePool.CreateCaptureSession(item);
 
-            if (ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "IsBorderRequired"))
+            if (borderless && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
             {
                 try
                 {
-                    typeof(GraphicsCaptureSession).GetProperty("IsBorderRequired")?.SetValue(_session, false);
+                    _session.IsBorderRequired = false;
+                    if (_session.IsBorderRequired) log("WGC capture border is still required by Windows.");
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    log($"WGC could not disable the capture border: {ex.Message}");
+                }
             }
 
             if (ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "IsCursorCaptureEnabled"))

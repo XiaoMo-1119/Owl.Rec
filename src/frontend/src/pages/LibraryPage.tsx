@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Ellipsis,
   Film,
   LayoutGrid,
   List,
@@ -85,6 +86,31 @@ function formatDateHeading(
   return d.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
 }
 
+const typeTextColor = {
+  AutoHighlight: 'text-[#FFD47D]',
+  TrimmedExport: 'text-emerald-300',
+  FullMatch: 'text-[#82DBF7]',
+  ManualReplay: 'text-violet-300',
+};
+
+function MatchPortrait({ clip }: { clip: ClipRecord }) {
+  const champion = clip.gameId === 'lol' ? clip.metadata : undefined;
+  const url = useChampionIconUrl(champion?.championId, champion?.championName);
+  const [failedUrl, setFailedUrl] = useState<string>();
+  if (url && url !== failedUrl) {
+    return (
+      <img src={url} alt={champion?.championName || clip.gameName} onError={() => setFailedUrl(url)}
+        className="match-portrait rounded border border-[#C89B3C]/70 object-cover bg-[#0D0F10] shadow" />
+    );
+  }
+  return (
+    <span className="match-portrait flex items-center justify-center rounded bg-[#0D0F10] border border-white/10 shadow"
+      title={clip.gameName}>
+      <GameIcon gameId={clip.gameId} size={34} />
+    </span>
+  );
+}
+
 function MatchRow({
   clip,
   mediaServerBaseUrl,
@@ -126,7 +152,9 @@ function MatchRow({
   const chapterCount = clip.metadata?.chapters?.length ?? 0;
   const groupedEvents = groupClipEvents(clip.events);
   const thumbUrl = clip.thumbnailPath ? `${mediaServerBaseUrl}/thumb/${clip.id}` : '';
-  const champIconUrl = useChampionIconUrl(clip.metadata?.championId, clip.metadata?.championName);
+  const eventLabels = groupedEvents.map(({ sample, count }) =>
+    formatEventLabel(sample.label, language) + (count > 1 ? ` x${count}` : ''));
+  const eventSummary = eventLabels.join('\n');
 
   const typeText =
     clip.clipType === 'FullMatch'
@@ -154,11 +182,11 @@ function MatchRow({
       onClick={() => (selectionMode ? onToggleSelect(clip.id) : onOpenClip(clip))}
       data-clip-type={clip.clipType}
       data-result={result}
-      className={`clip-card neon-edge-left group min-h-[76px] rounded-md border flex items-stretch cursor-pointer ${
+      className={`clip-card match-row neon-edge-left group h-[80px] rounded-md border flex items-stretch cursor-pointer ${
         isSelected ? 'ring-2 ring-[#A6B0F2] border-[#A6B0F2]/60' : 'border-white/[0.09]'
       }`}
     >
-      <div className="flex-1 min-w-0 px-3 py-2 flex items-center gap-3.5">
+      <div className="match-content flex-1 min-w-0 px-3 py-2 flex items-center gap-3.5">
         {selectionMode && (
           <button
             type="button"
@@ -177,7 +205,7 @@ function MatchRow({
         )}
 
         {/* Mini Video Thumbnail */}
-        <div className="relative w-[112px] h-[62px] shrink-0 rounded bg-[#060708] overflow-hidden border border-white/[0.08]">
+        <div className="match-thumb relative w-[112px] h-[62px] shrink-0 rounded bg-[#060708] overflow-hidden border border-white/[0.08]">
           {thumbUrl ? (
             <img
               src={thumbUrl}
@@ -202,19 +230,12 @@ function MatchRow({
           )}
         </div>
 
-        {/* LoL Champion Portrait Square */}
-        {clip.gameId === 'lol' && champIconUrl && (
-          <img
-            src={champIconUrl}
-            alt={clip.metadata?.championName ?? 'Champion'}
-            className="w-[46px] h-[46px] shrink-0 rounded border border-[#C89B3C]/70 object-cover bg-[#0D0F10] shadow"
-          />
-        )}
+        <MatchPortrait clip={clip} />
 
         {/* Match Info */}
-        <div className="min-w-0 flex-1 space-y-1">
+        <div className="min-w-0 flex-1 space-y-1 overflow-hidden">
           <div className="flex items-center gap-2">
-            <span className="text-[13px] font-bold text-white truncate">{clip.title}</span>
+            <span className="text-[13px] font-bold text-white truncate" title={clip.title}>{clip.title}</span>
             {clip.isFavorite && <Star className="w-3.5 h-3.5 text-[#FFD47D] fill-current shrink-0" />}
             {clip.fileMissing && (
               <span className="inline-flex items-center gap-1 px-1.5 py-px rounded bg-[#F03A38]/20 border border-[#F03A38]/45 text-[10px] font-semibold text-[#FCA5A5] shrink-0">
@@ -223,73 +244,75 @@ function MatchRow({
               </span>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="inline-flex items-center gap-1 text-[#CDCECF] font-medium">
-              <GameIcon gameId={clip.gameId} size={13} />
-              {clip.gameName}
+          <div className="flex items-center gap-1.5 text-[11px] whitespace-nowrap overflow-hidden">
+            <span className="match-game inline-flex min-w-0 items-center gap-1 text-[#CDCECF] font-medium">
+              {clip.gameId === 'lol' && <GameIcon gameId={clip.gameId} size={13} className="match-game-logo" />}
+              <span className="truncate">{clip.gameName}</span>
+              <span className="text-[#686B6E]">·</span>
             </span>
-            <span className="text-[#686B6E]">·</span>
-            <span className="px-1.5 py-px rounded bg-white/[0.06] text-[#A6B0F2] text-[10px] font-semibold">
+            <span className={`match-type shrink-0 px-1.5 py-px rounded bg-white/[0.06] text-[10px] font-semibold ${typeTextColor[clip.clipType]}`}>
               {typeText}
             </span>
             {clip.metadata?.championName && (
-              <span className="px-1.5 py-px rounded bg-[#0D0F10]/80 border border-white/[0.08] text-[#E8E8E8] text-[10px] font-semibold">
+              <span className="truncate px-1.5 py-px rounded bg-[#0D0F10]/80 border border-white/[0.08] text-[#E8E8E8] text-[10px] font-semibold">
                 {clip.metadata.championName}
               </span>
             )}
-            <span className="text-[#686B6E] font-mono-stats">{relTime}</span>
+            <span className="match-time shrink-0 text-[#9B9C9E] font-mono-stats">{relTime}</span>
           </div>
         </div>
 
         {/* Center KDA / Result */}
-        {(hasKda || result) && (
-          <div className="hidden md:flex flex-col items-center justify-center w-28 shrink-0">
-            {hasKda && (
-              <span className="text-sm font-bold font-mono-stats text-white">
-                {clip.metadata?.kills}
-                <span className="text-[#686B6E] mx-0.5">/</span>
-                <span className="text-[#F03A38]">{clip.metadata?.deaths}</span>
-                <span className="text-[#686B6E] mx-0.5">/</span>
-                {clip.metadata?.assists}
-              </span>
-            )}
-            {result && (
-              <span
-                className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-px rounded mt-0.5 ${
-                  isWin ? 'bg-[#82DBF7]/15 text-[#82DBF7]' : 'bg-[#F03A38]/15 text-[#F03A38]'
-                }`}
-              >
-                {isWin ? t('library.victory') : t('library.defeat')}
-              </span>
-            )}
-          </div>
-        )}
+        <div className="match-stats flex flex-col items-center justify-center whitespace-nowrap shrink-0">
+          {hasKda && (
+            <span className="max-w-full truncate text-sm font-bold font-mono-stats text-white">
+              {clip.metadata?.kills}
+              <span className="text-[#686B6E] mx-0.5">/</span>
+              <span className="text-[#F03A38]">{clip.metadata?.deaths ?? '–'}</span>
+              <span className="text-[#686B6E] mx-0.5">/</span>
+              {clip.metadata?.assists ?? '–'}
+            </span>
+          )}
+          {result && (
+            <span
+              className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-px rounded mt-0.5 ${
+                isWin ? 'bg-[#82DBF7]/15 text-[#82DBF7]' : 'bg-[#F03A38]/15 text-[#F03A38]'
+              }`}
+            >
+              {isWin ? t('library.victory') : t('library.defeat')}
+            </span>
+          )}
+        </div>
 
         {/* Event Icons Cluster */}
-        <div className="hidden lg:flex items-center gap-1.5 max-w-[230px] flex-wrap justify-end">
-          {groupedEvents.slice(0, 5).map(({ sample, count }) => {
+        <div className="match-events" title={eventSummary}>
+          {groupedEvents.slice(0, 8).map(({ sample, count }, index) => {
             const visual = getEventVisual(sample.eventType, sample.label);
             return (
               <span
                 key={`${sample.id}_${sample.eventType}`}
-                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono-stats ${visual.bgClass} ${visual.textClass} ${visual.borderClass}`}
-                title={formatEventLabel(sample.label, language)}
+                className={`match-event inline-flex items-center justify-center gap-0.5 rounded border text-[10px] font-mono-stats ${visual.bgClass} ${visual.textClass} ${visual.borderClass}`}
+                title={eventLabels[index]}
               >
                 <EventIcon eventType={sample.eventType} label={sample.label} size={11} />
-                {count > 1 ? `x${count}` : visual.badgeText ?? ''}
+                {count > 99 ? '99+' : count > 1 ? `x${count}` : visual.badgeText ?? ''}
               </span>
             );
           })}
+          <span className={`match-more items-center justify-center rounded border border-white/10 bg-white/5 text-[#CDCECF] ${groupedEvents.length > 8 ? 'has-overflow' : ''}`}
+            role="img" aria-label={eventSummary || t('clip.timelineEvents')} title={eventSummary}>
+            <Ellipsis size={15} />
+          </span>
         </div>
 
         {/* Size + Quick Actions */}
         <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
           {isTrashMode && (
-            <span className="px-1.5 py-0.5 rounded bg-[#F03A38]/16 border border-[#F03A38]/40 text-[10px] font-mono-stats font-semibold text-[#FCA5A5]">
+            <span className="match-expiry w-20 text-center truncate px-1.5 py-0.5 rounded bg-[#F03A38]/16 border border-[#F03A38]/40 text-[10px] font-mono-stats font-semibold text-[#FCA5A5]">
               {t('library.daysRemaining', { n: daysLeft })}
             </span>
           )}
-          <span className="text-[11px] font-mono-stats text-[#82DBF7] w-16 text-right">
+          <span className="match-size text-[11px] font-mono-stats text-[#82DBF7] w-16 text-right">
             {formatBytes(clip.fileSizeBytes)}
           </span>
 
@@ -356,7 +379,7 @@ function MatchRow({
       </div>
 
       {!selectionMode && (
-        <div className="w-9 shrink-0 border-l border-white/[0.08] bg-white/[0.02] group-hover:bg-white/[0.06] flex items-center justify-center text-[#9B9C9E] group-hover:text-white transition-colors">
+        <div className="match-arrow w-9 shrink-0 border-l border-white/[0.08] bg-white/[0.02] group-hover:bg-white/[0.06] flex items-center justify-center text-[#9B9C9E] group-hover:text-white transition-colors">
           <ChevronRight className="w-4 h-4" />
         </div>
       )}

@@ -168,9 +168,10 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
                 resolvedHwnd = WgcWindowCapture.ResolveBestWindowHandle(resolvedPid, targetWindowHandle);
             }
 
-            if (resolvedHwnd == IntPtr.Zero) throw new InvalidOperationException(WindowUnavailable);
+            if (resolvedHwnd == IntPtr.Zero || resolvedPid is not > 0) throw new InvalidOperationException(WindowUnavailable);
             targetWindowHandle = resolvedHwnd;
-            _wgcCapture = WgcWindowCapture.TryStart(resolvedHwnd, settings.Fps, out var wgcError);
+            (_wgcCapture, var wgcError) = await WgcWindowCapture.TryStartAsync(
+                resolvedHwnd, resolvedPid.Value, settings.Fps, WriteDiagnosticLog, ct);
             if (_wgcCapture is null)
             {
                 WriteDiagnosticLog($"WGC window capture failed: {wgcError}");

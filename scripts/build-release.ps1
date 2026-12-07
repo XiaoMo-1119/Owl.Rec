@@ -133,7 +133,7 @@ $patchStage = Join-Path $releasesDir "_patch_stage"
 if (Test-Path $patchStage) { Remove-Item -Recurse -Force $patchStage }
 New-Item -ItemType Directory -Force -Path $patchStage | Out-Null
 
-# Include core OwlRec binaries + all non-.NET-BCL third-party managed/native runtime dependencies (~3-4 MB compressed)
+# Include the WinRT projection so older installs can use newly targeted capture APIs.
 Get-ChildItem -Path $distDir -File | Where-Object {
     $n = $_.Name
     $n -like "OwlRec*" -or (
@@ -141,7 +141,6 @@ Get-ChildItem -Path $distDir -File | Where-Object {
         $n -notlike "Microsoft.CSharp*" -and
         $n -notlike "Microsoft.VisualBasic*" -and
         $n -notlike "Microsoft.Win32*" -and
-        $n -notlike "Microsoft.Windows.SDK*" -and
         $n -notlike "Presentation*" -and
         $n -notlike "ReachFramework*" -and
         $n -notlike "UIAutomation*" -and
