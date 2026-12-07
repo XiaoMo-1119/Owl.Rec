@@ -47,6 +47,8 @@ public sealed class TftEventParser
     private static readonly Regex HudAugment = new(@"\bAUGMENT\b|增幅[裝装]置|海克斯[強强]化|[強强]化符文|[選选][擇择](?:海克斯|增幅|符文)", LogOptions);
     private static readonly Regex HudWinStreak = new(@"(\d+)\s*(?:WIN[\s_-]*STREAK|[連连][勝胜])|(?:[連连][勝胜]|WIN[\s_-]*STREAK)\s*[:：]?\s*(\d+)", LogOptions);
     private static readonly Regex HudPlacementRank = new(@"\b([1-8])(?:ST|ND|RD|TH)\b(?:\s*PLACE)?|第\s*([1-8一二三四五六七八])\s*名", LogOptions);
+    private static readonly Regex HudPersonalElimination = new(@"\bYOU\s+(?:WERE|ARE|HAVE\s+BEEN)\s+ELIMINATED\b|(?:你|您)(?:已[經经]?)?(?:被)?淘汰", LogOptions);
+    private static readonly Regex HudMatchResult = new(@"\b(?:YOU\s+(?:PLACED|FINISHED)|KEEP\s+WATCHING|CONTINUE\s+SPECTATING|(?:EXIT|LEAVE)\s+(?:THE\s+)?(?:GAME|MATCH))\b|[離离][開开](?:[對对]局|[遊游][戲戏])|[繼继][續续][觀观][戰战]|返回大[廳厅]", LogOptions);
     private static readonly Regex HudRoundLoss = new(@"\b(?:ROUND[\s_-]*LOSS|DEFEAT|YOU\s+WERE\s+ELIMINATED|ELIMINATED)\b|回合失利|[敗败]北|失[敗败]|已被淘汰", LogOptions);
     private static readonly Regex HudRoundWin = new(@"\b(?:ROUND[\s_-]*WIN|VICTORY)\b|回合[勝胜]利|[勝胜]利", LogOptions);
     private static readonly Regex ScoreboardHpToken = new(@"\b(1[0-2]\d|[1-9]?\d)\b", LogOptions);
@@ -229,9 +231,7 @@ public sealed class TftEventParser
         if (placement.Success)
         {
             var rank = placement.Groups[1].Value[0] - '0';
-            var label = rank <= 4 ? $"第 {rank} 名 · 前四勝出" : $"第 {rank} 名";
-            var metadata = new ClipMetadata { Result = rank <= 4 ? "Win" : "Lose" };
-            return new DetectedGameEvent(Id, TimelineEventType.MissionEnd, label, timestampUtc, metadata);
+            return CreatePlacementEvent(rank, timestampUtc);
         }
 
         var streak = WinStreak.Match(line);
@@ -275,7 +275,8 @@ public sealed class TftEventParser
         string text,
         DateTimeOffset timestampUtc,
         double? elapsedSeconds = null,
-        bool isUnchanged = false)
+        bool isUnchanged = false,
+        bool requireMatchResultContext = false)
     {
         if (string.IsNullOrWhiteSpace(text)) return [];
 
@@ -283,7 +284,7 @@ public sealed class TftEventParser
         {
             RegionStage => ParseStageRegion(text, timestampUtc, elapsedSeconds),
             RegionLevelHud => ParseLevelRegion(text, timestampUtc),
-            RegionCenterBanner => isUnchanged ? [] : ParseBannerRegion(text, timestampUtc),
+            RegionCenterBanner => isUnchanged ? [] : ParseBannerRegion(text, timestampUtc, requireMatchResultContext),
             RegionRightFeed or RegionChatFeed => isUnchanged ? [] : ParseFeedRegion(text, timestampUtc),
             RegionScoreboard => ParseScoreboardRegion(text, timestampUtc, elapsedSeconds),
             _ => isUnchanged ? [] : ParseHudText(text, timestampUtc)
@@ -571,12 +572,22 @@ public sealed class TftEventParser
         return [];
     }
 
-    private IReadOnlyList<DetectedGameEvent> ParseBannerRegion(string text, DateTimeOffset timestampUtc)
+    internal static DetectedGameEvent CreatePlacementEvent(int rank, DateTimeOffset timestampUtc)
+    {
+        var label = rank <= 4 ? $"第 {rank} 名 · 前四勝出" : $"第 {rank} 名";
+        var metadata = new ClipMetadata { Result = rank <= 4 ? "Win" : "Lose" };
+        return new DetectedGameEvent(Id, TimelineEventType.MissionEnd, label, timestampUtc, metadata);
+    }
+
+    private IReadOnlyList<DetectedGameEvent> ParseBannerRegion(string text, DateTimeOffset timestampUtc,
+        bool requireMatchResultContext = false)
     {
         var events = new List<DetectedGameEvent>();
 
+        var personalElimination = HudPersonalElimination.IsMatch(text);
         var rankMatch = HudPlacementRank.Match(text);
-        if (rankMatch.Success && AllowHudEvent("placement", timestampUtc, 30))
+        if (rankMatch.Success && (!requireMatchResultContext || personalElimination || HudMatchResult.IsMatch(text)) &&
+            AllowHudEvent("placement", timestampUtc, 30))
         {
             var rawRank = rankMatch.Groups[1].Success ? rankMatch.Groups[1].Value : rankMatch.Groups[2].Value;
             var rank = rawRank switch
@@ -593,11 +604,14 @@ public sealed class TftEventParser
             };
             if (rank is >= 1 and <= 8)
             {
-                var label = rank <= 4 ? $"第 {rank} 名 · 前四勝出" : $"第 {rank} 名";
-                var metadata = new ClipMetadata { Result = rank <= 4 ? "Win" : "Lose" };
-                events.Add(new DetectedGameEvent(Id, TimelineEventType.MissionEnd, label, timestampUtc, metadata));
-                return events;
+                return [CreatePlacementEvent(rank, timestampUtc)];
             }
+        }
+
+        if (personalElimination && AllowHudEvent("placement", timestampUtc, 30))
+        {
+            return [new DetectedGameEvent(Id, TimelineEventType.MissionEnd, "已被淘汰", timestampUtc,
+                new ClipMetadata { Result = "Lose" })];
         }
 
         if (HudCarousel.IsMatch(text) && AllowHudEvent("carousel", timestampUtc, 35))
@@ -719,7 +733,9 @@ public sealed class TftEventParser
 public sealed class TeamfightTacticsIntegration : IGameIntegration
 {
     private const string Endpoint = "https://127.0.0.1:2999/liveclientdata/allgamedata";
+    private const string StandaloneTeamBuilderResource = "for resource 'teambuilder/v1/tbdGameDtoV1/tft' service 'teambuilder' payload '";
     private enum StandaloneBoundary { None, EnteredMatch, LeftMatch }
+    private sealed record StandaloneMatchIdentity(long GameId, int QueueId, string Puuid);
 
     private static readonly IReadOnlyList<NormalizedRect> HudRegions =
     [
@@ -744,6 +760,9 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
     private bool _lastCarouselMarkerHadStage;
     private bool _hasLiveMatchClock;
     private bool _inStandaloneMatch;
+    private StandaloneMatchIdentity? _queuedStandaloneMatch;
+    private StandaloneMatchIdentity? _activeStandaloneMatch;
+    private DateTime _lastStandaloneStatsWriteUtc;
     private bool _matchEnded;
     private bool _disposed;
 
@@ -768,6 +787,8 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
             _metadata = null;
             _matchEnded = false;
             _inStandaloneMatch = false;
+            _queuedStandaloneMatch = null;
+            _activeStandaloneMatch = null;
             LastMatchResult = null;
             var standaloneLog = standaloneClient
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TFT", "Saved", "Logs", "TFT.log")
@@ -806,14 +827,14 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
 
         if (_matchStartUtc.HasValue)
         {
-            CompleteMatch(_inStandaloneMatch ? BuildExitResult(DateTimeOffset.UtcNow) :
-                _pendingEnd ?? BuildExitResult(DateTimeOffset.UtcNow));
+            CompleteMatch(_pendingEnd ?? BuildExitResult(DateTimeOffset.UtcNow));
         }
     }
 
     private async Task PollAsync(int processId, string? executablePath, string? standaloneLog, RiotLogTail tail, CancellationToken ct)
     {
         var logDirectories = standaloneLog is null ? GetLogDirectories(executablePath) : [];
+        var standaloneStats = standaloneLog is null ? null : Path.Combine(Path.GetDirectoryName(standaloneLog)!, "TFTEoGStats.json");
         if (standaloneLog is not null)
             await RestoreStandaloneMatchAsync(new FileInfo(standaloneLog), tail, ct);
 
@@ -833,6 +854,7 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
             }
             else
             {
+                await ReadStandaloneStatsAsync(standaloneStats!, ct);
                 await tail.ReadNewLinesAsync(new FileInfo(standaloneLog), line => ProcessStandaloneLogLine(line, DateTimeOffset.UtcNow),
                     ct, readExistingFile: true);
             }
@@ -847,7 +869,8 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
                     {
                         if (_matchEnded) break;
                         var elapsed = _matchStartUtc.HasValue ? Elapsed(now) : _metadata?.MatchDurationSeconds;
-                        foreach (var hudEv in _parser.ParseHudRegion(regionIndex, hudText, now, elapsed, isUnchanged: unchanged))
+                        foreach (var hudEv in _parser.ParseHudRegion(regionIndex, hudText, now, elapsed,
+                                     isUnchanged: unchanged, requireMatchResultContext: _inStandaloneMatch))
                         {
                             EmitDetectedEvent(hudEv);
                         }
@@ -885,16 +908,30 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
         var cutoff = tail.ProcessStartUtc.AddSeconds(-2);
         var latestBoundary = StandaloneBoundary.None;
         string? latestLine = null;
+        StandaloneMatchIdentity? queuedMatch = null;
+        StandaloneMatchIdentity? currentMatch = null;
         await tail.ReadNewLinesAsync(file, line =>
         {
             var boundary = ReadStandaloneBoundary(line);
-            if (boundary == StandaloneBoundary.None || boundary == latestBoundary ||
-                ReadStandaloneLogTime(line) is not { } timestamp || timestamp < cutoff) return;
+            var isTeamBuilder = line.Contains(StandaloneTeamBuilderResource, StringComparison.Ordinal);
+            if (boundary == StandaloneBoundary.None && !isTeamBuilder) return;
+            if (ReadStandaloneLogTime(line) is not { } timestamp || timestamp < cutoff) return;
+            if (isTeamBuilder && ReadStandaloneMatchIdentity(line) is { } identity) queuedMatch = identity;
+            if (boundary == StandaloneBoundary.None || boundary == latestBoundary) return;
             latestBoundary = boundary;
             latestLine = line;
+            if (boundary == StandaloneBoundary.EnteredMatch)
+            {
+                currentMatch = queuedMatch;
+                queuedMatch = null;
+            }
         }, ct, readExistingFile: true);
         if (latestBoundary == StandaloneBoundary.EnteredMatch)
+        {
+            _queuedStandaloneMatch = currentMatch;
             ProcessStandaloneLogLine(latestLine!, DateTimeOffset.UtcNow);
+        }
+        _queuedStandaloneMatch = queuedMatch;
     }
 
     private static StandaloneBoundary ReadStandaloneBoundary(string line)
@@ -912,10 +949,16 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
 
     internal void ProcessStandaloneLogLine(string line, DateTimeOffset now)
     {
+        if (ReadStandaloneMatchIdentity(line) is { } identity)
+            _queuedStandaloneMatch = identity;
+
         switch (ReadStandaloneBoundary(line))
         {
             case StandaloneBoundary.EnteredMatch when !_inStandaloneMatch:
                 _inStandaloneMatch = true;
+                _activeStandaloneMatch = _queuedStandaloneMatch;
+                _queuedStandaloneMatch = null;
+                _lastStandaloneStatsWriteUtc = default;
                 _parser = new TftEventParser();
                 var startedAt = ReadStandaloneLogTime(line) is { } loggedStart && loggedStart <= now ? loggedStart : now;
                 StartMatch(new MatchInfo(GameId, TftEventParser.Name, $"{TftEventParser.Name} 對局",
@@ -923,10 +966,116 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
                 break;
             case StandaloneBoundary.LeftMatch when _inStandaloneMatch:
                 _inStandaloneMatch = false;
-                var endedAt = ReadStandaloneLogTime(line) is { } loggedEnd && loggedEnd <= now ? loggedEnd : now;
-                CompleteMatch(BuildExitResult(endedAt));
+                _activeStandaloneMatch = null;
+                if (_matchStartUtc.HasValue)
+                {
+                    var endedAt = ReadStandaloneLogTime(line) is { } loggedEnd && loggedEnd <= now ? loggedEnd : now;
+                    CompleteMatch(BuildExitResult(endedAt));
+                }
                 break;
         }
+    }
+
+    private static StandaloneMatchIdentity? ReadStandaloneMatchIdentity(string line)
+    {
+        var marker = line.IndexOf(StandaloneTeamBuilderResource, StringComparison.Ordinal);
+        if (marker < 0) return null;
+        var payloadStart = line.IndexOf('{', marker + StandaloneTeamBuilderResource.Length);
+        var payloadEnd = line.LastIndexOf('}');
+        if (payloadStart < 0 || payloadEnd <= payloadStart) return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(line.AsMemory(payloadStart, payloadEnd - payloadStart + 1));
+            var root = doc.RootElement;
+            if (RiotLocalClient.Integer(root, "queueId") is not { } queueId || queueId <= 0 ||
+                !TryReadStandaloneGameId(root, out var gameId)) return null;
+
+            var selection = RiotLocalClient.Property(root, "championSelectState");
+            if (RiotLocalClient.Property(selection, "isSpectating").ValueKind == JsonValueKind.True ||
+                RiotLocalClient.Integer(selection, "localPlayerCellId") is not { } localCell) return null;
+
+            var team = RiotLocalClient.Property(RiotLocalClient.Property(selection, "cells"), "alliedTeam");
+            if (team.ValueKind != JsonValueKind.Array) return null;
+            foreach (var player in team.EnumerateArray())
+            {
+                if (RiotLocalClient.Integer(player, "cellId") == localCell &&
+                    RiotLocalClient.Text(player, "puuid") is { Length: > 0 } puuid)
+                    return new StandaloneMatchIdentity(gameId, queueId, puuid);
+            }
+        }
+        catch (JsonException) { }
+
+        return null;
+    }
+
+    private async Task ReadStandaloneStatsAsync(string path, CancellationToken ct)
+    {
+        if (_activeStandaloneMatch is null || _matchStartUtc is not { } startedAt) return;
+
+        try
+        {
+            var lastWriteUtc = File.GetLastWriteTimeUtc(path);
+            if (lastWriteUtc <= _lastStandaloneStatsWriteUtc || lastWriteUtc < startedAt.UtcDateTime) return;
+
+            using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, bufferSize: 4096, useAsync: true));
+            var json = await reader.ReadToEndAsync(ct);
+            var now = DateTimeOffset.UtcNow;
+            var observedAt = new DateTimeOffset(lastWriteUtc, TimeSpan.Zero);
+            if (ProcessStandaloneStatsSnapshot(json, observedAt < now ? observedAt : now))
+                _lastStandaloneStatsWriteUtc = lastWriteUtc;
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    internal bool ProcessStandaloneStatsSnapshot(string json, DateTimeOffset timestampUtc)
+    {
+        if (_activeStandaloneMatch is not { } match || _matchStartUtc is not { } startedAt || timestampUtc < startedAt)
+            return false;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (!TryReadStandaloneGameId(root, out var gameId) || gameId != match.GameId ||
+                RiotLocalClient.Integer(root, "queueId") != match.QueueId) return true;
+
+            var roster = RiotLocalClient.Property(RiotLocalClient.Property(root, "statsBlock"), "players");
+            if (roster.ValueKind != JsonValueKind.Array) return true;
+
+            foreach (var player in roster.EnumerateArray())
+            {
+                if (!string.Equals(RiotLocalClient.Text(player, "PUUID"), match.Puuid, StringComparison.OrdinalIgnoreCase)) continue;
+                if (RiotLocalClient.Integer(player, "partnerGroupId") is > 0 ||
+                    RiotLocalClient.Integer(player, "ffaStanding") is not { } rank || rank is < 1 or > 8 ||
+                    RiotLocalClient.Number(player, "health") is not { } health) return true;
+
+                // A live standings snapshot can rank a player before their placement is final.
+                var placementIsFinal = rank == 1
+                    ? roster.GetArrayLength() > 1 && roster.EnumerateArray().All(other =>
+                        string.Equals(RiotLocalClient.Text(other, "PUUID"), match.Puuid, StringComparison.OrdinalIgnoreCase) ||
+                        RiotLocalClient.Number(other, "health") is <= 0)
+                    : health <= 0;
+                if (placementIsFinal)
+                    EmitDetectedEvent(TftEventParser.CreatePlacementEvent(rank, timestampUtc));
+                return true;
+            }
+
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool TryReadStandaloneGameId(JsonElement source, out long gameId)
+    {
+        var value = RiotLocalClient.Property(source, "gameId");
+        gameId = 0;
+        return value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out gameId) && gameId > 0;
     }
 
     private static DateTimeOffset? ReadStandaloneLogTime(string line) =>
@@ -976,7 +1125,6 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
     {
         var now = detected.TimestampUtc;
         if (_matchEnded) return;
-        if (_inStandaloneMatch && _pendingEnd is not null) return;
         if (detected.EventType == TimelineEventType.MissionStart && _matchStartUtc.HasValue) return;
 
         if (!_matchStartUtc.HasValue)
@@ -1006,8 +1154,7 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
         {
             var result = new MatchResultInfo(GameId, TftEventParser.Name,
                 $"{TftEventParser.Name} · {detected.Label}", metadata, now, gameTime);
-            if (_inStandaloneMatch) _pendingEnd = result;
-            else CompleteMatch(result);
+            CompleteMatch(result);
         }
     }
 

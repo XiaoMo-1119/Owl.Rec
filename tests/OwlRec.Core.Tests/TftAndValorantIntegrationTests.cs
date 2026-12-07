@@ -8,6 +8,106 @@ namespace OwlRec.Core.Tests;
 
 public class TftAndValorantIntegrationTests
 {
+    private const string StandaloneEntered = "LogGlobalStatus: UPendingNetGame::TravelCompleted Pending net game travel completed";
+    private const string StandaloneLeft = "LogLoad: LoadMap: /Mode_Bootstrap/Bootstrap?listen";
+    private const long StandaloneGameId = 4_535_342_565;
+
+    private static string StandaloneTeamBuilder(long gameId = StandaloneGameId) =>
+        $$"""
+        RGIOPRms: Received RMS message ID '' for resource 'teambuilder/v1/tbdGameDtoV1/tft' service 'teambuilder' payload '{"gameId":{{gameId}},"queueId":1100,"phaseName":"CHAMPION_SELECT","championSelectState":{"localPlayerCellId":0,"isSpectating":false,"cells":{"alliedTeam":[{"cellId":3,"puuid":"other-player"},{"cellId":0,"puuid":"local-player"}],"enemyTeam":[]} } }'
+        """;
+
+    private static string StandaloneStats(int rank, int health, long gameId = StandaloneGameId,
+        int queueId = 1100, int partnerGroup = 0, int otherHealth = 45) =>
+        $$"""
+        {"gameId":{{gameId}},"queueId":{{queueId}},"statsBlock":{"players":[
+            {"PUUID":"other-player","health":{{otherHealth}},"ffaStanding":{{(rank == 1 ? 2 : 1)}}},
+            {"PUUID":"local-player","health":{{health}},"ffaStanding":{{rank}},"partnerGroupId":{{partnerGroup}}}
+        ]} }
+        """;
+
+    [Theory]
+    [InlineData(5, 0, "Lose")]
+    [InlineData(6, -1, "Lose")]
+    [InlineData(7, -3, "Lose")]
+    [InlineData(8, -10, "Lose")]
+    [InlineData(4, -5, "Win")]
+    public async Task StandaloneTft_SavesWhenTheLocalPlayerIsEliminatedBeforeLeaving(int rank, int health, string result)
+    {
+        await using var integration = new TeamfightTacticsIntegration();
+        var starts = new List<MatchInfo>();
+        var events = new List<DetectedGameEvent>();
+        var ends = new List<MatchResultInfo>();
+        integration.MatchStarted += starts.Add;
+        integration.GameEventDetected += events.Add;
+        integration.MatchEnded += ends.Add;
+        var now = DateTimeOffset.Parse("2026-12-07T17:00:00Z");
+
+        integration.ProcessStandaloneLogLine(StandaloneTeamBuilder(), now.AddSeconds(-1));
+        integration.ProcessStandaloneLogLine(StandaloneEntered, now);
+
+        integration.ProcessStandaloneStatsSnapshot(StandaloneStats(rank, health, gameId: StandaloneGameId - 1), now.AddMinutes(1));
+        integration.ProcessStandaloneStatsSnapshot(StandaloneStats(rank, health, queueId: 1090), now.AddMinutes(2));
+        integration.ProcessStandaloneStatsSnapshot(StandaloneStats(rank, health), now.AddSeconds(-1));
+        integration.ProcessStandaloneStatsSnapshot(StandaloneStats(rank, 20, otherHealth: -7), now.AddMinutes(3));
+        integration.ProcessStandaloneStatsSnapshot(StandaloneStats(rank, health, partnerGroup: 1), now.AddMinutes(4));
+        integration.ProcessStandaloneStatsSnapshot("{\"gameId\":", now.AddMinutes(5));
+        Assert.Empty(ends);
+
+        var eliminatedAt = now.AddMinutes(12);
+        integration.ProcessStandaloneStatsSnapshot(StandaloneStats(rank, health), eliminatedAt);
+        var end = Assert.Single(ends);
+        Assert.Equal(result, end.Metadata?.Result);
+        Assert.Contains($"第 {rank} 名", end.TitleHint);
+        Assert.Equal(eliminatedAt, end.TimestampUtc);
+        Assert.Equal(TimelineEventType.MissionEnd, Assert.Single(events).EventType);
+
+        integration.ProcessStandaloneStatsSnapshot(StandaloneStats(rank, health), eliminatedAt.AddSeconds(2));
+        integration.ProcessStandaloneLogLine(StandaloneEntered, eliminatedAt.AddSeconds(3)); // Reconnect or enter spectator view.
+        Assert.Single(starts);
+        integration.ProcessStandaloneLogLine(StandaloneLeft, eliminatedAt.AddMinutes(1));
+        Assert.Single(ends);
+
+        integration.ProcessStandaloneLogLine(StandaloneTeamBuilder(StandaloneGameId + 1), now.AddMinutes(14));
+        integration.ProcessStandaloneLogLine(StandaloneEntered, now.AddMinutes(15));
+        Assert.Equal(2, starts.Count);
+        Assert.Null(integration.LastMatchResult);
+    }
+
+    [Fact]
+    public async Task StandaloneTft_FirstPlaceRequiresAllOpponentsToBeEliminated()
+    {
+        await using var integration = new TeamfightTacticsIntegration();
+        var ends = new List<MatchResultInfo>();
+        integration.MatchEnded += ends.Add;
+        var now = DateTimeOffset.UtcNow;
+        integration.ProcessStandaloneLogLine(StandaloneTeamBuilder(), now);
+        integration.ProcessStandaloneLogLine(StandaloneEntered, now);
+
+        integration.ProcessStandaloneStatsSnapshot(StandaloneStats(1, 28), now.AddMinutes(10));
+        Assert.Empty(ends);
+
+        integration.ProcessStandaloneStatsSnapshot(StandaloneStats(1, 28, otherHealth: -6), now.AddMinutes(25));
+        Assert.Equal("Win", Assert.Single(ends).Metadata?.Result);
+    }
+
+    [Theory]
+    [InlineData("YOU WERE ELIMINATED · 8TH PLACE", "第 8 名")]
+    [InlineData("第七名\n繼續觀戰", "第 7 名")]
+    [InlineData("你已被淘汰", "已被淘汰")]
+    public void TftHud_OnlyPersonalMatchResultsEndStandaloneRecording(string hudText, string expected)
+    {
+        var parser = new TftEventParser();
+        var now = DateTimeOffset.UtcNow;
+        const int banner = TftEventParser.RegionCenterBanner;
+        Assert.DoesNotContain(parser.ParseHudRegion(banner, "DEFEAT · ROUND LOSS", now, requireMatchResultContext: true),
+            ev => ev.EventType == TimelineEventType.MissionEnd);
+        Assert.Empty(parser.ParseHudRegion(banner, "4TH · another player", now, requireMatchResultContext: true));
+        var result = Assert.Single(parser.ParseHudRegion(banner, hudText, now, requireMatchResultContext: true));
+        Assert.Equal(TimelineEventType.MissionEnd, result.EventType);
+        Assert.Equal(expected, result.Label);
+    }
+
     [Fact]
     public async Task StandaloneTft_FinalizesTwoMatchesWhenReturningToTheSameClient()
     {
@@ -65,7 +165,11 @@ public class TftAndValorantIntegrationTests
         try
         {
             var history = new List<string> { WithTime(-60, enter), WithTime(-1, enter), WithTime(-0.5, leave) };
-            if (inMatch) history.Add(WithTime(0, enter));
+            if (inMatch)
+            {
+                history.Add(WithTime(-0.25, StandaloneTeamBuilder()));
+                history.Add(WithTime(0, enter));
+            }
             await File.WriteAllLinesAsync(file, history);
             File.SetCreationTimeUtc(file, tail.ProcessStartUtc.UtcDateTime.AddDays(-1));
 
@@ -73,6 +177,11 @@ public class TftAndValorantIntegrationTests
 
             Assert.Equal(inMatch ? 1 : 0, starts.Count);
             Assert.Empty(ends);
+            if (inMatch)
+            {
+                integration.ProcessStandaloneStatsSnapshot(StandaloneStats(8, -4), DateTimeOffset.UtcNow);
+                Assert.Equal("Lose", Assert.Single(ends).Metadata?.Result);
+            }
         }
         finally
         {
