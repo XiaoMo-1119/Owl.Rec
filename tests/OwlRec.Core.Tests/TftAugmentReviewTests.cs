@@ -897,4 +897,235 @@ public sealed class TftAugmentReviewTests
         Assert.Contains(parsed, o => o.TraitName == "心鋼之聲" && o.Count == 4);
         Assert.Contains(parsed, o => o.TraitName == "8位元" && o.Count == 2);
     }
+
+    [Fact]
+    public void ParseLeftBarOcrTextHandlesSpacedCjkAndActiveBreakpointFallback()
+    {
+        var traits = new[]
+        {
+            new TftTraitCatalogItem(
+                "DA_Encore19", "要不要來首安可曲", "zh_TW", "DA_Encore19.png", null,
+                [new TftTraitBreakpoint(2, 1), new TftTraitBreakpoint(4, 3)],
+                ["Encore", "安可"]),
+            new TftTraitCatalogItem(
+                "DA_Arcanist19", "奧術大師", "zh_TW", "DA_Arcanist19.png", null,
+                [new TftTraitBreakpoint(2, 1), new TftTraitBreakpoint(4, 2), new TftTraitBreakpoint(6, 3)],
+                ["Arcanist"])
+        };
+
+        var ocr = "2 要 不 要 來 首 安 可 曲\n2 > 4\n奧 術 大\n2 > 4 > 6";
+        var parsed = TftTraitsReviewer.ParseLeftBarOcrText(ocr, traits, 1100.0);
+
+        Assert.Contains(parsed, o => o.TraitName == "要不要來首安可曲" && o.Count == 2);
+        Assert.Contains(parsed, o => o.TraitName == "奧術大師" && o.Count == 2);
+        Assert.Equal(4, TftTraitsReviewer.DecodeRepeatedPillDigits("44 4 4", 8));
+        Assert.Equal(2, TftTraitsReviewer.DecodeRepeatedPillDigits("2222", 8));
+        Assert.Equal(10, TftTraitsReviewer.DecodeRepeatedPillDigits("10 10 10 10", 14));
+    }
+
+    [Fact]
+    public void MergeTraitsAndChampionsWithChokoMkpPopulatesSet19Data()
+    {
+        const string ddJson = """
+        {
+          "data": {
+            "DA_Encore19": { "id": "DA_Encore19", "name": "要不要來首安可曲", "image": { "full": "DA_Encore19.png" } },
+            "DA_Jazz19": { "id": "DA_Jazz19", "name": "爵士樂", "image": { "full": "DA_Jazz19.png" } },
+            "DA_Illbeats19": { "id": "DA_Illbeats19", "name": "IllBeats", "image": { "full": "DA_Illbeats19.png" } }
+          }
+        }
+        """;
+
+        const string chokoJson = """
+        {
+          "patch": { "set": 19, "patch": "19.1" },
+          "gamedata": {
+            "traits": [
+              { "key": "Encore", "en": "Encore", "zh": "安可", "breakpoints": [2, 4], "kind": "origin" },
+              { "key": "Jazz", "en": "Jazz", "zh": "爵士樂", "breakpoints": [2, 3, 4], "kind": "origin" },
+              { "key": "ILLBEATS", "en": "ILLBEATS", "zh": "ILLBEATS", "breakpoints": [2, 4, 6], "kind": "origin" }
+            ],
+            "champions": [
+              { "key": "Yuumi", "en": "Yuumi", "zh": "悠咪", "cost": 4, "traits": ["Encore", "Jazz"] },
+              { "key": "Annie", "en": "Annie", "zh": "安妮", "cost": 4, "traits": ["Encore", "ILLBEATS"] }
+            ],
+            "emblems": [
+              { "key": "JazzEmblem", "en": "Jazz Emblem", "zh": "爵士樂徽章", "trait": "Jazz" }
+            ]
+          },
+          "comps": [
+            {
+              "id": "s19pbe_encore_yuumi",
+              "name": "金絲貓",
+              "tier": "A",
+              "core": ["Yuumi", "Annie"],
+              "boards": {
+                "lv8": {
+                  "units": [
+                    { "key": "Yuumi", "star": 2, "items": [] },
+                    { "key": "Annie", "star": 2, "items": [] }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+        """;
+
+        var ddTraits = new List<TftTraitCatalogItem>();
+        TftAugmentCatalog.ParseDataDragonTraitsJson(ddJson, "16.23.1", "zh_TW", ddTraits);
+        var bundle = TftAugmentCatalog.ParseChokoMkpSiteDataJson(chokoJson, "https://chokomkp.com/data/s19/site-data.json");
+
+        Assert.NotNull(bundle);
+        Assert.Equal(19, bundle!.SetNumber);
+        Assert.Single(bundle.Comps);
+        Assert.Equal("金絲貓", bundle.Comps[0].Name);
+        Assert.Equal(2, bundle.Comps[0].BoardTraitMaps[0]["Encore"]);
+
+        var mergedTraits = TftAugmentCatalog.MergeTraitsWithChoko(ddTraits, bundle.Traits);
+        var encore = Assert.Single(mergedTraits, t => t.ApiName == "DA_Encore19");
+        Assert.Equal("要不要來首安可曲", encore.Name);
+        Assert.NotNull(encore.Breakpoints);
+        Assert.Equal([2, 4], encore.Breakpoints!.Select(b => b.MinUnits).ToArray());
+        Assert.Contains("Encore", encore.Aliases!);
+        Assert.Contains("安可", encore.Aliases!);
+
+        var ddChamps = new[]
+        {
+            new TftChampionInfo("DA_Yuumi19", "悠咪", 4, "zh_TW", "DA_Yuumi19.png"),
+            new TftChampionInfo("DA_Annie19", "安妮", 4, "zh_TW", "DA_Annie19.png")
+        };
+        var mergedChamps = TftAugmentCatalog.MergeChampionsWithChoko(ddChamps, bundle.Champions);
+        var yuumi = Assert.Single(mergedChamps, c => c.Name == "悠咪");
+        Assert.Equal(["Encore", "Jazz"], yuumi.Traits!);
+    }
+
+    [Fact]
+    public void SupplementDeducedTraitsCapturesHiddenCollapsedTraits()
+    {
+        var traits = new[]
+        {
+            new TftTraitCatalogItem("DA_Jazz19", "爵士樂", "zh_TW", "DA_Jazz19.png", null,
+                [new TftTraitBreakpoint(2, 1), new TftTraitBreakpoint(3, 2)], ["Jazz"]),
+            new TftTraitCatalogItem("DA_Frontman19", "主唱", "zh_TW", "DA_Frontman19.png", null,
+                [new TftTraitBreakpoint(2, 1), new TftTraitBreakpoint(4, 3)], ["Frontman"])
+        };
+        var champions = new[]
+        {
+            new TftChampionInfo("DA_Elise19", "伊莉絲", 1, "zh_TW", null, ["Frontman"]),
+            new TftChampionInfo("DA_Ahri19", "阿璃", 4, "zh_TW", null, ["Frontman", "Jazz"])
+        };
+        var visibleLeftBar = new[]
+        {
+            new TftFinalTrait("DA_Jazz19", "爵士樂", 3, 2, null, 1200.0, "left_bar", "DA_Jazz19.png")
+        };
+        var shopRounds = new[]
+        {
+            new TftShopRound(
+                "4-2", 600.0, 8, 50, 10, 8, 16, 40, true,
+                [],
+                [
+                    new TftStarHit("伊莉絲", 2, 1, 610.0, "shop"),
+                    new TftStarHit("阿璃", 2, 4, 612.0, "shop")
+                ])
+        };
+
+        var supplemented = TftCompMatcher.SupplementDeducedTraits(visibleLeftBar, [], shopRounds, champions, traits, 1200.0);
+        Assert.Contains(supplemented, t => t.ApiName == "DA_Jazz19" && t.Count == 3);
+        var hidden = Assert.Single(supplemented, t => t.ApiName == "DA_Frontman19");
+        Assert.Equal(2, hidden.Count);
+        Assert.Equal("deduced", hidden.Source);
+        Assert.Equal(1, hidden.ActiveStyle);
+    }
+
+    [Fact]
+    public void MatchBestCompPrefersBaseCompOverEmblemVariantUnlessPlayerHasEmblem()
+    {
+        var traits = new[]
+        {
+            new TftTraitCatalogItem("DA_Jazz19", "爵士樂", "zh_TW", null, null, [new TftTraitBreakpoint(2, 1), new TftTraitBreakpoint(3, 2)], ["Jazz"]),
+            new TftTraitCatalogItem("DA_Encore19", "要不要來首安可曲", "zh_TW", null, null, [new TftTraitBreakpoint(2, 1)], ["Encore"]),
+            new TftTraitCatalogItem("DA_Illbeats19", "IllBeats", "zh_TW", null, null, [new TftTraitBreakpoint(2, 1)], ["ILLBEATS"]),
+            new TftTraitCatalogItem("DA_Juggernaut19", "重裝戰士", "zh_TW", null, null, [new TftTraitBreakpoint(2, 1)], ["Juggernaut"])
+        };
+        var champs = new[]
+        {
+            new TftChampionInfo("DA_Yuumi19", "悠咪", 4, "zh_TW", null, ["Encore", "Jazz"]),
+            new TftChampionInfo("DA_Annie19", "安妮", 4, "zh_TW", null, ["Encore", "ILLBEATS"])
+        };
+
+        var boardTraits = new Dictionary<string, int>
+        {
+            ["Jazz"] = 3,
+            ["Encore"] = 2,
+            ["ILLBEATS"] = 2,
+            ["Juggernaut"] = 2
+        };
+
+        var comps = new[]
+        {
+            new TftCompCatalogEntry(
+                "s19pbe_encore_yuumi", "金絲貓", "A", 19,
+                ["Yuumi", "Annie"], [boardTraits], [["Yuumi", "Annie"]],
+                RequiresEmblem: false, RequiredEmblemTrait: null, "chokomkp", "https://chokomkp.com/s19/"),
+            new TftCompCatalogEntry(
+                "s19pbe_encore_yuumi__tr_juggernaut", "金絲貓 · 重裝轉", "S", 19,
+                ["Yuumi", "Annie"], [boardTraits], [["Yuumi", "Annie"]],
+                RequiresEmblem: true, RequiredEmblemTrait: "Juggernaut", "chokomkp", "https://chokomkp.com/s19/")
+        };
+
+        var observed = new[]
+        {
+            new TftFinalTrait("DA_Jazz19", "爵士樂", 3, 2, 4, 1200, "left_bar"),
+            new TftFinalTrait("DA_Encore19", "要不要來首安可曲", 2, 1, 4, 1200, "left_bar"),
+            new TftFinalTrait("DA_Illbeats19", "IllBeats", 2, 1, 4, 1200, "left_bar"),
+            new TftFinalTrait("DA_Juggernaut19", "重裝戰士", 2, 1, 4, 1200, "left_bar")
+        };
+
+        // Without emblem augment -> base comp wins over S-tier emblem variant
+        var baseMatch = TftCompMatcher.MatchBestComp(observed, [], [], comps, traits, champs);
+        Assert.NotNull(baseMatch);
+        Assert.Equal("金絲貓", baseMatch!.Name);
+
+        // With Juggernaut emblem augment -> emblem variant wins
+        var emblemAugs = new[]
+        {
+            new TftAugmentRound("2-1", 100, [], new TftAugmentChoice("重裝戰士之徽", "獲得1個重裝戰士徽章", 110, null, "emblem"))
+        };
+        var emblemMatch = TftCompMatcher.MatchBestComp(observed, [], emblemAugs, comps, traits, champs);
+        Assert.NotNull(emblemMatch);
+        Assert.Equal("金絲貓 · 重裝轉", emblemMatch!.Name);
+    }
+
+    [Fact]
+    public void TryBuildAutoCompTitleRenamesDefaultTitleAndPreservesManualTitle()
+    {
+        var comp = new TftDetectedComp("金絲貓", "A", 0.89, "chokomkp", "s19pbe_encore_yuumi", "https://chokomkp.com/s19/");
+
+        var defaultClip = new ClipRecord
+        {
+            Id = "c1",
+            GameId = "tft",
+            Title = "聯盟戰棋 · 第 1 名 · 前四勝出"
+        };
+        Assert.Equal("金絲貓 · 第 1 名", TftCompMatcher.TryBuildAutoCompTitle(defaultClip, comp));
+
+        var prevAutoClip = new ClipRecord
+        {
+            Id = "c2",
+            GameId = "tft",
+            Title = "4 古典樂 · 2 爵士樂",
+            Metadata = new ClipMetadata { TftAutoCompTitle = "4 古典樂 · 2 爵士樂" }
+        };
+        Assert.Equal("金絲貓", TftCompMatcher.TryBuildAutoCompTitle(prevAutoClip, comp));
+
+        var manualClip = new ClipRecord
+        {
+            Id = "c3",
+            GameId = "tft",
+            Title = "神抽三星悠咪逆轉吃雞",
+            Metadata = new ClipMetadata { TftAutoCompTitle = "4 古典樂 · 2 爵士樂" }
+        };
+        Assert.Null(TftCompMatcher.TryBuildAutoCompTitle(manualClip, comp));
+    }
 }

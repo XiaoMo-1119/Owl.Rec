@@ -159,6 +159,14 @@ public sealed record TftFinalTrait(
     string Source,
     string? IconFile = null);
 
+public sealed record TftDetectedComp(
+    string Name,
+    string? Tier,
+    double Confidence,
+    string Source,
+    string? CompId = null,
+    string? Url = null);
+
 public sealed record TftAugmentReview
 {
     [JsonConstructor]
@@ -166,25 +174,35 @@ public sealed record TftAugmentReview
         string State,
         IReadOnlyList<TftAugmentRound> Rounds,
         IReadOnlyList<TftShopRound>? ShopRounds = null,
-        IReadOnlyList<TftFinalTrait>? FinalTraits = null)
+        IReadOnlyList<TftFinalTrait>? FinalTraits = null,
+        TftDetectedComp? DetectedComp = null)
     {
         this.State = State;
         this.Rounds = Rounds;
         this.ShopRounds = ShopRounds;
         this.FinalTraits = FinalTraits;
+        this.DetectedComp = DetectedComp;
     }
 
     // Binary-compatible overloads for older TFT plugin DLLs
     public TftAugmentReview(string State, IReadOnlyList<TftAugmentRound> Rounds)
-        : this(State, Rounds, null, null) { }
+        : this(State, Rounds, null, null, null) { }
 
     public TftAugmentReview(string State, IReadOnlyList<TftAugmentRound> Rounds, IReadOnlyList<TftShopRound>? ShopRounds)
-        : this(State, Rounds, ShopRounds, null) { }
+        : this(State, Rounds, ShopRounds, null, null) { }
+
+    public TftAugmentReview(
+        string State,
+        IReadOnlyList<TftAugmentRound> Rounds,
+        IReadOnlyList<TftShopRound>? ShopRounds,
+        IReadOnlyList<TftFinalTrait>? FinalTraits)
+        : this(State, Rounds, ShopRounds, FinalTraits, null) { }
 
     public string State { get; init; }
     public IReadOnlyList<TftAugmentRound> Rounds { get; init; }
     public IReadOnlyList<TftShopRound>? ShopRounds { get; init; }
     public IReadOnlyList<TftFinalTrait>? FinalTraits { get; init; }
+    public TftDetectedComp? DetectedComp { get; init; }
 }
 
 public sealed record TftAugmentReviewProgress(

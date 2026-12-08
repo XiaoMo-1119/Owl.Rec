@@ -13,13 +13,45 @@ public sealed record TftAugmentCardInfo(
 
 public sealed record TftTraitBreakpoint(int MinUnits, int Style);
 
-public sealed record TftTraitCatalogItem(
-    string ApiName,
-    string Name,
-    string Locale,
-    string? IconFile = null,
-    string? IconUrl = null,
-    IReadOnlyList<TftTraitBreakpoint>? Breakpoints = null);
+public sealed record TftTraitCatalogItem
+{
+    [JsonConstructor]
+    public TftTraitCatalogItem(
+        string ApiName,
+        string Name,
+        string Locale,
+        string? IconFile = null,
+        string? IconUrl = null,
+        IReadOnlyList<TftTraitBreakpoint>? Breakpoints = null,
+        IReadOnlyList<string>? Aliases = null)
+    {
+        this.ApiName = ApiName;
+        this.Name = Name;
+        this.Locale = Locale;
+        this.IconFile = IconFile;
+        this.IconUrl = IconUrl;
+        this.Breakpoints = Breakpoints;
+        this.Aliases = Aliases;
+    }
+
+    // Binary-compatible overload for older TFT plugin DLLs
+    public TftTraitCatalogItem(
+        string ApiName,
+        string Name,
+        string Locale,
+        string? IconFile,
+        string? IconUrl,
+        IReadOnlyList<TftTraitBreakpoint>? Breakpoints)
+        : this(ApiName, Name, Locale, IconFile, IconUrl, Breakpoints, null) { }
+
+    public string ApiName { get; init; }
+    public string Name { get; init; }
+    public string Locale { get; init; }
+    public string? IconFile { get; init; }
+    public string? IconUrl { get; init; }
+    public IReadOnlyList<TftTraitBreakpoint>? Breakpoints { get; init; }
+    public IReadOnlyList<string>? Aliases { get; init; }
+}
 
 public sealed record TftChampionInfo
 {

@@ -94,7 +94,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.19";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.20";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -744,7 +744,11 @@ public sealed class WebBridgeService
                     (uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
                      uri.Host.Equals("www.github.com", StringComparison.OrdinalIgnoreCase) ||
                      uri.Host.Equals("ko-fi.com", StringComparison.OrdinalIgnoreCase) ||
-                     uri.Host.Equals("www.ko-fi.com", StringComparison.OrdinalIgnoreCase)))
+                     uri.Host.Equals("www.ko-fi.com", StringComparison.OrdinalIgnoreCase) ||
+                     uri.Host.Equals("chokomkp.com", StringComparison.OrdinalIgnoreCase) ||
+                     uri.Host.Equals("www.chokomkp.com", StringComparison.OrdinalIgnoreCase) ||
+                     uri.Host.Equals("tftacademy.com", StringComparison.OrdinalIgnoreCase) ||
+                     uri.Host.Equals("www.tftacademy.com", StringComparison.OrdinalIgnoreCase)))
                 {
                     Process.Start(new ProcessStartInfo { FileName = uri.ToString(), UseShellExecute = true });
                 }

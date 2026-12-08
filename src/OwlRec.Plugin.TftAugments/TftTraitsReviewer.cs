@@ -12,12 +12,20 @@ namespace OwlRec.Core.Games;
 internal static class TftTraitsReviewer
 {
     private const int SampleRate = 1;
-    // Left-side trait column at 1920x1080 (calibrated from real gameplay: x=0..275, y=215..835)
-    private const int CropX = 0;
+    // Left-side trait text column at 1920x1080, starting past the hex icons (x=76..301, y=215..835).
+    // Skipping the hex icon strip + splitting into 2 horizontal tiles with 3x upscale & dark padding
+    // prevents Windows zh-Hant OCR from switching to vertical column reading mode.
+    private const int CropX = 76;
     private const int CropY = 215;
-    private const int CropWidth = 275;
+    private const int CropWidth = 225;
     private const int CropHeight = 620;
     private const int FrameBytes = CropWidth * CropHeight;
+    private const int TileScale = 3;
+    private const int TilePad = 36;
+    // Count pill digits sit at 1080p x=111..132 -> relative to CropX=76: x=35..56
+    private const int PillRelX = 35;
+    private const int PillWidth = 22;
+    private const int PillHeight = 40;
 
     private static readonly Regex CountAndNameRegex = new(
         @"(?<!\d)(\d{1,2})\s+([\p{L}\p{N}''\-\s]{2,24})",
@@ -185,34 +193,26 @@ internal static class TftTraitsReviewer
                 await Task.Delay(15, ct);
 
                 var bestFrameObs = new List<LeftBarTraitObservation>();
+                var digitEngine = engines.FirstOrDefault(e => e.Locale == "en_US").Engine ?? engines[0].Engine;
                 foreach (var (locale, engine) in engines)
                 {
                     var localeTraits = traits.Where(t => string.Equals(t.Locale, locale, StringComparison.OrdinalIgnoreCase)).ToArray();
                     var pool = localeTraits.Length > 0 ? localeTraits : traits;
 
-                    var text = await OcrFullCrop2xAsync(buffer, engine, enhanceContrast: false, ct);
-                    var parsed = !string.IsNullOrWhiteSpace(text)
-                        ? ParseLeftBarOcrText(text, pool, offset)
-                        : [];
-
-                    if (parsed.Count < 2)
+                    var parsed = await ScanFrameLeftBar2TilesAsync(buffer, engine, digitEngine, pool, offset, enhanceContrast: false, ct);
+                    if (parsed.Count < 3)
                     {
-                        // High-contrast pass helps Windows OCR read bright white trait labels on dark badges
-                        var boostedText = await OcrFullCrop2xAsync(buffer, engine, enhanceContrast: true, ct);
-                        if (!string.IsNullOrWhiteSpace(boostedText))
+                        var boostedParsed = await ScanFrameLeftBar2TilesAsync(buffer, engine, digitEngine, pool, offset, enhanceContrast: true, ct);
+                        if (boostedParsed.Count > parsed.Count)
                         {
-                            var boostedParsed = ParseLeftBarOcrText(boostedText, pool, offset);
-                            if (boostedParsed.Count > parsed.Count)
-                            {
-                                parsed = boostedParsed;
-                            }
+                            parsed = boostedParsed;
                         }
                     }
 
                     if (parsed.Count > bestFrameObs.Count)
                     {
                         bestFrameObs = parsed;
-                        if (parsed.Count >= 3) break;
+                        if (parsed.Count >= 4) break;
                     }
                 }
 
@@ -258,8 +258,8 @@ internal static class TftTraitsReviewer
             var matched = MatchTrait(line, traits);
             if (matched is null) continue;
 
-            // Try extracting count from same line (including digit-glued CJK like "3爵士樂"), or neighbor lines
-            var count = ExtractCountNearLine(lines, i, matched.Name);
+            var count = TryExtractExplicitCountNearLine(lines, i, matched.Name)
+                ?? InferFallbackCountFromNeighborLine(lines, i, matched);
             if (count is >= 1 and <= 15)
             {
                 results.Add(new LeftBarTraitObservation(matched.Name, count, Math.Round(offsetSeconds, 1)));
@@ -269,7 +269,7 @@ internal static class TftTraitsReviewer
         return results;
     }
 
-    private static int ExtractCountNearLine(string[] lines, int index, string matchedTraitName)
+    private static int? TryExtractExplicitCountNearLine(string[] lines, int index, string matchedTraitName)
     {
         var line = lines[index];
 
@@ -282,6 +282,16 @@ internal static class TftTraitsReviewer
             if (idx >= 0)
             {
                 remainder = string.Concat(remainder.AsSpan(0, idx), " ", remainder.AsSpan(idx + matchedTraitName.Length)).Trim();
+            }
+            else
+            {
+                // Handle Windows zh-Hant OCR spacing between CJK characters (e.g. "2 要 不 要 來 首 安 可 曲")
+                var compactLine = Regex.Replace(line, @"(?<=[\p{IsCJKUnifiedIdeographs}])\s+(?=[\p{IsCJKUnifiedIdeographs}])", string.Empty);
+                var cIdx = compactLine.IndexOf(matchedTraitName, StringComparison.OrdinalIgnoreCase);
+                if (cIdx >= 0)
+                {
+                    remainder = string.Concat(compactLine.AsSpan(0, cIdx), " ", compactLine.AsSpan(cIdx + matchedTraitName.Length)).Trim();
+                }
             }
         }
 
@@ -309,7 +319,7 @@ internal static class TftTraitsReviewer
         }
 
         // Handle CJK digit-glued OCR lines like "3爵士樂", "4心鋼之聲", or "爵士樂3"
-        if (!string.IsNullOrWhiteSpace(remainder) && !remainder.Contains('/'))
+        if (!string.IsNullOrWhiteSpace(remainder) && !remainder.Contains('/') && !remainder.Contains('>'))
         {
             var mRem = StandaloneCountRegex.Match(remainder);
             if (mRem.Success && int.TryParse(mRem.Groups[1].Value, out var cRem) && cRem is >= 1 and <= 15)
@@ -350,7 +360,257 @@ internal static class TftTraitsReviewer
             }
         }
 
+        return null;
+    }
+
+    private static int InferFallbackCountFromNeighborLine(string[] lines, int index, TftTraitCatalogItem trait)
+    {
+        // Active traits display a breakpoint track like "2 > 4 > 6" on the line right below the name;
+        // if the pill OCR missed, floor to the first breakpoint so active traits aren't misread as inactive "1".
+        if (index + 1 < lines.Length)
+        {
+            var next = lines[index + 1];
+            if (next.Contains('>') || next.Contains('›') || next.Contains('»'))
+            {
+                var minBp = trait.Breakpoints?.OrderBy(b => b.MinUnits).FirstOrDefault()?.MinUnits;
+                if (minBp is >= 1 and <= 15)
+                {
+                    return minBp.Value;
+                }
+            }
+        }
         return 1;
+    }
+
+    private static async Task<List<LeftBarTraitObservation>> ScanFrameLeftBar2TilesAsync(
+        byte[] frame,
+        OcrEngine textEngine,
+        OcrEngine digitEngine,
+        IReadOnlyList<TftTraitCatalogItem> traits,
+        double offsetSeconds,
+        bool enhanceContrast,
+        CancellationToken ct)
+    {
+        (int SrcY, int SrcH)[] tiles =
+        [
+            (0, 315),
+            (300, CropHeight - 300)
+        ];
+
+        var byTraitApi = new Dictionary<string, LeftBarTraitObservation>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (srcY, srcH) in tiles)
+        {
+            var ocrResult = await OcrTile3xPaddedAsync(frame, 0, srcY, CropWidth, srcH, TileScale, TilePad, textEngine, enhanceContrast, ct);
+            if (ocrResult?.Lines is not { Count: > 0 }) continue;
+
+            var lineInfos = new List<(string Text, double RawTopY, double RawBottomY)>(ocrResult.Lines.Count);
+            foreach (var l in ocrResult.Lines)
+            {
+                var text = l.Text?.Trim();
+                if (string.IsNullOrWhiteSpace(text)) continue;
+
+                double minY = double.MaxValue;
+                double maxY = 0;
+                foreach (var w in l.Words)
+                {
+                    if (w.BoundingRect.Y < minY) minY = w.BoundingRect.Y;
+                    var b = w.BoundingRect.Y + w.BoundingRect.Height;
+                    if (b > maxY) maxY = b;
+                }
+                if (minY == double.MaxValue)
+                {
+                    minY = TilePad;
+                    maxY = TilePad + 24;
+                }
+
+                var rawTop = srcY + (minY - TilePad) / TileScale;
+                var rawBottom = srcY + (maxY - TilePad) / TileScale;
+                lineInfos.Add((text, rawTop, rawBottom));
+            }
+
+            // Sort top-to-bottom so neighbor-line checks (fraction / breakpoint track) are accurate
+            lineInfos.Sort((a, b) => a.RawTopY.CompareTo(b.RawTopY));
+            var texts = lineInfos.Select(x => x.Text).ToArray();
+
+            for (var i = 0; i < lineInfos.Count; i++)
+            {
+                var matched = MatchTrait(texts[i], traits);
+                if (matched is null) continue;
+
+                // 1. Check explicit count on same/neighbor lines (e.g. "2 要不要來首安可曲" or "1 / 2")
+                var explicitCount = TryExtractExplicitCountNearLine(texts, i, matched.Name);
+
+                // 2. If not explicitly on the line, OCR the dark rounded count pill directly to the left of this trait
+                int? pillCount = null;
+                if (!explicitCount.HasValue)
+                {
+                    var pillY = (int)Math.Round(lineInfos[i].RawTopY - 4);
+                    pillCount = await TryReadCountPillAsync(frame, pillY, digitEngine, ct);
+                }
+
+                var count = explicitCount ?? pillCount ?? InferFallbackCountFromNeighborLine(texts, i, matched);
+                if (count is < 1 or > 15) continue;
+
+                // Deduplicate across the 15px tile overlap, preferring higher/non-fallback count
+                if (!byTraitApi.TryGetValue(matched.ApiName, out var existing) || count > existing.Count)
+                {
+                    byTraitApi[matched.ApiName] = new LeftBarTraitObservation(
+                        matched.Name,
+                        count,
+                        Math.Round(offsetSeconds, 1));
+                }
+            }
+        }
+
+        return byTraitApi.Values.ToList();
+    }
+
+    private static async Task<int?> TryReadCountPillAsync(
+        byte[] frame,
+        int rawTopY,
+        OcrEngine digitEngine,
+        CancellationToken ct)
+    {
+        var y0 = Math.Clamp(rawTopY, 0, Math.Max(0, CropHeight - PillHeight));
+        var y1 = Math.Min(CropHeight - 1, y0 + PillHeight - 1);
+        var x0 = Math.Clamp(PillRelX, 0, Math.Max(0, CropWidth - PillWidth));
+        var x1 = Math.Min(CropWidth - 1, x0 + PillWidth - 1);
+
+        // Locate tight bounding box of bright white digit pixels inside the count pill
+        var minX = int.MaxValue;
+        var maxX = -1;
+        var minY = int.MaxValue;
+        var maxY = -1;
+        var brightPixels = 0;
+
+        for (var ry = y0; ry <= y1; ry++)
+        {
+            var row = ry * CropWidth;
+            for (var rx = x0; rx <= x1; rx++)
+            {
+                if (frame[row + rx] >= 145)
+                {
+                    brightPixels++;
+                    if (rx < minX) minX = rx;
+                    if (rx > maxX) maxX = rx;
+                    if (ry < minY) minY = ry;
+                    if (ry > maxY) maxY = ry;
+                }
+            }
+        }
+
+        if (brightPixels < 6 || maxX < minX || maxY < minY) return null;
+
+        var rawGlyphW = maxX - minX + 1;
+        var rawGlyphH = maxY - minY + 1;
+        if (rawGlyphH < 7 || rawGlyphH > 24 || rawGlyphW > 20) return null;
+
+        // Crop tight bbox + 2px margin, invert to black-on-white, and repeat 4x horizontally.
+        // Windows OcrEngine refuses single isolated digits (""), but recognizes "4444" / "2222" / "10 10 10 10" reliably.
+        var bx = Math.Max(0, minX - 2);
+        var by = Math.Max(0, minY - 2);
+        var bw = Math.Min(CropWidth - bx, rawGlyphW + 4);
+        var bh = Math.Min(CropHeight - by, rawGlyphH + 4);
+
+        const int scale = 3;
+        const int pad = 24;
+        const int gap = 6;
+        const int reps = 4;
+
+        var cellW = bw * scale;
+        var outW = pad * 2 + reps * cellW + (reps - 1) * gap;
+        var outH = pad * 2 + bh * scale;
+        var canvas = new byte[outW * outH];
+        Array.Fill(canvas, (byte)255); // pure white background for black-on-white digit recognition
+
+        for (var ry = 0; ry < bh; ry++)
+        {
+            var srcRow = (by + ry) * CropWidth + bx;
+            var dstY0 = pad + ry * scale;
+            for (var rx = 0; rx < bw; rx++)
+            {
+                var lum = frame[srcRow + rx];
+                var v = lum <= 115 ? (byte)0 : (byte)Math.Min(255, (lum - 115) * 255 / 110);
+                var inv = (byte)(255 - v);
+                for (var r = 0; r < reps; r++)
+                {
+                    var dstX0 = pad + r * (cellW + gap) + rx * scale;
+                    for (var sy = 0; sy < scale; sy++)
+                    {
+                        var rowOff = (dstY0 + sy) * outW + dstX0;
+                        for (var sx = 0; sx < scale; sx++)
+                        {
+                            canvas[rowOff + sx] = inv;
+                        }
+                    }
+                }
+            }
+        }
+
+        var buffer = CryptographicBuffer.CreateFromByteArray(canvas);
+        using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(buffer, BitmapPixelFormat.Gray8, outW, outH);
+        var res = await digitEngine.RecognizeAsync(bitmap).AsTask(ct);
+        var decoded = DecodeRepeatedPillDigits(res?.Text, rawGlyphW);
+        if (decoded.HasValue) return decoded.Value;
+
+        // A very narrow vertical stroke (<= 4px wide, >= 9px tall) inside the active pill is unambiguously the digit '1'
+        if (rawGlyphW <= 4 && rawGlyphH >= 9) return 1;
+
+        return null;
+    }
+
+    internal static int? DecodeRepeatedPillDigits(string? rawText, int rawGlyphWidth)
+    {
+        if (string.IsNullOrWhiteSpace(rawText)) return null;
+
+        var cleaned = rawText
+            .Replace("l", "1", StringComparison.Ordinal)
+            .Replace("I", "1", StringComparison.Ordinal)
+            .Replace("|", "1", StringComparison.Ordinal)
+            .Replace("O", "0", StringComparison.Ordinal)
+            .Replace("o", "0", StringComparison.Ordinal)
+            .Replace("S", "5", StringComparison.Ordinal)
+            .Replace("Z", "2", StringComparison.Ordinal);
+
+        var digitsOnly = new string(cleaned.Where(char.IsDigit).ToArray());
+        if (digitsOnly.Length == 0) return null;
+
+        // Two-digit count (10..15) is wider than a single digit (>= 10px at 1080p)
+        if (rawGlyphWidth >= 10 && digitsOnly.Length >= 4)
+        {
+            var twoDigitCounts = new Dictionary<int, int>();
+            for (var i = 0; i + 1 < digitsOnly.Length; i += 2)
+            {
+                if (int.TryParse(digitsOnly.AsSpan(i, 2), out var v2) && v2 is >= 10 and <= 15)
+                {
+                    twoDigitCounts[v2] = twoDigitCounts.GetValueOrDefault(v2, 0) + 1;
+                }
+            }
+            if (twoDigitCounts.Count > 0)
+            {
+                var top2 = twoDigitCounts.OrderByDescending(kv => kv.Value).First();
+                if (top2.Value >= 2) return top2.Key;
+            }
+        }
+
+        // Single-digit count (1..9): majority vote across the 4 repeated glyphs (e.g. "44 4 4" -> 4, "2222" -> 2)
+        var singleDigitCounts = new Dictionary<int, int>();
+        foreach (var ch in digitsOnly)
+        {
+            var d = ch - '0';
+            if (d is >= 1 and <= 9)
+            {
+                singleDigitCounts[d] = singleDigitCounts.GetValueOrDefault(d, 0) + 1;
+            }
+        }
+        if (singleDigitCounts.Count > 0)
+        {
+            var top1 = singleDigitCounts.OrderByDescending(kv => kv.Value).First();
+            if (top1.Value >= 2 || digitsOnly.Length == 1) return top1.Key;
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -383,6 +643,17 @@ internal static class TftTraitsReviewer
             {
                 traitByNormName[norm] = t;
             }
+            if (t.Aliases is not null)
+            {
+                foreach (var alias in t.Aliases)
+                {
+                    var an = TftAugmentText.Normalize(alias);
+                    if (an.Length > 0 && !traitByNormName.ContainsKey(an))
+                    {
+                        traitByNormName[an] = t;
+                    }
+                }
+            }
         }
 
         TftTraitCatalogItem? ResolveTrait(string nameOrApi)
@@ -409,7 +680,7 @@ internal static class TftTraitsReviewer
             leftBarByApi[trait.ApiName] = (trait, bestCount, bestOffset);
         }
 
-        // Layer B: Deterministic Mathematical Deduction (CommunityDragon champion->traits + emblem augments)
+        // Layer B: Deterministic Mathematical Deduction (champion->traits + emblem augments)
         var champLookup = new Dictionary<string, TftChampionInfo>(StringComparer.OrdinalIgnoreCase);
         foreach (var c in champions)
         {
@@ -418,6 +689,11 @@ internal static class TftTraitsReviewer
             if (key.Length > 0 && !champLookup.ContainsKey(key))
             {
                 champLookup[key] = c;
+            }
+            var idKey = TftAugmentText.Normalize(c.Id);
+            if (idKey.Length > 0 && !champLookup.ContainsKey(idKey))
+            {
+                champLookup[idKey] = c;
             }
         }
 
@@ -574,12 +850,15 @@ internal static class TftTraitsReviewer
         var bestLen = 0;
         foreach (var t in traits)
         {
-            var tn = TftAugmentText.Normalize(t.Name);
-            if (tn.Length < 2) continue;
-            if (norm.Contains(tn, StringComparison.Ordinal) && tn.Length > bestLen)
+            foreach (var candidate in EnumerateTraitNames(t))
             {
-                bestLen = tn.Length;
-                best = t;
+                var tn = TftAugmentText.Normalize(candidate);
+                if (tn.Length < 2) continue;
+                if (norm.Contains(tn, StringComparison.Ordinal) && tn.Length > bestLen)
+                {
+                    bestLen = tn.Length;
+                    best = t;
+                }
             }
         }
         return best;
@@ -592,75 +871,102 @@ internal static class TftTraitsReviewer
 
         foreach (var t in traits)
         {
-            if (TftAugmentText.Normalize(t.Name) == norm) return t;
+            foreach (var candidate in EnumerateTraitNames(t))
+            {
+                if (TftAugmentText.Normalize(candidate) == norm) return t;
+            }
         }
 
         TftTraitCatalogItem? best = null;
         var bestScore = 0.0;
         foreach (var t in traits)
         {
-            var tn = TftAugmentText.Normalize(t.Name);
-            if (tn.Length < 2) continue;
+            foreach (var candidate in EnumerateTraitNames(t))
+            {
+                var tn = TftAugmentText.Normalize(candidate);
+                if (tn.Length < 2) continue;
 
-            double score;
-            if (norm.Contains(tn, StringComparison.Ordinal) || tn.Contains(norm, StringComparison.Ordinal))
-            {
-                var shorter = Math.Min(norm.Length, tn.Length);
-                var longer = Math.Max(norm.Length, tn.Length);
-                if (shorter < 2) continue;
-                score = 0.72 + 0.25 * ((double)shorter / longer);
-            }
-            else
-            {
-                var dist = Levenshtein(norm, tn);
-                var maxLen = Math.Max(norm.Length, tn.Length);
-                score = 1.0 - (double)dist / maxLen;
-            }
+                double score;
+                if (norm.Contains(tn, StringComparison.Ordinal) || tn.Contains(norm, StringComparison.Ordinal))
+                {
+                    var shorter = Math.Min(norm.Length, tn.Length);
+                    var longer = Math.Max(norm.Length, tn.Length);
+                    if (shorter < 2) continue;
+                    score = 0.72 + 0.25 * ((double)shorter / longer);
+                }
+                else
+                {
+                    var dist = Levenshtein(norm, tn);
+                    var maxLen = Math.Max(norm.Length, tn.Length);
+                    score = 1.0 - (double)dist / maxLen;
+                }
 
-            if (score > bestScore)
-            {
-                bestScore = score;
-                best = t;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = t;
+                }
             }
         }
 
         return bestScore >= 0.68 ? best : null;
     }
 
-    private static async Task<string> OcrFullCrop2xAsync(byte[] frame, OcrEngine engine, bool enhanceContrast, CancellationToken ct)
+    private static IEnumerable<string> EnumerateTraitNames(TftTraitCatalogItem trait)
     {
-        var outW = CropWidth * 2;
-        var outH = CropHeight * 2;
-        var scaled = new byte[outW * outH];
-        for (var y = 0; y < CropHeight; y++)
+        if (!string.IsNullOrWhiteSpace(trait.Name)) yield return trait.Name;
+        if (trait.Aliases is not null)
         {
-            var srcRow = y * CropWidth;
-            var dstRow0 = (y * 2) * outW;
-            var dstRow1 = dstRow0 + outW;
-            for (var x = 0; x < CropWidth; x++)
+            foreach (var alias in trait.Aliases)
+            {
+                if (!string.IsNullOrWhiteSpace(alias)) yield return alias;
+            }
+        }
+    }
+
+    private static async Task<OcrResult?> OcrTile3xPaddedAsync(
+        byte[] frame,
+        int srcX,
+        int srcY,
+        int srcW,
+        int srcH,
+        int scale,
+        int pad,
+        OcrEngine engine,
+        bool enhanceContrast,
+        CancellationToken ct)
+    {
+        var outW = srcW * scale + pad * 2;
+        var outH = srcH * scale + pad * 2;
+        var scaled = new byte[outW * outH]; // zero-initialized = clean black border padding
+
+        for (var y = 0; y < srcH; y++)
+        {
+            var srcRow = (srcY + y) * CropWidth + srcX;
+            var dstY0 = pad + y * scale;
+            for (var x = 0; x < srcW; x++)
             {
                 var p = frame[srcRow + x];
                 if (enhanceContrast)
                 {
                     // Stretch bright white HUD text against dark semi-transparent left sidebar
-                    p = p <= 95 ? (byte)0 : (byte)Math.Min(255, (p - 95) * 255 / 120);
+                    p = p <= 105 ? (byte)0 : (byte)Math.Min(255, (p - 105) * 255 / 120);
                 }
-                var dx = x * 2;
-                scaled[dstRow0 + dx] = p;
-                scaled[dstRow0 + dx + 1] = p;
-                scaled[dstRow1 + dx] = p;
-                scaled[dstRow1 + dx + 1] = p;
+                var dstX0 = pad + x * scale;
+                for (var sy = 0; sy < scale; sy++)
+                {
+                    var rowOff = (dstY0 + sy) * outW + dstX0;
+                    for (var sx = 0; sx < scale; sx++)
+                    {
+                        scaled[rowOff + sx] = p;
+                    }
+                }
             }
         }
 
         var buffer = CryptographicBuffer.CreateFromByteArray(scaled);
         using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(buffer, BitmapPixelFormat.Gray8, outW, outH);
-        var result = await engine.RecognizeAsync(bitmap).AsTask(ct);
-        if (result?.Lines is { Count: > 0 })
-        {
-            return string.Join("\n", result.Lines.Select(l => l.Text));
-        }
-        return result?.Text?.Trim() ?? string.Empty;
+        return await engine.RecognizeAsync(bitmap).AsTask(ct);
     }
 
     private static async Task<bool> ReadExactAsync(Stream stream, byte[] buffer, CancellationToken ct)

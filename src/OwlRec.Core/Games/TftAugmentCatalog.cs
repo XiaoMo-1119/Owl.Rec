@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -13,7 +14,28 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
     private const string DefaultPluginManifestUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments/manifest.json";
     private const string DefaultPluginBaseUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments/";
     private const RegexOptions CatOpts = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly HttpClient Http = new(new HttpClientHandler
+    {
+        AutomaticDecompression = DecompressionMethods.All
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(20)
+    };
+    private static readonly string[] ChokoMkpDataUrls =
+    [
+        "https://chokomkp.com/data/s19/site-data.json",
+        "https://chokomkp.com/data/site-data.json"
+    ];
+    private static readonly TimeSpan CompsCacheTtl = TimeSpan.FromHours(24);
+    private static readonly Dictionary<string, string> KnownTraitApiAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["glitterbomb"] = "hyperpop",
+        ["demonvision"] = "rock",
+        ["heavenscale"] = "gufeng",
+        ["illbeats"] = "illbeats",
+        ["encore"] = "encore",
+        ["ionicspark"] = "ionicspark"
+    };
     private static readonly string[] Locales = ["zh_TW", "zh_CN", "en_US"];
     private static readonly Regex ValidImageFileRegex = new(@"^[A-Za-z0-9._+\-]+\.png$", RegexOptions.CultureInvariant);
 
@@ -63,10 +85,13 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
     private string CacheChampionIconsDirectory => Path.Combine(UserCacheRoot, "champ-icons");
     private string CacheTraitIconsDirectory => Path.Combine(UserCacheRoot, "trait-icons");
     private string CachePluginDirectory => Path.Combine(UserCacheRoot, "plugin");
-    private string CacheChampionsPath => Path.Combine(UserCacheRoot, "champions-v2.json");
-    private string CacheTraitsPath => Path.Combine(UserCacheRoot, "traits-v2.json");
+    private string CacheChampionsPath => Path.Combine(UserCacheRoot, "champions-v3.json");
+    private string CacheTraitsPath => Path.Combine(UserCacheRoot, "traits-v3.json");
+    private string CacheCompsPath => Path.Combine(UserCacheRoot, "comps-v1.json");
     private Dictionary<string, string>? _championIconUrlMap;
     private Dictionary<string, string>? _traitIconUrlMap;
+    private ChokoSiteBundle? _chokoBundleCache;
+    private DateTimeOffset _chokoBundleFetchedUtc;
 
     public string PluginDllPath => Path.Combine(PluginDirectory, "OwlRec.Plugin.TftAugments.dll");
     public string PluginManifestPath => Path.Combine(PluginDirectory, "plugin-manifest.json");
@@ -667,37 +692,17 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
 
     public async Task<TftChampionInfo[]> LoadChampionsAsync(CancellationToken ct)
     {
-        foreach (var candidatePath in new[] { CacheChampionsPath, ChampionsPath })
+        if (File.Exists(CacheChampionsPath))
         {
-            if (!File.Exists(candidatePath)) continue;
             try
             {
-                var loaded = JsonSerializer.Deserialize<TftChampionInfo[]>(
-                    await File.ReadAllTextAsync(candidatePath, ct),
+                var cached = JsonSerializer.Deserialize<TftChampionInfo[]>(
+                    await File.ReadAllTextAsync(CacheChampionsPath, ct),
                     OwlJsonOptions.Default);
-                if (loaded is { Length: > 0 })
+                if (cached is { Length: > 0 } && cached.Any(c => c.Traits is { Count: > 0 }))
                 {
-                    IndexChampionIconUrls(loaded);
-                    // If cached data already has Traits populated, return immediately; else try enriching once below
-                    if (loaded.Any(c => c.Traits is { Count: > 0 }))
-                    {
-                        return loaded;
-                    }
-                    // Try merging CDragon traits & icon URLs into writable user cache
-                    var (cdragonChamps, cdragonTraits) = await TryDownloadCommunityDragonAsync(ct);
-                    if (cdragonChamps.Count > 0)
-                    {
-                        var merged = MergeChampionData(loaded, cdragonChamps);
-                        IndexChampionIconUrls(merged);
-                        await TrySaveJsonToWritableAsync(ChampionsPath, CacheChampionsPath, merged, ct);
-                        if (cdragonTraits.Count > 0)
-                        {
-                            IndexTraitIconUrls(cdragonTraits);
-                            await TrySaveJsonToWritableAsync(null, CacheTraitsPath, cdragonTraits, ct);
-                        }
-                        return merged;
-                    }
-                    return loaded;
+                    IndexChampionIconUrls(cached);
+                    return cached;
                 }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -706,25 +711,47 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
             }
         }
 
-        if (!IsInstalled) return [];
+        TftChampionInfo[]? baseChamps = null;
+        if (File.Exists(ChampionsPath))
+        {
+            try
+            {
+                baseChamps = JsonSerializer.Deserialize<TftChampionInfo[]>(
+                    await File.ReadAllTextAsync(ChampionsPath, ct),
+                    OwlJsonOptions.Default);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                System.Diagnostics.Debug.WriteLine(ex);
+            }
+        }
+
+        if (!IsInstalled && baseChamps is not { Length: > 0 }) return [];
 
         try
         {
             await _installGate.WaitAsync(ct);
             try
             {
-                var ddChamps = await DownloadAllChampionsAsync(ct);
-                var (cdragonChamps, cdragonTraits) = await TryDownloadCommunityDragonAsync(ct);
-                var merged = MergeChampionData(ddChamps, cdragonChamps);
+                var ddChamps = baseChamps is { Length: > 0 } ? baseChamps : await DownloadAllChampionsAsync(ct);
+                var choko = await TryGetChokoBundleAsync(ct);
+                var merged = choko is not null && choko.Champions.Count > 0
+                    ? MergeChampionsWithChoko(ddChamps, choko.Champions)
+                    : ddChamps;
+
+                if (!merged.Any(c => c.Traits is { Count: > 0 }))
+                {
+                    var (cdragonChamps, _) = await TryDownloadCommunityDragonAsync(ct);
+                    if (cdragonChamps.Count > 0)
+                    {
+                        merged = MergeChampionData(merged, cdragonChamps);
+                    }
+                }
+
                 if (merged.Length > 0)
                 {
                     IndexChampionIconUrls(merged);
-                    await TrySaveJsonToWritableAsync(ChampionsPath, CacheChampionsPath, merged, ct);
-                }
-                if (cdragonTraits.Count > 0)
-                {
-                    IndexTraitIconUrls(cdragonTraits);
-                    await TrySaveJsonToWritableAsync(null, CacheTraitsPath, cdragonTraits, ct);
+                    await TrySaveJsonToWritableAsync(null, CacheChampionsPath, merged, ct);
                 }
                 return merged;
             }
@@ -736,7 +763,7 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             System.Diagnostics.Debug.WriteLine(ex);
-            return [];
+            return baseChamps ?? [];
         }
     }
 
@@ -765,10 +792,34 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
 
         try
         {
-            var (_, traits) = await TryDownloadCommunityDragonAsync(ct);
-            if (traits.Count > 0)
+            var build = await ResolveBuildAsync(ct);
+            var ddTraits = await DownloadDataDragonTraitsAsync(build, ct);
+            var choko = await TryGetChokoBundleAsync(ct);
+
+            var combined = MergeTraitsWithChoko(ddTraits, choko?.Traits ?? []);
+
+            // Supplement with CommunityDragon traits for older/revival sets if needed
+            if (combined.Count == 0 || !combined.Any(t => t.Breakpoints is { Count: > 0 }))
             {
-                var arr = traits.ToArray();
+                var (_, cdTraits) = await TryDownloadCommunityDragonAsync(ct);
+                if (cdTraits.Count > 0)
+                {
+                    var seenKeys = new HashSet<string>(
+                        combined.Select(t => $"{t.Locale}:{t.ApiName}"),
+                        StringComparer.OrdinalIgnoreCase);
+                    foreach (var cd in cdTraits)
+                    {
+                        if (seenKeys.Add($"{cd.Locale}:{cd.ApiName}"))
+                        {
+                            combined.Add(cd);
+                        }
+                    }
+                }
+            }
+
+            if (combined.Count > 0)
+            {
+                var arr = combined.ToArray();
                 IndexTraitIconUrls(arr);
                 await TrySaveJsonToWritableAsync(null, CacheTraitsPath, arr, ct);
                 return arr;
@@ -779,6 +830,58 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
             System.Diagnostics.Debug.WriteLine(ex);
         }
         return [];
+    }
+
+    public async Task<TftCompCatalogEntry[]> LoadCompsAsync(CancellationToken ct)
+    {
+        TftCompCatalogEntry[]? staleFallback = null;
+        if (File.Exists(CacheCompsPath))
+        {
+            try
+            {
+                var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(CacheCompsPath);
+                var loaded = JsonSerializer.Deserialize<TftCompCatalogEntry[]>(
+                    await File.ReadAllTextAsync(CacheCompsPath, ct),
+                    OwlJsonOptions.Default);
+                if (loaded is { Length: > 0 })
+                {
+                    if (age < CompsCacheTtl)
+                    {
+                        return loaded;
+                    }
+                    staleFallback = loaded;
+                }
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                System.Diagnostics.Debug.WriteLine(ex);
+            }
+        }
+
+        try
+        {
+            var choko = await TryGetChokoBundleAsync(ct);
+            if (choko is not null && choko.Comps.Count > 0)
+            {
+                var arr = choko.Comps.ToArray();
+                await TrySaveJsonToWritableAsync(null, CacheCompsPath, arr, ct);
+                return arr;
+            }
+
+            var academyComps = await TryDownloadTftAcademyCompsAsync(ct);
+            if (academyComps.Count > 0)
+            {
+                var arr = academyComps.ToArray();
+                await TrySaveJsonToWritableAsync(null, CacheCompsPath, arr, ct);
+                return arr;
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            System.Diagnostics.Debug.WriteLine($"TFT comp catalog fetch skipped: {ex.Message}");
+        }
+
+        return staleFallback ?? [];
     }
 
     private void IndexChampionIconUrls(IEnumerable<TftChampionInfo> champions)
@@ -877,6 +980,586 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
         return result.ToArray();
     }
 
+    internal sealed record ChokoTraitMeta(
+        string Key,
+        string En,
+        string Zh,
+        int[] Breakpoints,
+        string? Kind);
+
+    internal sealed record ChokoChampionMeta(
+        string Key,
+        string En,
+        string Zh,
+        int Cost,
+        string[] Traits);
+
+    internal sealed record ChokoSiteBundle(
+        int SetNumber,
+        List<ChokoTraitMeta> Traits,
+        List<ChokoChampionMeta> Champions,
+        List<TftCompCatalogEntry> Comps);
+
+    private async Task<List<TftTraitCatalogItem>> DownloadDataDragonTraitsAsync(string build, CancellationToken ct)
+    {
+        var all = new List<TftTraitCatalogItem>();
+        foreach (var locale in Locales)
+        {
+            try
+            {
+                var url = $"https://ddragon.leagueoflegends.com/cdn/{build}/data/{locale}/tft-trait.json";
+                var json = await Http.GetStringAsync(url, ct);
+                ParseDataDragonTraitsJson(json, build, locale, all);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                System.Diagnostics.Debug.WriteLine($"DataDragon TFT trait fetch ({locale}) skipped: {ex.Message}");
+            }
+        }
+        return all;
+    }
+
+    internal static void ParseDataDragonTraitsJson(
+        string json,
+        string build,
+        string locale,
+        List<TftTraitCatalogItem> traitsOut)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("data", out var dataProp) || dataProp.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in dataProp.EnumerateObject())
+        {
+            var data = entry.Value;
+            var apiName = data.TryGetProperty("id", out var idProp) ? idProp.GetString()?.Trim() : entry.Name;
+            var name = data.TryGetProperty("name", out var nmProp) ? nmProp.GetString()?.Trim() : null;
+            if (string.IsNullOrWhiteSpace(apiName) || string.IsNullOrWhiteSpace(name)) continue;
+            if (!seen.Add(apiName)) continue;
+
+            string? imageFile = null;
+            if (data.TryGetProperty("image", out var img) &&
+                img.ValueKind == JsonValueKind.Object &&
+                img.TryGetProperty("full", out var fullProp))
+            {
+                imageFile = fullProp.GetString()?.Trim();
+            }
+            imageFile = !string.IsNullOrWhiteSpace(imageFile) && ValidIconName(imageFile)
+                ? imageFile
+                : BuildSafeIconFileName(apiName);
+            var iconUrl = $"https://ddragon.leagueoflegends.com/cdn/{build}/img/tft-trait/{Uri.EscapeDataString(imageFile)}";
+
+            traitsOut.Add(new TftTraitCatalogItem(apiName, name, locale, imageFile, iconUrl, null, null));
+        }
+    }
+
+    private async Task<ChokoSiteBundle?> TryGetChokoBundleAsync(CancellationToken ct)
+    {
+        if (_chokoBundleCache is not null && DateTimeOffset.UtcNow - _chokoBundleFetchedUtc < TimeSpan.FromHours(6))
+        {
+            return _chokoBundleCache;
+        }
+
+        ChokoSiteBundle? best = null;
+        foreach (var url in ChokoMkpDataUrls)
+        {
+            try
+            {
+                using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                reqCts.CancelAfter(TimeSpan.FromSeconds(15));
+                var json = await Http.GetStringAsync(url, reqCts.Token);
+                var parsed = ParseChokoMkpSiteDataJson(json, url);
+                if (parsed is not null && (best is null || parsed.SetNumber > best.SetNumber ||
+                    (parsed.SetNumber == best.SetNumber && parsed.Comps.Count > best.Comps.Count)))
+                {
+                    best = parsed;
+                }
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                System.Diagnostics.Debug.WriteLine($"chokomkp fetch ({url}) skipped: {ex.Message}");
+            }
+        }
+
+        if (best is not null)
+        {
+            _chokoBundleCache = best;
+            _chokoBundleFetchedUtc = DateTimeOffset.UtcNow;
+        }
+        return best;
+    }
+
+    internal static ChokoSiteBundle? ParseChokoMkpSiteDataJson(string json, string? sourceUrl = null)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        var setNum = 0;
+        if (root.TryGetProperty("patch", out var patchElem) && patchElem.ValueKind == JsonValueKind.Object &&
+            patchElem.TryGetProperty("set", out var setProp) && setProp.TryGetInt32(out var s))
+        {
+            setNum = s;
+        }
+
+        var traits = new List<ChokoTraitMeta>();
+        var champs = new List<ChokoChampionMeta>();
+        var champTraitsByKey = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        var emblemTraitByKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        if (root.TryGetProperty("gamedata", out var gd) && gd.ValueKind == JsonValueKind.Object)
+        {
+            if (gd.TryGetProperty("traits", out var trArr) && trArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var t in trArr.EnumerateArray())
+                {
+                    var key = t.TryGetProperty("key", out var k) ? k.GetString()?.Trim() : null;
+                    if (string.IsNullOrWhiteSpace(key)) continue;
+                    var en = t.TryGetProperty("en", out var e) ? e.GetString()?.Trim() ?? key : key;
+                    var zh = t.TryGetProperty("zh", out var z) ? z.GetString()?.Trim() ?? en : en;
+                    var kind = t.TryGetProperty("kind", out var kd) ? kd.GetString()?.Trim() : null;
+                    var bps = new List<int>();
+                    if (t.TryGetProperty("breakpoints", out var bpArr) && bpArr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var bp in bpArr.EnumerateArray())
+                        {
+                            if (bp.TryGetInt32(out var bVal) && bVal > 0) bps.Add(bVal);
+                        }
+                    }
+                    traits.Add(new ChokoTraitMeta(key, en, zh, bps.OrderBy(x => x).ToArray(), kind));
+                }
+            }
+
+            if (gd.TryGetProperty("champions", out var chArr) && chArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var c in chArr.EnumerateArray())
+                {
+                    var key = c.TryGetProperty("key", out var k) ? k.GetString()?.Trim() : null;
+                    if (string.IsNullOrWhiteSpace(key)) continue;
+                    var en = c.TryGetProperty("en", out var e) ? e.GetString()?.Trim() ?? key : key;
+                    var zh = c.TryGetProperty("zh", out var z) ? z.GetString()?.Trim() ?? en : en;
+                    var cost = c.TryGetProperty("cost", out var co) && co.TryGetInt32(out var cv) ? cv : 1;
+                    var trList = new List<string>();
+                    if (c.TryGetProperty("traits", out var cTr) && cTr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var item in cTr.EnumerateArray())
+                        {
+                            var tr = item.GetString()?.Trim();
+                            if (!string.IsNullOrWhiteSpace(tr)) trList.Add(tr);
+                        }
+                    }
+                    var trArray = trList.ToArray();
+                    champs.Add(new ChokoChampionMeta(key, en, zh, cost, trArray));
+                    champTraitsByKey[key] = trArray;
+                }
+            }
+
+            if (gd.TryGetProperty("emblems", out var emArr) && emArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var em in emArr.EnumerateArray())
+                {
+                    var key = em.TryGetProperty("key", out var k) ? k.GetString()?.Trim() : null;
+                    var tr = em.TryGetProperty("trait", out var tProp) ? tProp.GetString()?.Trim() : null;
+                    if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(tr))
+                    {
+                        emblemTraitByKey[key] = tr;
+                    }
+                }
+            }
+        }
+
+        var baseSiteUrl = sourceUrl is not null && sourceUrl.Contains("/s19/", StringComparison.OrdinalIgnoreCase)
+            ? "https://chokomkp.com/s19/"
+            : "https://chokomkp.com/";
+
+        var comps = new List<TftCompCatalogEntry>();
+        if (root.TryGetProperty("comps", out var compsArr) && compsArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var comp in compsArr.EnumerateArray())
+            {
+                var id = comp.TryGetProperty("id", out var idProp) ? idProp.GetString()?.Trim() : null;
+                var name = comp.TryGetProperty("name", out var nmProp) ? nmProp.GetString()?.Trim() : null;
+                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name)) continue;
+
+                var tier = comp.TryGetProperty("tier", out var tiProp) ? tiProp.GetString()?.Trim() : null;
+                var coreUnits = new List<string>();
+                if (comp.TryGetProperty("core", out var coreArr) && coreArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var cu in coreArr.EnumerateArray())
+                    {
+                        var uk = cu.GetString()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(uk)) coreUnits.Add(uk);
+                    }
+                }
+
+                var requiresEmblem = id.Contains("__tr_", StringComparison.OrdinalIgnoreCase) ||
+                                     name.Contains("轉", StringComparison.Ordinal) ||
+                                     name.Contains("徽章", StringComparison.Ordinal) ||
+                                     name.Contains("紋章", StringComparison.Ordinal) ||
+                                     name.Contains("Emblem", StringComparison.OrdinalIgnoreCase);
+
+                string? reqEmblemTrait = null;
+                var trIdx = id.IndexOf("__tr_", StringComparison.OrdinalIgnoreCase);
+                if (trIdx >= 0)
+                {
+                    reqEmblemTrait = id[(trIdx + 5)..];
+                }
+
+                if (!requiresEmblem && comp.TryGetProperty("required", out var reqArr) && reqArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var r in reqArr.EnumerateArray())
+                    {
+                        var txt = r.ValueKind == JsonValueKind.String
+                            ? r.GetString()
+                            : (r.ValueKind == JsonValueKind.Object && r.TryGetProperty("text", out var tp) ? tp.GetString() : null);
+                        if (!string.IsNullOrWhiteSpace(txt) &&
+                            (txt.Contains("轉職", StringComparison.Ordinal) ||
+                             txt.Contains("徽章", StringComparison.Ordinal) ||
+                             txt.Contains("紋章", StringComparison.Ordinal) ||
+                             txt.Contains("Emblem", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            requiresEmblem = true;
+                        }
+                    }
+                }
+
+                var boardTraitMaps = new List<Dictionary<string, int>>();
+                var boardUnitsList = new List<IReadOnlyList<string>>();
+
+                if (comp.TryGetProperty("boards", out var boardsObj) && boardsObj.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var bProp in boardsObj.EnumerateObject())
+                    {
+                        if (bProp.Value.ValueKind != JsonValueKind.Object) continue;
+                        if (!bProp.Value.TryGetProperty("units", out var unitsArr) || unitsArr.ValueKind != JsonValueKind.Array) continue;
+
+                        var distinctUnitKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        var traitCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                        var boardEmblemTraits = new List<string>();
+
+                        foreach (var u in unitsArr.EnumerateArray())
+                        {
+                            var uKey = u.TryGetProperty("key", out var ukProp) ? ukProp.GetString()?.Trim() : null;
+                            if (string.IsNullOrWhiteSpace(uKey)) continue;
+
+                            if (distinctUnitKeys.Add(uKey) && champTraitsByKey.TryGetValue(uKey, out var uTraits))
+                            {
+                                foreach (var tr in uTraits)
+                                {
+                                    traitCounts[tr] = traitCounts.GetValueOrDefault(tr, 0) + 1;
+                                }
+                            }
+
+                            if (u.TryGetProperty("items", out var itemsArr) && itemsArr.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var itemEl in itemsArr.EnumerateArray())
+                                {
+                                    var itemKey = itemEl.GetString()?.Trim();
+                                    if (!string.IsNullOrWhiteSpace(itemKey) &&
+                                        emblemTraitByKey.TryGetValue(itemKey, out var emTrait))
+                                    {
+                                        traitCounts[emTrait] = traitCounts.GetValueOrDefault(emTrait, 0) + 1;
+                                        boardEmblemTraits.Add(emTrait);
+                                    }
+                                }
+                            }
+                        }
+
+                        if (reqEmblemTrait is null && boardEmblemTraits.Count > 0 && requiresEmblem)
+                        {
+                            reqEmblemTrait = boardEmblemTraits[0];
+                        }
+
+                        if (traitCounts.Count > 0)
+                        {
+                            boardTraitMaps.Add(traitCounts);
+                            boardUnitsList.Add(distinctUnitKeys.ToArray());
+                        }
+                    }
+                }
+
+                if (boardTraitMaps.Count == 0) continue;
+
+                comps.Add(new TftCompCatalogEntry(
+                    id,
+                    name,
+                    tier,
+                    setNum,
+                    coreUnits.ToArray(),
+                    boardTraitMaps,
+                    boardUnitsList,
+                    requiresEmblem,
+                    reqEmblemTrait,
+                    "chokomkp",
+                    baseSiteUrl));
+            }
+        }
+
+        if (traits.Count == 0 && champs.Count == 0 && comps.Count == 0) return null;
+        return new ChokoSiteBundle(setNum, traits, champs, comps);
+    }
+
+    internal static List<TftTraitCatalogItem> MergeTraitsWithChoko(
+        IReadOnlyList<TftTraitCatalogItem> ddTraits,
+        IReadOnlyList<ChokoTraitMeta> chokoTraits)
+    {
+        // Group DataDragon traits by ApiName so we can match each ApiName using its en_US + zh_TW + zh_CN names together
+        var ddByApi = ddTraits
+            .GroupBy(t => t.ApiName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+        var matchedChokoKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<TftTraitCatalogItem>(ddTraits.Count + chokoTraits.Count * 2);
+
+        foreach (var (apiName, localeEntries) in ddByApi)
+        {
+            var matched = FindMatchingChokoTrait(apiName, localeEntries, chokoTraits);
+            TftTraitBreakpoint[]? breakpoints = null;
+            List<string> aliases = [];
+
+            foreach (var entry in localeEntries)
+            {
+                AddDistinctAlias(aliases, entry.Name);
+            }
+
+            if (matched is not null)
+            {
+                matchedChokoKeys.Add(matched.Key);
+                breakpoints = BuildBreakpointsFromMinUnits(matched.Breakpoints);
+                AddDistinctAlias(aliases, matched.Key);
+                AddDistinctAlias(aliases, matched.En);
+                AddDistinctAlias(aliases, matched.Zh);
+            }
+
+            var aliasArray = aliases.Count > 0 ? aliases.ToArray() : null;
+            foreach (var entry in localeEntries)
+            {
+                result.Add(entry with
+                {
+                    Breakpoints = breakpoints ?? entry.Breakpoints,
+                    Aliases = aliasArray
+                });
+            }
+        }
+
+        // Add any chokomkp traits that did not exist in DataDragon (e.g. newly hotfixed traits)
+        foreach (var ct in chokoTraits)
+        {
+            if (matchedChokoKeys.Contains(ct.Key)) continue;
+            var bps = BuildBreakpointsFromMinUnits(ct.Breakpoints);
+            var aliases = new List<string>();
+            AddDistinctAlias(aliases, ct.Key);
+            AddDistinctAlias(aliases, ct.En);
+            AddDistinctAlias(aliases, ct.Zh);
+            var aliasArr = aliases.ToArray();
+
+            result.Add(new TftTraitCatalogItem($"Choko_{ct.Key}", ct.Zh, "zh_TW", null, null, bps, aliasArr));
+            result.Add(new TftTraitCatalogItem($"Choko_{ct.Key}", ct.Zh, "zh_CN", null, null, bps, aliasArr));
+            result.Add(new TftTraitCatalogItem($"Choko_{ct.Key}", ct.En, "en_US", null, null, bps, aliasArr));
+        }
+
+        return result;
+    }
+
+    private static ChokoTraitMeta? FindMatchingChokoTrait(
+        string apiName,
+        IReadOnlyList<TftTraitCatalogItem> localeEntries,
+        IReadOnlyList<ChokoTraitMeta> chokoTraits)
+    {
+        if (chokoTraits.Count == 0) return null;
+
+        var strippedApi = Normalize(StripTraitApiPrefixAndSet(apiName));
+        if (KnownTraitApiAliases.TryGetValue(strippedApi, out var knownAlias))
+        {
+            strippedApi = Normalize(knownAlias);
+        }
+
+        var ddNames = localeEntries.Select(e => Normalize(e.Name)).Where(n => n.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // Pass 1: exact match on en, zh, key, or stripped apiName
+        foreach (var ct in chokoTraits)
+        {
+            var ck = Normalize(ct.Key);
+            var ce = Normalize(ct.En);
+            var cz = Normalize(ct.Zh);
+            if (ddNames.Contains(ce) || ddNames.Contains(cz) || ddNames.Contains(ck) ||
+                (strippedApi.Length >= 3 && (strippedApi == ck || strippedApi == ce)))
+            {
+                return ct;
+            }
+        }
+
+        // Pass 2: substring containment (e.g. DataDragon "要不要來首安可曲" <-> chokomkp "安可", "DA_Encore19" <-> "Encore")
+        foreach (var ct in chokoTraits)
+        {
+            var ck = Normalize(ct.Key);
+            var cz = Normalize(ct.Zh);
+            if (strippedApi.Length >= 4 && ck.Length >= 4 &&
+                (strippedApi.Contains(ck, StringComparison.OrdinalIgnoreCase) || ck.Contains(strippedApi, StringComparison.OrdinalIgnoreCase)))
+            {
+                return ct;
+            }
+            if (cz.Length >= 2 && ddNames.Any(dn => dn.Contains(cz, StringComparison.OrdinalIgnoreCase) || cz.Contains(dn, StringComparison.OrdinalIgnoreCase)))
+            {
+                return ct;
+            }
+        }
+
+        return null;
+    }
+
+    private static string StripTraitApiPrefixAndSet(string apiName)
+    {
+        var s = apiName.Trim();
+        var underscore = s.IndexOf('_');
+        if (underscore > 0 && underscore < s.Length - 1 &&
+            (s.StartsWith("DA_", StringComparison.OrdinalIgnoreCase) || s.StartsWith("TFT", StringComparison.OrdinalIgnoreCase)))
+        {
+            s = s[(underscore + 1)..];
+        }
+        s = Regex.Replace(s, @"_UniqueTrait$", string.Empty, RegexOptions.IgnoreCase);
+        s = Regex.Replace(s, @"(?:1[0-9]|2[0-9])$", string.Empty);
+        return s;
+    }
+
+    private static TftTraitBreakpoint[]? BuildBreakpointsFromMinUnits(int[] minUnits)
+    {
+        if (minUnits is null || minUnits.Length == 0) return null;
+        if (minUnits.Length == 1)
+        {
+            return [new TftTraitBreakpoint(minUnits[0], minUnits[0] == 1 ? 3 : 1)];
+        }
+        if (minUnits.Length == 2)
+        {
+            return [new TftTraitBreakpoint(minUnits[0], 1), new TftTraitBreakpoint(minUnits[1], 3)];
+        }
+        if (minUnits.Length == 3)
+        {
+            return
+            [
+                new TftTraitBreakpoint(minUnits[0], 1),
+                new TftTraitBreakpoint(minUnits[1], 2),
+                new TftTraitBreakpoint(minUnits[2], 3)
+            ];
+        }
+
+        var result = new TftTraitBreakpoint[minUnits.Length];
+        for (var i = 0; i < minUnits.Length; i++)
+        {
+            var style = i == 0 ? 1 : i == 1 ? 2 : i == 2 ? 3 : 4;
+            result[i] = new TftTraitBreakpoint(minUnits[i], style);
+        }
+        return result;
+    }
+
+    private static void AddDistinctAlias(List<string> list, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return;
+        var trimmed = value.Trim();
+        if (!list.Any(x => string.Equals(x, trimmed, StringComparison.OrdinalIgnoreCase)))
+        {
+            list.Add(trimmed);
+        }
+    }
+
+    internal static TftChampionInfo[] MergeChampionsWithChoko(
+        IReadOnlyList<TftChampionInfo> ddChamps,
+        IReadOnlyList<ChokoChampionMeta> chokoChamps)
+    {
+        if (chokoChamps.Count == 0) return ddChamps.ToArray();
+
+        var byKey = new Dictionary<string, ChokoChampionMeta>(StringComparer.OrdinalIgnoreCase);
+        var byEn = new Dictionary<string, ChokoChampionMeta>(StringComparer.OrdinalIgnoreCase);
+        var byZh = new Dictionary<string, ChokoChampionMeta>(StringComparer.OrdinalIgnoreCase);
+        foreach (var ch in chokoChamps)
+        {
+            var nk = Normalize(ch.Key);
+            var ne = Normalize(ch.En);
+            var nz = Normalize(ch.Zh);
+            if (nk.Length > 0 && !byKey.ContainsKey(nk)) byKey[nk] = ch;
+            if (ne.Length > 0 && !byEn.ContainsKey(ne)) byEn[ne] = ch;
+            if (nz.Length > 0 && !byZh.ContainsKey(nz)) byZh[nz] = ch;
+        }
+
+        var result = new List<TftChampionInfo>(ddChamps.Count + chokoChamps.Count);
+        var matchedChoko = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var dd in ddChamps)
+        {
+            var normName = Normalize(dd.Name);
+            var normId = Normalize(StripTraitApiPrefixAndSet(dd.Id));
+
+            ChokoChampionMeta? match = null;
+            if (byZh.TryGetValue(normName, out var mz)) match = mz;
+            else if (byEn.TryGetValue(normName, out var me)) match = me;
+            else if (byKey.TryGetValue(normId, out var mk)) match = mk;
+            else if (byEn.TryGetValue(normId, out var mei)) match = mei;
+
+            if (match is not null && match.Traits.Length > 0)
+            {
+                matchedChoko.Add(match.Key);
+                result.Add(dd with { Traits = match.Traits });
+            }
+            else
+            {
+                result.Add(dd);
+            }
+        }
+
+        // Append any chokomkp champions missing from DataDragon so formula deduction still sees them
+        foreach (var ch in chokoChamps)
+        {
+            if (matchedChoko.Contains(ch.Key) || ch.Traits.Length == 0) continue;
+            result.Add(new TftChampionInfo($"Choko_{ch.Key}", ch.Zh, ch.Cost, "zh_TW", null, ch.Traits, null));
+            result.Add(new TftChampionInfo($"Choko_{ch.Key}", ch.En, ch.Cost, "en_US", null, ch.Traits, null));
+        }
+
+        return result.ToArray();
+    }
+
+    private static async Task<List<TftCompCatalogEntry>> TryDownloadTftAcademyCompsAsync(CancellationToken ct)
+    {
+        // Lightweight fallback when chokomkp.com is unreachable: extract public tier-list comp slugs/names from tftacademy.com
+        var comps = new List<TftCompCatalogEntry>();
+        try
+        {
+            using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            reqCts.CancelAfter(TimeSpan.FromSeconds(10));
+            var html = await Http.GetStringAsync("https://tftacademy.com/tierlist/comps", reqCts.Token);
+            // Parse embedded comp JSON entries if present in SvelteKit/Next data script
+            var matches = Regex.Matches(
+                html,
+                @"""title""\s*:\s*""([^""]{3,48})""[^\}]{0,400}?""tier""\s*:\s*""([SABCD])""",
+                RegexOptions.CultureInvariant);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match m in matches)
+            {
+                var title = System.Net.WebUtility.HtmlDecode(m.Groups[1].Value).Trim();
+                var tier = m.Groups[2].Value.Trim();
+                if (string.IsNullOrWhiteSpace(title) || !seen.Add(title)) continue;
+                comps.Add(new TftCompCatalogEntry(
+                    $"tftacademy_{Normalize(title)}",
+                    title,
+                    tier,
+                    0,
+                    [],
+                    [],
+                    [],
+                    false,
+                    null,
+                    "tftacademy",
+                    "https://tftacademy.com/tierlist/comps"));
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            System.Diagnostics.Debug.WriteLine($"tftacademy fallback skipped: {ex.Message}");
+        }
+        return comps;
+    }
+
     private static async Task<(List<TftChampionInfo> Champions, List<TftTraitCatalogItem> Traits)> TryDownloadCommunityDragonAsync(CancellationToken ct)
     {
         var allChamps = new List<TftChampionInfo>();
@@ -888,7 +1571,13 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
             ("en_US", "en_us")
         };
 
-        using var cdHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        using var cdHttp = new HttpClient(new HttpClientHandler
+        {
+            AutomaticDecompression = DecompressionMethods.All
+        })
+        {
+            Timeout = TimeSpan.FromSeconds(35)
+        };
         foreach (var (locale, cdCode) in localeMap)
         {
             try
@@ -1335,6 +2024,14 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
             if (_traitIconUrlMap is not null && _traitIconUrlMap.TryGetValue(imageFile, out var cdUrl))
             {
                 bytes = await TryDownloadBytesAsync(cdUrl, ct);
+            }
+
+            // Fallback to Data Dragon tft-trait CDN (covers Set 19 DA_*.png icons directly)
+            if (bytes is null or { Length: 0 })
+            {
+                var build = await ResolveBuildAsync(ct);
+                var ddUrl = $"https://ddragon.leagueoflegends.com/cdn/{build}/img/tft-trait/{Uri.EscapeDataString(imageFile)}";
+                bytes = await TryDownloadBytesAsync(ddUrl, ct);
             }
 
             if (bytes is null or { Length: 0 })

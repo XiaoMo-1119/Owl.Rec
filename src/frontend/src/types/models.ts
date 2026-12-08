@@ -260,6 +260,15 @@ export interface TftFinalTrait {
   iconFile?: string | null;
 }
 
+export interface TftDetectedComp {
+  name: string;
+  tier?: string | null;
+  confidence: number;
+  source: 'chokomkp' | 'tftacademy' | 'traits' | string;
+  compId?: string | null;
+  url?: string | null;
+}
+
 export interface TftAugmentReview {
   state: 'Queued' | 'Paused' | 'Ready' | 'Failed' | 'OcrUnavailable';
   rounds: {
@@ -270,6 +279,7 @@ export interface TftAugmentReview {
   }[];
   shopRounds?: TftShopRound[] | null;
   finalTraits?: TftFinalTrait[] | null;
+  detectedComp?: TftDetectedComp | null;
 }
 
 export interface StorageMigrationProgress {

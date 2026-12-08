@@ -25,9 +25,11 @@ import {
 import { api, bridge, formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type {
+  ClipRecord,
   TftAugmentChoice,
   TftAugmentReview,
   TftAugmentReviewProgress,
+  TftDetectedComp,
   TftFinalTrait,
   TftPluginInstallProgress,
   TftReviewScope,
@@ -439,6 +441,7 @@ function useTftAugmentReviewData(clipId: string) {
               rounds: isFull || scope.includeAugments ? [] : (prevReview?.rounds ?? []),
               shopRounds: isFull || scope.includeShop ? [] : (prevReview?.shopRounds ?? []),
               finalTraits: isFull || scope.includeTraits ? [] : (prevReview?.finalTraits ?? []),
+              detectedComp: isFull || scope.includeTraits ? null : (prevReview?.detectedComp ?? null),
             },
           };
         });
@@ -917,8 +920,22 @@ function TraitIcon({
   );
 }
 
+function compTierBadgeStyle(tier?: string | null): string {
+  switch (tier?.trim().toUpperCase()) {
+    case 'S':
+      return 'border-fuchsia-300/60 bg-gradient-to-r from-fuchsia-500/30 via-amber-400/25 to-cyan-400/25 text-amber-100';
+    case 'A':
+      return 'border-amber-300/55 bg-amber-400/22 text-amber-100';
+    case 'B':
+      return 'border-sky-300/50 bg-sky-400/18 text-sky-100';
+    default:
+      return 'border-white/20 bg-white/10 text-[#E8E8E8]';
+  }
+}
+
 function FinalTraitsStrip({
   traits,
+  detectedComp,
   mediaServerBaseUrl,
   onSeek,
   canSeek,
@@ -928,6 +945,7 @@ function FinalTraitsStrip({
   scanning = false,
 }: {
   traits: TftFinalTrait[];
+  detectedComp?: TftDetectedComp | null;
   mediaServerBaseUrl: string;
   onSeek: (seconds: number) => void;
   canSeek: boolean;
@@ -938,7 +956,7 @@ function FinalTraitsStrip({
 }) {
   const { t } = useI18n();
   const hasTraits = Array.isArray(traits) && traits.length > 0;
-  if (!hasTraits && !showEmpty) return null;
+  if (!hasTraits && !detectedComp && !showEmpty) return null;
 
   return (
     <div className={`rounded-lg border border-white/[0.09] bg-white/[0.025] ${compact ? 'p-2 space-y-1.5' : 'p-3 space-y-2'}`}>
@@ -946,22 +964,55 @@ function FinalTraitsStrip({
         <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-[#CDCECF]">
           {t('tftTraits.title')}
         </span>
-        {hasTraits ? (
-          <span className="font-mono-stats text-[10px] text-[#9B9C9E]">
-            {traits.filter((tr) => tr.activeStyle > 0).length} / {traits.length}
-          </span>
-        ) : onQuickScan ? (
-          <button
-            type="button"
-            disabled={scanning}
-            onClick={onQuickScan}
-            className="inline-flex items-center gap-1 rounded border border-[#82DBF7]/35 bg-[#82DBF7]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#82DBF7] hover:bg-[#82DBF7]/22 cursor-pointer disabled:opacity-45"
-          >
-            <RefreshCw className={`h-2.5 w-2.5 ${scanning ? 'animate-spin' : ''}`} />
-            {t('tftTraits.scanNow')}
-          </button>
-        ) : null}
+        <div className="flex items-center gap-1.5">
+          {hasTraits && (
+            <span className="font-mono-stats text-[10px] text-[#9B9C9E]">
+              {traits.filter((tr) => tr.activeStyle > 0).length} / {traits.length}
+            </span>
+          )}
+          {!hasTraits && onQuickScan && (
+            <button
+              type="button"
+              disabled={scanning}
+              onClick={onQuickScan}
+              className="inline-flex items-center gap-1 rounded border border-[#82DBF7]/35 bg-[#82DBF7]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#82DBF7] hover:bg-[#82DBF7]/22 cursor-pointer disabled:opacity-45"
+            >
+              <RefreshCw className={`h-2.5 w-2.5 ${scanning ? 'animate-spin' : ''}`} />
+              {t('tftTraits.scanNow')}
+            </button>
+          )}
+        </div>
       </div>
+
+      {detectedComp && (
+        <div className={`flex items-center justify-between gap-2 rounded-md border border-[#F5D08A]/30 bg-gradient-to-r from-[#F5D08A]/[0.11] via-[#A6B0F2]/[0.08] to-transparent ${compact ? 'px-2 py-1' : 'px-2.5 py-1.5'}`}>
+          <div className="flex min-w-0 items-center gap-1.5">
+            {detectedComp.tier && (
+              <span className={`shrink-0 rounded border px-1.5 py-0.2 font-mono-stats text-[10px] font-extrabold ${compTierBadgeStyle(detectedComp.tier)}`}>
+                {detectedComp.tier}
+              </span>
+            )}
+            <span className="shrink-0 text-[10px] text-[#CDCECF]/80">
+              {t('tftTraits.detectedComp')}
+            </span>
+            <span className={`truncate font-bold text-[#FFF3D1] ${compact ? 'text-[11px]' : 'text-xs'}`}>
+              {detectedComp.name}
+            </span>
+          </div>
+          {detectedComp.url && (
+            <button
+              type="button"
+              onClick={() => void api.openReleasePage(detectedComp.url!)}
+              title={detectedComp.url}
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-white/15 bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-[#82DBF7] hover:bg-white/12 cursor-pointer"
+            >
+              <span>{detectedComp.source === 'tftacademy' ? 'TFTAcademy' : 'chokomkp'}</span>
+              <ExternalLink className="h-2.5 w-2.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {hasTraits ? (
         <div className="flex flex-wrap gap-1.5">
           {traits.map((tr) => (
@@ -1659,6 +1710,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
 
       <FinalTraitsStrip
         traits={review.finalTraits ?? []}
+        detectedComp={review.detectedComp}
         mediaServerBaseUrl={mediaServerBaseUrl}
         onSeek={onSeek}
         canSeek={canSeek}
@@ -1910,7 +1962,15 @@ export function TftAugmentReviewStandaloneView({
     }).catch(() => {
       if (!cancelled) setClipTitle('');
     });
-    return () => { cancelled = true; };
+    const offClipUpdated = bridge.on<ClipRecord>('clip:updated', (updated) => {
+      if (!cancelled && updated?.id === clipId) {
+        setClipTitle(updated.title ?? '');
+      }
+    });
+    return () => {
+      cancelled = true;
+      offClipUpdated();
+    };
   }, [clipId]);
 
   const {
@@ -2015,6 +2075,7 @@ export function TftAugmentReviewStandaloneView({
         {review && (
           <FinalTraitsStrip
             traits={review.finalTraits ?? []}
+            detectedComp={review.detectedComp}
             mediaServerBaseUrl={mediaServerBaseUrl}
             onSeek={seekClip}
             canSeek
