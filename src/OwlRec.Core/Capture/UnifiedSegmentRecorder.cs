@@ -48,6 +48,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     public DateTimeOffset? MatchStartUtc => _fullMatchStartUtc;
     internal sealed record MatchClock(string GameId, DateTimeOffset StartUtc, double? DurationSeconds = null);
     internal MatchClock? GameMatchClock { get; set; }
+    internal (int PreRoll, int PostRoll) MinimumHighlightRoll { get; set; }
     public double CurrentBufferedSeconds => IsRunning ? _ringBuffer.GetCurrentBufferedSeconds(DateTimeOffset.UtcNow) : 0;
 
     public void UpdateLiveSettings(AppSettings settings) => _settings = settings;
@@ -78,6 +79,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         {
             await StopInternalAsync();
 
+            MinimumHighlightRoll = default;
             _ffmpegPath = ffmpegPath;
             _ffprobePath = ffprobePath;
             _settings = settings;
@@ -749,8 +751,10 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         {
             var profile = _settings?.GameProfiles.FirstOrDefault(p =>
                 string.Equals(p.GameId, _currentGameId, StringComparison.OrdinalIgnoreCase));
-            var maxPreRoll = Math.Max(_settings?.ReplayBufferSeconds ?? 30, profile?.PreRollSeconds ?? 30);
-            var maxPostRoll = Math.Max(_settings?.ReplayPostSeconds ?? 5, profile?.PostRollSeconds ?? 8);
+            var roll = MinimumHighlightRoll;
+            var maxPreRoll = Math.Max(roll.PreRoll, Math.Max(_settings?.ReplayBufferSeconds ?? 30, profile?.PreRollSeconds ?? 30));
+            var maxPostRoll = Math.Max(roll.PostRoll,
+                Math.Max(_settings?.ReplayPostSeconds ?? 5, profile?.PostRollSeconds ?? 8));
             var computedRetentionSeconds = Math.Max(maxPreRoll + maxPostRoll + 25, 60);
             if (computedRetentionSeconds > retentionFloorSeconds)
             {

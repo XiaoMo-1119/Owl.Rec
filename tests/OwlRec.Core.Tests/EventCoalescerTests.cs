@@ -7,6 +7,25 @@ namespace OwlRec.Core.Tests;
 public sealed class EventCoalescerTests
 {
     [Fact]
+    public void AugmentPostRollSurvivesOtherEventsWithoutChangingTheirDefault()
+    {
+        var t0 = DateTimeOffset.UtcNow;
+        var coalescer = new EventCoalescer { PreRollSeconds = 5 };
+        coalescer.PushEvent(new("tft", TimelineEventType.Assist, "升級", t0.AddSeconds(-3), null, 97));
+        coalescer.PushEvent(new("tft", TimelineEventType.Objective, "增幅裝置 (Stage 2-1)", t0, null, 100),
+            TftAugmentReviewer.PostRollSeconds, TftAugmentReviewer.PreRollSeconds);
+        coalescer.PushEvent(new("tft", TimelineEventType.Assist, "升級", t0.AddSeconds(5), null, 105));
+        var augment = Assert.IsType<CoalescedHighlightWindow>(coalescer.FlushNow());
+        Assert.Equal(t0.AddSeconds(-25), augment.StartUtc);
+        Assert.Equal(75, augment.GameStartSeconds);
+        Assert.Equal(t0.AddSeconds(70), augment.EndUtc);
+        Assert.Equal(170, augment.GameEndSeconds);
+
+        coalescer.PushEvent(new("tft", TimelineEventType.Assist, "升級", t0.AddMinutes(2)));
+        Assert.Equal(t0.AddSeconds(128), coalescer.FlushNow()!.EndUtc);
+    }
+
+    [Fact]
     public void CoalescesMultikillEventsIntoSingleExtendedWindow()
     {
         var coalescer = new EventCoalescer

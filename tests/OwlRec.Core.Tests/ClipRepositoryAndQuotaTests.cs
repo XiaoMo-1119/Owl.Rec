@@ -17,6 +17,25 @@ public sealed class ClipRepositoryAndQuotaTests : IDisposable
     }
 
     [Fact]
+    public async Task KeepsOneAugmentReviewPerClipAndRemovesItWhenTheClipIsDeleted()
+    {
+        var clip = new ClipRecord { GameId = "tft", FilePath = Path.Combine(_tempDir, "tft.mp4") };
+        await _repo.InsertClipAsync(clip);
+        await _repo.QueueTftAugmentReviewAsync(clip.Id);
+        Assert.Equal("Queued", (await _repo.GetTftAugmentReviewAsync(clip.Id))?.State);
+        Assert.Equal(clip.Id, await _repo.NextTftAugmentReviewAsync(CancellationToken.None));
+
+        await _repo.SaveTftAugmentReviewAsync(clip.Id, new("Ready", [new("2-1", 2, [], new("Card A", null, 3))]),
+            CancellationToken.None);
+        await _repo.QueueTftAugmentReviewAsync(clip.Id);
+        Assert.Null(await _repo.NextTftAugmentReviewAsync(CancellationToken.None));
+        Assert.Equal("Card A", Assert.Single((await _repo.GetTftAugmentReviewAsync(clip.Id))!.Rounds).Selected?.Name);
+
+        Assert.True(await _repo.DeleteClipAsync(clip.Id));
+        Assert.Null(await _repo.GetTftAugmentReviewAsync(clip.Id));
+    }
+
+    [Fact]
     public async Task InsertsQueriesAndCascadeDeletesEvents()
     {
         var clip = new ClipRecord

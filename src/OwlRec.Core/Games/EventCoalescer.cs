@@ -5,7 +5,7 @@ namespace OwlRec.Core.Games;
 public sealed class CoalescedHighlightWindow
 {
     public string GameId { get; init; } = string.Empty;
-    public DateTimeOffset StartUtc { get; init; }
+    public DateTimeOffset StartUtc { get; set; }
     public DateTimeOffset EndUtc { get; set; }
     public double? GameStartSeconds { get; set; }
     public double? GameEndSeconds { get; set; }
@@ -27,10 +27,12 @@ public sealed class EventCoalescer
 
     public event Action<CoalescedHighlightWindow>? WindowCompleted;
 
-    public void PushEvent(DetectedGameEvent gameEvent)
+    public void PushEvent(DetectedGameEvent gameEvent, int minimumPostRollSeconds = 0, int minimumPreRollSeconds = 0)
     {
         CoalescedHighlightWindow? toFlush = null;
         var now = gameEvent.TimestampUtc;
+        var preRoll = Math.Max(PreRollSeconds, minimumPreRollSeconds);
+        var postRoll = Math.Max(PostRollSeconds, minimumPostRollSeconds);
 
         lock (_gate)
         {
@@ -51,18 +53,18 @@ public sealed class EventCoalescer
 
             if (_pending is null)
             {
-                var start = now.AddSeconds(-PreRollSeconds);
-                var end = now.AddSeconds(PostRollSeconds);
+                var start = now.AddSeconds(-preRoll);
+                var end = now.AddSeconds(postRoll);
                 _pending = new CoalescedHighlightWindow
                 {
                     GameId = gameEvent.GameId,
                     StartUtc = start,
                     EndUtc = end,
                     GameStartSeconds = gameEvent.GameTimeSeconds.HasValue
-                        ? Math.Max(0, gameEvent.GameTimeSeconds.Value - PreRollSeconds)
+                        ? Math.Max(0, gameEvent.GameTimeSeconds.Value - preRoll)
                         : null,
                     GameEndSeconds = gameEvent.GameTimeSeconds.HasValue
-                        ? gameEvent.GameTimeSeconds.Value + PostRollSeconds
+                        ? gameEvent.GameTimeSeconds.Value + postRoll
                         : null,
                     LatestMetadata = gameEvent.MetadataSnapshot
                 };
@@ -70,25 +72,35 @@ public sealed class EventCoalescer
             }
             else if (now <= _pending.EndUtc)
             {
-                var configuredWindow = PreRollSeconds + PostRollSeconds;
+                var start = now.AddSeconds(-preRoll);
+                if (minimumPreRollSeconds > 0 && start < _pending.StartUtc)
+                {
+                    _pending.StartUtc = start;
+                    if (gameEvent.GameTimeSeconds is { } gameTime)
+                        _pending.GameStartSeconds = Math.Max(0, gameTime - preRoll);
+                }
+                var configuredWindow = preRoll + postRoll;
                 var effectiveMaxWindow = configuredWindow > MaxWindowSeconds
-                    ? configuredWindow + Math.Max(60, PostRollSeconds)
+                    ? configuredWindow + Math.Max(60, postRoll)
                     : MaxWindowSeconds;
                 var maxEnd = _pending.StartUtc.AddSeconds(effectiveMaxWindow);
-                var extended = now.AddSeconds(PostRollSeconds);
-                _pending.EndUtc = extended < maxEnd ? extended : maxEnd;
+                var extended = now.AddSeconds(postRoll);
+                if (minimumPostRollSeconds > 0 && extended > maxEnd) maxEnd = extended;
+                var cappedEnd = extended < maxEnd ? extended : maxEnd;
+                if (cappedEnd > _pending.EndUtc) _pending.EndUtc = cappedEnd;
 
                 if (gameEvent.GameTimeSeconds.HasValue)
                 {
-                    var gEnd = gameEvent.GameTimeSeconds.Value + PostRollSeconds;
+                    var gEnd = gameEvent.GameTimeSeconds.Value + postRoll;
                     if (_pending.GameStartSeconds.HasValue)
                     {
                         var maxGEnd = _pending.GameStartSeconds.Value + effectiveMaxWindow;
-                        _pending.GameEndSeconds = Math.Min(maxGEnd, Math.Max(_pending.GameEndSeconds ?? 0, gEnd));
+                        if (minimumPostRollSeconds > 0) maxGEnd = Math.Max(maxGEnd, gEnd);
+                        _pending.GameEndSeconds = Math.Max(_pending.GameEndSeconds ?? 0, Math.Min(maxGEnd, gEnd));
                     }
                     else
                     {
-                        _pending.GameStartSeconds = Math.Max(0, gameEvent.GameTimeSeconds.Value - PreRollSeconds);
+                        _pending.GameStartSeconds = Math.Max(0, gameEvent.GameTimeSeconds.Value - preRoll);
                         _pending.GameEndSeconds = gEnd;
                     }
                 }
@@ -102,18 +114,18 @@ public sealed class EventCoalescer
             else
             {
                 toFlush = _pending;
-                var start = now.AddSeconds(-PreRollSeconds);
-                var end = now.AddSeconds(PostRollSeconds);
+                var start = now.AddSeconds(-preRoll);
+                var end = now.AddSeconds(postRoll);
                 _pending = new CoalescedHighlightWindow
                 {
                     GameId = gameEvent.GameId,
                     StartUtc = start,
                     EndUtc = end,
                     GameStartSeconds = gameEvent.GameTimeSeconds.HasValue
-                        ? Math.Max(0, gameEvent.GameTimeSeconds.Value - PreRollSeconds)
+                        ? Math.Max(0, gameEvent.GameTimeSeconds.Value - preRoll)
                         : null,
                     GameEndSeconds = gameEvent.GameTimeSeconds.HasValue
-                        ? gameEvent.GameTimeSeconds.Value + PostRollSeconds
+                        ? gameEvent.GameTimeSeconds.Value + postRoll
                         : null,
                     LatestMetadata = gameEvent.MetadataSnapshot
                 };

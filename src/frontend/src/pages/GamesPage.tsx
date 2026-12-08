@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { TftAugmentSettings } from '../components/TftAugmentTools';
 import { Plus, Trash2, FileSearch, Terminal, Radio, ScanSearch, Search, Check, Loader2, X, ChevronDown, HardDrive, ChevronsRight, ChevronsDown, RefreshCw, ArrowUp, Sparkles, Clapperboard, Gamepad2, Keyboard, Ban, Lock } from 'lucide-react';
 import { api } from '../api/bridge';
 import { EditableNumberValue } from '../components/EditableNumberValue';
@@ -539,7 +540,7 @@ export function GamesPage({
                   className="w-full px-3 py-2 text-left text-xs text-[#E8E8E8] hover:bg-white/[0.08] hover:text-white flex items-center justify-between cursor-pointer"
                 >
                   <span className="font-semibold">Riot</span>
-                  <span className="text-[10px] font-mono-stats text-[#82DBF7]">{t('games.scanRiot')}</span>
+                  <span className="text-[10px] font-mono-stats text-[#FF727C]">{t('games.scanRiot')}</span>
                 </button>
               </div>,
               document.body
@@ -927,6 +928,11 @@ export function GamesPage({
                     </span>
                   </p>
                 )}
+
+              {gid === 'tft' && (
+                <TftAugmentSettings enabled={settings.tftAugmentReviewEnabled === true}
+                  onEnable={(enabled) => onSaveSettings((prev) => ({ ...prev, tftAugmentReviewEnabled: enabled }))} />
+              )}
 
               {gid === 'darktide' && (
                 <div className="pt-3 border-t border-white/[0.07] space-y-2">

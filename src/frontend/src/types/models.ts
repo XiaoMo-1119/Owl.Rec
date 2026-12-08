@@ -128,6 +128,7 @@ export interface AudioSettings {
 }
 
 export interface AppSettings {
+  tftAugmentReviewEnabled?: boolean;
   settingsSchemaVersion?: number;
   language: AppLanguage;
   captureSource: CaptureSourceMode;
@@ -168,6 +169,22 @@ export interface AppSettings {
   windowMaximized?: boolean;
   lastAutoScannedVersion?: string;
   gameProfiles: GameProfile[];
+}
+
+export interface TftAugmentChoice {
+  name: string;
+  description?: string | null;
+  offsetSeconds: number;
+}
+
+export interface TftAugmentReview {
+  state: 'Queued' | 'Ready' | 'Failed' | 'OcrUnavailable';
+  rounds: {
+    stage: string;
+    offsetSeconds: number;
+    slots: { slot: number; initial: TftAugmentChoice | null; replacements: TftAugmentChoice[] }[];
+    selected: TftAugmentChoice | null;
+  }[];
 }
 
 export interface RecorderStatusSnapshot {

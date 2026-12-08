@@ -74,6 +74,11 @@ public sealed class SqliteClipRepository
             );
 
             CREATE INDEX IF NOT EXISTS idx_events_clip ON timeline_events(clip_id, offset_seconds);
+
+            CREATE TABLE IF NOT EXISTS tft_augment_reviews (
+                clip_id TEXT PRIMARY KEY REFERENCES clips(id) ON DELETE CASCADE,
+                result_json TEXT NULL
+            );
             """;
         cmd.ExecuteNonQuery();
 
@@ -273,6 +278,54 @@ public sealed class SqliteClipRepository
         }
 
         return clips;
+    }
+
+    internal async Task QueueTftAugmentReviewAsync(string clipId, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT OR IGNORE INTO tft_augment_reviews (clip_id)
+            SELECT id FROM clips WHERE id = $id AND game_id = 'tft' AND deleted_at_utc IS NULL;
+            """;
+        cmd.Parameters.AddWithValue("$id", clipId);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    internal async Task<string?> NextTftAugmentReviewAsync(CancellationToken ct)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT r.clip_id FROM tft_augment_reviews r JOIN clips c ON c.id = r.clip_id
+            WHERE r.result_json IS NULL AND c.deleted_at_utc IS NULL
+            ORDER BY c.created_at_utc LIMIT 1;
+            """;
+        return await cmd.ExecuteScalarAsync(ct) as string;
+    }
+
+    internal async Task SaveTftAugmentReviewAsync(string clipId, TftAugmentReview result, CancellationToken ct)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE tft_augment_reviews SET result_json = $json WHERE clip_id = $id;";
+        cmd.Parameters.AddWithValue("$id", clipId);
+        cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(result, OwlJsonOptions.Default));
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task<TftAugmentReview?> GetTftAugmentReviewAsync(string clipId)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT result_json FROM tft_augment_reviews WHERE clip_id = $id;";
+        cmd.Parameters.AddWithValue("$id", clipId);
+        return (await cmd.ExecuteScalarAsync()) switch
+        {
+            DBNull => new TftAugmentReview("Queued", []),
+            string json => JsonSerializer.Deserialize<TftAugmentReview>(json, OwlJsonOptions.Default),
+            _ => null
+        };
     }
 
     public async Task<ClipRecord?> GetClipByIdAsync(string clipId, CancellationToken ct = default)

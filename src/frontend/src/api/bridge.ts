@@ -11,6 +11,7 @@ import type {
   MontageExportRequest,
   RecorderStatusSnapshot,
   ReleaseChangelogEntry,
+  TftAugmentReview,
   UpdateCheckResult,
 } from '../types/models';
 
@@ -246,6 +247,10 @@ export const api = {
   listClips: (filter?: ClipQueryFilter) =>
     bridge.invoke<{ clips: ClipRecord[]; usedStorageBytes: number }>('clips:list', filter ?? {}),
   getClip: (clipId: string) => bridge.invoke<ClipRecord | null>('clips:get', { clipId }),
+  getTftAugmentStatus: () => bridge.invoke<boolean>('tft-augments:status'),
+  installTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:install'),
+  removeTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:remove'),
+  getTftAugmentReview: (clipId: string) => bridge.invoke<TftAugmentReview | null>('tft-augments:review', { clipId }),
   renameClip: (clipId: string, title: string) => bridge.invoke<ClipRecord>('clips:rename', { clipId, title }),
   toggleFavorite: (clipId: string, isFavorite: boolean) =>
     bridge.invoke('clips:toggleFavorite', { clipId, isFavorite }),

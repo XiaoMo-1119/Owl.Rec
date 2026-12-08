@@ -57,6 +57,7 @@ public sealed class WebBridgeService
         };
         _orchestrator.ClipCreated += clip => PushEvent("clip:created", clip);
         _orchestrator.ClipUpdated += clip => PushEvent("clip:updated", clip);
+        _orchestrator.TftAugmentReviewUpdated += clipId => PushEvent("tft-augments:updated", new { clipId });
         _orchestrator.ClipDeleted += id => PushEvent("clip:deleted", new { clipId = id });
         _orchestrator.ToastRequested += toast => PushEvent("toast:event", toast);
         _orchestrator.SettingsUpdated += settings => PushEvent("settings:updated", settings);
@@ -377,6 +378,20 @@ public sealed class WebBridgeService
 
             case "settings:get":
                 return _orchestrator.CurrentSettings;
+
+            case "tft-augments:status":
+                return _orchestrator.TftAugmentCatalogInstalled;
+
+            case "tft-augments:install":
+                await _orchestrator.InstallTftAugmentCatalogAsync();
+                return true;
+
+            case "tft-augments:remove":
+                await _orchestrator.RemoveTftAugmentCatalogAsync();
+                return false;
+
+            case "tft-augments:review":
+                return await _orchestrator.Repository.GetTftAugmentReviewAsync(GetString(p, "clipId"));
 
             case "settings:save":
             {

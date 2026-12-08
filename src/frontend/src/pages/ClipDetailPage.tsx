@@ -16,6 +16,7 @@ import {
 import { api, formatBytes, formatDuration } from '../api/bridge';
 import { EventIcon, getEventVisual } from '../components/EventIcon';
 import { EventTimeline } from '../components/EventTimeline';
+import { TftAugmentReviewPanel } from '../components/TftAugmentTools';
 import type { useSelectionExports } from '../utils/useSelectionExports';
 import { FavoriteDeleteConfirmModal } from '../components/FavoriteDeleteConfirmModal';
 import { GameIcon } from '../components/GameIcon';
@@ -754,6 +755,25 @@ export function ClipDetailPage({
                 ))}
               </div>
             </div>
+          )}
+
+          {clip.gameId === 'tft' && !session && (
+            <TftAugmentReviewPanel clipId={clip.id} canSeek={!clip.fileMissing} onSeek={(seconds) => {
+              if (singleMatchTimeline) {
+                for (const segment of singleMatchTimeline.segments) {
+                  const slice = segment.slices.find((part) => part.videoStart <= seconds && seconds < part.videoEnd);
+                  if (slice) {
+                    selectSegment(segment, gameTimeAt(slice, seconds), false);
+                    return;
+                  }
+                }
+              }
+              if (activeSegment) {
+                const index = activeSegment.slices.findIndex((slice) => slice.videoStart <= seconds && seconds < slice.videoEnd);
+                if (index >= 0) playbackSliceRef.current = index;
+              }
+              seekTo(seconds);
+            }} />
           )}
 
           {/* Events Jump List */}

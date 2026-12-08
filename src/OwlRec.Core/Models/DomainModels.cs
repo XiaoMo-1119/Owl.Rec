@@ -415,6 +415,7 @@ public sealed class AppSettings
 
     public int SettingsSchemaVersion { get; set; } = 13;
     public string Language { get; set; } = DetectDefaultLanguage();
+    public bool TftAugmentReviewEnabled { get; set; }
     public CaptureSourceMode CaptureSource { get; set; } = CaptureSourceMode.GameWindowWgc;
     public int MonitorIndex { get; set; } = 0;
     public VideoResolutionPreset Resolution { get; set; } = VideoResolutionPreset.P1080;
