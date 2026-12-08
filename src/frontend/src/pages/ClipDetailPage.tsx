@@ -13,7 +13,7 @@ import {
   Star,
   Trash2,
 } from 'lucide-react';
-import { api, formatBytes, formatDuration } from '../api/bridge';
+import { api, bridge, formatBytes, formatDuration } from '../api/bridge';
 import { EventIcon, getEventVisual } from '../components/EventIcon';
 import { EventTimeline } from '../components/EventTimeline';
 import { TftAugmentReviewPanel } from '../components/TftAugmentTools';
@@ -201,6 +201,34 @@ export function ClipDetailPage({
     seekTo(videoTimeAt(slice, gameTime));
     if (play) void video.play().catch(() => {});
   };
+
+  const seekToVideoOffset = (seconds: number) => {
+    if (singleMatchTimeline) {
+      for (const segment of singleMatchTimeline.segments) {
+        const slice = segment.slices.find((part) => part.videoStart <= seconds && seconds < part.videoEnd);
+        if (slice) {
+          selectSegment(segment, gameTimeAt(slice, seconds), false);
+          return;
+        }
+      }
+    }
+    if (activeSegment) {
+      const index = activeSegment.slices.findIndex((slice) => slice.videoStart <= seconds && seconds < slice.videoEnd);
+      if (index >= 0) playbackSliceRef.current = index;
+    }
+    seekTo(seconds);
+  };
+
+  const seekVideoOffsetRef = useRef(seekToVideoOffset);
+  seekVideoOffsetRef.current = seekToVideoOffset;
+
+  useEffect(() => {
+    return bridge.on<{ clipId: string; offsetSeconds: number }>('tft-augments:seek', (event) => {
+      if (event?.clipId === clip.id && typeof event.offsetSeconds === 'number') {
+        seekVideoOffsetRef.current(event.offsetSeconds);
+      }
+    });
+  }, [clip.id]);
 
   const togglePlayback = () => {
     if (session) {
@@ -758,22 +786,12 @@ export function ClipDetailPage({
           )}
 
           {clip.gameId === 'tft' && !session && (
-            <TftAugmentReviewPanel clipId={clip.id} canSeek={!clip.fileMissing} onSeek={(seconds) => {
-              if (singleMatchTimeline) {
-                for (const segment of singleMatchTimeline.segments) {
-                  const slice = segment.slices.find((part) => part.videoStart <= seconds && seconds < part.videoEnd);
-                  if (slice) {
-                    selectSegment(segment, gameTimeAt(slice, seconds), false);
-                    return;
-                  }
-                }
-              }
-              if (activeSegment) {
-                const index = activeSegment.slices.findIndex((slice) => slice.videoStart <= seconds && seconds < slice.videoEnd);
-                if (index >= 0) playbackSliceRef.current = index;
-              }
-              seekTo(seconds);
-            }} />
+            <TftAugmentReviewPanel
+              clipId={clip.id}
+              mediaServerBaseUrl={mediaServerBaseUrl}
+              canSeek={!clip.fileMissing}
+              onSeek={seekToVideoOffset}
+            />
           )}
 
           {/* Events Jump List */}

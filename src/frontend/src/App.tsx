@@ -9,6 +9,7 @@ import { DisclaimerModal } from './components/DisclaimerModal';
 import { bumpGameIconVersion, configureGameIconServer } from './components/GameIcon';
 import { Sidebar, type NavTab } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
+import { TftAugmentReviewStandaloneView } from './components/TftAugmentTools';
 import { UpdateReadyModal } from './components/UpdateReadyModal';
 import { I18nProvider, labelsFor, useI18n } from './i18n';
 import { ClipDetailPage } from './pages/ClipDetailPage';
@@ -47,6 +48,56 @@ function SidebarDivider({ collapsed, onToggle }: { collapsed: boolean; onToggle:
 }
 
 export function App() {
+  const searchParams = useMemo(() => new URLSearchParams(window.location.search), []);
+  const standaloneView = searchParams.get('view');
+  const standaloneClipId = searchParams.get('clipId') ?? '';
+
+  if (standaloneView === 'tft-augment-review' && standaloneClipId) {
+    return <StandaloneTftAugmentApp initialClipId={standaloneClipId} />;
+  }
+
+  return <MainApp />;
+}
+
+function StandaloneTftAugmentApp({ initialClipId }: { initialClipId: string }) {
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [mediaBaseUrl, setMediaBaseUrl] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    void api.getBootstrap().then((boot) => {
+      if (!active) return;
+      setSettings(boot.settings);
+      setMediaBaseUrl(boot.mediaServerBaseUrl);
+    });
+    const offSettings = bridge.on<AppSettings>('settings:updated', (updated) => {
+      setSettings(updated);
+    });
+    return () => {
+      active = false;
+      offSettings();
+    };
+  }, []);
+
+  if (!settings) {
+    return (
+      <div className="h-full dpm-ambient-bg flex items-center justify-center text-xs text-[#9B9C9E]">
+        正在載入 Owl.Rec...
+      </div>
+    );
+  }
+
+  return (
+    <I18nProvider language={settings.language}>
+      <TftAugmentReviewStandaloneView
+        initialClipId={initialClipId}
+        mediaServerBaseUrl={mediaBaseUrl}
+      />
+    </I18nProvider>
+  );
+}
+
+function MainApp() {
   const [tab, setTab] = useState<NavTab>('library');
   const [appVersion, setAppVersion] = useState(buildVersion);
   const [isLocalTestBuild, setIsLocalTestBuild] = useState(false);

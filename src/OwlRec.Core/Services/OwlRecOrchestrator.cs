@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using OwlRec.Core.Capture;
@@ -72,6 +73,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private CancellationTokenSource? _tftReviewCts;
     private DateTimeOffset _nextTftReviewCheckUtc;
     private DateTimeOffset _lastTrashPurgeUtc = DateTimeOffset.MinValue;
+    private readonly ConcurrentDictionary<string, TftAugmentReviewProgress> _tftReviewProgress = new(StringComparer.Ordinal);
+    private Dictionary<string, TftAugmentCatalog.Card>? _tftCatalogLookupCache;
 
     private sealed class MatchHighlightSession
     {
@@ -102,6 +105,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public event Action<ClipRecord>? ClipCreated;
     public event Action<ClipRecord>? ClipUpdated;
     public event Action<string>? TftAugmentReviewUpdated;
+    public event Action<TftAugmentReviewProgress>? TftAugmentReviewProgressChanged;
     public event Action<string>? ClipDeleted;
     public event Action<ToastNotificationEvent>? ToastRequested;
     public event Action<string, string?>? GameExecutableSeen;
@@ -2702,7 +2706,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public bool TftAugmentCatalogInstalled => _tftAugmentCatalog.IsInstalled;
 
-    public Task InstallTftAugmentCatalogAsync() => _tftAugmentCatalog.InstallAsync();
+    public async Task InstallTftAugmentCatalogAsync()
+    {
+        await _tftAugmentCatalog.InstallAsync();
+        _tftCatalogLookupCache = null;
+    }
 
     public async Task RemoveTftAugmentCatalogAsync()
     {
@@ -2711,10 +2719,88 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         {
             _tftReviewCts?.Cancel();
             await _tftAugmentCatalog.RemoveAsync();
+            _tftCatalogLookupCache = null;
         }
         finally
         {
             _opGate.Release();
+        }
+    }
+
+    public TftAugmentReviewProgress? GetTftAugmentReviewProgress(string clipId) =>
+        _tftReviewProgress.TryGetValue(clipId, out var progress) ? progress : null;
+
+    public Task<string?> EnsureTftAugmentIconAsync(string imageFile, CancellationToken ct = default) =>
+        _tftAugmentCatalog.EnsureIconAsync(imageFile, _paths.TftAugmentIconsDir, ct);
+
+    public async Task<TftAugmentReview?> GetEnrichedTftAugmentReviewAsync(string clipId, CancellationToken ct = default)
+    {
+        var review = await _clipRepo.GetTftAugmentReviewAsync(clipId);
+        if (review is null || review.Rounds.Count == 0 || !_tftAugmentCatalog.IsInstalled)
+        {
+            return review;
+        }
+
+        var lookup = await GetTftCatalogLookupAsync(ct);
+        if (lookup.Count == 0) return review;
+
+        TftAugmentChoice? EnrichChoice(TftAugmentChoice? choice)
+        {
+            if (choice is null) return null;
+            if (!string.IsNullOrWhiteSpace(choice.ImageFile) && !string.IsNullOrWhiteSpace(choice.Description))
+            {
+                return choice;
+            }
+            var key = TftAugmentCatalog.Normalize(choice.Name);
+            if (key.Length == 0 || !lookup.TryGetValue(key, out var card)) return choice;
+            return choice with
+            {
+                Description = choice.Description ?? card.Description,
+                ImageFile = choice.ImageFile ?? card.ImageFile
+            };
+        }
+
+        var enrichedRounds = review.Rounds
+            .Select(round => round with
+            {
+                Slots = round.Slots
+                    .Select(slot => slot with
+                    {
+                        Initial = EnrichChoice(slot.Initial),
+                        Replacements = slot.Replacements.Select(c => EnrichChoice(c)!).ToArray()
+                    })
+                    .ToArray(),
+                Selected = EnrichChoice(round.Selected)
+            })
+            .ToArray();
+
+        return review with { Rounds = enrichedRounds };
+    }
+
+    private async Task<Dictionary<string, TftAugmentCatalog.Card>> GetTftCatalogLookupAsync(CancellationToken ct)
+    {
+        if (_tftCatalogLookupCache is { Count: > 0 } cached) return cached;
+        try
+        {
+            var cards = await _tftAugmentCatalog.LoadAsync(ct);
+            var map = new Dictionary<string, TftAugmentCatalog.Card>(StringComparer.Ordinal);
+            foreach (var card in cards)
+            {
+                var key = TftAugmentCatalog.Normalize(card.Name);
+                if (key.Length == 0) continue;
+                if (!map.TryGetValue(key, out var existing) ||
+                    (string.IsNullOrWhiteSpace(existing.ImageFile) && !string.IsNullOrWhiteSpace(card.ImageFile)))
+                {
+                    map[key] = card;
+                }
+            }
+            _tftCatalogLookupCache = map;
+            return map;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            Debug.WriteLine(ex);
+            return [];
         }
     }
 
@@ -2756,17 +2842,28 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private async Task AnalyzeQueuedTftReviewAsync(string ffmpeg, CancellationToken ct)
     {
+        string? activeClipId = null;
         try
         {
             var id = await _clipRepo.NextTftAugmentReviewAsync(ct);
             if (id is null) return;
+            activeClipId = id;
             var clip = await _clipRepo.GetClipByIdAsync(id, ct);
             if (clip is null || clip.DeletedAtUtc.HasValue) return;
             TftAugmentReview result;
             try
             {
+                var initialProgress = new TftAugmentReviewProgress(id, "Preparing", 2);
+                _tftReviewProgress[id] = initialProgress;
+                TftAugmentReviewProgressChanged?.Invoke(initialProgress);
+
                 var cards = await _tftAugmentCatalog.LoadAsync(ct);
-                result = await TftAugmentReviewer.AnalyzeAsync(clip, ffmpeg, cards, ct);
+                _tftCatalogLookupCache = null;
+                result = await TftAugmentReviewer.AnalyzeAsync(clip, ffmpeg, cards, ct, progress =>
+                {
+                    _tftReviewProgress[id] = progress;
+                    TftAugmentReviewProgressChanged?.Invoke(progress);
+                });
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
@@ -2781,6 +2878,13 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         catch (Exception ex)
         {
             Debug.WriteLine(ex);
+        }
+        finally
+        {
+            if (activeClipId is not null)
+            {
+                _tftReviewProgress.TryRemove(activeClipId, out _);
+            }
         }
     }
 

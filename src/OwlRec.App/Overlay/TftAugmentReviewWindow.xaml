@@ -1,0 +1,27 @@
+<Window x:Class="OwlRec.App.Overlay.TftAugmentReviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Owl.Rec · TFT Augment Review"
+        Icon="pack://application:,,,/Assets/owlrec.ico"
+        Width="940"
+        Height="740"
+        MinWidth="640"
+        MinHeight="480"
+        Background="#080B13"
+        WindowStyle="None"
+        AllowsTransparency="False"
+        ResizeMode="CanResize"
+        WindowStartupLocation="CenterOwner">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0"
+                      ResizeBorderThickness="6"
+                      GlassFrameThickness="0"
+                      CornerRadius="0" />
+    </WindowChrome.WindowChrome>
+    <Border Background="#080B13"
+            BorderThickness="0">
+        <wv2:WebView2 x:Name="WebView"
+                      DefaultBackgroundColor="#FF080B13" />
+    </Border>
+</Window>

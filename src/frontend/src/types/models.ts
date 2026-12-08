@@ -175,6 +175,16 @@ export interface TftAugmentChoice {
   name: string;
   description?: string | null;
   offsetSeconds: number;
+  imageFile?: string | null;
+}
+
+export interface TftAugmentReviewProgress {
+  clipId: string;
+  phase: string;
+  percent: number;
+  stage?: string | null;
+  completedRounds: number;
+  totalRounds: number;
 }
 
 export interface TftAugmentReview {

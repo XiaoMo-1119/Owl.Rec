@@ -12,6 +12,7 @@ import type {
   RecorderStatusSnapshot,
   ReleaseChangelogEntry,
   TftAugmentReview,
+  TftAugmentReviewProgress,
   UpdateCheckResult,
 } from '../types/models';
 
@@ -252,6 +253,10 @@ export const api = {
   removeTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:remove'),
   getTftAugmentReview: (clipId: string) => bridge.invoke<TftAugmentReview | null>('tft-augments:review', { clipId }),
   reanalyzeTftAugmentReview: (clipId: string) => bridge.invoke<boolean>('tft-augments:reanalyze', { clipId }),
+  getTftAugmentReviewProgress: (clipId: string) => bridge.invoke<TftAugmentReviewProgress | null>('tft-augments:progress', { clipId }),
+  openTftAugmentWindow: (clipId: string) => bridge.invoke<{ ok: boolean }>('tft-augments:openWindow', { clipId }),
+  seekTftAugmentClip: (clipId: string, offsetSeconds: number) =>
+    bridge.invoke<{ ok: boolean }>('tft-augments:seek', { clipId, offsetSeconds }),
   renameClip: (clipId: string, title: string) => bridge.invoke<ClipRecord>('clips:rename', { clipId, title }),
   toggleFavorite: (clipId: string, isFavorite: boolean) =>
     bridge.invoke('clips:toggleFavorite', { clipId, isFavorite }),
@@ -322,6 +327,7 @@ export const api = {
   startWindowResize: (hitTest: number) => bridge.invoke('window:startResize', { hitTest }),
   minimizeWindow: () => bridge.invoke('window:minimize'),
   maximizeWindow: () => bridge.invoke('window:maximize'),
+  closeWindow: () => bridge.invoke('window:close'),
   closeToTray: () => bridge.invoke('window:hideToTray'),
   exitApp: () => bridge.invoke('window:exitApp'),
 };

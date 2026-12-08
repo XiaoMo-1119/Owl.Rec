@@ -176,4 +176,72 @@ public sealed class TftAugmentReviewTests
         Assert.Contains(anchors, a => a.Stage == "3-2" && !a.IsExplicit && a.ScanStart == 180 && a.ScanEnd == 260);
         Assert.Contains(anchors, a => a.Stage == "4-2" && !a.IsExplicit && Math.Abs(a.EventOffsetSeconds - 360) < 0.01);
     }
+
+    [Fact]
+    public void UpgradesSameFamilyInPlaceAndNeverCreatesPhantomRerollsOrDowngrades()
+    {
+        var tracker = new TftAugmentRoundTracker("2-1", 10);
+        var healingI = new TftAugmentCatalog.Card("DA_HealingOrbsI", "治癒靈球", "回復250生命", "zh_TW", "DA_HealingOrbsI.png");
+        var healingII = new TftAugmentCatalog.Card("DA_HealingOrbsII", "治癒靈球II", "回復575生命", "zh_TW", "DA_HealingOrbsII.png");
+        var center = new TftAugmentCatalog.Card("b", "Card B", "Desc B", "zh_TW", "b.png");
+        var right = new TftAugmentCatalog.Card("c", "Card C", "Desc C", "zh_TW", "c.png");
+        var misread = new TftAugmentCatalog.Card("x", "Unrelated Misread", "Desc X", "zh_TW", "x.png");
+
+        tracker.ObserveOptions([healingI, center, right], 10.0, [false, false, false]);
+        tracker.ObserveOptions([healingI, center, right], 10.2, [false, false, false]);
+        // Same-family tier fluctuation (I <-> II) must upgrade in place and never append a reroll.
+        tracker.ObserveOptions([healingII, center, right], 10.4, [true, true, true]);
+        tracker.ObserveOptions([healingI, center, right], 10.6, [true, true, true]);
+        // Visual stability gate blocks OCR misread of another card while icon has not changed.
+        tracker.ObserveOptions([misread, center, right], 10.8, [true, true, true]);
+        tracker.ObserveOptions([misread, center, right], 11.0, [true, true, true]);
+        // Selecting via base tier still resolves to the higher-tier card in that slot.
+        Assert.True(tracker.TrySelect(healingI, 11.3));
+
+        var round = tracker.GetResult();
+        Assert.Equal("治癒靈球II", round.Slots[0].Initial?.Name);
+        Assert.Equal("DA_HealingOrbsII.png", round.Slots[0].Initial?.ImageFile);
+        Assert.Empty(round.Slots[0].Replacements);
+        Assert.Equal("治癒靈球II", round.Selected?.Name);
+        Assert.Equal("DA_HealingOrbsII.png", round.Selected?.ImageFile);
+    }
+
+    [Fact]
+    public void RejectsOscillatingRevisitRerollsAndSupportsTrySelectSlot()
+    {
+        var tracker = new TftAugmentRoundTracker("3-2", 20);
+        var cardA = new TftAugmentCatalog.Card("a", "Card A", "Desc A", "en_US", "a.png");
+        var cardB = new TftAugmentCatalog.Card("b", "Card B", "Desc B", "en_US", "b.png");
+        var cardC = new TftAugmentCatalog.Card("c", "Card C", "Desc C", "en_US", "c.png");
+        var rerolledD = new TftAugmentCatalog.Card("d", "Card D", "Desc D", "en_US", "d.png");
+
+        tracker.ObserveOptions([cardA, cardB, cardC], 20.0, [false, false, false]);
+        tracker.ObserveOptions([cardA, cardB, cardC], 20.2, [false, false, false]);
+        tracker.ObserveOptions([rerolledD, cardB, cardC], 20.6, [false, true, true]);
+        tracker.ObserveOptions([rerolledD, cardB, cardC], 20.8, [false, true, true]);
+        // Revisiting Card A in slot 0 must not create a phantom reroll back to Card A.
+        tracker.ObserveOptions([cardA, cardB, cardC], 21.0, [false, true, true]);
+        tracker.ObserveOptions([cardA, cardB, cardC], 21.2, [false, true, true]);
+
+        Assert.True(tracker.TrySelectSlot(2, 21.5));
+        var round = tracker.GetResult();
+        Assert.Equal("Card D", Assert.Single(round.Slots[0].Replacements).Name);
+        Assert.Equal("Card C", round.Selected?.Name);
+        Assert.Equal("c.png", round.Selected?.ImageFile);
+    }
+
+    [Fact]
+    public void DetectsHigherTierSiblingInCatalog()
+    {
+        var cards = new[]
+        {
+            new TftAugmentCatalog.Card("DA_HealingOrbsI", "治癒靈球", "250", "zh_TW", "DA_HealingOrbsI.png"),
+            new TftAugmentCatalog.Card("DA_HealingOrbsII", "治癒靈球II", "575", "zh_TW", "DA_HealingOrbsII.png"),
+            new TftAugmentCatalog.Card("DA_Other", "貿易區", "Reroll", "zh_TW", "DA_Other.png")
+        };
+        var catalog = TftAugmentReviewer.BuildCatalog(cards);
+        Assert.True(catalog.HasHigherTierSibling(cards[0]));
+        Assert.False(catalog.HasHigherTierSibling(cards[1]));
+        Assert.False(catalog.HasHigherTierSibling(cards[2]));
+    }
 }

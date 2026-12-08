@@ -22,6 +22,9 @@ public sealed class WebBridgeService
     private readonly Action _requestAppExit;
     private readonly Action<double>? _previewSound;
     private readonly Action<int>? _previewToast;
+    private readonly Action<string>? _openTftAugmentWindow;
+    private readonly object _viewsLock = new();
+    private readonly List<(Window Window, CoreWebView2 WebView)> _secondaryViews = [];
     private (string DownloadedPath, bool IsInstaller, bool IsPatch, string Version)? _pendingUpdate;
     private CoreWebView2? _webView;
 
@@ -34,7 +37,8 @@ public sealed class WebBridgeService
         Action applySettingsSideEffects,
         Action requestAppExit,
         Action<double>? previewSound = null,
-        Action<int>? previewToast = null)
+        Action<int>? previewToast = null,
+        Action<string>? openTftAugmentWindow = null)
     {
         _orchestrator = orchestrator;
         _mediaServer = mediaServer;
@@ -45,6 +49,7 @@ public sealed class WebBridgeService
         _requestAppExit = requestAppExit;
         _previewSound = previewSound;
         _previewToast = previewToast;
+        _openTftAugmentWindow = openTftAugmentWindow;
 
         _orchestrator.StatusChanged += status =>
         {
@@ -58,6 +63,7 @@ public sealed class WebBridgeService
         _orchestrator.ClipCreated += clip => PushEvent("clip:created", clip);
         _orchestrator.ClipUpdated += clip => PushEvent("clip:updated", clip);
         _orchestrator.TftAugmentReviewUpdated += clipId => PushEvent("tft-augments:updated", new { clipId });
+        _orchestrator.TftAugmentReviewProgressChanged += progress => PushEvent("tft-augments:progress", progress);
         _orchestrator.ClipDeleted += id => PushEvent("clip:deleted", new { clipId = id });
         _orchestrator.ToastRequested += toast => PushEvent("toast:event", toast);
         _orchestrator.SettingsUpdated += settings => PushEvent("settings:updated", settings);
@@ -80,7 +86,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.1";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.2";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -89,22 +95,48 @@ public sealed class WebBridgeService
         _webView.WebMessageReceived += OnWebMessageReceived;
     }
 
+    public void AttachSecondary(Window window, CoreWebView2 webView)
+    {
+        lock (_viewsLock)
+        {
+            _secondaryViews.Add((window, webView));
+        }
+        webView.WebMessageReceived += OnWebMessageReceived;
+    }
+
+    public void DetachSecondary(CoreWebView2 webView)
+    {
+        webView.WebMessageReceived -= OnWebMessageReceived;
+        lock (_viewsLock)
+        {
+            _secondaryViews.RemoveAll(entry => ReferenceEquals(entry.WebView, webView));
+        }
+    }
+
     public void PushEvent(string eventName, object? payload)
     {
-        if (_webView is null) return;
         var json = JsonSerializer.Serialize(new { @event = eventName, payload }, OwlJsonOptions.Default);
 
-        _window.Dispatcher.BeginInvoke(() =>
+        if (_webView is { } primary)
         {
-            try
+            _window.Dispatcher.BeginInvoke(() =>
             {
-                _webView?.PostWebMessageAsJson(json);
-            }
-            catch
+                try { primary.PostWebMessageAsJson(json); } catch { }
+            });
+        }
+
+        (Window Window, CoreWebView2 WebView)[] secondaries;
+        lock (_viewsLock)
+        {
+            secondaries = _secondaryViews.ToArray();
+        }
+        foreach (var (win, view) in secondaries)
+        {
+            win.Dispatcher.BeginInvoke(() =>
             {
-                // Ignore if webview is closing.
-            }
-        });
+                try { view.PostWebMessageAsJson(json); } catch { }
+            });
+        }
     }
 
     private Task CopyFileAsync(string path) => _window.Dispatcher.InvokeAsync(() =>
@@ -112,6 +144,8 @@ public sealed class WebBridgeService
 
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
+        var targetWebView = sender as CoreWebView2 ?? _webView;
+        var senderWindow = ResolveWindowForWebView(targetWebView);
         string? requestId = null;
         try
         {
@@ -126,29 +160,42 @@ public sealed class WebBridgeService
                 return;
             }
 
-            var result = await DispatchAsync(method, hasParams ? paramsEl : default);
-            SendResponse(requestId, result, null);
+            var result = await DispatchAsync(method, hasParams ? paramsEl : default, senderWindow);
+            SendResponse(senderWindow, targetWebView, requestId, result, null);
         }
         catch (Exception ex)
         {
             if (requestId is not null)
             {
-                SendResponse(requestId, null, ex.Message);
+                SendResponse(senderWindow, targetWebView, requestId, null, ex.Message);
             }
         }
     }
 
-    private void SendResponse(string id, object? result, string? error)
+    private Window ResolveWindowForWebView(CoreWebView2? webView)
     {
-        if (_webView is null) return;
-        var json = JsonSerializer.Serialize(new { id, result, error }, OwlJsonOptions.Default);
-        _window.Dispatcher.BeginInvoke(() =>
+        if (webView is null || ReferenceEquals(webView, _webView)) return _window;
+        lock (_viewsLock)
         {
-            try { _webView?.PostWebMessageAsJson(json); } catch { }
+            foreach (var (win, view) in _secondaryViews)
+            {
+                if (ReferenceEquals(view, webView)) return win;
+            }
+        }
+        return _window;
+    }
+
+    private static void SendResponse(Window targetWindow, CoreWebView2? targetWebView, string id, object? result, string? error)
+    {
+        if (targetWebView is null) return;
+        var json = JsonSerializer.Serialize(new { id, result, error }, OwlJsonOptions.Default);
+        targetWindow.Dispatcher.BeginInvoke(() =>
+        {
+            try { targetWebView.PostWebMessageAsJson(json); } catch { }
         });
     }
 
-    private async Task<object?> DispatchAsync(string method, JsonElement p)
+    private async Task<object?> DispatchAsync(string method, JsonElement p, Window senderWindow)
     {
         switch (method)
         {
@@ -391,10 +438,33 @@ public sealed class WebBridgeService
                 return false;
 
             case "tft-augments:review":
-                return await _orchestrator.Repository.GetTftAugmentReviewAsync(GetString(p, "clipId"));
+                return await _orchestrator.GetEnrichedTftAugmentReviewAsync(GetString(p, "clipId"));
 
             case "tft-augments:reanalyze":
                 return await _orchestrator.ReanalyzeTftAugmentReviewAsync(GetString(p, "clipId"));
+
+            case "tft-augments:progress":
+                return _orchestrator.GetTftAugmentReviewProgress(GetString(p, "clipId"));
+
+            case "tft-augments:openWindow":
+            {
+                var clipId = GetString(p, "clipId");
+                if (!string.IsNullOrWhiteSpace(clipId))
+                {
+                    _ = _window.Dispatcher.BeginInvoke(() => _openTftAugmentWindow?.Invoke(clipId));
+                }
+                return new { ok = true };
+            }
+
+            case "tft-augments:seek":
+            {
+                var clipId = GetString(p, "clipId");
+                var offsetSeconds = p.TryGetProperty("offsetSeconds", out var offEl) && offEl.ValueKind == JsonValueKind.Number
+                    ? offEl.GetDouble()
+                    : 0;
+                PushEvent("tft-augments:seek", new { clipId, offsetSeconds });
+                return new { ok = true };
+            }
 
             case "settings:save":
             {
@@ -607,7 +677,11 @@ public sealed class WebBridgeService
             }
 
             case "window:startDrag":
-                _window.Dispatcher.Invoke(() => (_window as MainWindow)?.BeginWindowDrag());
+                senderWindow.Dispatcher.Invoke(() =>
+                {
+                    if (senderWindow is MainWindow main) main.BeginWindowDrag();
+                    else if (senderWindow is Overlay.TftAugmentReviewWindow rev) rev.BeginWindowDrag();
+                });
                 return new { ok = true };
 
             case "window:startResize":
@@ -615,18 +689,18 @@ public sealed class WebBridgeService
                 var hitTest = p.ValueKind == JsonValueKind.Object && p.TryGetProperty("hitTest", out var h)
                     ? h.GetInt32()
                     : 0;
-                _window.Dispatcher.Invoke(() => (_window as MainWindow)?.BeginWindowResize(hitTest));
+                senderWindow.Dispatcher.Invoke(() => (senderWindow as MainWindow)?.BeginWindowResize(hitTest));
                 return new { ok = true };
             }
 
             case "window:minimize":
-                _window.Dispatcher.Invoke(() => _window.WindowState = WindowState.Minimized);
+                senderWindow.Dispatcher.Invoke(() => senderWindow.WindowState = WindowState.Minimized);
                 return new { ok = true };
 
             case "window:maximize":
-                _window.Dispatcher.Invoke(() =>
+                senderWindow.Dispatcher.Invoke(() =>
                 {
-                    _window.WindowState = _window.WindowState == WindowState.Maximized
+                    senderWindow.WindowState = senderWindow.WindowState == WindowState.Maximized
                         ? WindowState.Normal
                         : WindowState.Maximized;
                 });
@@ -634,7 +708,11 @@ public sealed class WebBridgeService
 
             case "window:close":
             case "window:hideToTray":
-                _window.Dispatcher.Invoke(() => _window.Hide());
+                senderWindow.Dispatcher.Invoke(() =>
+                {
+                    if (ReferenceEquals(senderWindow, _window)) senderWindow.Hide();
+                    else senderWindow.Close();
+                });
                 return new { ok = true };
 
             case "window:exitApp":

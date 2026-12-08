@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private readonly ToastWindow _automaticToastWindow;
     private readonly ModePickerWindow _modePickerWindow;
     private readonly WebBridgeService _bridge;
+    private TftAugmentReviewWindow? _tftAugmentReviewWindow;
     private GlobalHotkeyService? _hotkeys;
     private HwndSource? _hwndSource;
     private bool _isExiting;
@@ -103,7 +104,8 @@ public partial class MainWindow : Window
                     _ => ("通知縮放預覽", $"目前 OSD 比例 {scale}% · 遊戲內通知範例")
                 };
                 ShowOverlayToast(_toastWindow, title, subtitle, "info", scale);
-            }));
+            }),
+            OpenTftAugmentReviewWindow);
 
         _orchestrator.StatusChanged += OnStatusChanged;
         _orchestrator.ToastRequested += OnToastRequested;
@@ -285,6 +287,33 @@ public partial class MainWindow : Window
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+
+    private void OpenTftAugmentReviewWindow(string clipId)
+    {
+        if (string.IsNullOrWhiteSpace(clipId)) return;
+        if (_tftAugmentReviewWindow is { } existing)
+        {
+            existing.SelectClip(clipId);
+            return;
+        }
+
+        var win = new TftAugmentReviewWindow(
+            _paths,
+            _bridge,
+            clipId,
+            _orchestrator.CurrentSettings.UiZoomPercent);
+        if (IsVisible) win.Owner = this;
+        win.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_tftAugmentReviewWindow, win))
+            {
+                _tftAugmentReviewWindow = null;
+            }
+        };
+        _tftAugmentReviewWindow = win;
+        win.Show();
+        win.Activate();
     }
 
     private void ConfirmModePickerSelection()
@@ -866,6 +895,7 @@ public partial class MainWindow : Window
         _toastWindow.Close();
         _automaticToastWindow.Close();
         _modePickerWindow.Close();
+        _tftAugmentReviewWindow?.Close();
         await _mediaServer.DisposeAsync();
         await _orchestrator.DisposeAsync();
         System.Windows.Application.Current.Shutdown();
