@@ -582,9 +582,10 @@ internal static class TftAugmentReviewer
                 onOffset?.Invoke(offset);
 
                 // After offers were seen, stop waiting once ReopenGraceSeconds elapses after the last visible offer.
+                // Return directly (do not break into WaitForExitAsync) so finally kills FFmpeg immediately instead of deadlocking on stdout.
                 if (tracker.HasAnyObservedOffers && ShouldStopWaitingForReopen(tracker.LastOfferTime, offset))
                 {
-                    break;
+                    return new FrameScanSession(selectedEngine, activeCatalog, preClickIcons, preClickPanels, lastRefinedOfferTime);
                 }
 
                 // While waiting outside the immediate post-close selection window for a potential Hide -> Show reopen,
@@ -614,7 +615,9 @@ internal static class TftAugmentReviewer
                 }
 
                 // Fallback probe when heading OCR misses (e.g. shimmer/overlay) before an offer is active.
-                if (!visible && !tracker.CanObserveSelection(offset) && currentFrameIndex % 3 == 0)
+                if (!visible &&
+                    !tracker.CanObserveSelection(offset) &&
+                    currentFrameIndex % (tracker.HasAnyObservedOffers ? 6 : 3) == 0)
                 {
                     var probeResult = await ProbeVisibleCardsAsync(
                         frame, engines, selectedEngine, selectedCatalogLocale, catalogs, ct);
