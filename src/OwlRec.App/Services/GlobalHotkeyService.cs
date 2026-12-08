@@ -18,6 +18,7 @@ public sealed class GlobalHotkeyService : IDisposable
     private const int IdSaveReplay = 9001;
     private const int IdToggleRec = 9002;
     private const int IdDesktopPlanner = 9003;
+    private const int IdDesktopPlannerProbe = 9004;
     private const int IdModeChoice1 = 9101;
     private const int IdModeChoice2 = 9102;
     private const int IdModeChoice3 = 9103;
@@ -53,6 +54,7 @@ public sealed class GlobalHotkeyService : IDisposable
     private readonly object _primaryGate = new();
     private readonly Dictionary<int, Shortcut> _primaryShortcuts = [];
     private (string? Replay, string? Record)? _appliedShortcuts;
+    private bool _primaryCaptureSuspended;
     private readonly DispatcherTimer _modePickerPollTimer;
     private readonly bool[] _prevChoiceDown = new bool[6];
     private readonly long[] _lastChoiceTick = new long[6];
@@ -76,6 +78,7 @@ public sealed class GlobalHotkeyService : IDisposable
     public event Action? DesktopPlannerPressed;
     public event Action<int>? ModePickerChoicePressed;
     public event Action? ModePickerConfirmPressed;
+    internal bool ModePickerActive => _modePickerActive;
 
     public GlobalHotkeyService(IntPtr hwnd, Action<string>? trace = null)
         : this(hwnd, trace, IsVkDown)
@@ -101,6 +104,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
     public void ApplySettings(HotkeySettings settings)
     {
+        if (_primaryCaptureSuspended) return;
         var shortcuts = (settings.SaveReplay, settings.ToggleRecording);
         if (_appliedShortcuts == shortcuts) return;
         lock (_primaryGate)
@@ -113,26 +117,57 @@ public sealed class GlobalHotkeyService : IDisposable
         }
     }
 
-    internal static bool IsDesktopPlannerShortcut(string? combo) => combo is
-        "F7" or "F8" or "F9" or "F10" or "F11" or "Ctrl+Shift+F9" or "Ctrl+Shift+F10" or "Ctrl+Shift+F11";
+    internal void SetPrimaryCaptureSuspended(bool suspended, HotkeySettings settings)
+    {
+        if (_primaryCaptureSuspended == suspended) return;
+        _primaryCaptureSuspended = suspended;
+        _appliedShortcuts = null;
+        if (suspended) UnregisterPrimaryHotkeys();
+        else ApplySettings(settings);
+    }
+
+    internal static bool IsDesktopPlannerShortcut(string? combo) => DesktopPlannerShortcut.TryParse(combo, out _);
 
     internal static bool ConflictsWithDesktopPlanner(string combo, HotkeySettings settings, string? tftReroll, string? tftBuyXp) =>
-        TryParseHotkey(combo, out var mods, out var vk) &&
-        new[] { settings.SaveReplay, settings.ToggleRecording, settings.AddBookmark, tftReroll, tftBuyXp }.Any(other =>
-            !string.IsNullOrWhiteSpace(other) && TryParseHotkey(other, out var m, out var k) && (m, k) == (mods, vk));
+        DesktopPlannerShortcut.TryParse(combo, out var binding) &&
+        (new[] { settings.SaveReplay, settings.ToggleRecording, settings.AddBookmark }.Any(other =>
+            !string.IsNullOrWhiteSpace(other) &&
+            ((TryParseHotkey(other, out var m, out var k) && (m, k) == (binding.Modifiers, binding.VirtualKey)) ||
+             (DesktopPlannerShortcut.TryParse(other, out var alternate) && alternate == binding))) ||
+         new[] { tftReroll, tftBuyXp }.Any(other => ConflictsWithTftKey(other, binding)));
+
+    private static bool ConflictsWithTftKey(string? mapped, DesktopPlannerShortcut binding)
+    {
+        var key = mapped?.Trim();
+        if (string.IsNullOrEmpty(key)) return false;
+        // Treat TFT's single shop keys as reserved even with modifiers: the game may handle the key itself.
+        if (key.Length == 1 && char.ToUpperInvariant(key[0]) == binding.VirtualKey) return true;
+        return TryParseHotkey(key, out var mods, out var vk) && binding.VirtualKey == vk &&
+               (mods == 0 || mods == binding.Modifiers);
+    }
+
+    internal bool CanRegisterDesktopPlannerShortcut(DesktopPlannerShortcut binding)
+    {
+        if (_modePickerActive) return false;
+        if (_registeredDesktopPlanner == binding.Canonical) return true;
+        // A temporary distinct ID does not dispatch planner actions, even if Windows queues a message.
+        if (!RegisterHotKey(_hwnd, IdDesktopPlannerProbe, binding.Modifiers | MOD_NOREPEAT, binding.VirtualKey)) return false;
+        UnregisterHotKey(_hwnd, IdDesktopPlannerProbe);
+        return true;
+    }
 
     // No polling fallback: a reserved shortcut must fail closed when Windows cannot register it.
     public bool SetDesktopPlannerShortcut(string? combo)
     {
-        if (!IsDesktopPlannerShortcut(combo) || !TryParseHotkey(combo!, out var mods, out var vk))
+        if (!DesktopPlannerShortcut.TryParse(combo, out var binding))
         {
             UnregisterDesktopPlanner();
             return false;
         }
-        if (_registeredDesktopPlanner == combo) return true;
+        if (_registeredDesktopPlanner == binding.Canonical) return true;
         UnregisterDesktopPlanner();
-        if (!RegisterHotKey(_hwnd, IdDesktopPlanner, mods | MOD_NOREPEAT, vk)) return false;
-        _registeredDesktopPlanner = combo;
+        if (!RegisterHotKey(_hwnd, IdDesktopPlanner, binding.Modifiers | MOD_NOREPEAT, binding.VirtualKey)) return false;
+        _registeredDesktopPlanner = binding.Canonical;
         return true;
     }
 
@@ -361,10 +396,10 @@ public sealed class GlobalHotkeyService : IDisposable
                     handled = true;
                     break;
                 case IdDesktopPlanner:
-                    if (_registeredDesktopPlanner is { } combo && TryParseHotkey(combo, out var mods, out var vk))
+                    if (DesktopPlannerShortcut.TryParse(_registeredDesktopPlanner, out var binding))
                     {
                         var keys = (uint)lParam.ToInt64();
-                        if ((keys >> 16) == vk && (keys & 0xF) == mods && !_modePickerActive) DesktopPlannerPressed?.Invoke();
+                        if ((keys >> 16) == binding.VirtualKey && (keys & 0xF) == binding.Modifiers && !_modePickerActive) DesktopPlannerPressed?.Invoke();
                     }
                     handled = true;
                     break;

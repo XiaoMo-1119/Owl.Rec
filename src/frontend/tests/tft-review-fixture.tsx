@@ -9,10 +9,18 @@ const params = new URLSearchParams(window.location.search);
 const ready = params.get('plugin') === 'ready';
 const gameId = params.get('game') ?? 'tft';
 const clip: ClipRecord = {
-  id: 'tft-review-fixture', gameId, gameName: gameId === 'tft' ? '聯盟戰棋' : 'Generic Recorder',
+  id: 'tft-review-fixture.webm', gameId, gameName: gameId === 'tft' ? '聯盟戰棋' : 'Generic Recorder',
   title: '陣容比較 · 測試影片', filePath: 'fixture.webm', thumbnailPath: '',
   createdAtUtc: '2026-12-01T00:00:00Z', durationSeconds: 327,
-  fileSizeBytes: 1048576, clipType: 'FullMatch', isFavorite: false, fileMissing: params.get('fileMissing') === 'true', events: [],
+  fileSizeBytes: 1048576, clipType: 'FullMatch', isFavorite: false, fileMissing: params.get('fileMissing') === 'true',
+  events: gameId === 'tft' ? [
+    { id: 'stage-two', eventType: 'Objective', label: 'Stage 2-1', offsetSeconds: 2, gameTimeSeconds: 62, timestampUtc: '2026-12-01T00:01:02Z' },
+    { id: 'stage-three', eventType: 'Objective', label: 'Stage 3-2', offsetSeconds: 10, gameTimeSeconds: 150, timestampUtc: '2026-12-01T00:02:30Z' },
+  ] : [],
+  metadata: gameId === 'tft' ? { matchDurationSeconds: 210, chapters: [
+    { id: 'opening', label: 'Stage 2-1', startSeconds: 0, endSeconds: 5, gameStartSeconds: 60, gameEndSeconds: 65 },
+    { id: 'midgame', label: 'Stage 3-2', startSeconds: 5, endSeconds: 17, gameStartSeconds: 145, gameEndSeconds: 157 },
+  ] } : undefined,
 };
 const augment = { name: '測試增幅：前線支援', offsetSeconds: 12, category: 'combat' };
 const review: TftAugmentReview = {
@@ -48,7 +56,7 @@ function Fixture() {
   return <I18nProvider language="zh-TW">
     <div className="dpm-ambient-bg h-screen">
       <ClipDetailPage clip={clip} tftFeaturesAvailable={ready}
-        selectionExports={selectionExports} recentExports={[]} mediaServerBaseUrl={window.location.origin}
+        selectionExports={selectionExports} recentExports={[]} mediaServerBaseUrl={window.location.origin + '/tests'}
         onBack={nothing} onOpenClip={nothing} onClipUpdated={nothing}
         onDeleteClip={noopAsync} onDeleteClipsBatch={noopAsync} onSetFavoriteBatch={noopAsync} onNotify={nothing} />
     </div>

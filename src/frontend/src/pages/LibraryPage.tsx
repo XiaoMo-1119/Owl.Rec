@@ -177,6 +177,7 @@ function MatchRow({
     ? (clip.metadata?.tftFinalBoard?.units?.length ? clip.metadata.tftFinalBoard
       : members.find(member => member.metadata?.tftFinalBoard?.units?.length)?.metadata?.tftFinalBoard)
     : null;
+  const hasTftSummary = tftTraits.length > 0 || Boolean(finalBoard?.units?.length);
 
   const typeText = getClipTypeLabel(clip, t, members);
 
@@ -199,7 +200,7 @@ function MatchRow({
         isSelected ? 'ring-2 ring-[#A6B0F2] border-[#A6B0F2]/60' : 'border-white/[0.09]'
       }`}
     >
-      <div className="match-content flex-1 min-w-0 px-3 py-2 flex items-center gap-3.5">
+      <div className={`match-content flex-1 min-w-0 px-3 py-2 flex items-center ${hasTftSummary ? 'gap-2.5' : 'gap-3.5'}`}>
         {selectionMode && (
           <button
             type="button"
@@ -246,7 +247,9 @@ function MatchRow({
         <ClipPortrait clip={clip} className="match-portrait" gameIconSize={34} />
 
         {/* Match Info */}
-        <div className="min-w-0 flex-1 space-y-1 overflow-hidden">
+        <div className={`min-w-0 space-y-1 overflow-hidden ${hasTftSummary
+          ? 'w-fit max-w-[clamp(6.5rem,21cqw,13rem)] shrink-0 @max-[32rem]:max-w-[clamp(4rem,27cqw,7rem)]'
+          : 'flex-1'}`}>
           <div className="flex items-center gap-2">
             <span className="text-[13px] font-bold text-white truncate" title={clip.title}>{clip.title}</span>
             {clip.isFavorite && <Star className="w-3.5 h-3.5 text-[#FFD47D] fill-current shrink-0" />}
@@ -275,8 +278,16 @@ function MatchRow({
           </div>
         </div>
 
-        {/* Center KDA / Result */}
-        <div className="match-stats flex flex-col items-center justify-center whitespace-nowrap shrink-0">
+        {hasTftSummary && (
+          <div className="min-w-0 flex-1">
+            <Suspense fallback={null}>
+              <TftLibrarySummary units={finalBoard?.units ?? []} traits={tftTraits} setNumber={finalBoard?.setNumber} />
+            </Suspense>
+          </div>
+        )}
+
+        {/* KDA / Result */}
+        <div className={`flex flex-col items-center justify-center whitespace-nowrap shrink-0 ${hasTftSummary ? 'w-12 @max-[40rem]:w-10' : 'match-stats'}`}>
           {hasKda && (
             <span className="max-w-full truncate text-sm font-bold font-mono-stats text-white">
               {clip.metadata?.kills}
@@ -297,11 +308,8 @@ function MatchRow({
           )}
         </div>
 
-        {isTft ? (
-          showTft ? <Suspense fallback={<div className="match-tft-summary-slot" aria-hidden="true" />}>
-            <TftLibrarySummary units={finalBoard?.units ?? []} traits={tftTraits} setNumber={finalBoard?.setNumber} />
-          </Suspense> : <div className="match-tft-summary-slot" aria-hidden="true" />
-        ) : <div className="match-events" title={eventSummary}>
+        {isTft ? (!showTft && <div className="match-tft-summary-slot" aria-hidden="true" />)
+          : <div className="match-events" title={eventSummary}>
           {groupedEvents.slice(0, 8).map(({ sample, count }, index) => {
             const visual = getEventVisual(sample.eventType, sample.label, clip.gameId);
             return (

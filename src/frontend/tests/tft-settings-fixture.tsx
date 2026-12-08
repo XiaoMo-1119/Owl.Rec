@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import { useState } from 'react';
 import '../src/styles/theme.css';
 import { I18nProvider } from '../src/i18n';
 import { SettingsPage } from '../src/pages/SettingsPage';
@@ -14,7 +15,7 @@ window.chrome ??= {};
 window.chrome.webview = {
   addEventListener(_name, listener) { fromHost = listener; },
   postMessage(payload) {
-    const { id, method, params: args } = payload as { id: string; method: string; params?: { url: string } };
+    const { id, method, params: args } = payload as { id: string; method: string; params?: { url: string; begin: boolean; shortcut: string } };
     let result: unknown = null;
     switch (method) {
       case 'tft-augments:status': result = installed; break;
@@ -35,6 +36,16 @@ window.chrome.webview = {
       case 'tft-augments:desktopPlannerStatus':
         result = { label: 'Desktop planner (fixture)', hint: 'Fixture', shortcutConflict: false };
         break;
+      case 'tft-augments:desktopPlannerShortcutCapture':
+        result = uiAvailable;
+        document.documentElement.dataset.plannerCapture = String(args?.begin === true);
+        break;
+      case 'tft-augments:validateDesktopPlannerShortcut':
+        if (args?.shortcut === 'F8' || args?.shortcut === 'Ctrl+D') result = { outcome: 'conflict' };
+        else if (args?.shortcut === 'F6') result = { outcome: 'unavailable' };
+        else if (args?.shortcut === 'Q') result = { outcome: 'invalid' };
+        else result = { outcome: 'accepted', shortcut: args?.shortcut };
+        break;
       case 'update:openReleasePage':
         document.documentElement.dataset.openedInExternalBrowser = args?.url;
         break;
@@ -47,13 +58,20 @@ const noop = () => {};
 const asyncNoop = async () => {};
 function Fixture() {
   const { status, refresh } = useTftPluginStatus();
+  const [settings, setSettings] = useState(() => ({ tftAugmentReviewEnabled: true, tftCompSource: 'both', resolution: 'P1080', fps: 60,
+    tftDesktopPlannerShortcut: sessionStorage.getItem('fixture-planner-shortcut') ?? 'F10' }) as AppSettings);
+  const save = async (next: AppSettings | ((current: AppSettings) => AppSettings)) => {
+    const updated = typeof next === 'function' ? next(settings) : next;
+    setSettings(updated);
+    sessionStorage.setItem('fixture-planner-shortcut', updated.tftDesktopPlannerShortcut ?? 'F10');
+  };
   return <I18nProvider language={language}><div className="dpm-ambient-bg h-screen">
     <SettingsPage section={params.get('section') === 'about' ? 'about' : 'tft'} tftPluginStatus={status}
       onRefreshTftPluginStatus={refresh} onOpenDisclaimer={noop} appVersion="2.9.23"
-      settings={{ tftAugmentReviewEnabled: true, tftCompSource: 'both', resolution: 'P1080', fps: 60 } as AppSettings}
+      settings={settings}
       status={{} as RecorderStatusSnapshot} monitors={[]} playbackDevices={[]} recordingDevices={[]} usedStorageBytes={0}
       ffmpegDownloading={null} updateInfo={null} checkingUpdates={false} updateDownloading={null}
-      pendingUpdateVersion={null} changelog={[]} loadingChangelog={false} onSaveSettings={asyncNoop}
+      pendingUpdateVersion={null} changelog={[]} loadingChangelog={false} onSaveSettings={save}
       onResetSettingsSection={asyncNoop} onNotify={noop} onReprobeEncoders={asyncNoop} onCheckFfmpeg={asyncNoop}
       onCheckUpdates={asyncNoop} onInstallUpdate={asyncNoop} onApplyPendingRestart={asyncNoop} onRefreshChangelog={asyncNoop} />
   </div></I18nProvider>;

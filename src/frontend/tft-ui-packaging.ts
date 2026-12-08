@@ -8,7 +8,7 @@ const chunkName = 'owl-tft-ui';
 const prefix = 'assets/tft-optional/';
 const descriptor = 'tft-ui-manifest.json';
 const files = [
-  'TftAugmentTools.tsx', 'TftDesktopCompanionSettings.tsx', 'TftLibrarySummary.tsx', 'TftTraitInfoBadge.tsx',
+  'TftAugmentTools.tsx', 'TftDesktopCompanionSettings.tsx', 'tftDesktopPlannerShortcut.ts', 'TftLibrarySummary.tsx', 'TftTraitInfoBadge.tsx',
 ];
 const normalized = (id: string) => id.replaceAll('\\', '/').split('?')[0];
 const isFeature = (id: string) => files.some(file => normalized(id).endsWith(`/src/components/${file}`)) ||

@@ -217,7 +217,8 @@ export function VideoPlayer({
       onMouseMove={bumpActivity}
       onMouseLeave={() => playing && setControlsVisible(false)}
       className={`group/player relative ${reviewLayout
-        ? `@container/player aspect-video w-full min-h-0 shrink-0 mx-auto ${reviewLayout === 'compact' ? 'max-w-[44rem]' : ''}`
+        ? `@container/player aspect-video w-full min-h-0 shrink-0 mx-auto ${isFullscreen ? '' : reviewLayout === 'compact'
+          ? 'max-w-[44rem]' : 'max-w-[min(100%,calc((100dvh-7rem)*1.7778))]'}`
         : 'flex-1 min-h-[320px]'} rounded-md bg-[#05070D] border border-white/[0.1] overflow-hidden flex items-center justify-center shadow-2xl select-none ${
         isFullscreen ? 'rounded-none border-none' : ''
       }`}
@@ -316,12 +317,13 @@ export function VideoPlayer({
       {/* Playback controls */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`absolute bottom-3 left-3 right-3 video-control-surface rounded-lg px-3.5 py-2.5 space-y-2 transition-opacity duration-200 ${
+        className={`absolute video-control-surface rounded-lg transition-opacity duration-200 ${reviewLayout && !isFullscreen
+          ? 'inset-x-1.5 bottom-1.5 px-2 py-1.5' : 'bottom-3 left-3 right-3 px-3.5 py-2.5 space-y-2'} ${
           controlsVisible || !playing ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
         {/* Sleek Seek Bar */}
-        <div
+        {(!reviewLayout || isFullscreen) && <div
           ref={progressRef}
           onMouseDown={startScrub}
           className="relative h-2.5 flex items-center cursor-pointer group/seek"
@@ -336,7 +338,7 @@ export function VideoPlayer({
             style={{ left: `${pct}%` }}
             className="absolute -ml-1.5 w-3 h-3 rounded-full bg-white shadow-[0_0_10px_rgba(166,176,242,0.9)] opacity-0 group-hover/seek:opacity-100 transition-opacity"
           />
-        </div>
+        </div>}
 
         {/* Bottom Buttons Row */}
         <div className={`flex items-center justify-between gap-3 text-xs ${reviewLayout ? '@max-[25rem]/player:gap-1.5' : ''}`}>
@@ -393,10 +395,10 @@ export function VideoPlayer({
               />
             </div>
 
-            <span className={`ml-2 font-mono-stats text-[11px] text-[#E8E8E8] ${reviewLayout ? 'whitespace-nowrap @max-[25rem]/player:ml-0.5' : ''}`}>
+            {(!reviewLayout || isFullscreen) && <span className={`ml-2 font-mono-stats text-[11px] text-[#E8E8E8] ${reviewLayout ? 'whitespace-nowrap @max-[25rem]/player:ml-0.5' : ''}`}>
               {formatDuration(currentTime)} <span className="text-[#686B6E]">/</span>{' '}
               <span className="text-[#9B9C9E]">{formatDuration(safeDuration)}</span>
-            </span>
+            </span>}
           </div>
 
           <div className="flex items-center gap-1.5">

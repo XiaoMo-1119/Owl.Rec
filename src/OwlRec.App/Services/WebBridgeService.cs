@@ -126,7 +126,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.10.0";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.10.1";
     }
 
     public bool Attach(CoreWebView2 webView)
@@ -252,7 +252,8 @@ public sealed class WebBridgeService
                 return;
             }
 
-            if ((method is "tft-augments:openDesktopPlanner" or "tft-augments:desktopPlannerStatus" or "tft-augments:libraryTraits") &&
+            if ((method is "tft-augments:openDesktopPlanner" or "tft-augments:desktopPlannerStatus" or "tft-augments:desktopPlannerShortcutCapture" or
+                    "tft-augments:validateDesktopPlannerShortcut" or "tft-augments:libraryTraits") &&
                 (sender is not CoreWebView2 primary || !ReferenceEquals(primary, _webView) || !IsTrustedDesktopPlannerPage(e.Source)))
             {
                 SendResponse(senderWindow, targetWebView, requestId, null, "Desktop companion request denied.");
@@ -577,6 +578,13 @@ public sealed class WebBridgeService
 
             case "tft-augments:openDesktopPlanner":
                 return _window is MainWindow plannerHost && plannerHost.OpenDesktopPlanner();
+
+            case "tft-augments:desktopPlannerShortcutCapture":
+                return _window is MainWindow captureHost && captureHost.SetDesktopPlannerShortcutCapture(
+                    p.ValueKind == JsonValueKind.Object && p.TryGetProperty("begin", out var begin) && begin.ValueKind == JsonValueKind.True);
+
+            case "tft-augments:validateDesktopPlannerShortcut":
+                return (_window as MainWindow)?.ValidateDesktopPlannerShortcut(GetString(p, "shortcut"));
 
             case "tft-augments:libraryTraits":
             {

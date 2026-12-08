@@ -46,15 +46,30 @@ function ChampionName({ unit, setNumber, compact }: { unit: TftBoardUnit; setNum
   );
 }
 
+function countFitting(row: HTMLElement | null, available: number) {
+  if (!row) return 0;
+  const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
+  let width = 0;
+  let count = 0;
+  for (const chip of row.children) {
+    width += chip.getBoundingClientRect().width + (count ? gap : 0);
+    if (width > available) break;
+    count++;
+  }
+  return count;
+}
+
 export function TftLibrarySummary({ units, traits, setNumber }: SummaryProps) {
   const { t } = useI18n();
-  const [width, setWidth] = useState(0);
+  const [visible, setVisible] = useState({ traits: 0, units: 0 });
   const [peek, setPeek] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [geometry, setGeometry] = useState<{ left: number; top: number } | null>(null);
   const wrapper = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
+  const traitMeasure = useRef<HTMLDivElement>(null);
+  const unitMeasure = useRef<HTMLDivElement>(null);
   const timer = useRef<number | undefined>(undefined);
   const anchorHover = useRef(false);
   const panelHover = useRef(false);
@@ -64,8 +79,7 @@ export function TftLibrarySummary({ units, traits, setNumber }: SummaryProps) {
   const titleId = id + '-title';
   const screenSummaryId = id + '-text';
   const total = units.length + traits.length;
-  const visibleSlots = Math.max(0, Math.floor((width - 32) / 58));
-  const hidden = Math.max(0, traits.length - visibleSlots) + Math.max(0, units.length - visibleSlots);
+  const hidden = Math.max(0, traits.length - visible.traits) + Math.max(0, units.length - visible.units);
   const open = total > 0 && (pinned || peek);
 
   const clear = () => window.clearTimeout(timer.current);
@@ -81,12 +95,19 @@ export function TftLibrarySummary({ units, traits, setNumber }: SummaryProps) {
   useLayoutEffect(() => {
     const element = wrapper.current;
     if (!element) return;
-    const measure = () => setWidth(Math.floor(element.getBoundingClientRect().width));
+    const measure = () => {
+      const available = element.clientWidth - (button.current?.getBoundingClientRect().width ?? 0)
+        - (Number.parseFloat(getComputedStyle(element).columnGap) || 0);
+      const next = { traits: countFitting(traitMeasure.current, available), units: countFitting(unitMeasure.current, available) };
+      setVisible(previous => previous.traits === next.traits && previous.units === next.units ? previous : next);
+    };
     const watcher = new ResizeObserver(measure);
     measure();
     watcher.observe(element);
+    if (traitMeasure.current) watcher.observe(traitMeasure.current);
+    if (unitMeasure.current) watcher.observe(unitMeasure.current);
     return () => watcher.disconnect();
-  }, []);
+  }, [traits, units, setNumber]);
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
@@ -148,14 +169,18 @@ export function TftLibrarySummary({ units, traits, setNumber }: SummaryProps) {
     panel.current?.focus({ preventScroll: true });
   }, [pinned, geometry]);
 
-  if (total === 0) {
-    return (
-      <div ref={wrapper} className="match-tft-summary-slot flex items-center justify-center truncate text-[10px] text-[#9B9C9E]"
-        aria-label={t('library.tftSummaryEmpty')} data-testid="tft-library-summary">
-        {width >= 120 ? t('library.tftSummaryEmpty') : '—'}
-      </div>
-    );
-  }
+  if (total === 0) return null;
+
+  const traitPills = traits.map(trait => (
+    <span key={trait.apiName} title={trait.name} className={'inline-flex max-w-36 shrink-0 items-center gap-1 rounded border px-1 text-[11px] leading-[18px] ' + tierClass(trait.activeStyle)}>
+      <span className="font-mono-stats font-bold">{trait.count}</span><span className="truncate">{trait.name}</span>
+    </span>
+  ));
+  const unitPills = units.map((unit, index) => (
+    <span key={unit.championId + ':' + index} className="max-w-28 shrink-0 rounded border border-white/10 bg-white/[0.03] px-1.5 text-[#CDCECF] leading-[16px]">
+      <ChampionName unit={unit} setNumber={setNumber} compact />
+    </span>
+  ));
 
   const title = t('library.tftSummaryTitle');
   const accessibleParts = [
@@ -166,27 +191,20 @@ export function TftLibrarySummary({ units, traits, setNumber }: SummaryProps) {
   ];
 
   return (
-    <div ref={wrapper} className="match-tft-summary-slot flex h-[46px] items-center justify-end gap-1"
+    <div ref={wrapper} className="relative flex min-w-0 items-center gap-1.5"
       data-testid="tft-library-summary">
-      {visibleSlots > 0 && <div aria-hidden="true" className="min-w-0 grow space-y-1">
-        {traits.length > 0 && <div className="flex min-w-0 gap-1">
-          {traits.slice(0, visibleSlots).map(trait => (
-            <span key={trait.apiName} title={trait.name} className={'flex min-w-0 max-w-[92px] flex-1 items-center gap-0.5 rounded border px-1 text-[10px] leading-[17px] ' + tierClass(trait.activeStyle)}>
-              <span className="font-mono-stats font-bold">{trait.count}</span><span className="truncate">{trait.name}</span>
-            </span>
-          ))}
-        </div>}
-        {units.length > 0 && <div className="flex min-w-0 gap-1">
-          {units.slice(0, visibleSlots).map((unit, index) => (
-            <span key={unit.championId + ':' + index} className="min-w-0 max-w-[92px] flex-1 rounded border border-white/10 bg-white/[0.04] px-0.5 text-[#CDCECF] leading-[17px]">
-              <ChampionName unit={unit} setNumber={setNumber} compact />
-            </span>
-          ))}
-        </div>}
-      </div>}
+      {/* Measure natural chip widths, not a fixed count per breakpoint. */}
+      <div aria-hidden="true" className="pointer-events-none invisible absolute h-0 w-0 overflow-hidden">
+        <div ref={traitMeasure} className="flex w-max gap-1">{traitPills}</div>
+        <div ref={unitMeasure} className="flex w-max gap-1">{unitPills}</div>
+      </div>
+      <div aria-hidden="true" className="min-w-0 space-y-1 overflow-hidden">
+        {visible.traits > 0 && <div data-testid="tft-visible-traits" className="flex gap-1">{traitPills.slice(0, visible.traits)}</div>}
+        {visible.units > 0 && <div data-testid="tft-visible-units" className="flex gap-1">{unitPills.slice(0, visible.units)}</div>}
+      </div>
       <span id={screenSummaryId} className="sr-only">{accessibleParts.join('; ')}</span>
       <button ref={button} type="button"
-        className="grid h-8 w-[27px] max-w-full shrink-0 cursor-pointer place-items-center rounded border border-white/15 bg-white/[0.06] px-0.5 text-[10px] font-semibold text-[#CDCECF] hover:bg-white/[0.12] focus-visible:outline focus-visible:outline-[#82DBF7]"
+        className="grid h-7 w-7 max-w-full shrink-0 cursor-pointer place-items-center rounded border border-white/15 bg-white/[0.06] px-0.5 text-[10px] font-semibold text-[#CDCECF] hover:bg-white/[0.12] focus-visible:outline focus-visible:outline-[#82DBF7]"
         aria-label={title}
         aria-expanded={open}
         aria-controls={open ? id : undefined}

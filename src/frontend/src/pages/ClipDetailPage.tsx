@@ -33,7 +33,7 @@ import { buildHighlightReel, selectionRanges, buildMatchTimeline, gameTimeAt, ma
 
 const TftAugmentReviewPanel = lazy(() => import('../components/TftAugmentTools').then(m => ({ default: m.TftAugmentReviewPanel })));
 
-const tftReviewNavClass = 'inline-flex min-h-8 items-center gap-1.5 rounded-md border border-white/10 px-2.5 text-xs font-medium text-[#CDCECF] hover:bg-white/[0.08] hover:text-white focus-visible:outline focus-visible:outline-[#82DBF7]';
+const tftReviewNavClass = 'inline-flex min-h-7 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-[#C7CEDC] hover:bg-white/[0.08] hover:text-white focus-visible:outline focus-visible:outline-[#82DBF7]';
 
 interface ClipDetailPageProps {
   tftFeaturesAvailable: boolean;
@@ -72,7 +72,7 @@ export function ClipDetailPage({
   const videoRef = useRef<HTMLVideoElement>(null);
   const reviewSectionRef = useRef<HTMLElement>(null);
   const clipInspectorRef = useRef<HTMLElement>(null);
-  const [videoExpanded, setVideoExpanded] = useState(false);
+  const [videoExpanded, setVideoExpanded] = useState(true);
   const mountedRef = useRef(true);
   const activeClipIdRef = useRef(clip.id);
   const retrySeqRef = useRef(0);
@@ -483,7 +483,8 @@ export function ClipDetailPage({
   return (
     <div className="h-full flex flex-col overflow-hidden">
       {/* Top Bar */}
-      <div className={`shrink-0 px-6 py-3 border-b border-white/[0.09] bg-[#0B0E17]/58 backdrop-blur-xl flex items-center justify-between gap-4 ${tftReviewLayout ? 'max-sm:flex-wrap max-sm:px-3 max-sm:gap-2' : ''}`}>
+      <div className={`shrink-0 border-b border-white/[0.09] bg-[#0B0E17]/58 backdrop-blur-xl flex items-center justify-between ${tftReviewLayout
+        ? 'gap-2 px-3 py-1.5 sm:px-4 max-sm:flex-wrap' : 'gap-4 px-6 py-3'}`}>
         <div className="flex items-center gap-3 min-w-0">
           <button
             onClick={onBack}
@@ -562,26 +563,8 @@ export function ClipDetailPage({
         className={tftReviewLayout ? 'flex-1 min-h-0 flex flex-col overflow-y-auto overflow-x-hidden' : 'flex-1 min-h-0 flex overflow-hidden'}>
         {/* Left Player + Timeline */}
         <div className={tftReviewLayout
-          ? 'shrink-0 min-w-0 px-3 py-4 sm:px-5 flex flex-col gap-3'
+          ? 'shrink-0 min-w-0 px-2.5 py-2 sm:px-3.5 flex flex-col gap-1.5'
           : 'flex-1 min-w-0 p-5 flex flex-col gap-3.5 overflow-y-auto'}>
-          {tftReviewLayout && (
-            <nav aria-label={t('tftAugment.title')} className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => jumpTo(reviewSectionRef.current)} className={tftReviewNavClass}>
-                  <ArrowDown className="size-3.5" aria-hidden="true" />
-                  {t('tftAugment.title')}
-                </button>
-                <button type="button" onClick={() => jumpTo(clipInspectorRef.current)} className={tftReviewNavClass}>
-                  {t('clip.tftMoreTools')}
-                </button>
-              </div>
-              <button type="button" aria-pressed={videoExpanded} onClick={() => setVideoExpanded(v => !v)}
-                className={tftReviewNavClass}>
-                {videoExpanded ? <Minimize2 className="size-3.5" aria-hidden="true" /> : <Maximize2 className="size-3.5" aria-hidden="true" />}
-                {t(videoExpanded ? 'clip.tftCompactVideo' : 'clip.tftExpandVideo')}
-              </button>
-            </nav>
-          )}
           <VideoPlayer
             reviewLayout={tftReviewLayout ? (videoExpanded ? 'expanded' : 'compact') : undefined}
             src={videoSrc}
@@ -617,6 +600,25 @@ export function ClipDetailPage({
           />
 
           <EventTimeline
+            compact={tftReviewLayout}
+            compactActions={tftReviewLayout && (
+              <nav aria-label={t('tftAugment.title')} className="flex items-center gap-1">
+                <button type="button" onClick={() => jumpTo(reviewSectionRef.current)}
+                  className={`${tftReviewNavClass} text-[#A6B0F2]`}>
+                  <ArrowDown className="size-3" aria-hidden="true" />
+                  {t('tftAugment.title')}
+                </button>
+                <button type="button" onClick={() => jumpTo(clipInspectorRef.current)} className={tftReviewNavClass}>
+                  {t('clip.tftMoreTools')}
+                </button>
+                <button type="button" aria-pressed={!videoExpanded} onClick={() => setVideoExpanded(v => !v)}
+                  aria-label={t(videoExpanded ? 'clip.tftCompactVideo' : 'clip.tftExpandVideo')}
+                  title={t(videoExpanded ? 'clip.tftCompactVideo' : 'clip.tftExpandVideo')}
+                  className={tftReviewNavClass}>
+                  {videoExpanded ? <Minimize2 className="size-3.5" aria-hidden="true" /> : <Maximize2 className="size-3.5" aria-hidden="true" />}
+                </button>
+              </nav>
+            )}
             gameId={clip.gameId}
             duration={playerDuration}
             currentTime={playerTime}
@@ -659,19 +661,19 @@ export function ClipDetailPage({
             saveTrimDisabled={!canExport}
           />
 
-          <div className="flex items-center gap-4 text-[11px] text-[#9B9C9E]">
+          {(!tftReviewLayout || isTrimming) && <div className="flex items-center gap-4 text-[11px] text-[#9B9C9E]">
             <span><kbd className="font-mono-stats text-white">Space</kbd> {t('clip.shortcutPlayPause')}</span>
             <span><kbd className="font-mono-stats text-white">← / →</kbd> ±5s</span>
             {isTrimming && (
               <span><kbd className="font-mono-stats text-white">I / O</kbd> {t('clip.shortcutTrim')}</span>
             )}
-          </div>
+          </div>}
         </div>
 
         {tftReviewLayout && (
           <section ref={reviewSectionRef} tabIndex={-1} aria-label={t('tftAugment.title')}
             data-testid="tft-review-workspace"
-            className="min-w-0 scroll-mt-4 outline-none px-3 sm:px-5 pb-6">
+            className="min-w-0 scroll-mt-2 outline-none px-2.5 sm:px-3.5 pb-6">
             <Suspense fallback={<p role="status" className="text-xs text-[#9B9C9E]">{t('clip.tftLoadingReview')}</p>}>
               <TftAugmentReviewPanel
                 clipId={clip.id}

@@ -1,0 +1,494 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+
+namespace OwlRec.Plugin.TftAugments;
+
+/// <summary>Local presentation only. The view receives a completed plan and reads only frozen cached images.</summary>
+internal sealed class TftSmitchPlannerWindow : Window
+{
+    private static readonly Brush Shell = Paint("#0B0F1D"), Card = Paint("#141B2E"), Ink = Paint("#F0F3FD"),
+        Muted = Paint("#ABB7CF"), Accent = Paint("#9AE5F5"), Indigo = Paint("#B4BBFA"),
+        Divider = Paint("#2C3853"), Gain = Paint("#9CEAC5"), Bench = Paint("#F4B7C1"),
+        GainSurface = Paint("#11241F"), BenchSurface = Paint("#261C2B");
+    private static readonly FontFamily Font = new("Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI");
+    private const uint KeepZAndFocus = 0x0004 | 0x0010, KeepSize = 0x0001;
+
+    // WPF Styles and templates belong to the popup's dispatcher, unlike our frozen brushes.
+    private readonly Style _darkButton = BuildControlStyle(typeof(Button)), _darkOption = BuildControlStyle(typeof(RadioButton));
+    private readonly TftSmitchPlannerPortraits _portraits;
+    private readonly TextBlock _title = Text("", Ink, 19, true);
+    private readonly Button _close;
+    private readonly Grid _header = new() { Margin = new Thickness(17, 12, 13, 10) };
+    private readonly TextBlock _context = Text("", Muted, 12);
+    private readonly StackPanel _content = new() { Margin = new Thickness(17, 12, 17, 15) };
+    private readonly StackPanel _selection = new() { Margin = new Thickness(0, 12, 0, 0) };
+    private readonly ScrollViewer _scroll;
+    private readonly List<(string Key, Image Target, UIElement Placeholder)> _imageTargets = [];
+    private readonly Func<bool> _canActivate;
+    private HwndSource? _source;
+    private IntPtr _monitor;
+    private TftPlanOption[] _options = [];
+    private int _selectionIndex, _language;
+    private Func<string, string> _text = key => key;
+    private Action<int>? _rememberSelection;
+    private Action<double>? _fitActionColumns;
+    private bool _showDetails;
+
+    internal bool IsRecall { get; }
+
+    internal TftSmitchPlannerWindow(TftSmitchPlannerPortraits portraits, Func<bool> canActivate, bool isRecall = true)
+    {
+        _portraits = portraits;
+        _canActivate = canActivate;
+        IsRecall = isRecall;
+        Width = 530;
+        Height = 132;
+        Background = Shell;
+        Foreground = Ink;
+        FontFamily = Font;
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.NoResize;
+        ShowActivated = false;
+        ShowInTaskbar = false;
+        Topmost = true;
+        Opacity = 0;
+
+        _close = new Button { Style = _darkButton, Width = 36, Height = 36, Content = Glyph("M4 4 L12 12 M12 4 L4 12", Ink, 16) };
+        _close.Click += (_, _) => Close();
+        _title.VerticalAlignment = VerticalAlignment.Center;
+        AutomationProperties.SetHeadingLevel(_title, AutomationHeadingLevel.Level1);
+        AutomationProperties.SetLiveSetting(_context, AutomationLiveSetting.Polite);
+        _header.ColumnDefinitions.Add(new());
+        _header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        _title.Margin = new Thickness(0, 0, 10, 0);
+        _header.Children.Add(_title);
+        Grid.SetColumn(_close, 1);
+        _header.Children.Add(_close);
+        _content.Children.Add(_context);
+        _content.Children.Add(_selection);
+        _scroll = new ScrollViewer
+        {
+            Content = _content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, CanContentScroll = false,
+            Background = Shell, BorderThickness = new Thickness(0), Padding = new Thickness(0)
+        };
+        var surface = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(_header, Dock.Top);
+        surface.Children.Add(_header);
+        var line = new Border { Height = 1, Background = Divider };
+        DockPanel.SetDock(line, Dock.Top);
+        surface.Children.Add(line);
+        surface.Children.Add(_scroll);
+        Content = new Border { BorderThickness = new Thickness(1), BorderBrush = Divider, Background = Shell, Child = surface };
+        KeyboardNavigation.SetTabNavigation(this, KeyboardNavigationMode.Cycle);
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape) return;
+            e.Handled = true;
+            Close();
+        };
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,
+            new Action(() => FitWorkArea()));
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        var hwnd = new WindowInteropHelper(this).Handle;
+        const int extendedStyle = -20, toolWindow = 0x0080, noActivate = 0x08000000;
+        SetWindowLong(hwnd, extendedStyle, GetWindowLong(hwnd, extendedStyle) | toolWindow |
+            (AllowActivation() ? 0 : noActivate));
+        _source = HwndSource.FromHwnd(hwnd);
+        _source?.AddHook(OnMessage);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _source?.RemoveHook(OnMessage);
+        _source = null;
+        base.OnClosed(e);
+    }
+
+    private IntPtr OnMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        // Mouse still works on our own non-activating popup while the game keeps keyboard focus.
+        if (message != 0x0021 || AllowActivation()) return IntPtr.Zero;
+        handled = true;
+        return new IntPtr(3);
+    }
+
+    private bool AllowActivation()
+    {
+        if (IsRecall) return false;
+        try { return _canActivate(); }
+        catch (Exception) { return false; }
+    }
+
+    internal void ShowOnActiveDisplay(bool requestFocus)
+    {
+        // Locate the display before Show creates our own foreground candidate.
+        var foreground = GetForegroundWindow();
+        if (foreground != IntPtr.Zero) _monitor = MonitorFromWindow(foreground, 2);
+        if (_monitor == IntPtr.Zero && GetCursorPos(out var cursor)) _monitor = MonitorFromPoint(cursor, 2);
+        Show();
+        try { FitWorkArea(moveToMonitor: true); }
+        finally { Opacity = 1; }
+        if (requestFocus) FocusForPreparation();
+    }
+
+    internal void FocusForPreparation()
+    {
+        if (AllowActivation() && Activate()) _close.Focus();
+    }
+
+    private void FitWorkArea(bool moveToMonitor = false)
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero || !IsVisible) return;
+        if (!moveToMonitor || _monitor == IntPtr.Zero) _monitor = MonitorFromWindow(hwnd, 2);
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (_monitor == IntPtr.Zero || !GetMonitorInfo(_monitor, ref info)) return;
+        var work = info.Work;
+        if (moveToMonitor)
+            SetWindowPos(hwnd, IntPtr.Zero, work.Left + 14, work.Top + 14, 0, 0, KeepZAndFocus | KeepSize);
+        var scale = Math.Max(1, GetDpiForWindow(hwnd)) / 96d;
+        if (scale < 0.25) scale = 1; // unexpected API failure
+        var inset = Math.Min(14, Math.Max(0, Math.Min(work.Right - work.Left, work.Bottom - work.Top) / 8));
+        var width = Math.Max(1, Math.Min((int)Math.Ceiling(530 * scale), work.Right - work.Left - 2 * inset));
+        var workHeight = Math.Max(1, work.Bottom - work.Top - 2 * inset);
+        var height = Math.Min(workHeight, (int)Math.Ceiling(MeasurePopupHeight(width / scale, workHeight / scale) * scale));
+        SetWindowPos(hwnd, IntPtr.Zero, work.Right - width - inset, work.Top + inset, width, height, KeepZAndFocus);
+    }
+
+    internal double MeasurePopupHeight(double windowWidth, double maxHeight)
+    {
+        // Measure actual localized rows and the disclosure, not other options or a fake
+        // minimum card count. Account for the border/rule outside the ScrollViewer.
+        var inside = Math.Max(1, windowWidth - 2);
+        _header.Measure(new Size(inside, double.PositiveInfinity));
+        var ceiling = Math.Max(1, _showDetails ? Math.Min(594, maxHeight) : maxHeight);
+        var natural = NaturalHeight(inside);
+        if (natural > ceiling) _ = NaturalHeight(Math.Max(1, inside - SystemParameters.VerticalScrollBarWidth));
+        return Math.Min(ceiling, natural);
+
+        double NaturalHeight(double scrollWidth)
+        {
+            _fitActionColumns?.Invoke(Math.Max(1, scrollWidth - _content.Margin.Left - _content.Margin.Right));
+            _content.Measure(new Size(scrollWidth, double.PositiveInfinity));
+            return Math.Max(1, Math.Ceiling(_header.DesiredSize.Height + _content.DesiredSize.Height) + 3);
+        }
+    }
+
+    private void RefreshWindowSize()
+    {
+        if (IsVisible) FitWorkArea();
+        else Height = MeasurePopupHeight(Width, 594);
+    }
+
+    internal void Populate(int language, string state, TftPlanSearch? plan, int preferredOption,
+        Func<string, string> text, Action<int>? rememberSelection)
+    {
+        _language = language;
+        _text = text;
+        _rememberSelection = rememberSelection;
+        _options = plan?.Options ?? [];
+        _selectionIndex = Math.Clamp(preferredOption, 0, Math.Max(0, _options.Length - 1));
+        _showDetails = false;
+        Title = _title.Text = text("title");
+        _close.ToolTip = text("close");
+        AutomationProperties.SetName(_close, text("close"));
+        _context.Text = text(state);
+        _context.Foreground = state switch
+        {
+            "working" or "ready" or "recall" => Accent,
+            "clipboardBusy" or "invalid" or "wrongSet" or "catalog" or "ambiguous" or "unknown" => Bench,
+            _ => Muted
+        };
+        _selection.Children.Clear();
+        _imageTargets.Clear();
+        _fitActionColumns = null;
+        if (_options.Length > 0)
+        {
+            var notes = new StackPanel { Margin = new Thickness(0, 0, 0, 9) };
+            if (plan?.RemovedTarget == true) notes.Children.Add(Text(text("omit"), Muted, 11));
+            if (plan?.BudgetReached == true) notes.Children.Add(Text(text("partial"), Muted, 11));
+            if (notes.Children.Count > 0) _selection.Children.Add(notes);
+            var result = new StackPanel();
+            if (_options.Length > 1)
+            {
+                var choices = new System.Windows.Controls.Primitives.UniformGrid { Columns = _options.Length, Margin = new Thickness(0, 0, 0, 13) };
+                var group = "options-" + Guid.NewGuid().ToString("N");
+                for (var i = 0; i < _options.Length; i++)
+                {
+                    var index = i;
+                    var choice = new RadioButton
+                    {
+                        Style = _darkOption, GroupName = group, Content = $"{text("option")} {i + 1}",
+                        IsChecked = i == _selectionIndex,
+                        MinHeight = 36, Margin = new Thickness(i == 0 ? 0 : 6, 0, 0, 0)
+                    };
+                    choice.Checked += (_, _) =>
+                    {
+                        if (_selectionIndex == index) return;
+                        _selectionIndex = index;
+                        _rememberSelection?.Invoke(index);
+                        RenderOption(result);
+                        RefreshWindowSize();
+                    };
+                    choices.Children.Add(choice);
+                }
+                _selection.Children.Add(choices);
+            }
+            _selection.Children.Add(result);
+            RenderOption(result);
+        }
+        else if (state is "none" or "budget")
+        {
+            _selection.Children.Add(Text(text("assumptions"), Muted, 12));
+        }
+        _scroll.ScrollToTop();
+        RefreshWindowSize();
+    }
+
+    private void RenderOption(StackPanel target)
+    {
+        target.Children.Clear();
+        _imageTargets.Clear();
+        var option = _options[_selectionIndex];
+        var heading = Text(string.Format(_text("goal"), option.Traits.Length, TftSmitchPlannerLogic.RequiredTraits), Ink, 15, true);
+        AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
+        target.Children.Add(heading);
+        var condition = Text(_text("condition"), Muted, 12);
+        condition.Margin = new Thickness(0, 4, 0, 12);
+        target.Children.Add(condition);
+
+        var swaps = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        var add = UnitGroup(true, option.Added);
+        var bench = UnitGroup(false, option.Removed);
+        swaps.Children.Add(add);
+        swaps.Children.Add(bench);
+        var stacked = false;
+        void ArrangeGroups(double available, bool force = false)
+        {
+            var stack = available > 0 && available < 380;
+            if (!force && stack == stacked) return;
+            stacked = stack;
+            swaps.ColumnDefinitions.Clear();
+            swaps.RowDefinitions.Clear();
+            swaps.ColumnDefinitions.Add(new());
+            swaps.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            if (stacked) swaps.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            else swaps.ColumnDefinitions.Add(new());
+            Grid.SetRow(bench, stacked ? 1 : 0);
+            Grid.SetColumn(bench, stacked ? 0 : 1);
+            bench.Margin = stacked ? new Thickness(0, 7, 0, 0) : new Thickness(8, 0, 0, 0);
+        }
+        ArrangeGroups(ActualWidth - 36, force: true);
+        _fitActionColumns = width => ArrangeGroups(width);
+        swaps.SizeChanged += (_, e) => ArrangeGroups(e.NewSize.Width);
+        target.Children.Add(swaps);
+
+        var expand = new Button
+        {
+            Style = _darkButton, Padding = new Thickness(9, 6, 9, 6), HorizontalAlignment = HorizontalAlignment.Left,
+            Content = _text("details"), MinHeight = 32, Margin = new Thickness(0, 2, 0, 0)
+        };
+        var details = new StackPanel { Margin = new Thickness(1, 8, 1, 0), Visibility = _showDetails ? Visibility.Visible : Visibility.Collapsed };
+        details.Children.Add(Text(_text("units"), Indigo, 12, true));
+        details.Children.Add(Text(string.Join("  ·  ", option.Units.Select(UnitName)), Ink, 12));
+        var traitHeading = Text(_text("traits"), Indigo, 12, true);
+        traitHeading.Margin = new Thickness(0, 8, 0, 3);
+        details.Children.Add(traitHeading);
+        var traits = new WrapPanel();
+        foreach (var trait in option.Traits)
+            traits.Children.Add(new Border
+            {
+                Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(0, 0, 5, 4), CornerRadius = new CornerRadius(4),
+                Background = Card, Child = Text(_language == 2 ? trait.English : trait.Chinese, Ink, 11)
+            });
+        details.Children.Add(traits);
+        var assumptions = Text(_text("assumptions"), Muted, 11);
+        assumptions.Margin = new Thickness(0, 6, 0, 0);
+        details.Children.Add(assumptions);
+        var credits = Text(_text("data") + "  ·  " + _text("art"), Muted, 11);
+        credits.Margin = new Thickness(0, 5, 0, 0);
+        details.Children.Add(credits);
+        void RenderExpand()
+        {
+            details.Visibility = _showDetails ? Visibility.Visible : Visibility.Collapsed;
+            expand.Content = _text(_showDetails ? "hideDetails" : "details");
+        }
+        expand.Click += (_, _) =>
+        {
+            _showDetails = !_showDetails;
+            RenderExpand();
+            RefreshWindowSize();
+            if (_showDetails) details.BringIntoView();
+        };
+        RenderExpand();
+        target.Children.Add(expand);
+        target.Children.Add(details);
+        RefreshPortraits();
+    }
+
+    private Border UnitGroup(bool add, IReadOnlyList<TftPlanUnit> units)
+    {
+        var tint = add ? Gain : Bench;
+        var rows = new StackPanel();
+        var title = new DockPanel { Margin = new Thickness(0, 0, 0, 7) };
+        var sign = Glyph(add ? "M3 8 L13 8 M8 3 L8 13" : "M3 8 L13 8", tint, 17);
+        sign.Margin = new Thickness(0, 0, 6, 0);
+        DockPanel.SetDock(sign, Dock.Left);
+        title.Children.Add(sign);
+        var label = Text(_text(add ? "field" : "bench"), tint, 13, true);
+        AutomationProperties.SetHeadingLevel(label, AutomationHeadingLevel.Level3);
+        title.Children.Add(label);
+        rows.Children.Add(title);
+        if (units.Count == 0) rows.Children.Add(Text(_text(add ? "fieldNone" : "benchNone"), Muted, 11));
+        foreach (var unit in units)
+        {
+            var name = UnitName(unit);
+            var row = new DockPanel { Margin = new Thickness(0, 2, 0, 5), MinHeight = 38 };
+            var art = new Grid { Width = 34, Height = 34, ClipToBounds = true };
+            var initial = new DecorativeInitial
+            {
+                Text = System.Globalization.StringInfo.GetNextTextElement(name), Foreground = Muted, FontSize = 13,
+                FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+            };
+            var image = new DecorativePortrait { Stretch = Stretch.UniformToFill, Visibility = Visibility.Collapsed, Focusable = false };
+            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+            art.Children.Add(initial);
+            art.Children.Add(image);
+            var tile = new Border
+            {
+                Background = Shell, BorderThickness = new Thickness(1), BorderBrush = Divider,
+                CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 8, 0), Child = art,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(tile, Dock.Left);
+            row.Children.Add(tile);
+            var visibleName = Text(name, Ink, 12, true);
+            visibleName.VerticalAlignment = VerticalAlignment.Center;
+            AutomationProperties.SetName(visibleName, name);
+            row.Children.Add(visibleName);
+            rows.Children.Add(row);
+            _imageTargets.Add((unit.Key, image, initial));
+        }
+        return new Border
+        {
+            Background = add ? GainSurface : BenchSurface, CornerRadius = new CornerRadius(7), BorderBrush = Divider,
+            BorderThickness = new Thickness(1), Padding = new Thickness(10, 8, 10, 7), Child = rows
+        };
+    }
+
+    internal void RefreshPortraits()
+    {
+        foreach (var (key, target, placeholder) in _imageTargets)
+        {
+            if (target.Source is not null || _portraits.Find(key) is not { } image) continue;
+            target.Source = image;
+            target.Visibility = Visibility.Visible;
+            placeholder.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private string UnitName(TftPlanUnit unit) => _language == 2 ? unit.English : unit.Chinese;
+
+    private sealed class DecorativePortrait : Image
+    {
+        protected override System.Windows.Automation.Peers.AutomationPeer? OnCreateAutomationPeer() => null;
+    }
+
+    private sealed class DecorativeInitial : TextBlock
+    {
+        protected override System.Windows.Automation.Peers.AutomationPeer? OnCreateAutomationPeer() => null;
+    }
+
+    private static TextBlock Text(string value, Brush color, double size, bool bold = false) => new()
+    {
+        Text = value, Foreground = color, FontSize = size, TextWrapping = TextWrapping.Wrap,
+        FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal
+    };
+
+    private static System.Windows.Shapes.Path Glyph(string data, Brush stroke, int size) => new()
+    {
+        Data = Geometry.Parse(data), Stroke = stroke, StrokeThickness = 1.7, Width = size, Height = size,
+        Stretch = Stretch.None, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
+    };
+
+    private static Brush Paint(string hex)
+    {
+        var brush = (Brush)new BrushConverter().ConvertFromInvariantString(hex)!;
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Style BuildControlStyle(Type type)
+    {
+        var style = new Style(type);
+        style.Setters.Add(new Setter(Control.BackgroundProperty, Card));
+        style.Setters.Add(new Setter(Control.BorderBrushProperty, Divider));
+        style.Setters.Add(new Setter(Control.ForegroundProperty, Ink));
+        style.Setters.Add(new Setter(Control.FontFamilyProperty, Font));
+        style.Setters.Add(new Setter(Control.FontSizeProperty, 12d));
+        style.Setters.Add(new Setter(Control.FontWeightProperty, FontWeights.SemiBold));
+        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+        style.Setters.Add(new Setter(CursorProperty, Cursors.Hand));
+        style.Setters.Add(new Setter(FocusVisualStyleProperty, null));
+        style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Center));
+        style.Setters.Add(new Setter(Control.VerticalContentAlignmentProperty, VerticalAlignment.Center));
+
+        var frame = new FrameworkElementFactory(typeof(Border), "Frame");
+        frame.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+        frame.SetBinding(Border.BackgroundProperty, TemplateBinding("Background"));
+        frame.SetBinding(Border.BorderBrushProperty, TemplateBinding("BorderBrush"));
+        frame.SetBinding(Border.BorderThicknessProperty, TemplateBinding("BorderThickness"));
+        frame.SetBinding(Border.PaddingProperty, TemplateBinding("Padding"));
+        var content = new FrameworkElementFactory(typeof(ContentPresenter));
+        content.SetBinding(ContentPresenter.ContentProperty, TemplateBinding("Content"));
+        content.SetBinding(HorizontalAlignmentProperty, TemplateBinding("HorizontalContentAlignment"));
+        content.SetBinding(VerticalAlignmentProperty, TemplateBinding("VerticalContentAlignment"));
+        frame.AppendChild(content);
+        var template = new ControlTemplate(type) { VisualTree = frame };
+        AddState(IsMouseOverProperty, Paint("#202C47"), Paint("#536684"));
+        if (type == typeof(RadioButton))
+            AddState(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, Paint("#242A4C"), Indigo);
+        AddState(System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Paint("#111929"), Accent);
+        AddState(IsKeyboardFocusedProperty, Paint("#18243B"), Accent);
+        style.Setters.Add(new Setter(Control.TemplateProperty, template));
+        return style;
+
+        static Binding TemplateBinding(string property) =>
+            new(property) { RelativeSource = RelativeSource.TemplatedParent };
+        void AddState(DependencyProperty property, Brush background, Brush border)
+        {
+            var state = new Trigger { Property = property, Value = true };
+            state.Setters.Add(new Setter(Border.BackgroundProperty, background, "Frame"));
+            state.Setters.Add(new Setter(Border.BorderBrushProperty, border, "Frame"));
+            template.Triggers.Add(state);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] private struct MonitorInfo { public int Size; public NativeRect Bounds, Work; public int Flags; }
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint point);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(NativePoint point, uint flags);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hwnd, int index, int value);
+}

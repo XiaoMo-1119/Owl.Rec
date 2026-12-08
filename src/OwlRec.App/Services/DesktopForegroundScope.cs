@@ -17,20 +17,30 @@ internal sealed class DesktopForegroundScope(Action changed) : IDisposable
         return _subscription != IntPtr.Zero;
     }
 
-    internal static bool IsEligible(string? activeGame, bool allowGame)
+    internal static bool IsMainProcessForeground() => GetForegroundProcessId() == Environment.ProcessId;
+
+    internal static bool IsPlannerGameForeground(string? activeGame, bool listening)
     {
-        var hwnd = GetForegroundWindow();
-        if (hwnd == IntPtr.Zero) return false;
-        GetWindowThreadProcessId(hwnd, out var pid);
-        if (pid == Environment.ProcessId) return true;
-        if (!allowGame || pid == 0) return false;
+        var pid = GetForegroundProcessId();
+        if (!listening || pid == 0 || pid == Environment.ProcessId) return false;
         try
         {
             using var process = Process.GetProcessById((int)pid);
-            return IsEligibleGame(process.ProcessName, activeGame);
+            return IsPlannerShortcutScope(listening, ownProcess: false, process.ProcessName, activeGame);
         }
         catch { return false; }
     }
+
+    private static uint GetForegroundProcessId()
+    {
+        var hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero) return 0;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        return pid;
+    }
+
+    internal static bool IsPlannerShortcutScope(bool listening, bool ownProcess, string? executable, string? activeGame) =>
+        listening && !ownProcess && IsEligibleGame(executable, activeGame);
 
     internal static bool IsEligibleGame(string? executable, string? activeGame) =>
         string.Equals(executable, "TFTClient-Win64-Shipping", StringComparison.OrdinalIgnoreCase) ||
@@ -49,4 +59,18 @@ internal sealed class DesktopForegroundScope(Action changed) : IDisposable
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool UnhookWinEvent(IntPtr hook);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+}
+
+// Keeps the active Settings popup alone: only exiting an actual TFT foreground scope
+// requests recall dismissal; the optional plugin owns deciding if its window is a recall.
+internal sealed class DesktopPlannerForegroundTransition
+{
+    private bool _wasTftForeground;
+
+    internal bool Update(bool isTftForeground)
+    {
+        var needsDismissal = _wasTftForeground && !isTftForeground;
+        _wasTftForeground = isTftForeground;
+        return needsDismissal;
+    }
 }

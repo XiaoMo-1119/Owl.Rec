@@ -48,12 +48,16 @@ public partial class MainWindow : Window
     private Type? _desktopPlannerType;
     private Action<Func<string?>?, Func<bool>, string?, bool>? _openDesktopPlanner;
     private Action? _clearDesktopPlanner;
+    private Action? _dismissDesktopPlannerRecall;
     private Func<string?, string[]>? _describeDesktopPlanner;
     private bool _desktopPlannerShortcutRegistered;
     private int _desktopPlannerPluginOperations;
     private DesktopForegroundScope? _desktopPlannerFocus;
+    private readonly DesktopPlannerForegroundTransition _desktopPlannerForeground = new();
     private bool _desktopPlannerScopeListening;
     private bool _desktopPlannerShortcutConflict;
+    private string? _lastCheckedPlannerShortcut;
+    private System.Windows.Threading.DispatcherTimer? _desktopPlannerCaptureTimer;
     private string? _desktopPlannerLastGameId;
     private HwndSource? _hwndSource;
     private bool _isExiting;
@@ -130,7 +134,14 @@ public partial class MainWindow : Window
         _orchestrator.StatusChanged += OnStatusChanged;
         _orchestrator.TftPluginAvailabilityChanged += available => _ = Dispatcher.BeginInvoke(RefreshDesktopPlannerRegistration);
         Activated += (_, _) => RefreshDesktopPlannerRegistration();
-        Deactivated += (_, _) => RefreshDesktopPlannerRegistration();
+        Deactivated += (_, _) =>
+        {
+            EndDesktopPlannerShortcutCapture();
+            // Explicit Settings can display a recall when preparation is blocked, even with the hotkey Off.
+            // Interactive pre-match windows are excluded by the optional plugin's dismiss contract.
+            if (!_desktopPlannerShortcutRegistered) DismissDesktopPlannerRecall();
+            RefreshDesktopPlannerRegistration();
+        };
         _orchestrator.ToastRequested += OnToastRequested;
         _orchestrator.GameExecutableSeen += OnGameExecutableSeen;
         _orchestrator.ModePromptRequested += OnModePromptRequested;
@@ -327,6 +338,10 @@ public partial class MainWindow : Window
             var clear = type.GetMethod("Clear")?.CreateDelegate<Action>();
             var describe = type.GetMethod("Describe")?.CreateDelegate<Func<string?, string[]>>();
             if (open is null || clear is null || describe is null) return false;
+            // Optional ABI for older helper packages. Never substitute Clear, which forgets the saved plan.
+            var dismissRecall = type.GetMethod("DismissRecall", Type.EmptyTypes);
+            if (dismissRecall is { IsStatic: true, ContainsGenericParameters: false } && dismissRecall.ReturnType == typeof(void))
+                _dismissDesktopPlannerRecall = dismissRecall.CreateDelegate<Action>();
             _desktopPlannerType = type;
             _openDesktopPlanner = open;
             _clearDesktopPlanner = clear;
@@ -343,22 +358,31 @@ public partial class MainWindow : Window
         return description is { Length: 2 } ? new { label = description[0], hint = description[1], shortcutConflict = _desktopPlannerShortcutConflict } : null;
     }
 
-    private bool DesktopPlannerHasFocus() => DesktopForegroundScope.IsEligible(
+    private bool DesktopPlannerHasFocus() => DesktopForegroundScope.IsPlannerGameForeground(
         _orchestrator.GetStatusSnapshot().ActiveGameId, _desktopPlannerScopeListening);
 
     private void DesktopPlannerFocusChanged()
     {
         if (_isExiting || _desktopPlannerPluginOperations != 0) return;
         if (Dispatcher.CheckAccess()) RefreshDesktopPlannerRegistration();
-        else _ = Dispatcher.BeginInvoke(RefreshDesktopPlannerRegistration);
+        else _ = Dispatcher.InvokeAsync(RefreshDesktopPlannerRegistration, System.Windows.Threading.DispatcherPriority.Send);
     }
 
     internal void RefreshDesktopPlannerRegistration()
     {
         if (_isExiting) return;
+        if (_desktopPlannerCaptureTimer is not null)
+        {
+            if (!_orchestrator.TftPluginFeaturesAvailable) EndDesktopPlannerShortcutCapture();
+            return;
+        }
         var settings = _orchestrator.CurrentSettings;
         var shortcut = settings.TftDesktopPlannerShortcut;
-        _desktopPlannerShortcutConflict = false;
+        if (!string.Equals(_lastCheckedPlannerShortcut, shortcut, StringComparison.Ordinal))
+        {
+            _lastCheckedPlannerShortcut = shortcut;
+            _desktopPlannerShortcutConflict = false;
+        }
         if (!GlobalHotkeyService.IsDesktopPlannerShortcut(shortcut) || !BindDesktopPlanner())
         {
             StopDesktopPlannerShortcut();
@@ -375,7 +399,19 @@ public partial class MainWindow : Window
         _desktopPlannerScopeListening = _desktopPlannerFocus.TryStart();
         var focused = DesktopPlannerHasFocus();
         _desktopPlannerShortcutRegistered = _hotkeys?.SetDesktopPlannerShortcut(focused ? shortcut : null) == true;
-        _desktopPlannerShortcutConflict = focused && _hotkeys is not null && !_desktopPlannerShortcutRegistered;
+        UpdateDesktopPlannerForeground(focused);
+        if (focused && _hotkeys is not null) _desktopPlannerShortcutConflict = !_desktopPlannerShortcutRegistered;
+    }
+
+    private void UpdateDesktopPlannerForeground(bool isTftForeground)
+    {
+        if (_desktopPlannerForeground.Update(isTftForeground)) DismissDesktopPlannerRecall();
+    }
+
+    private void DismissDesktopPlannerRecall()
+    {
+        try { _dismissDesktopPlannerRecall?.Invoke(); }
+        catch (InvalidOperationException) { /* A WPF recall window may already be closing on focus loss. */ }
     }
 
     private void StopDesktopPlannerShortcut()
@@ -385,11 +421,54 @@ public partial class MainWindow : Window
         _desktopPlannerScopeListening = false;
         _desktopPlannerFocus?.Dispose();
         _desktopPlannerFocus = null;
+        UpdateDesktopPlannerForeground(false);
+    }
+
+    internal bool SetDesktopPlannerShortcutCapture(bool begin)
+    {
+        if (!begin)
+        {
+            EndDesktopPlannerShortcutCapture();
+            return true;
+        }
+        // Only relinquish hotkeys for an explicit edit in the foreground main window.
+        if (_isExiting || !IsActive || !DesktopForegroundScope.IsMainProcessForeground() ||
+            _hotkeys is not { ModePickerActive: false } || !BindDesktopPlanner()) return false;
+        if (_desktopPlannerCaptureTimer is not null) return true;
+        StopDesktopPlannerShortcut();
+        _hotkeys.SetPrimaryCaptureSuspended(true, _orchestrator.CurrentSettings.Hotkeys);
+        _desktopPlannerCaptureTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(22) };
+        _desktopPlannerCaptureTimer.Tick += (_, _) => EndDesktopPlannerShortcutCapture();
+        _desktopPlannerCaptureTimer.Start();
+        return true;
+    }
+
+    private void EndDesktopPlannerShortcutCapture()
+    {
+        if (_desktopPlannerCaptureTimer is null) return;
+        _desktopPlannerCaptureTimer.Stop();
+        _desktopPlannerCaptureTimer = null;
+        if (_isExiting) return;
+        _hotkeys?.SetPrimaryCaptureSuspended(false, _orchestrator.CurrentSettings.Hotkeys);
+        RefreshDesktopPlannerRegistration();
+    }
+
+    internal object ValidateDesktopPlannerShortcut(string? combo)
+    {
+        if (_isExiting || !IsActive || !DesktopForegroundScope.IsMainProcessForeground() ||
+            _hotkeys is null || !BindDesktopPlanner()) return new { outcome = "unavailable" };
+        if (!DesktopPlannerShortcut.TryParse(combo, out var binding)) return new { outcome = "invalid" };
+        var settings = _orchestrator.CurrentSettings;
+        if (GlobalHotkeyService.ConflictsWithDesktopPlanner(binding.Canonical, settings.Hotkeys, settings.TftRerollHotkey, settings.TftBuyXpHotkey))
+            return new { outcome = "conflict" };
+        if (!_hotkeys.CanRegisterDesktopPlannerShortcut(binding)) return new { outcome = "unavailable" };
+        return new { outcome = "accepted", shortcut = binding.Canonical };
     }
 
     internal void BeginDesktopPluginOperation()
     {
         _desktopPlannerPluginOperations++;
+        EndDesktopPlannerShortcutCapture();
         StopDesktopPlannerShortcut();
         ClearDesktopPlanner();
     }
@@ -404,6 +483,7 @@ public partial class MainWindow : Window
     {
         _clearDesktopPlanner?.Invoke();
         _clearDesktopPlanner = null;
+        _dismissDesktopPlannerRecall = null;
         _describeDesktopPlanner = null;
         _openDesktopPlanner = null;
         _desktopPlannerType = null;
@@ -411,12 +491,14 @@ public partial class MainWindow : Window
 
     internal bool OpenDesktopPlanner(bool toggle = false)
     {
-        if (_isExiting || (toggle && (!_desktopPlannerShortcutRegistered || !DesktopPlannerHasFocus())) || !BindDesktopPlanner()) return false;
+        if (_isExiting || (toggle && (!_desktopPlannerShortcutRegistered || !DesktopPlannerHasFocus())) ||
+            (!toggle && (!IsActive || !DesktopForegroundScope.IsMainProcessForeground())) || !BindDesktopPlanner()) return false;
         try
         {
-            var read = DesktopCompanionPermission.CreateClipboardReader(CanPrepareDesktopPlan,
+            Func<bool> canPrepare = toggle ? static () => false : CanPrepareDesktopPlan;
+            var read = DesktopCompanionPermission.CreateClipboardReader(canPrepare,
                 () => System.Windows.Clipboard.GetText(TextDataFormat.UnicodeText));
-            _openDesktopPlanner?.Invoke(read, CanPrepareDesktopPlan, _orchestrator.CurrentSettings.Language, toggle);
+            _openDesktopPlanner?.Invoke(read, canPrepare, _orchestrator.CurrentSettings.Language, toggle);
             return true;
         }
         catch (Exception) { return false; }
@@ -1271,6 +1353,7 @@ public partial class MainWindow : Window
     {
         PersistWindowBoundsNow();
         _isExiting = true;
+        EndDesktopPlannerShortcutCapture();
         _hwndSource?.RemoveHook(WindowProcHook);
         StopDesktopPlannerShortcut();
         _hotkeys?.Dispose();

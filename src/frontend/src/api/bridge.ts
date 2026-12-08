@@ -253,6 +253,10 @@ export const api = {
   getClip: (clipId: string) => bridge.invoke<ClipRecord | null>('clips:get', { clipId }),
   getTftDesktopPlannerStatus: () => bridge.invoke<{ label: string; hint: string; shortcutConflict: boolean } | null>('tft-augments:desktopPlannerStatus'),
   openTftDesktopPlanner: () => bridge.invoke<boolean>('tft-augments:openDesktopPlanner'),
+  setTftDesktopPlannerShortcutCapture: (begin: boolean) => bridge.invoke<boolean | null>('tft-augments:desktopPlannerShortcutCapture', { begin }),
+  validateTftDesktopPlannerShortcut: (shortcut: string) => bridge.invoke<
+    { outcome: 'accepted'; shortcut: string } | { outcome: 'invalid' | 'conflict' | 'unavailable' } | null
+  >('tft-augments:validateDesktopPlannerShortcut', { shortcut }),
   getTftAugmentStatus: () => bridge.invoke<boolean>('tft-augments:status'),
   getTftOptionalUiStatus: () => bridge.invoke<boolean>('tft-augments:uiStatus'),
   getTftFeatureIntro: () => bridge.invoke<string | null>('tft-augments:featureIntro'),

@@ -153,17 +153,16 @@ public class TftSmitchPlannerTests
         {
             try
             {
-                const System.Reflection.BindingFlags nonPublic = System.Reflection.BindingFlags.NonPublic;
-                var type = typeof(TftSmitchPlannerExtension).GetNestedType("PlannerWindow", nonPublic)!;
-                var panel = Activator.CreateInstance(type, nonPublic: true)!;
+                var panel = new TftSmitchPlannerWindow(new TftSmitchPlannerPortraits("unused", "unused"), () => false);
                 try
                 {
-                    type.GetMethod("Populate", nonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(panel, [0, "prepare", null]);
-                    Assert.Equal(false, type.GetProperty("ShowActivated")!.GetValue(panel));
-                    Assert.Equal(false, type.GetProperty("IsVisible")!.GetValue(panel));
-                    Assert.Equal("斯米奇解鎖規劃", type.GetProperty("Title")!.GetValue(panel));
+                    panel.Populate(0, "prepare", null, 0, key => TftSmitchPlannerExtension.Text(key, 0), null);
+                    Assert.False(panel.ShowActivated);
+                    Assert.False(panel.IsVisible);
+                    Assert.False(panel.ShowInTaskbar);
+                    Assert.Equal("斯米奇解鎖規劃", panel.Title);
                 }
-                finally { type.GetMethod("Close")!.Invoke(panel, null); }
+                finally { panel.Close(); }
             }
             catch (Exception ex) { error = ex; }
         }) { IsBackground = true };

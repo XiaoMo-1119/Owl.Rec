@@ -13,7 +13,7 @@ internal static class TftBridgePolicy
 
     internal static object? UnavailableResult(string method) => method switch
     {
-        "tft-augments:reanalyze" or "tft-augments:openDesktopPlanner" => false,
+        "tft-augments:reanalyze" or "tft-augments:openDesktopPlanner" or "tft-augments:desktopPlannerShortcutCapture" => false,
         "tft-augments:reanalyzeComps" => "noEvidence",
         "tft-augments:openWindow" or "tft-augments:seek" => new { ok = false },
         _ => null

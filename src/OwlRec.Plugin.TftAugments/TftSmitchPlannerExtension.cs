@@ -2,9 +2,6 @@ using System.IO;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Interop;
-using System.Windows.Media;
 
 namespace OwlRec.Plugin.TftAugments;
 
@@ -13,11 +10,15 @@ public static class TftSmitchPlannerExtension
 {
     private static readonly HttpClient CatalogHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
     private const string CatalogUrl = "https://www.chokomkp.com/data/s19/site-data.json";
-    private static PlannerWindow? _window;
+    private static TftSmitchPlannerWindow? _window;
+    private static readonly TftSmitchPlannerPortraits Portraits = new();
+    private static CancellationTokenSource? _portraitCancellation;
+    private static Task? _portraitWarm;
     private static TftPlanCatalog? _catalog;
     private static DateTimeOffset _catalogAt;
     private static readonly TimeSpan CatalogLifetime = TimeSpan.FromHours(6);
     private static TftPlanSearch? _savedPlan;
+    private static int _savedOption;
     private static CancellationTokenSource? _preparation;
     private static int _request;
 
@@ -31,25 +32,38 @@ public static class TftSmitchPlannerExtension
     // Null clipboard delegate means recall only. This method cannot request clipboard access on its own.
     public static void Open(Func<string?>? readClipboard, Func<bool> canPrepare, string? language, bool toggle)
     {
-        if (toggle && _window is not null) { _window.Close(); return; }
+        var isRecall = toggle || readClipboard is null;
+        if (toggle && _window is { IsRecall: true }) { _window.Close(); return; }
+        // Do not reuse a nonactivating game handle for a later interactive Settings request,
+        // or an interactive handle for a live shortcut after entering TFT.
+        if (_window is { } existing && existing.IsRecall != isRecall) existing.Close();
         if (DateTimeOffset.UtcNow - _catalogAt >= CatalogLifetime) _savedPlan = null;
         var lang = language == "en" ? 2 : language == "zh-CN" ? 1 : 0;
         CancelPreparation();
-        if (_window is null)
+        var show = _window is null;
+        if (show)
         {
-            _window = new PlannerWindow();
+            _window = new TftSmitchPlannerWindow(Portraits, canPrepare, isRecall);
             _window.Closed += (_, _) =>
             {
                 _window = null;
                 CancelPreparation();
             };
-            _window.Show();
-            _window.PlaceOnCursorMonitor();
+        }
+
+        // Explicit Settings is interactive; a live-match shortcut is always recall-only.
+        if (isRecall) readClipboard = null;
+        void Display(string state, TftPlanSearch? plan = null)
+        {
+            Present(lang, state, plan);
+            if (show) _window?.ShowOnActiveDisplay(requestFocus: !isRecall);
+            else if (!isRecall) _window?.FocusForPreparation();
         }
 
         if (readClipboard is null)
         {
-            Present(lang, _savedPlan is null ? "prepare" : "recall", _savedPlan);
+            CancelPortraitWarm();
+            Display(_savedPlan is null ? "prepare" : "recall", _savedPlan);
             return;
         }
 
@@ -57,19 +71,19 @@ public static class TftSmitchPlannerExtension
         try { code = readClipboard(); }
         catch (OperationCanceledException)
         {
-            Present(lang, _savedPlan is null ? "prepare" : "recall", _savedPlan);
+            Display(_savedPlan is null ? "prepare" : "recall", _savedPlan);
             return;
         }
-        catch (COMException) { Present(lang, "clipboardBusy", null); return; }
-        catch (ExternalException) { Present(lang, "clipboardBusy", null); return; }
+        catch (COMException) { Display("clipboardBusy", null); return; }
+        catch (ExternalException) { Display("clipboardBusy", null); return; }
 
         var decoded = TftSmitchPlannerLogic.Decode(code);
         if (decoded.Error != TftPlanImportError.None)
         {
-            Present(lang, decoded.Error == TftPlanImportError.WrongSet ? "wrongSet" : "invalid", null);
+            Display(decoded.Error == TftPlanImportError.WrongSet ? "wrongSet" : "invalid", null);
             return;
         }
-        Present(lang, "working", null);
+        Display("working", null);
         var cts = _preparation = new CancellationTokenSource();
         // Only parsed unit IDs cross the async boundary, never raw clipboard text.
         _ = PrepareAsync(decoded.Codes, canPrepare, lang, _request, cts.Token);
@@ -79,7 +93,16 @@ public static class TftSmitchPlannerExtension
     {
         CancelPreparation();
         _savedPlan = null;
+        _savedOption = 0;
+        CancelPortraitWarm();
         _window?.Close();
+    }
+
+    // Optional host callback when the confirmed TFT foreground window loses scope.
+    // Dismiss just the recall UI; the pre-match plan stays available for the next shortcut.
+    public static void DismissRecall()
+    {
+        if (_window is { IsRecall: true } recall) recall.Close();
     }
 
     private static void CancelPreparation()
@@ -135,7 +158,12 @@ public static class TftSmitchPlannerExtension
             var plan = await Task.Run(() => TftSmitchPlannerLogic.Find(catalog, input.Units, ct), ct);
             if (request != _request || ct.IsCancellationRequested) return;
             if (!canPrepare()) { Present(lang, _savedPlan is null ? "prepare" : "recall", _savedPlan); return; }
-            if (plan.Options.Length > 0) _savedPlan = plan;
+            if (plan.Options.Length > 0)
+            {
+                _savedPlan = plan;
+                _savedOption = 0;
+                WarmPortraits(canPrepare);
+            }
             Present(lang, plan.Options.Length > 0 ? "ready" : plan.BudgetReached ? "budget" : "none", plan);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -146,15 +174,45 @@ public static class TftSmitchPlannerExtension
         }
     }
 
-    private static void Present(int lang, string state, TftPlanSearch? plan) => _window?.Populate(lang, state, plan);
+    private static void Present(int lang, string state, TftPlanSearch? plan) =>
+        _window?.Populate(lang, state, plan, ReferenceEquals(plan, _savedPlan) ? _savedOption : 0, key => Text(key, lang),
+            index => { if (ReferenceEquals(plan, _savedPlan)) _savedOption = index; });
+
+    internal static string Text(string key, int lang) => Ui[key][lang];
+
+    private static void WarmPortraits(Func<bool> canPrepare)
+    {
+        if (_window is not { } view || _portraitWarm is { IsCompleted: false }) return;
+        var dispatcher = view.Dispatcher;
+        var cts = _portraitCancellation = new CancellationTokenSource();
+        _portraitWarm = Task.Run(async () =>
+        {
+            try
+            {
+                await Portraits.WarmAsync(canPrepare, () => dispatcher.BeginInvoke(new Action(() => _window?.RefreshPortraits())),
+                    cts.Token).ConfigureAwait(false);
+            }
+            catch (Exception) { /* Optional art must never interrupt the saved plan. */ }
+            finally
+            {
+                _ = dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (ReferenceEquals(_portraitCancellation, cts)) _portraitCancellation = null;
+                    cts.Dispose();
+                }));
+            }
+        });
+    }
+
+    private static void CancelPortraitWarm() => _portraitCancellation?.Cancel();
 
     private static readonly Dictionary<string, string[]> Ui = new()
     {
         ["title"] = ["斯米奇解鎖規劃", "斯米奇解锁规划", "Smeech unlock planner"],
-        ["settingsHint"] = ["賽前複製陣容碼，再按開啟或使用快捷鍵。對局中只顯示先前的方案，不讀剪貼簿。", "赛前复制阵容码，再点击打开或使用快捷键。对局中只显示先前的方案，不读剪贴板。", "Copy a team code before playing, then open the planner or use its shortcut. During a match it only shows your earlier plan without reading the clipboard."],
+        ["settingsHint"] = ["在對局前複製 S19 陣容碼，然後從設定開啟規劃器。快捷鍵只在對局中顯示已準備的方案，不讀取剪貼簿。", "在对局前复制 S19 阵容码，然后从设置打开规划器。快捷键只在对局中显示已准备的方案，不读取剪贴板。", "Copy a Set 19 team code before playing, then open the planner from Settings. In a TFT match the shortcut only shows your saved plan and never reads the clipboard."],
         ["close"] = ["關閉", "关闭", "Close"],
         ["prepare"] = ["尚未準備方案。請在對局開始前複製 S19 陣容碼，再開啟規劃器。", "尚未准备方案。请在对局开始前复制 S19 阵容码，再打开规划器。", "No prepared plan. Copy a Set 19 team code and open the planner before entering a match."],
-        ["recall"] = ["顯示賽前準備的方案。對局中不讀取剪貼簿、不重新計算。", "显示赛前准备的方案。对局中不读取剪贴板、不重新计算。", "Showing the pre-match plan. No clipboard access or recalculation during the match."],
+        ["recall"] = ["賽前方案｜不讀剪貼簿，不重新計算。", "赛前方案｜不读剪贴板，不重新计算。", "Saved pre-match plan  ·  no clipboard access or recalculation."],
         ["clipboardBusy"] = ["暫時讀不到剪貼簿。請重新複製後再試。", "暂时无法读取剪贴板。请重新复制后再试。", "The clipboard is temporarily unavailable. Copy again and retry."],
         ["invalid"] = ["沒有讀到正確的陣容碼。請只複製遊戲的完整陣容碼。", "没有读到正确的阵容码。请只复制游戏的完整阵容码。", "No valid team code found. Copy only the entire team code from the game."],
         ["wrongSet"] = ["這個陣容碼不是 S19。", "这个阵容码不是 S19。", "This team code is not for Set 19."],
@@ -162,7 +220,7 @@ public static class TftSmitchPlannerExtension
         ["ambiguous"] = ["陣容碼有棋子共用同一代號，無法確認是哪一隻。", "阵容码中有棋子共用代号，无法确定是哪一只。", "The code has an ambiguous champion ID and cannot be verified."],
         ["working"] = ["正在建立賽前方案…", "正在建立赛前方案…", "Preparing the pre-match plan…"],
         ["catalog"] = ["暫時無法取得已驗證的 S19 19.1 公開棋子資料，請稍後再試。", "暂时无法取得已验证的 S19 19.1 公开棋子数据，请稍后再试。", "Verified Set 19, patch 19.1 data is unavailable. Try again later."],
-        ["ready"] = ["賽前方案已準備。結果按更動棋子數、再按新增棋子原價排序。", "赛前方案已准备。结果按更动棋子数，再按新增棋子原价排序。", "Pre-match plan ready. Options are ranked by roster changes, then by base buy cost."],
+        ["ready"] = ["賽前方案已準備。先列出更動較少、購買費用較低的方案。", "赛前方案已准备。先列出改动较少、购买费用较低的方案。", "Pre-match plan ready. Fewest changes first, then lowest purchase cost."],
         ["none"] = ["在最多三次更動內，找不到能驗證的方案；不代表這套一定不能解鎖。", "在最多三次更动内，找不到能验证的方案；不代表这套一定不能解锁。", "No verified solution within three edits. This does not prove there is no solution."],
         ["budget"] = ["搜尋達到上限，尚未找到可驗證的方案。", "搜索达到上限，尚未找到可验证的方案。", "Search limit reached before a verified option was found."],
         ["partial"] = ["已找到方案，但未完整搜尋所有同等更動，不能保證最便宜。", "已找到方案，但未完整搜索同等更动，不能保证最便宜。", "A verified option was found, but the search could not confirm it is the cheapest."],
@@ -172,117 +230,17 @@ public static class TftSmitchPlannerExtension
         ["noChange"] = ["不用換棋", "无需换棋", "No roster changes"],
         ["units"] = ["棋盤", "棋盘", "Board"],
         ["traits"] = ["啟動羈絆", "激活羁绊", "Active traits"],
+        ["goal"] = ["羈絆 {0} 個／目標 {1} 個", "羁绊 {0} 个／目标 {1} 个", "{0} traits  /  {1} required"],
+        ["condition"] = ["9 級上陣，達標後打完一場戰鬥才解鎖。", "9 级上阵，达标后打完一场战斗才解锁。", "Field at level 9 and finish a combat round to unlock."],
+        ["field"] = ["上場", "上场", "Field"],
+        ["bench"] = ["下場", "下场", "Bench"],
+        ["fieldNone"] = ["不用上新棋子", "不用上新棋子", "No new units"],
+        ["benchNone"] = ["不用換下棋子", "不用换下棋子", "No units to bench"],
+        ["details"] = ["查看完整棋盤與條件", "查看完整棋盘与条件", "Show board and conditions"],
+        ["hideDetails"] = ["收起完整棋盤與條件", "收起完整棋盘与条件", "Hide board and conditions"],
+        ["art"] = ["頭像：Riot Data Dragon", "头像：Riot Data Dragon", "Portraits: Riot Data Dragon"],
         ["option"] = ["方案", "方案", "Option"],
         ["data"] = ["棋子資料：巧克力TFT研究室", "棋子数据：巧克力TFT研究室", "Champion data: Choko TFT Lab"],
     };
 
-    private sealed class PlannerWindow : Window
-    {
-        private static readonly Brush Ink = Brush("#E8E8E8"), Accent = Brush("#82DBF7"), Muted = Brush("#9B9C9E"),
-            Panel = Brush("#151927"), Purple = Brush("#A6B0F2");
-        private readonly StackPanel _body = new() { Margin = new Thickness(16) };
-
-        internal PlannerWindow()
-        {
-            Width = 480; Height = 490; MinHeight = 280;
-            Background = Brush("#0B0E17");
-            Foreground = Ink;
-            WindowStyle = WindowStyle.None;
-            ResizeMode = ResizeMode.NoResize;
-            ShowActivated = false;
-            ShowInTaskbar = false;
-            Topmost = true;
-            var area = SystemParameters.WorkArea;
-            Width = Math.Min(480, area.Width - 20);
-            Height = Math.Min(490, area.Height - 30);
-            Left = area.Right - Width - 20;
-            Top = area.Top + 16;
-            Opacity = 0; // avoid a flash on the primary display before placing our own window
-            Content = new ScrollViewer { Content = _body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        }
-
-        protected override void OnSourceInitialized(EventArgs e)
-        {
-            base.OnSourceInitialized(e);
-            var hwnd = new WindowInteropHelper(this).Handle;
-            // These styles apply only to Owl.Rec's own popup. The game is never touched.
-            const int exStyleIndex = -20, toolWindow = 0x80, noActivate = 0x08000000;
-            SetWindowLong(hwnd, exStyleIndex, GetWindowLong(hwnd, exStyleIndex) | toolWindow | noActivate);
-        }
-
-        internal void PlaceOnCursorMonitor()
-        {
-            try
-            {
-                var hwnd = new WindowInteropHelper(this).Handle;
-                if (hwnd == IntPtr.Zero || !GetCursorPos(out var cursor)) return;
-                var monitor = MonitorFromPoint(cursor, 2); // nearest display
-                var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-                if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info)) return;
-                const uint keepZAndFocus = 0x0004 | 0x0010, keepSize = 0x0001;
-                var work = info.Work;
-                // Move first so WPF learns the target monitor DPI; measure the resulting window in physical pixels.
-                if (!SetWindowPos(hwnd, IntPtr.Zero, work.Left + 16, work.Top + 16, 0, 0, keepZAndFocus | keepSize) ||
-                    !GetWindowRect(hwnd, out var rect)) return;
-                var width = Math.Min(rect.Right - rect.Left, Math.Max(100, work.Right - work.Left - 32));
-                var height = Math.Min(rect.Bottom - rect.Top, Math.Max(100, work.Bottom - work.Top - 32));
-                SetWindowPos(hwnd, IntPtr.Zero, work.Right - width - 16, work.Top + 16, width, height, keepZAndFocus);
-            }
-            finally { Opacity = 1; }
-        }
-
-        internal void Populate(int lang, string state, TftPlanSearch? plan)
-        {
-            string S(string key) => Ui[key][lang];
-            string Unit(TftPlanUnit u) => lang == 2 ? u.English : u.Chinese;
-            string Trait(TftPlanTrait t) => lang == 2 ? t.English : t.Chinese;
-            Title = S("title");
-            _body.Children.Clear();
-            var header = new DockPanel { LastChildFill = true };
-            var close = new Button { Content = S("close"), Foreground = Ink, Background = Panel, Padding = new Thickness(8, 3, 8, 3) };
-            close.Click += (_, _) => Close();
-            DockPanel.SetDock(close, Dock.Right);
-            header.Children.Add(close);
-            header.Children.Add(Text(S("title"), Purple, 17, true));
-            _body.Children.Add(header);
-            _body.Children.Add(Text(S(state), Accent, 12, false));
-            if (plan?.RemovedTarget == true) _body.Children.Add(Text(S("omit"), Muted, 11, false));
-            if (plan is { BudgetReached: true, Options.Length: > 0 }) _body.Children.Add(Text(S("partial"), Muted, 11, false));
-            var n = 0;
-            foreach (var option in plan?.Options ?? [])
-            {
-                var card = new StackPanel { Margin = new Thickness(10, 4, 10, 8) };
-                card.Children.Add(Text($"{S("option")} {++n} · {option.Traits.Length}/{TftSmitchPlannerLogic.RequiredTraits}", Purple, 14, true));
-                if (option.Added.Length == 0 && option.Removed.Length == 0) card.Children.Add(Text(S("noChange"), Accent, 12, true));
-                if (option.Added.Length > 0) card.Children.Add(Text($"{S("add")}: {string.Join(" · ", option.Added.Select(Unit))}", Accent, 12, true));
-                if (option.Removed.Length > 0) card.Children.Add(Text($"{S("remove")}: {string.Join(" · ", option.Removed.Select(Unit))}", Accent, 12, true));
-                card.Children.Add(Text($"{S("units")}: {string.Join(" · ", option.Units.Select(Unit))}", Ink, 12, false));
-                card.Children.Add(Text($"{S("traits")}: {string.Join(" · ", option.Traits.Select(Trait))}", Muted, 11, false));
-                _body.Children.Add(new Border { Child = card, CornerRadius = new CornerRadius(8), Background = Panel, Margin = new Thickness(0, 4, 0, 4) });
-            }
-            _body.Children.Add(Text(S("assumptions"), Muted, 11, false));
-            _body.Children.Add(Text(S("data"), Muted, 10, false));
-        }
-
-        private static TextBlock Text(string s, Brush color, int size, bool bold) => new()
-        {
-            Text = s, Foreground = color, FontSize = size, TextWrapping = TextWrapping.Wrap,
-            FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, Margin = new Thickness(0, 6, 0, 1)
-        };
-        private static Brush Brush(string hex) => (Brush)new BrushConverter().ConvertFromInvariantString(hex)!;
-
-        [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
-        [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
-        [StructLayout(LayoutKind.Sequential)] private struct MonitorInfo { public int Size; public NativeRect Bounds, Work; public int Flags; }
-        [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint point);
-        [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(NativePoint point, uint flags);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
-        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
-        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
-
-        [DllImport("user32.dll")]
-        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
-        [DllImport("user32.dll")]
-        private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int value);
-    }
 }

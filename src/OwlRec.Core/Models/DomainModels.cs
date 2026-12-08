@@ -473,7 +473,7 @@ public sealed class AppSettings
     public int SettingsSchemaVersion { get; set; } = 13;
     public string Language { get; set; } = DetectDefaultLanguage();
     public string TftCompSource { get; set; } = "chokomkp";
-    public string TftDesktopPlannerShortcut { get; set; } = "F10";
+    public string TftDesktopPlannerShortcut { get; set; } = DesktopPlannerShortcut.Default;
     public bool TftAugmentReviewEnabled { get; set; }
     public bool TftPluginPromptDismissed { get; set; }
     public string TftRerollHotkey { get; set; } = "D";
@@ -550,6 +550,7 @@ public sealed class AppSettings
         Audio.SystemVolume = Math.Clamp(Audio.SystemVolume, 0.0, 2.0);
         Audio.MicrophoneVolume = Math.Clamp(Audio.MicrophoneVolume, 0.0, 2.0);
         Hotkeys ??= new HotkeySettings();
+        TftDesktopPlannerShortcut = DesktopPlannerShortcut.Normalize(TftDesktopPlannerShortcut);
         GameProfiles ??= [];
 
         if (SettingsSchemaVersion < 2)
