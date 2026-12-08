@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -48,7 +49,9 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
         CatOpts);
 
     private readonly SemaphoreSlim _installGate = new(1, 1);
-    private readonly SemaphoreSlim _iconGate = new(4, 4);
+    private readonly SemaphoreSlim _iconGate = new(12, 12);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _missingIcons = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan MissingIconTtl = TimeSpan.FromMinutes(10);
     private string? _resolvedBuild;
     private string PluginDirectory => Path.GetDirectoryName(path)!;
     private string IconsDirectory => Path.Combine(PluginDirectory, "icons");
@@ -60,8 +63,8 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
     private string CacheChampionIconsDirectory => Path.Combine(UserCacheRoot, "champ-icons");
     private string CacheTraitIconsDirectory => Path.Combine(UserCacheRoot, "trait-icons");
     private string CachePluginDirectory => Path.Combine(UserCacheRoot, "plugin");
-    private string CacheChampionsPath => Path.Combine(UserCacheRoot, "champions-19.1.json");
-    private string CacheTraitsPath => Path.Combine(UserCacheRoot, "traits-v1.json");
+    private string CacheChampionsPath => Path.Combine(UserCacheRoot, "champions-v2.json");
+    private string CacheTraitsPath => Path.Combine(UserCacheRoot, "traits-v2.json");
     private Dictionary<string, string>? _championIconUrlMap;
     private Dictionary<string, string>? _traitIconUrlMap;
 
@@ -915,7 +918,9 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
             return;
         }
 
-        // Collect champions & traits across the newest active sets (latest 3 setData entries by set number)
+        // Collect champions & traits across ALL sets in CommunityDragon ordered newest-first.
+        // Keeping newest-first ensures current sets win name collisions while Revival sets
+        // (e.g. Set 10 Remix Rumble Revival) remain fully indexed for icons and traits.
         var setElements = new List<(int SetNum, JsonElement Elem)>();
         foreach (var entry in setData.EnumerateArray())
         {
@@ -923,15 +928,14 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
             setElements.Add((num, entry));
         }
 
-        var latestSets = setElements
+        var orderedSets = setElements
             .OrderByDescending(x => x.SetNum)
-            .Take(4)
             .Select(x => x.Elem);
 
         var seenChamp = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var seenTrait = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var setElem in latestSets)
+        foreach (var setElem in orderedSets)
         {
             if (setElem.TryGetProperty("traits", out var traitsArr) && traitsArr.ValueKind == JsonValueKind.Array)
             {
@@ -1175,6 +1179,73 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
         }
     }
 
+    private bool IsRecentlyMissing(string cacheKey)
+    {
+        if (_missingIcons.TryGetValue(cacheKey, out var until))
+        {
+            if (DateTimeOffset.UtcNow < until) return true;
+            _missingIcons.TryRemove(cacheKey, out _);
+        }
+        return false;
+    }
+
+    private void MarkMissing(string cacheKey) =>
+        _missingIcons[cacheKey] = DateTimeOffset.UtcNow.Add(MissingIconTtl);
+
+    public async Task PrewarmReviewIconsAsync(TftAugmentReview review, CancellationToken ct = default)
+    {
+        if (!IsInstalled) return;
+        try
+        {
+            var tasks = new List<Task>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            if (review.FinalTraits is { Count: > 0 })
+            {
+                foreach (var tr in review.FinalTraits)
+                {
+                    if (!string.IsNullOrWhiteSpace(tr.IconFile) && seen.Add($"t:{tr.IconFile}"))
+                    {
+                        tasks.Add(EnsureTraitIconAsync(tr.IconFile, ct));
+                    }
+                }
+            }
+
+            if (review.ShopRounds is { Count: > 0 })
+            {
+                foreach (var round in review.ShopRounds)
+                {
+                    foreach (var hit in round.StarHits)
+                    {
+                        if (!string.IsNullOrWhiteSpace(hit.ImageFile) && seen.Add($"c:{hit.ImageFile}"))
+                        {
+                            tasks.Add(EnsureChampionIconAsync(hit.ImageFile, ct));
+                        }
+                    }
+                    foreach (var snap in round.Snapshots)
+                    {
+                        foreach (var card in snap.Cards)
+                        {
+                            if (!string.IsNullOrWhiteSpace(card.ImageFile) && seen.Add($"c:{card.ImageFile}"))
+                            {
+                                tasks.Add(EnsureChampionIconAsync(card.ImageFile, ct));
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (tasks.Count > 0)
+            {
+                await Task.WhenAll(tasks);
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            System.Diagnostics.Debug.WriteLine($"TFT icon prewarm skipped: {ex.Message}");
+        }
+    }
+
     public async Task<string?> EnsureChampionIconAsync(string imageFile, CancellationToken ct = default)
     {
         if (!IsInstalled || !ValidIconName(imageFile))
@@ -1188,11 +1259,15 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
         var cachePath = Path.Combine(CacheChampionIconsDirectory, imageFile);
         if (File.Exists(cachePath)) return cachePath;
 
+        var missKey = $"champ:{imageFile}";
+        if (IsRecentlyMissing(missKey)) return null;
+
         await _iconGate.WaitAsync(ct);
         try
         {
             if (File.Exists(pluginPath)) return pluginPath;
             if (File.Exists(cachePath)) return cachePath;
+            if (IsRecentlyMissing(missKey)) return null;
 
             byte[]? bytes = null;
 
@@ -1214,7 +1289,11 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
                 bytes = await TryDownloadBytesAsync(ddUrl, ct);
             }
 
-            if (bytes is null or { Length: 0 }) return null;
+            if (bytes is null or { Length: 0 })
+            {
+                MarkMissing(missKey);
+                return null;
+            }
             return await SaveIconToWritableLocationAsync(ChampionIconsDirectory, CacheChampionIconsDirectory, imageFile, bytes, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -1238,10 +1317,14 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
         var cachePath = Path.Combine(CacheTraitIconsDirectory, imageFile);
         if (File.Exists(cachePath)) return cachePath;
 
+        var missKey = $"trait:{imageFile}";
+        if (IsRecentlyMissing(missKey)) return null;
+
         await _iconGate.WaitAsync(ct);
         try
         {
             if (File.Exists(cachePath)) return cachePath;
+            if (IsRecentlyMissing(missKey)) return null;
 
             if (_traitIconUrlMap is null)
             {
@@ -1254,7 +1337,11 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
                 bytes = await TryDownloadBytesAsync(cdUrl, ct);
             }
 
-            if (bytes is null or { Length: 0 }) return null;
+            if (bytes is null or { Length: 0 })
+            {
+                MarkMissing(missKey);
+                return null;
+            }
             return await SaveIconToWritableLocationAsync(null, CacheTraitIconsDirectory, imageFile, bytes, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -1272,9 +1359,11 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
     {
         try
         {
-            using var resp = await Http.GetAsync(url, ct);
+            using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            reqCts.CancelAfter(TimeSpan.FromSeconds(6));
+            using var resp = await Http.GetAsync(url, reqCts.Token);
             if (!resp.IsSuccessStatusCode) return null;
-            var data = await resp.Content.ReadAsByteArrayAsync(ct);
+            var data = await resp.Content.ReadAsByteArrayAsync(reqCts.Token);
             return data.Length > 0 ? data : null;
         }
         catch

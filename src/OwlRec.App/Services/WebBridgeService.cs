@@ -94,7 +94,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.17";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.18";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -497,7 +497,14 @@ public sealed class WebBridgeService
                 return await _orchestrator.GetEnrichedTftAugmentReviewAsync(GetString(p, "clipId"));
 
             case "tft-augments:reanalyze":
-                return await _orchestrator.ReanalyzeTftAugmentReviewAsync(GetString(p, "clipId"));
+            {
+                var includeAugments = !p.TryGetProperty("includeAugments", out var ia) || ia.ValueKind != JsonValueKind.False;
+                var includeShop = !p.TryGetProperty("includeShop", out var ish) || ish.ValueKind != JsonValueKind.False;
+                var includeTraits = !p.TryGetProperty("includeTraits", out var it) || it.ValueKind != JsonValueKind.False;
+                return await _orchestrator.ReanalyzeTftAugmentReviewAsync(
+                    GetString(p, "clipId"),
+                    new OwlRec.Core.Plugins.TftReviewScope(includeAugments, includeShop, includeTraits));
+            }
 
             case "tft-augments:progress":
                 return _orchestrator.GetTftAugmentReviewProgress(GetString(p, "clipId"));

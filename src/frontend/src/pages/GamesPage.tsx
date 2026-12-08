@@ -932,8 +932,15 @@ export function GamesPage({
                 )}
 
               {gid === 'tft' && (
-                <TftAugmentSettings enabled={settings.tftAugmentReviewEnabled === true}
-                  onEnable={(enabled) => onSaveSettings((prev) => ({ ...prev, tftAugmentReviewEnabled: enabled }))} />
+                <TftAugmentSettings
+                  enabled={settings.tftAugmentReviewEnabled === true}
+                  rerollHotkey={settings.tftRerollHotkey ?? 'D'}
+                  buyXpHotkey={settings.tftBuyXpHotkey ?? 'F'}
+                  onEnable={(enabled) => onSaveSettings((prev) => ({ ...prev, tftAugmentReviewEnabled: enabled }))}
+                  onUpdateHotkeys={(tftRerollHotkey, tftBuyXpHotkey) =>
+                    onSaveSettings((prev) => ({ ...prev, tftRerollHotkey, tftBuyXpHotkey }))
+                  }
+                />
               )}
 
               {gid === 'darktide' && (

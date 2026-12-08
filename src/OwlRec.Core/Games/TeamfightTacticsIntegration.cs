@@ -779,9 +779,13 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
     private bool _matchEnded;
     private bool _disposed;
 
+    private Func<(string RerollKey, string BuyXpKey)>? _shopHotkeyProvider;
+
     public string GameId => TftEventParser.Id;
     internal MatchResultInfo? LastMatchResult { get; private set; }
     internal IReadOnlyList<TftAugmentClickHint> GetClickHintsSnapshot() => _clickTracker.GetSnapshot();
+    internal IReadOnlyList<TftShopActionHint> GetShopActionHintsSnapshot() => _clickTracker.GetShopActionHintsSnapshot();
+    internal void SetShopHotkeyProvider(Func<(string RerollKey, string BuyXpKey)> provider) => _shopHotkeyProvider = provider;
     public event Action<MatchInfo>? MatchStarted;
     public event Action<MatchResultInfo>? MatchEnded;
     public event Action<DetectedGameEvent>? GameEventDetected;
@@ -809,7 +813,7 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TFT", "Saved", "Logs", "TFT.log")
                 : null;
             _monitor.Start(token => PollAsync(processId, executablePath, standaloneLog, new RiotLogTail(processId), token), ct);
-            _clickTracker.Start(processId, now => _matchStartUtc.HasValue ? Elapsed(now) : null, ct);
+            _clickTracker.Start(processId, now => _matchStartUtc.HasValue ? Elapsed(now) : null, ct, _shopHotkeyProvider);
         }
         finally
         {

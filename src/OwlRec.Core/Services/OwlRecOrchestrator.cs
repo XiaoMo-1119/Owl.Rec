@@ -77,6 +77,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private DateTimeOffset _nextTftReviewCheckUtc;
     private DateTimeOffset _lastTrashPurgeUtc = DateTimeOffset.MinValue;
     private readonly ConcurrentDictionary<string, TftAugmentReviewProgress> _tftReviewProgress = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (TftReviewScope Scope, TftAugmentReview? Existing)> _pendingTftReviewScopes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TftAugmentReview> _inProgressTftReviews = new(StringComparer.Ordinal);
     private Dictionary<string, TftAugmentCatalog.Card>? _tftCatalogLookupCache;
     private Dictionary<string, string>? _tftChampionImageLookupCache;
     private bool _tftInstallSuggestedThisSession;
@@ -95,6 +97,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         public List<HighlightChapter> Chapters { get; } = [];
         public List<TimelineEvent> AllEvents { get; } = [];
         public List<TftAugmentClickHint> TftClickHints { get; } = [];
+        public List<TftShopActionHint> TftShopActionHints { get; } = [];
         public double TotalDurationSeconds { get; set; }
         public double LatestGameTimeSeconds { get; set; }
         public int? AudioTrackCount { get; set; }
@@ -174,6 +177,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         _gameDetector.GameStarted += OnGameStarted;
         _gameDetector.GameExited += OnGameExited;
         _lolIntegration.TftModeDetected += OnTftModeDetected;
+        _tftIntegration.SetShopHotkeyProvider(() => (_settings.TftRerollHotkey, _settings.TftBuyXpHotkey));
 
         _coalescer.WindowCompleted += _completedHighlights.Enqueue;
     }
@@ -2718,6 +2722,14 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                         {
                             saved.Metadata.TftClickHints = mapped;
                         }
+                        var mappedShopActions = TftAugmentClickTracker.MapShopActionsToSingleRange(
+                            _tftIntegration.GetShopActionHintsSnapshot(),
+                            recStart,
+                            saved.DurationSeconds);
+                        if (mappedShopActions.Count > 0)
+                        {
+                            saved.Metadata.TftShopActionHints = mappedShopActions;
+                        }
                     }
                     await PersistAndNotifyClipAsync(saved, "已儲存對局錄影", CancellationToken.None, isAutoEvent: true);
                     await QueueTftAugmentReviewAsync(saved);
@@ -2742,6 +2754,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     mergedMeta.TftClickHints = session.TftClickHints.Count > 0
                         ? session.TftClickHints.ToList()
                         : existing.Metadata?.TftClickHints;
+                    mergedMeta.TftShopActionHints = session.TftShopActionHints.Count > 0
+                        ? session.TftShopActionHints.ToList()
+                        : existing.Metadata?.TftShopActionHints;
                     mergedMeta.AudioTrackCount = existing.Metadata?.AudioTrackCount ?? 1;
                     mergedMeta.EncoderUsed = existing.Metadata?.EncoderUsed;
                     mergedMeta.Resolution = existing.Metadata?.Resolution;
@@ -3094,6 +3109,20 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 }
             }
             meta.TftClickHints = session.TftClickHints.Count > 0 ? session.TftClickHints.ToList() : null;
+            var chapterShopActions = TftAugmentClickTracker.MapShopActionsToChapter(
+                _tftIntegration.GetShopActionHintsSnapshot(),
+                actualStart,
+                partDuration,
+                offsetBase);
+            foreach (var action in chapterShopActions)
+            {
+                if (!session.TftShopActionHints.Any(existing =>
+                        existing.Action == action.Action && existing.TimestampUtc == action.TimestampUtc))
+                {
+                    session.TftShopActionHints.Add(action);
+                }
+            }
+            meta.TftShopActionHints = session.TftShopActionHints.Count > 0 ? session.TftShopActionHints.ToList() : null;
         }
         meta.MatchDurationSeconds = Math.Max(
             meta.MatchDurationSeconds ?? 0,
@@ -3409,7 +3438,14 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public async Task<TftAugmentReview?> GetEnrichedTftAugmentReviewAsync(string clipId, CancellationToken ct = default)
     {
         var review = await _clipRepo.GetTftAugmentReviewAsync(clipId);
-        if (review is { State: "Queued" } && IsTftReviewPausedByActiveMatch && !_tftReviewProgress.ContainsKey(clipId))
+        if (_inProgressTftReviews.TryGetValue(clipId, out var partial))
+        {
+            var state = IsTftReviewPausedByActiveMatch && !_tftReviewProgress.ContainsKey(clipId)
+                ? "Paused"
+                : "Queued";
+            review = partial with { State = state };
+        }
+        else if (review is { State: "Queued" } && IsTftReviewPausedByActiveMatch && !_tftReviewProgress.ContainsKey(clipId))
         {
             return review with { State = "Paused" };
         }
@@ -3497,7 +3533,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
         }
 
-        return review with { Rounds = enrichedRounds, ShopRounds = enrichedShopRounds };
+        var enriched = review with { Rounds = enrichedRounds, ShopRounds = enrichedShopRounds };
+        _ = Task.Run(() => _tftAugmentCatalog.PrewarmReviewIconsAsync(enriched, CancellationToken.None));
+        return enriched;
     }
 
     private async Task<Dictionary<string, string>> GetTftChampionImageLookupAsync(CancellationToken ct)
@@ -3586,9 +3624,42 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         catch (Exception ex) { Debug.WriteLine(ex); }
     }
 
-    public async Task<bool> ReanalyzeTftAugmentReviewAsync(string clipId)
+    internal static TftAugmentReview MergeTftReviewWithScope(
+        TftAugmentReview? existing,
+        TftAugmentReview incoming,
+        TftReviewScope scope)
+    {
+        if (existing is null || (scope.IncludeAugments && scope.IncludeShop && scope.IncludeTraits))
+        {
+            return incoming;
+        }
+
+        var rounds = scope.IncludeAugments ? incoming.Rounds : existing.Rounds;
+        var shopRounds = scope.IncludeShop ? incoming.ShopRounds : existing.ShopRounds;
+        var finalTraits = scope.IncludeTraits ? incoming.FinalTraits : existing.FinalTraits;
+        return new TftAugmentReview(incoming.State, rounds, shopRounds, finalTraits);
+    }
+
+    public async Task<bool> ReanalyzeTftAugmentReviewAsync(string clipId, TftReviewScope? scope = null)
     {
         if (!TftAugmentReviewActive || !_ffmpegLocation.IsReady) return false;
+        var effectiveScope = scope is { HasAny: true } ? scope : TftReviewScope.All;
+
+        TftAugmentReview? existing = null;
+        if (!effectiveScope.IncludeAugments || !effectiveScope.IncludeShop || !effectiveScope.IncludeTraits)
+        {
+            existing = await _clipRepo.GetTftAugmentReviewAsync(clipId);
+            if (existing is not null && existing.State is "Ready")
+            {
+                _inProgressTftReviews[clipId] = existing with { State = "Queued" };
+            }
+        }
+        else
+        {
+            _inProgressTftReviews.TryRemove(clipId, out _);
+        }
+
+        _pendingTftReviewScopes[clipId] = (effectiveScope, existing);
         await _clipRepo.RequeueTftAugmentReviewAsync(clipId);
         _nextTftReviewCheckUtc = DateTimeOffset.MinValue;
         TftAugmentReviewUpdated?.Invoke(clipId);
@@ -3647,6 +3718,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     var cardInfos = cards
                         .Select(c => new TftAugmentCardInfo(c.Id, c.Name, c.Description, c.Locale, c.ImageFile, c.Category))
                         .ToArray();
+
+                    var (scope, existingReview) = _pendingTftReviewScopes.TryGetValue(id, out var pending)
+                        ? pending
+                        : (TftReviewScope.All, null);
+
                     result = await analyzer.AnalyzeAsync(
                         clip,
                         ffmpeg,
@@ -3654,12 +3730,26 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                         champions,
                         traits,
                         _tftAugmentCatalog.IconsDirectoryPath,
+                        scope,
+                        partial =>
+                        {
+                            var partialScope = new TftReviewScope(
+                                IncludeAugments: scope.IncludeAugments && partial.Rounds.Count > 0,
+                                IncludeShop: scope.IncludeShop && partial.ShopRounds is not null,
+                                IncludeTraits: scope.IncludeTraits && partial.FinalTraits is not null);
+                            var mergedPartial = MergeTftReviewWithScope(existingReview, partial with { State = "Queued" }, partialScope);
+                            _inProgressTftReviews[id] = mergedPartial;
+                            _ = Task.Run(() => _tftAugmentCatalog.PrewarmReviewIconsAsync(mergedPartial, CancellationToken.None));
+                            TftAugmentReviewUpdated?.Invoke(id);
+                        },
                         ct,
                         progress =>
                         {
                             _tftReviewProgress[id] = progress;
                             TftAugmentReviewProgressChanged?.Invoke(progress);
                         });
+
+                    result = MergeTftReviewWithScope(existingReview, result, scope);
                 }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -3670,6 +3760,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
             ct.ThrowIfCancellationRequested();
             await _clipRepo.SaveTftAugmentReviewAsync(id, result, ct);
+            _pendingTftReviewScopes.TryRemove(id, out _);
+            _inProgressTftReviews.TryRemove(id, out _);
+            _ = Task.Run(() => _tftAugmentCatalog.PrewarmReviewIconsAsync(result, CancellationToken.None));
             _nextTftReviewCheckUtc = DateTimeOffset.MinValue;
             TftAugmentReviewUpdated?.Invoke(id);
         }

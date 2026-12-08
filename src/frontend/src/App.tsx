@@ -905,15 +905,19 @@ function MainApp() {
 
         <TftPluginInstallPromptModal
           open={tftPromptOpen}
+          initialRerollHotkey={settings?.tftRerollHotkey ?? 'D'}
+          initialBuyXpHotkey={settings?.tftBuyXpHotkey ?? 'F'}
           onClose={() => setTftPromptOpen(false)}
           onDismissForever={async () => {
             await handleSaveSettings((prev) => ({ ...prev, tftPluginPromptDismissed: true }));
           }}
-          onInstalledAndEnabled={async () => {
+          onInstalledAndEnabled={async (rerollHotkey, buyXpHotkey) => {
             await handleSaveSettings((prev) => ({
               ...prev,
               tftAugmentReviewEnabled: true,
               tftPluginPromptDismissed: true,
+              tftRerollHotkey: rerollHotkey,
+              tftBuyXpHotkey: buyXpHotkey,
             }));
           }}
         />

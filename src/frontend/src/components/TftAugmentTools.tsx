@@ -12,6 +12,7 @@ import {
   Dices,
   Download,
   ExternalLink,
+  Keyboard,
   Minus,
   Pause,
   Play,
@@ -29,15 +30,98 @@ import type {
   TftAugmentReviewProgress,
   TftFinalTrait,
   TftPluginInstallProgress,
+  TftReviewScope,
   TftShopCard,
   TftShopRound,
 } from '../types/models';
 
 const buttonClass = 'rounded-md border border-white/15 px-2.5 py-1.5 text-xs text-white hover:bg-white/10 disabled:opacity-45';
 
-export function TftAugmentSettings({ enabled, onEnable }: {
+function normalizeCapturedTftKey(event: KeyboardEvent): string | null {
+  const code = event.code;
+  if (code.startsWith('Key') && code.length === 4) {
+    return code.slice(3).toUpperCase();
+  }
+  if (code.startsWith('Digit') && code.length === 6) {
+    return code.slice(5);
+  }
+  if (/^F([1-9]|1[0-2])$/.test(code)) {
+    return code;
+  }
+  if (code === 'Space') return 'Space';
+  if (code === 'Tab') return 'Tab';
+  return null;
+}
+
+function TftHotkeyCaptureButton({
+  label,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  disabled?: boolean;
+  onChange: (nextKey: string) => void;
+}) {
+  const { t } = useI18n();
+  const [capturing, setCapturing] = useState(false);
+
+  useEffect(() => {
+    if (!capturing) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape') {
+        setCapturing(false);
+        return;
+      }
+      if (event.key === 'Backspace' || event.key === 'Delete') {
+        setCapturing(false);
+        onChange('');
+        return;
+      }
+      const captured = normalizeCapturedTftKey(event);
+      if (captured) {
+        setCapturing(false);
+        onChange(captured);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [capturing, onChange]);
+
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5">
+      <span className="text-[11px] text-[#CDCECF]">{label}</span>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => setCapturing((v) => !v)}
+        className={`min-w-[66px] rounded border px-2 py-0.5 font-mono-stats text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-45 ${
+          capturing
+            ? 'border-[#82DBF7] bg-[#82DBF7]/20 text-white animate-pulse'
+            : 'border-white/15 bg-white/[0.06] text-[#F5D08A] hover:bg-white/[0.12]'
+        }`}
+      >
+        {capturing ? t('tftAugment.hotkeyListening') : value ? value : t('tftAugment.hotkeyDisabled')}
+      </button>
+    </div>
+  );
+}
+
+export function TftAugmentSettings({
+  enabled,
+  rerollHotkey = 'D',
+  buyXpHotkey = 'F',
+  onEnable,
+  onUpdateHotkeys,
+}: {
   enabled: boolean;
+  rerollHotkey?: string;
+  buyXpHotkey?: string;
   onEnable: (value: boolean) => Promise<void>;
+  onUpdateHotkeys?: (rerollKey: string, buyXpKey: string) => Promise<void>;
 }) {
   const { t } = useI18n();
   const [installed, setInstalled] = useState<boolean>();
@@ -125,6 +209,29 @@ export function TftAugmentSettings({ enabled, onEnable }: {
               style={{ width: `${Math.max(3, Math.min(100, installProgress.percent))}%` }}
             />
           </div>
+        </div>
+      )}
+      {onUpdateHotkeys && (
+        <div className="space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.02] p-2.5">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#E8E8E8]">
+            <Keyboard className="h-3.5 w-3.5 text-[#82DBF7]" />
+            <span>{t('tftAugment.hotkeysTitle')}</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <TftHotkeyCaptureButton
+              label={t('tftAugment.hotkeyReroll')}
+              value={rerollHotkey}
+              disabled={busy}
+              onChange={(next) => void onUpdateHotkeys(next, buyXpHotkey)}
+            />
+            <TftHotkeyCaptureButton
+              label={t('tftAugment.hotkeyBuyXp')}
+              value={buyXpHotkey}
+              disabled={busy}
+              onChange={(next) => void onUpdateHotkeys(rerollHotkey, next)}
+            />
+          </div>
+          <p className="text-[10px] leading-relaxed text-[#9B9C9E]">{t('tftAugment.hotkeyChatGuardHint')}</p>
         </div>
       )}
       {failed && <p role="alert" className="text-[11px] text-[#FF727C]">{t('tftAugment.installError')}</p>}
@@ -309,15 +416,32 @@ function useTftAugmentReviewData(clipId: string) {
 
   const review = result?.clipId === clipId ? result.review : null;
 
-  const confirmReanalyze = async () => {
+  const confirmReanalyze = async (scope: TftReviewScope) => {
     if (reanalyzing) return;
     setReanalyzing(true);
     setConfirmingReanalyze(false);
     try {
-      const queued = await api.reanalyzeTftAugmentReview(clipId);
+      const queued = await api.reanalyzeTftAugmentReview(clipId, scope);
       if (queued) {
-        setProgress({ clipId, phase: 'Preparing', percent: 2, completedRounds: 0, totalRounds: 0 });
-        setResult({ clipId, review: { state: 'Queued', rounds: [] } });
+        const initialPhase = scope.includeTraits
+          ? 'AnalyzingTraits'
+          : scope.includeAugments
+            ? 'Preparing'
+            : 'AnalyzingShop';
+        setProgress({ clipId, phase: initialPhase, percent: 2, completedRounds: 0, totalRounds: 0 });
+        setResult((prev) => {
+          const prevReview = prev?.clipId === clipId ? prev.review : null;
+          const isFull = scope.includeAugments && scope.includeShop && scope.includeTraits;
+          return {
+            clipId,
+            review: {
+              state: 'Queued',
+              rounds: isFull || scope.includeAugments ? [] : (prevReview?.rounds ?? []),
+              shopRounds: isFull || scope.includeShop ? [] : (prevReview?.shopRounds ?? []),
+              finalTraits: isFull || scope.includeTraits ? [] : (prevReview?.finalTraits ?? []),
+            },
+          };
+        });
       }
     } finally {
       setReanalyzing(false);
@@ -340,12 +464,17 @@ function ReanalyzeWarningBox({
   onCancel,
 }: {
   busy: boolean;
-  onConfirm: () => void;
+  onConfirm: (scope: TftReviewScope) => void;
   onCancel: () => void;
 }) {
   const { t } = useI18n();
+  const [includeAugments, setIncludeAugments] = useState(true);
+  const [includeShop, setIncludeShop] = useState(true);
+  const [includeTraits, setIncludeTraits] = useState(true);
+  const hasAny = includeAugments || includeShop || includeTraits;
+
   return (
-    <div className="rounded-md border border-amber-400/35 bg-amber-400/[0.08] p-2.5 text-[11px] space-y-2">
+    <div className="rounded-md border border-amber-400/35 bg-amber-400/[0.08] p-2.5 text-[11px] space-y-2.5">
       <div className="flex items-start gap-2">
         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
         <div className="min-w-0 space-y-0.5">
@@ -353,6 +482,52 @@ function ReanalyzeWarningBox({
           <p className="text-[#CDCECF]/90 leading-relaxed">{t('tftAugment.cpuWarnDetail')}</p>
         </div>
       </div>
+
+      <div className="rounded border border-white/10 bg-black/20 p-2 space-y-1.5">
+        <div className="text-[10px] font-semibold text-[#CDCECF]">{t('tftAugment.scopeLabel')}</div>
+        <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+          <label className="inline-flex items-center gap-1.5 text-[11px] text-[#E8E8E8] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeAugments}
+              onChange={(e) => {
+                const checked = e.currentTarget.checked;
+                setIncludeAugments(checked);
+              }}
+              className="accent-[#A6B0F2]"
+            />
+            <span>{t('tftAugment.scopeAugments')}</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-[11px] text-[#E8E8E8] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeShop}
+              onChange={(e) => {
+                const checked = e.currentTarget.checked;
+                setIncludeShop(checked);
+              }}
+              className="accent-[#82DBF7]"
+            />
+            <span>{t('tftAugment.scopeShop')}</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-[11px] text-[#E8E8E8] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeTraits}
+              onChange={(e) => {
+                const checked = e.currentTarget.checked;
+                setIncludeTraits(checked);
+              }}
+              className="accent-[#F5D08A]"
+            />
+            <span>{t('tftAugment.scopeTraits')}</span>
+            <span className="rounded bg-emerald-400/18 px-1 py-0.2 text-[9px] font-semibold text-emerald-200">
+              {t('tftAugment.scopeTraitsFastHint')}
+            </span>
+          </label>
+        </div>
+      </div>
+
       <div className="flex items-center justify-end gap-1.5">
         <button
           type="button"
@@ -363,8 +538,8 @@ function ReanalyzeWarningBox({
         </button>
         <button
           type="button"
-          disabled={busy}
-          onClick={onConfirm}
+          disabled={busy || !hasAny}
+          onClick={() => onConfirm({ includeAugments, includeShop, includeTraits })}
           className="rounded border border-amber-300/40 bg-amber-400/20 px-2 py-1 text-[10px] font-semibold text-amber-100 hover:bg-amber-400/30 cursor-pointer disabled:opacity-45"
         >
           {t('tftAugment.confirmReanalyze')}
@@ -452,23 +627,36 @@ function AnalysisProgressBar({
 
 function shopCostBorder(cost: number): string {
   switch (cost) {
-    case 1: return 'border-slate-400/35 bg-slate-500/10';
-    case 2: return 'border-emerald-400/40 bg-emerald-500/10';
-    case 3: return 'border-sky-400/45 bg-sky-500/10';
-    case 4: return 'border-purple-400/50 bg-purple-500/12';
+    case 1: return 'border-[#8B95A5]/65 bg-gradient-to-b from-[#2B313D]/90 to-[#1C2029]/95';
+    case 2: return 'border-[#23B26D]/75 bg-gradient-to-b from-[#133B2A]/90 to-[#0C241A]/95';
+    case 3: return 'border-[#2D9BF0]/80 bg-gradient-to-b from-[#133457]/90 to-[#0B1F36]/95';
+    case 4: return 'border-[#C444E8]/80 bg-gradient-to-b from-[#3E1752]/90 to-[#240D30]/95';
     case 5:
     case 6:
-    case 7: return 'border-amber-400/60 bg-amber-500/14';
-    default: return 'border-white/15 bg-white/[0.04]';
+    case 7: return 'border-[#F5B942]/85 bg-gradient-to-b from-[#543D12]/90 to-[#2E2009]/95';
+    default: return 'border-white/20 bg-white/[0.05]';
+  }
+}
+
+function shopCostFooterBar(cost: number): string {
+  switch (cost) {
+    case 1: return 'bg-[#2C3340] border-t border-[#8B95A5]/45';
+    case 2: return 'bg-[#12402C] border-t border-[#23B26D]/50';
+    case 3: return 'bg-[#133960] border-t border-[#2D9BF0]/55';
+    case 4: return 'bg-[#46185B] border-t border-[#C444E8]/55';
+    case 5:
+    case 6:
+    case 7: return 'bg-[#5B4111] border-t border-[#F5B942]/60';
+    default: return 'bg-black/45 border-t border-white/10';
   }
 }
 
 function shopCostText(cost: number): string {
   switch (cost) {
-    case 1: return 'text-slate-300';
+    case 1: return 'text-slate-200';
     case 2: return 'text-emerald-300';
     case 3: return 'text-sky-300';
-    case 4: return 'text-purple-300';
+    case 4: return 'text-fuchsia-300';
     case 5:
     case 6:
     case 7: return 'text-amber-200';
@@ -504,7 +692,7 @@ function ChampionPortrait({
         <img
           src={src}
           alt={name}
-          loading="lazy"
+          decoding="async"
           onError={() => setFailedSrc(src)}
           className="h-full w-full object-cover"
         />
@@ -527,39 +715,92 @@ function ChampionPortraitCard({
   compact?: boolean;
 }) {
   const { t } = useI18n();
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const src =
+    card.imageFile && mediaServerBaseUrl
+      ? `${mediaServerBaseUrl}/tft-champion-icon/${encodeURIComponent(card.imageFile)}`
+      : null;
+
+  if (compact) {
+    return (
+      <div
+        className={`relative flex items-center gap-1.5 rounded-md border px-1.5 py-1 transition-colors ${shopCostBorder(card.cost)} ${
+          card.purchased ? 'ring-1 ring-[#F5D08A]/85' : ''
+        }`}
+        title={card.purchased ? `${card.name} (${t('tftShop.boughtTag')})` : card.name}
+      >
+        <ChampionPortrait
+          name={card.name}
+          imageFile={card.imageFile}
+          cost={card.cost}
+          mediaServerBaseUrl={mediaServerBaseUrl}
+          size={24}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-semibold text-white text-[10px]">
+            {card.name}
+          </div>
+          <div className="flex items-center gap-1">
+            {card.cost > 0 && (
+              <span className={`font-mono-stats text-[9px] font-semibold ${shopCostText(card.cost)}`}>
+                {card.cost}g
+              </span>
+            )}
+            {card.purchased && (
+              <span className="inline-flex items-center gap-0.5 rounded bg-[#F5D08A]/25 px-1 text-[8px] font-bold text-[#F5D08A]">
+                <Check className="h-2 w-2" />
+                {t('tftShop.boughtTag')}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Native TFT-style vertical shop card (portrait on top, cost-colored frame, name + cost bar below)
   return (
     <div
-      className={`relative flex items-center gap-1.5 rounded-md border transition-colors ${
-        compact ? 'px-1.5 py-1' : 'px-2 py-1.5'
-      } ${shopCostBorder(card.cost)} ${
-        card.purchased ? 'ring-1 ring-[#F5D08A]/75 bg-[#F5D08A]/[0.09]' : ''
+      className={`group relative flex flex-col overflow-hidden rounded-lg border-2 transition-all ${shopCostBorder(card.cost)} ${
+        card.purchased ? 'ring-2 ring-[#F5D08A]/90 shadow-[0_0_12px_rgba(245,208,138,0.22)]' : ''
       }`}
       title={card.purchased ? `${card.name} (${t('tftShop.boughtTag')})` : card.name}
     >
-      <ChampionPortrait
-        name={card.name}
-        imageFile={card.imageFile}
-        cost={card.cost}
-        mediaServerBaseUrl={mediaServerBaseUrl}
-        size={compact ? 24 : 34}
-      />
-      <div className="min-w-0 flex-1">
-        <div className={`truncate font-semibold text-white ${compact ? 'text-[10px]' : 'text-[11px]'}`}>
+      <div className="relative h-[86px] w-full overflow-hidden bg-black/35 flex items-center justify-center">
+        {src && failedSrc !== src ? (
+          <img
+            src={src}
+            alt={card.name}
+            decoding="async"
+            onError={() => setFailedSrc(src)}
+            className="h-full w-full object-cover object-top transition-transform duration-200 group-hover:scale-105"
+          />
+        ) : (
+          <div className="flex flex-col items-center justify-center gap-0.5">
+            <span className={`text-2xl font-extrabold tracking-tight opacity-85 ${shopCostText(card.cost)}`}>
+              {card.name.slice(0, 2)}
+            </span>
+          </div>
+        )}
+
+        {card.purchased && (
+          <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 rounded bg-[#0B0E17]/85 border border-[#F5D08A]/70 px-1.5 py-0.5 text-[9px] font-bold text-[#F5D08A] shadow">
+            <Check className="h-2.5 w-2.5" />
+            {t('tftShop.boughtTag')}
+          </span>
+        )}
+      </div>
+
+      <div className={`flex items-center justify-between gap-1.5 px-2 py-1.5 ${shopCostFooterBar(card.cost)}`}>
+        <span className="truncate text-[11px] font-bold text-white drop-shadow-sm">
           {card.name}
-        </div>
-        <div className="flex items-center gap-1">
-          {card.cost > 0 && (
-            <span className={`font-mono-stats text-[9px] font-semibold ${shopCostText(card.cost)}`}>
-              {card.cost}g
-            </span>
-          )}
-          {card.purchased && (
-            <span className="inline-flex items-center gap-0.5 rounded bg-[#F5D08A]/22 px-1 text-[8px] font-bold text-[#F5D08A]">
-              <Check className="h-2 w-2" />
-              {t('tftShop.boughtTag')}
-            </span>
-          )}
-        </div>
+        </span>
+        {card.cost > 0 && (
+          <span className={`inline-flex shrink-0 items-center gap-0.5 font-mono-stats text-[11px] font-bold ${shopCostText(card.cost)}`}>
+            <Coins className="h-3 w-3 opacity-90" />
+            {card.cost}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -602,7 +843,7 @@ function TraitIcon({
       src={src}
       alt={trait.name}
       style={{ width: size, height: size }}
-      loading="lazy"
+      decoding="async"
       onError={() => setFailedSrc(src)}
       className="shrink-0 object-contain opacity-95"
     />
@@ -934,7 +1175,7 @@ function TftShopReviewView({
                           {formatDuration(initialSnap.offsetSeconds)}
                         </button>
                       </div>
-                      <div className={`grid gap-1.5 ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'}`}>
+                      <div className={`grid gap-2 ${compact ? 'grid-cols-2 gap-1.5' : 'grid-cols-5'}`}>
                         {initialSnap.cards.length > 0 ? (
                           initialSnap.cards.map((card) => (
                             <ChampionPortraitCard
@@ -993,7 +1234,7 @@ function TftShopReviewView({
                                   {formatDuration(snap.offsetSeconds)}
                                 </button>
                               </div>
-                              <div className={`grid gap-1.5 ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'}`}>
+                              <div className={`grid gap-2 ${compact ? 'grid-cols-2 gap-1.5' : 'grid-cols-5'}`}>
                                 {snap.cards.length > 0 ? (
                                   snap.cards.map((card) => (
                                     <ChampionPortraitCard
@@ -1025,19 +1266,32 @@ function TftShopReviewView({
 
 export function TftPluginInstallPromptModal({
   open,
+  initialRerollHotkey = 'D',
+  initialBuyXpHotkey = 'F',
   onClose,
   onDismissForever,
   onInstalledAndEnabled,
 }: {
   open: boolean;
+  initialRerollHotkey?: string;
+  initialBuyXpHotkey?: string;
   onClose: () => void;
   onDismissForever: () => Promise<void>;
-  onInstalledAndEnabled: () => Promise<void>;
+  onInstalledAndEnabled: (rerollHotkey: string, buyXpHotkey: string) => Promise<void>;
 }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [progress, setProgress] = useState<TftPluginInstallProgress | null>(null);
+  const [rerollKey, setRerollKey] = useState(initialRerollHotkey);
+  const [buyXpKey, setBuyXpKey] = useState(initialBuyXpHotkey);
+
+  useEffect(() => {
+    if (open) {
+      setRerollKey(initialRerollHotkey);
+      setBuyXpKey(initialBuyXpHotkey);
+    }
+  }, [open, initialRerollHotkey, initialBuyXpHotkey]);
 
   useEffect(() => {
     if (!open) return;
@@ -1056,7 +1310,7 @@ export function TftPluginInstallPromptModal({
     try {
       const ok = await api.installTftAugmentCatalog();
       if (ok) {
-        await onInstalledAndEnabled();
+        await onInstalledAndEnabled(rerollKey, buyXpKey);
         onClose();
       } else {
         setFailed(true);
@@ -1089,6 +1343,28 @@ export function TftPluginInstallPromptModal({
         </div>
 
         <p className="text-xs leading-relaxed text-[#CDCECF]">{t('tftPrompt.body')}</p>
+
+        <div className="space-y-2 rounded-lg border border-white/[0.08] bg-white/[0.03] p-3">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white">
+            <Keyboard className="h-3.5 w-3.5 text-[#82DBF7]" />
+            <span>{t('tftAugment.hotkeysTitle')}</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <TftHotkeyCaptureButton
+              label={t('tftAugment.hotkeyReroll')}
+              value={rerollKey}
+              disabled={busy}
+              onChange={setRerollKey}
+            />
+            <TftHotkeyCaptureButton
+              label={t('tftAugment.hotkeyBuyXp')}
+              value={buyXpKey}
+              disabled={busy}
+              onChange={setBuyXpKey}
+            />
+          </div>
+          <p className="text-[10px] leading-relaxed text-[#9B9C9E]">{t('tftAugment.hotkeyChatGuardHint')}</p>
+        </div>
 
         {busy && progress && (
           <div className="space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-3 py-2">
@@ -1300,14 +1576,14 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
       {confirmingReanalyze && (
         <ReanalyzeWarningBox
           busy={reanalyzing}
-          onConfirm={() => void confirmReanalyze()}
+          onConfirm={(scope) => void confirmReanalyze(scope)}
           onCancel={() => setConfirmingReanalyze(false)}
         />
       )}
 
       {isAnalyzing && <AnalysisProgressBar progress={progress} reviewState={review.state} />}
 
-      {!isAnalyzing && (review.finalTraits?.length ?? 0) > 0 && (
+      {(review.finalTraits?.length ?? 0) > 0 && (
         <FinalTraitsStrip
           traits={review.finalTraits!}
           mediaServerBaseUrl={mediaServerBaseUrl}
@@ -1317,7 +1593,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
         />
       )}
 
-      {!isAnalyzing && (
+      {(!isAnalyzing || review.rounds.length > 0 || shopRounds.length > 0) && (
         <div className="grid grid-cols-2 gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] p-0.5 text-[10px]">
           <button
             type="button"
@@ -1344,7 +1620,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
         </div>
       )}
 
-      {!isAnalyzing && activeTab === 'shop' ? (
+      {activeTab === 'shop' && (!isAnalyzing || shopRounds.length > 0) ? (
         <TftShopReviewView
           shopRounds={shopRounds}
           mediaServerBaseUrl={mediaServerBaseUrl}
@@ -1650,14 +1926,14 @@ export function TftAugmentReviewStandaloneView({
         {confirmingReanalyze && (
           <ReanalyzeWarningBox
             busy={reanalyzing}
-            onConfirm={() => void confirmReanalyze()}
+            onConfirm={(scope) => void confirmReanalyze(scope)}
             onCancel={() => setConfirmingReanalyze(false)}
           />
         )}
 
         {isAnalyzing && <AnalysisProgressBar progress={progress} reviewState={review?.state} />}
 
-        {!isAnalyzing && (review?.finalTraits?.length ?? 0) > 0 && (
+        {(review?.finalTraits?.length ?? 0) > 0 && (
           <FinalTraitsStrip
             traits={review!.finalTraits!}
             mediaServerBaseUrl={mediaServerBaseUrl}
@@ -1666,7 +1942,7 @@ export function TftAugmentReviewStandaloneView({
           />
         )}
 
-        {!isAnalyzing && review && (
+        {review && (!isAnalyzing || review.rounds.length > 0 || shopRounds.length > 0) && (
           <div className="inline-flex items-center gap-1 rounded-lg border border-white/[0.09] bg-white/[0.03] p-1 text-xs">
             <button
               type="button"
@@ -1693,7 +1969,7 @@ export function TftAugmentReviewStandaloneView({
           </div>
         )}
 
-        {!isAnalyzing && activeTab === 'shop' ? (
+        {activeTab === 'shop' && (!isAnalyzing || shopRounds.length > 0) ? (
           <TftShopReviewView
             shopRounds={shopRounds}
             mediaServerBaseUrl={mediaServerBaseUrl}
@@ -1765,8 +2041,8 @@ export function TftAugmentReviewStandaloneView({
                     </div>
                   )}
 
-                  {/* 3-Column Before -> After Board */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {/* 3-Column Single-Row Before -> After Board (matches in-game TFT 3-card layout) */}
+                  <div className="grid grid-cols-3 gap-3">
                     {round.slots.map((slot) => {
                       const hasReroll = slot.replacements.length > 0;
                       const isInitialPicked = !hasReroll && pickedSlot === slot.slot;

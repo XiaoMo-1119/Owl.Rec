@@ -125,6 +125,14 @@ public sealed record TftAugmentClickHint(
     double? GameTimeSeconds = null
 );
 
+public sealed record TftShopActionHint(
+    double OffsetSeconds,
+    DateTimeOffset TimestampUtc,
+    string Action,
+    string Source,
+    double? GameTimeSeconds = null
+);
+
 public sealed class ClipMetadata
 {
     public RecordingMode? RecordingMode { get; set; }
@@ -152,6 +160,7 @@ public sealed class ClipMetadata
     public double? RecordingStartGameSeconds { get; set; }
     public List<HighlightChapter> Chapters { get; set; } = [];
     public List<TftAugmentClickHint>? TftClickHints { get; set; }
+    public List<TftShopActionHint>? TftShopActionHints { get; set; }
     public double? ShareTargetMb { get; set; }
     public bool HasRebasedChapters { get; set; }
 
@@ -206,6 +215,19 @@ public sealed class ClipMetadata
                 }
             }
             metadata.TftClickHints = rebasedHints.Count > 0 ? rebasedHints : null;
+        }
+
+        if (TftShopActionHints is { Count: > 0 })
+        {
+            var rebasedShopHints = new List<TftShopActionHint>();
+            foreach (var hint in TftShopActionHints)
+            {
+                if (hint.OffsetSeconds >= startSeconds && hint.OffsetSeconds <= endSeconds)
+                {
+                    rebasedShopHints.Add(hint with { OffsetSeconds = hint.OffsetSeconds - startSeconds });
+                }
+            }
+            metadata.TftShopActionHints = rebasedShopHints.Count > 0 ? rebasedShopHints : null;
         }
 
         return metadata;
@@ -439,6 +461,8 @@ public sealed class AppSettings
     public string Language { get; set; } = DetectDefaultLanguage();
     public bool TftAugmentReviewEnabled { get; set; }
     public bool TftPluginPromptDismissed { get; set; }
+    public string TftRerollHotkey { get; set; } = "D";
+    public string TftBuyXpHotkey { get; set; } = "F";
     public CaptureSourceMode CaptureSource { get; set; } = CaptureSourceMode.GameWindowWgc;
     public int MonitorIndex { get; set; } = 0;
     public VideoResolutionPreset Resolution { get; set; } = VideoResolutionPreset.P1080;

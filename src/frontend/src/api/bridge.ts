@@ -254,7 +254,16 @@ export const api = {
   installTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:install'),
   removeTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:remove'),
   getTftAugmentReview: (clipId: string) => bridge.invoke<TftAugmentReview | null>('tft-augments:review', { clipId }),
-  reanalyzeTftAugmentReview: (clipId: string) => bridge.invoke<boolean>('tft-augments:reanalyze', { clipId }),
+  reanalyzeTftAugmentReview: (
+    clipId: string,
+    scope?: { includeAugments: boolean; includeShop: boolean; includeTraits: boolean },
+  ) =>
+    bridge.invoke<boolean>('tft-augments:reanalyze', {
+      clipId,
+      includeAugments: scope?.includeAugments ?? true,
+      includeShop: scope?.includeShop ?? true,
+      includeTraits: scope?.includeTraits ?? true,
+    }),
   getTftAugmentReviewProgress: (clipId: string) => bridge.invoke<TftAugmentReviewProgress | null>('tft-augments:progress', { clipId }),
   openTftAugmentWindow: (clipId: string) => bridge.invoke<{ ok: boolean }>('tft-augments:openWindow', { clipId }),
   seekTftAugmentClip: (clipId: string, offsetSeconds: number) =>

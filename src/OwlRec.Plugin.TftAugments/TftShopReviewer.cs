@@ -13,37 +13,37 @@ internal static class TftShopReviewer
 {
     private const int SampleRate = 2;
     private const int CropX = 320;
-    private const int CropY = 880;
+    private const int CropY = 872;
     private const int CropWidth = 1260;
-    private const int CropHeight = 200;
+    private const int CropHeight = 208;
     private const int FrameBytes = CropWidth * CropHeight;
 
-    // Relative to (CropX=320, CropY=880) at 1920x1080:
-    private const int LevelX = 15;
-    private const int LevelY = 4;
-    private const int LevelW = 110;
-    private const int LevelH = 40;
+    // Relative to (CropX=320, CropY=872) at 1920x1080:
+    private const int LevelX = 10;
+    private const int LevelY = 6;
+    private const int LevelW = 135;
+    private const int LevelH = 44;
 
-    // Calibrated XP counter ("2/68") right next to Level HUD (1080p x=460..540, y=884..924)
-    private const int XpX = 140;
-    private const int XpY = 4;
-    private const int XpW = 80;
-    private const int XpH = 40;
+    // Calibrated XP counter ("2/68") right next to Level HUD (1080p x=448..546, y=878..922)
+    private const int XpX = 128;
+    private const int XpY = 6;
+    private const int XpW = 98;
+    private const int XpH = 44;
 
-    private const int GoldX = 645;
-    private const int GoldY = 4;
-    private const int GoldW = 120;
-    private const int GoldH = 40;
+    private const int GoldX = 640;
+    private const int GoldY = 6;
+    private const int GoldW = 130;
+    private const int GoldH = 44;
 
     private const int FirstSlotX = 224;
     private const int SlotStride = 202;
     private const int PortraitOffsetX = 8;
-    private const int PortraitY = 50;
+    private const int PortraitY = 58;
     private const int PortraitW = 180;
     private const int PortraitH = 96;
 
     private const int NameOffsetX = 4;
-    private const int NameY = 148;
+    private const int NameY = 156;
     private const int NameW = 188;
     private const int NameH = 46;
 
@@ -145,7 +145,7 @@ internal static class TftShopReviewer
 
         var costLookup = BuildCostLookup(champions);
         var imageLookup = BuildImageLookup(champions);
-        return BuildShopRounds(observed, clip.Events ?? [], costLookup, imageLookup);
+        return BuildShopRounds(observed, clip.Events ?? [], costLookup, imageLookup, clip.Metadata?.TftShopActionHints);
     }
 
     private static Dictionary<string, int> BuildCostLookup(IReadOnlyList<TftChampionInfo> champions)
@@ -238,6 +238,11 @@ internal static class TftShopReviewer
             var frameIndex = 0;
             MutableShopFrame? active = null;
             MutableShopFrame? prevActive = null;
+            int? lastHudGold = null;
+            int? lastHudLevel = null;
+            int? lastHudXpCur = null;
+            int? lastHudXpMax = null;
+            double lastHudPollOffset = -10.0;
             byte[]? lastGoldXpSig = null;
             byte[][]? pendingSigs = null;
             bool[]? pendingOccupied = null;
@@ -344,37 +349,44 @@ internal static class TftShopReviewer
                         pendingSigs = null;
                         pendingOccupied = null;
 
-                        if (lastGoldXpSig is not null && ComputeL1Diff(lastGoldXpSig, goldXpSig) >= 10.0)
+                        var sigChanged = lastGoldXpSig is not null && ComputeL1Diff(lastGoldXpSig, goldXpSig) >= 3.5;
+                        var periodicHudPoll = offsetSeconds - lastHudPollOffset >= 3.0;
+                        if (sigChanged || periodicHudPoll)
                         {
                             lastGoldXpSig = goldXpSig;
+                            lastHudPollOffset = offsetSeconds;
                             var hudEngine = PickEngine(engines, preferredLocale).Engine;
                             var hudGold = await OcrGoldAsync(buffer, hudEngine, ct);
                             var hudLevel = await OcrLevelAsync(buffer, hudEngine, ct);
                             var hudXp = await OcrXpAsync(buffer, hudEngine, ct);
                             await Task.Delay(12, ct);
 
-                            var goldChanged = hudGold.HasValue && hudGold != active.Gold;
-                            var levelChanged = hudLevel.HasValue && hudLevel != active.Level;
-                            var xpChanged = hudXp.HasValue && (hudXp.Value.Cur != active.XpCur || hudXp.Value.Max != active.XpMax);
+                            var goldChanged = hudGold.HasValue && hudGold != lastHudGold;
+                            var levelChanged = hudLevel.HasValue && hudLevel != lastHudLevel;
+                            var xpChanged = hudXp.HasValue && (hudXp.Value.Cur != lastHudXpCur || hudXp.Value.Max != lastHudXpMax);
 
                             if (goldChanged || levelChanged || xpChanged)
                             {
+                                // IMPORTANT: Do NOT mutate `active` (already in `frames`), or prevObserved and curr will be identical!
+                                var nextGold = hudGold ?? lastHudGold;
+                                var nextLevel = hudLevel ?? lastHudLevel;
+                                var nextXpCur = hudXp?.Cur ?? lastHudXpCur;
+                                var nextXpMax = hudXp?.Max ?? lastHudXpMax;
+
                                 frames.Add(new MutableShopFrame
                                 {
                                     OffsetSeconds = offsetSeconds,
-                                    Gold = hudGold ?? active.Gold,
-                                    Level = hudLevel ?? active.Level,
-                                    XpCur = hudXp?.Cur ?? active.XpCur,
-                                    XpMax = hudXp?.Max ?? active.XpMax,
+                                    Gold = nextGold,
+                                    Level = nextLevel,
+                                    XpCur = nextXpCur,
+                                    XpMax = nextXpMax,
                                     IsXpOnlyUpdate = true
                                 });
-                                if (hudGold.HasValue) active.Gold = hudGold;
-                                if (hudLevel.HasValue) active.Level = hudLevel;
-                                if (hudXp.HasValue)
-                                {
-                                    active.XpCur = hudXp.Value.Cur;
-                                    active.XpMax = hudXp.Value.Max;
-                                }
+
+                                lastHudGold = nextGold;
+                                lastHudLevel = nextLevel;
+                                lastHudXpCur = nextXpCur;
+                                lastHudXpMax = nextXpMax;
                             }
                         }
                         continue;
@@ -466,12 +478,28 @@ internal static class TftShopReviewer
                 {
                     if (active is not null)
                     {
-                        if (gold.HasValue) active.Gold = gold;
-                        if (level.HasValue) active.Level = level;
-                        if (xp.HasValue)
+                        var goldChanged = gold.HasValue && gold != lastHudGold;
+                        var levelChanged = level.HasValue && level != lastHudLevel;
+                        var xpChanged = xp.HasValue && (xp.Value.Cur != lastHudXpCur || xp.Value.Max != lastHudXpMax);
+                        if (goldChanged || levelChanged || xpChanged)
                         {
-                            active.XpCur = xp.Value.Cur;
-                            active.XpMax = xp.Value.Max;
+                            var nextGold = gold ?? lastHudGold;
+                            var nextLevel = level ?? lastHudLevel;
+                            var nextXpCur = xp?.Cur ?? lastHudXpCur;
+                            var nextXpMax = xp?.Max ?? lastHudXpMax;
+                            frames.Add(new MutableShopFrame
+                            {
+                                OffsetSeconds = offsetSeconds,
+                                Gold = nextGold,
+                                Level = nextLevel,
+                                XpCur = nextXpCur,
+                                XpMax = nextXpMax,
+                                IsXpOnlyUpdate = true
+                            });
+                            lastHudGold = nextGold;
+                            lastHudLevel = nextLevel;
+                            lastHudXpCur = nextXpCur;
+                            lastHudXpMax = nextXpMax;
                         }
                         for (var s = 0; s < 5; s++)
                         {
@@ -483,6 +511,7 @@ internal static class TftShopReviewer
                         }
                     }
                     lastGoldXpSig = goldXpSig;
+                    lastHudPollOffset = offsetSeconds;
                     continue;
                 }
 
@@ -505,7 +534,15 @@ internal static class TftShopReviewer
                 frames.Add(nextFrame);
                 prevActive = active;
                 active = nextFrame;
+                if (gold.HasValue) lastHudGold = gold;
+                if (level.HasValue) lastHudLevel = level;
+                if (xp.HasValue)
+                {
+                    lastHudXpCur = xp.Value.Cur;
+                    lastHudXpMax = xp.Value.Max;
+                }
                 lastGoldXpSig = goldXpSig;
+                lastHudPollOffset = offsetSeconds;
             }
 
             return FinalizeFrames(frames);
@@ -545,17 +582,17 @@ internal static class TftShopReviewer
 
     private static byte[] SampleGoldXpSignature(byte[] frame)
     {
-        // Sample compact 32-byte signature across Level/XP (x=15..220) and Gold (x=645..765) at y=10..34
-        var sig = new byte[32];
+        // Sample 48-byte signature densely across Level/XP (x=20..222) and Gold (x=645..765) at y=16..40
+        var sig = new byte[48];
         var idx = 0;
-        for (var y = 12; y <= 30; y += 9)
+        for (var y = 16; y <= 38; y += 7)
         {
             var row = y * CropWidth;
-            for (var x = 25; x <= 215 && idx < 20; x += 24)
+            for (var x = 132; x <= 218 && idx < 32; x += 12)
             {
                 sig[idx++] = frame[row + x];
             }
-            for (var x = 655; x <= 755 && idx < 32; x += 18)
+            for (var x = 655; x <= 755 && idx < 48; x += 24)
             {
                 sig[idx++] = frame[row + x];
             }
@@ -716,16 +753,30 @@ internal static class TftShopReviewer
     private static async Task<(int Cur, int Max)?> OcrXpAsync(byte[] frame, OcrEngine engine, CancellationToken ct)
     {
         var text = await OcrCropUpscaled2xAsync(frame, XpX, XpY, XpW, XpH, engine, ct);
-        if (string.IsNullOrWhiteSpace(text)) return null;
+        if (TryParseXpCounter(text, out var parsed))
+        {
+            return parsed;
+        }
+
+        // Fallback: OCR combined Level+XP bar in case the XP text shifted slightly left/right on non-standard aspect ratios
+        var combinedText = await OcrCropUpscaled2xAsync(frame, LevelX, LevelY, (XpX + XpW) - LevelX, LevelH, engine, ct);
+        return TryParseXpCounter(combinedText, out parsed) ? parsed : null;
+    }
+
+    private static bool TryParseXpCounter(string text, out (int Cur, int Max) result)
+    {
+        result = default;
+        if (string.IsNullOrWhiteSpace(text)) return false;
         var m = XpCounterRegex.Match(text);
         if (m.Success &&
             int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var cur) &&
             int.TryParse(m.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var max) &&
             max is >= 2 and <= 120 && cur >= 0 && cur <= max)
         {
-            return (cur, max);
+            result = (cur, max);
+            return true;
         }
-        return null;
+        return false;
     }
 
     private static Task<string> OcrSlotNameAsync(byte[] frame, int slotIndex, OcrEngine engine, CancellationToken ct)
@@ -845,7 +896,8 @@ internal static class TftShopReviewer
         IReadOnlyList<ObservedShopFrame> frames,
         IReadOnlyList<TimelineEvent> events,
         IReadOnlyDictionary<string, int>? championCosts = null,
-        IReadOnlyDictionary<string, string>? championImages = null)
+        IReadOnlyDictionary<string, string>? championImages = null,
+        IReadOnlyList<TftShopActionHint>? shopActionHints = null)
     {
         var stageMarkers = events
             .Select(ev => (Event: ev, Match: StageEventRegex.Match(ev.Label ?? string.Empty)))
@@ -965,7 +1017,28 @@ internal static class TftShopReviewer
                 }
             }
 
-            if (bucket.Frames.Count == 0 && roundStarHits.Count == 0 && eventMaxLevel is null)
+            var hintBuyXpCount = 0;
+            var hintRerollCount = 0;
+            if (shopActionHints is { Count: > 0 })
+            {
+                foreach (var hint in shopActionHints)
+                {
+                    if (hint.OffsetSeconds >= bucket.StartOffset - 1.0 && hint.OffsetSeconds < bucket.EndOffset)
+                    {
+                        if (string.Equals(hint.Action, "buy_xp", StringComparison.OrdinalIgnoreCase))
+                        {
+                            hintBuyXpCount++;
+                        }
+                        else if (string.Equals(hint.Action, "reroll", StringComparison.OrdinalIgnoreCase))
+                        {
+                            hintRerollCount++;
+                        }
+                    }
+                }
+            }
+
+            if (bucket.Frames.Count == 0 && roundStarHits.Count == 0 && eventMaxLevel is null &&
+                hintBuyXpCount == 0 && hintRerollCount == 0)
             {
                 continue;
             }
@@ -1122,6 +1195,20 @@ internal static class TftShopReviewer
             {
                 endLevel = endLevel.HasValue ? Math.Max(endLevel.Value, eventMaxLevel.Value) : eventMaxLevel.Value;
                 startLevel ??= eventMaxLevel.Value > 1 ? eventMaxLevel.Value - 1 : eventMaxLevel.Value;
+            }
+
+            // Reconcile live D/F & Buy XP / Reroll button action hints with OCR observations:
+            // - Buy XP hints directly capture rapid F presses / clicks that OCR may miss between frames.
+            // - Reroll hints capture rapid D Roll-Downs faster than 2fps frame stability.
+            if (hintBuyXpCount > xpBuyCount)
+            {
+                xpBuyCount = hintBuyXpCount;
+            }
+            if (hintRerollCount > rollCount)
+            {
+                var extraRolls = hintRerollCount - rollCount;
+                rollCount = hintRerollCount;
+                rollGoldSpent += extraRolls * 2;
             }
 
             var xpGoldSpent = xpBuyCount * 4;

@@ -695,4 +695,188 @@ public sealed class TftAugmentReviewTests
         Assert.NotNull(champBack);
         Assert.Equal("TFT_Ahri", champBack.Id);
     }
+
+    [Fact]
+    public void ShopActionTrackingMapsButtonsParsesKeysAndSuppressesChatInput()
+    {
+        // 1920x1080 button coordinates
+        Assert.Equal("buy_xp", TftAugmentClickTracker.MapScreenPointToShopAction(430, 955, 0, 0, 1920, 1080));
+        Assert.Equal("reroll", TftAugmentClickTracker.MapScreenPointToShopAction(430, 1030, 0, 0, 1920, 1080));
+        Assert.Null(TftAugmentClickTracker.MapScreenPointToShopAction(960, 540, 0, 0, 1920, 1080));
+
+        // 4K (3840x2160) scaled coordinates
+        Assert.Equal("buy_xp", TftAugmentClickTracker.MapScreenPointToShopAction(860, 1910, 0, 0, 3840, 2160));
+        Assert.Equal("reroll", TftAugmentClickTracker.MapScreenPointToShopAction(860, 2060, 0, 0, 3840, 2160));
+
+        // Virtual key parsing
+        Assert.True(TftAugmentClickTracker.TryParseVirtualKey("D", out var vkD));
+        Assert.Equal(0x44, vkD);
+        Assert.True(TftAugmentClickTracker.TryParseVirtualKey("f", out var vkF));
+        Assert.Equal(0x46, vkF);
+        Assert.True(TftAugmentClickTracker.TryParseVirtualKey("F4", out var vkF4));
+        Assert.Equal(0x73, vkF4);
+        Assert.True(TftAugmentClickTracker.TryParseVirtualKey("Space", out var vkSpace));
+        Assert.Equal(0x20, vkSpace);
+        Assert.False(TftAugmentClickTracker.TryParseVirtualKey("", out _));
+        Assert.False(TftAugmentClickTracker.TryParseVirtualKey("None", out _));
+
+        // Chat suppression state machine: typing D/F after Enter must be ignored
+        var guard = new TftAugmentClickTracker.ChatInputSuppressor();
+        var t0 = DateTimeOffset.UtcNow;
+        Assert.True(guard.ShouldAllowHotkey(t0, anyModifierDown: false));
+        Assert.False(guard.ShouldAllowHotkey(t0, anyModifierDown: true)); // Ctrl/Alt/Shift held
+
+        guard.OnEnterPressed(t0);
+        Assert.True(guard.IsChatOpen);
+        Assert.False(guard.ShouldAllowHotkey(t0.AddSeconds(1), anyModifierDown: false));
+
+        // Second Enter sends chat and re-enables hotkeys
+        guard.OnEnterPressed(t0.AddSeconds(2));
+        Assert.False(guard.IsChatOpen);
+        Assert.True(guard.ShouldAllowHotkey(t0.AddSeconds(2.1), anyModifierDown: false));
+
+        // Escape cancels chat
+        guard.OnEnterPressed(t0.AddSeconds(3));
+        Assert.True(guard.IsChatOpen);
+        guard.OnEscapePressed();
+        Assert.False(guard.IsChatOpen);
+
+        // Clicking outside chat (e.g. shop/board) dismisses chat
+        guard.OnEnterPressed(t0.AddSeconds(4));
+        guard.OnLeftClickNormalized(960, 1000);
+        Assert.False(guard.IsChatOpen);
+
+        // Safety auto-close timeout if user missed Enter
+        guard.OnEnterPressed(t0.AddSeconds(5));
+        Assert.True(guard.ShouldAllowHotkey(t0.AddSeconds(35), anyModifierDown: false));
+        Assert.False(guard.IsChatOpen);
+    }
+
+    [Fact]
+    public void BuildShopRoundsReconcilesLiveShopActionHintsForBuyXpAndRollDown()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var events = new[]
+        {
+            new TimelineEvent("e1", "clip1", TimelineEventType.Objective, "Stage 4-2", 400.0, now),
+            new TimelineEvent("e2", "clip1", TimelineEventType.Objective, "Stage 4-3", 450.0, now.AddSeconds(50))
+        };
+        var frames = new[]
+        {
+            new TftShopReviewer.ObservedShopFrame(
+                405.0,
+                50,
+                7,
+                [new TftShopReviewer.ObservedSlot(1, "Ahri", 4, false, "TFT_Ahri.png")],
+                XpCur: 12,
+                XpMax: 48)
+        };
+        var hints = new[]
+        {
+            new TftShopActionHint(408.0, now.AddSeconds(8), "buy_xp", "key"),
+            new TftShopActionHint(409.0, now.AddSeconds(9), "buy_xp", "key"),
+            new TftShopActionHint(410.0, now.AddSeconds(10), "buy_xp", "click"),
+            new TftShopActionHint(415.0, now.AddSeconds(15), "reroll", "key"),
+            new TftShopActionHint(416.0, now.AddSeconds(16), "reroll", "key"),
+            new TftShopActionHint(417.0, now.AddSeconds(17), "reroll", "key"),
+            new TftShopActionHint(418.0, now.AddSeconds(18), "reroll", "key")
+        };
+
+        var rounds = TftShopReviewer.BuildShopRounds(frames, events, null, null, hints);
+        Assert.Single(rounds);
+        var r = rounds[0];
+        Assert.Equal("4-2", r.Stage);
+        Assert.Equal(3, r.XpBuyCount);
+        Assert.Equal(12, r.XpGoldSpent);
+        Assert.Equal(4, r.RollCount);
+        Assert.Equal(8, r.RollGoldSpent);
+        Assert.True(r.IsRollDown);
+    }
+
+    [Fact]
+    public void ParseCommunityDragonJsonPreservesSet10RevivalAlongsideNewerSets()
+    {
+        const string json = """
+        {
+          "setData": [
+            { "number": 16, "traits": [{ "apiName": "TFT16_Mage", "name": "法師", "icon": "ASSETS/t16.tex", "effects": [{ "minUnits": 2, "style": 1 }] }], "champions": [{ "apiName": "TFT16_Lux", "name": "拉克絲", "cost": 3, "traits": ["法師"], "squareIcon": "ASSETS/lux16.tex" }] },
+            { "number": 15, "traits": [], "champions": [] },
+            { "number": 14, "traits": [], "champions": [] },
+            { "number": 13, "traits": [], "champions": [] },
+            { "number": 12, "traits": [], "champions": [] },
+            {
+              "number": 10,
+              "traits": [
+                { "apiName": "Set10_Jazz", "name": "爵士樂", "icon": "ASSETS/jazz.tex", "effects": [{ "minUnits": 2, "style": 1 }, { "minUnits": 3, "style": 2 }] }
+              ],
+              "champions": [
+                { "apiName": "TFT10_Bard", "name": "巴德", "cost": 2, "traits": ["爵士樂"], "squareIcon": "ASSETS/bard10.tex" }
+              ]
+            }
+          ]
+        }
+        """;
+
+        var champs = new List<TftChampionInfo>();
+        var traits = new List<TftTraitCatalogItem>();
+        TftAugmentCatalog.ParseCommunityDragonJson(json, "zh_TW", champs, traits);
+
+        Assert.Contains(traits, t => t.Name == "爵士樂" && t.ApiName == "Set10_Jazz");
+        Assert.Contains(champs, c => c.Name == "巴德" && c.Cost == 2);
+        Assert.Contains(traits, t => t.Name == "法師");
+    }
+
+    [Fact]
+    public void MergeTftReviewWithScopePreservesUnselectedSections()
+    {
+        var existingAugs = new[]
+        {
+            new TftAugmentRound("2-1", 120.0, [], new TftAugmentChoice("Rich Get Richer", null, 125.0))
+        };
+        var existingShop = new[]
+        {
+            new TftShopRound("4-2", 400.0, 8, 50, 20, 5, 10, 30, true, [], [])
+        };
+        var existingTraits = new[]
+        {
+            new TftFinalTrait("Set10_Jazz", "爵士樂", 2, 1, 3, 900.0, "left_bar")
+        };
+        var existing = new TftAugmentReview("Ready", existingAugs, existingShop, existingTraits);
+
+        var freshTraits = new[]
+        {
+            new TftFinalTrait("Set10_Jazz", "爵士樂", 3, 2, 4, 920.0, "left_bar")
+        };
+        var incomingTraitsOnly = new TftAugmentReview("Ready", [], null, freshTraits);
+
+        var merged = OwlRec.Core.Services.OwlRecOrchestrator.MergeTftReviewWithScope(
+            existing,
+            incomingTraitsOnly,
+            new TftReviewScope(IncludeAugments: false, IncludeShop: false, IncludeTraits: true));
+
+        Assert.Single(merged.Rounds);
+        Assert.Equal("2-1", merged.Rounds[0].Stage);
+        Assert.Single(merged.ShopRounds!);
+        Assert.Equal("4-2", merged.ShopRounds![0].Stage);
+        Assert.Single(merged.FinalTraits!);
+        Assert.Equal(3, merged.FinalTraits![0].Count);
+    }
+
+    [Fact]
+    public void ParseLeftBarOcrTextHandlesCountPrefixAndFractionFormat()
+    {
+        var traits = new[]
+        {
+            new TftTraitCatalogItem("Set10_Jazz", "爵士樂", "zh_TW", "jazz.png"),
+            new TftTraitCatalogItem("Set10_Dazzler", "主唱", "zh_TW", "dazzler.png"),
+            new TftTraitCatalogItem("Set10_Guardian", "保鏢", "zh_TW", "guardian.png")
+        };
+
+        var ocr = "3 爵士樂\n主唱 1/2\n保鏢\n2/4";
+        var parsed = TftTraitsReviewer.ParseLeftBarOcrText(ocr, traits, 980.0);
+
+        Assert.Contains(parsed, o => o.TraitName == "爵士樂" && o.Count == 3);
+        Assert.Contains(parsed, o => o.TraitName == "主唱" && o.Count == 1);
+        Assert.Contains(parsed, o => o.TraitName == "保鏢" && o.Count == 2);
+    }
 }

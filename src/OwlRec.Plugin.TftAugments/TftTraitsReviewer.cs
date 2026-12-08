@@ -27,11 +27,52 @@ internal static class TftTraitsReviewer
         @"([\p{L}\p{N}''\-]{2,20})\s+(\d{1,2})\b",
         RegexOptions.CultureInvariant);
 
+    private static readonly Regex FractionCountRegex = new(
+        @"(?<!\d)(\d{1,2})\s*/\s*(\d{1,2})(?!\d)",
+        RegexOptions.CultureInvariant);
+
     private static readonly Regex EmblemKeywordRegex = new(
         @"徽章|紋章|纹章|之徽|之冕|轉職|转职|\b(?:Emblem|Crest|Crown)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     internal sealed record LeftBarTraitObservation(string TraitName, int Count, double OffsetSeconds);
+
+    internal static async Task<(List<LeftBarTraitObservation> Observations, double EndAnchor)> ScanFinalLeftBarAsync(
+        ClipRecord clip,
+        string ffmpegPath,
+        IReadOnlyList<TftTraitCatalogItem> traits,
+        CancellationToken ct)
+    {
+        var endAnchor = ResolveFinalBoardAnchor(clip);
+        if (traits.Count == 0 || string.IsNullOrWhiteSpace(clip.FilePath) || !File.Exists(clip.FilePath) || endAnchor < 8.0)
+        {
+            return ([], endAnchor);
+        }
+
+        var engines = OcrEngine.AvailableRecognizerLanguages
+            .Select(language => (Language: language, Key: LanguageKey(language.LanguageTag)))
+            .Where(entry => entry.Key is not null)
+            .GroupBy(entry => entry.Key!)
+            .Select(group => (Locale: group.Key, Engine: OcrEngine.TryCreateFromLanguage(group.First().Language)))
+            .Where(entry => entry.Engine is not null)
+            .Select(entry => (entry.Locale, Engine: entry.Engine!))
+            .ToArray();
+
+        if (engines.Length == 0)
+        {
+            return ([], endAnchor);
+        }
+
+        var leftBarObs = await ScanFinalLeftTraitBarAsync(
+            clip.FilePath,
+            ffmpegPath,
+            Math.Max(0, endAnchor - 36.0),
+            Math.Max(3.0, endAnchor - 1.5),
+            engines,
+            traits,
+            ct);
+        return (leftBarObs, endAnchor);
+    }
 
     internal static async Task<IReadOnlyList<TftFinalTrait>> AnalyzeAsync(
         ClipRecord clip,
@@ -47,33 +88,7 @@ internal static class TftTraitsReviewer
             return [];
         }
 
-        var endAnchor = ResolveFinalBoardAnchor(clip);
-        var leftBarObs = new List<LeftBarTraitObservation>();
-
-        if (!string.IsNullOrWhiteSpace(clip.FilePath) && File.Exists(clip.FilePath) && endAnchor >= 10.0)
-        {
-            var engines = OcrEngine.AvailableRecognizerLanguages
-                .Select(language => (Language: language, Key: LanguageKey(language.LanguageTag)))
-                .Where(entry => entry.Key is not null)
-                .GroupBy(entry => entry.Key!)
-                .Select(group => (Locale: group.Key, Engine: OcrEngine.TryCreateFromLanguage(group.First().Language)))
-                .Where(entry => entry.Engine is not null)
-                .Select(entry => (entry.Locale, Engine: entry.Engine!))
-                .ToArray();
-
-            if (engines.Length > 0)
-            {
-                leftBarObs = await ScanFinalLeftTraitBarAsync(
-                    clip.FilePath,
-                    ffmpegPath,
-                    Math.Max(0, endAnchor - 32.0),
-                    Math.Max(4.0, endAnchor - 4.0),
-                    engines,
-                    traits,
-                    ct);
-            }
-        }
-
+        var (leftBarObs, endAnchor) = await ScanFinalLeftBarAsync(clip, ffmpegPath, traits, ct);
         return CombineFinalTraits(leftBarObs, augmentRounds, shopRounds, champions, traits, endAnchor);
     }
 
@@ -168,12 +183,28 @@ internal static class TftTraitsReviewer
                 var bestFrameObs = new List<LeftBarTraitObservation>();
                 foreach (var (locale, engine) in engines)
                 {
-                    var text = await OcrFullCrop2xAsync(buffer, engine, ct);
-                    if (string.IsNullOrWhiteSpace(text)) continue;
-
                     var localeTraits = traits.Where(t => string.Equals(t.Locale, locale, StringComparison.OrdinalIgnoreCase)).ToArray();
                     var pool = localeTraits.Length > 0 ? localeTraits : traits;
-                    var parsed = ParseLeftBarOcrText(text, pool, offset);
+
+                    var text = await OcrFullCrop2xAsync(buffer, engine, enhanceContrast: false, ct);
+                    var parsed = !string.IsNullOrWhiteSpace(text)
+                        ? ParseLeftBarOcrText(text, pool, offset)
+                        : [];
+
+                    if (parsed.Count < 2)
+                    {
+                        // High-contrast pass helps Windows OCR read bright white trait labels on dark badges
+                        var boostedText = await OcrFullCrop2xAsync(buffer, engine, enhanceContrast: true, ct);
+                        if (!string.IsNullOrWhiteSpace(boostedText))
+                        {
+                            var boostedParsed = ParseLeftBarOcrText(boostedText, pool, offset);
+                            if (boostedParsed.Count > parsed.Count)
+                            {
+                                parsed = boostedParsed;
+                            }
+                        }
+                    }
+
                     if (parsed.Count > bestFrameObs.Count)
                     {
                         bestFrameObs = parsed;
@@ -227,6 +258,14 @@ internal static class TftTraitsReviewer
     private static int ExtractCountNearLine(string[] lines, int index)
     {
         var line = lines[index];
+
+        // Match inactive trait fraction format like "主唱 1/2" or "2/3" on same or next line
+        var mf = FractionCountRegex.Match(line);
+        if (mf.Success && int.TryParse(mf.Groups[1].Value, out var cf) && cf is >= 1 and <= 15)
+        {
+            return cf;
+        }
+
         var m1 = CountAndNameRegex.Match(line);
         if (m1.Success && int.TryParse(m1.Groups[1].Value, out var c1) && c1 is >= 1 and <= 15)
         {
@@ -245,6 +284,23 @@ internal static class TftTraitsReviewer
             if (int.TryParse(prev, out var cp) && cp is >= 1 and <= 15)
             {
                 return cp;
+            }
+            var prevFrac = FractionCountRegex.Match(prev);
+            if (prevFrac.Success && prevFrac.Value.Trim().Length == prev.Length &&
+                int.TryParse(prevFrac.Groups[1].Value, out var cpf) && cpf is >= 1 and <= 15)
+            {
+                return cpf;
+            }
+        }
+
+        if (index + 1 < lines.Length)
+        {
+            var next = lines[index + 1].Trim();
+            var nextFrac = FractionCountRegex.Match(next);
+            if (nextFrac.Success && nextFrac.Value.Trim().Length == next.Length &&
+                int.TryParse(nextFrac.Groups[1].Value, out var cnf) && cnf is >= 1 and <= 15)
+            {
+                return cnf;
             }
         }
 
@@ -525,7 +581,7 @@ internal static class TftTraitsReviewer
         return bestScore >= 0.68 ? best : null;
     }
 
-    private static async Task<string> OcrFullCrop2xAsync(byte[] frame, OcrEngine engine, CancellationToken ct)
+    private static async Task<string> OcrFullCrop2xAsync(byte[] frame, OcrEngine engine, bool enhanceContrast, CancellationToken ct)
     {
         var outW = CropWidth * 2;
         var outH = CropHeight * 2;
@@ -538,6 +594,11 @@ internal static class TftTraitsReviewer
             for (var x = 0; x < CropWidth; x++)
             {
                 var p = frame[srcRow + x];
+                if (enhanceContrast)
+                {
+                    // Stretch bright white HUD text against dark semi-transparent left sidebar
+                    p = p <= 95 ? (byte)0 : (byte)Math.Min(255, (p - 95) * 255 / 120);
+                }
                 var dx = x * 2;
                 scaled[dstRow0 + dx] = p;
                 scaled[dstRow0 + dx + 1] = p;

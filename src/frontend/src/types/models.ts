@@ -131,6 +131,8 @@ export interface AudioSettings {
 export interface AppSettings {
   tftAugmentReviewEnabled?: boolean;
   tftPluginPromptDismissed?: boolean;
+  tftRerollHotkey?: string;
+  tftBuyXpHotkey?: string;
   settingsSchemaVersion?: number;
   language: AppLanguage;
   captureSource: CaptureSourceMode;
@@ -180,6 +182,12 @@ export interface TftAugmentChoice {
   offsetSeconds: number;
   imageFile?: string | null;
   category?: 'economy' | 'item' | 'emblem' | 'combat' | string | null;
+}
+
+export interface TftReviewScope {
+  includeAugments: boolean;
+  includeShop: boolean;
+  includeTraits: boolean;
 }
 
 export interface TftAugmentReviewProgress {

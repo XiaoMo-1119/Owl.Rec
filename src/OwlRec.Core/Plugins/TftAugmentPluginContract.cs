@@ -68,6 +68,15 @@ public sealed record TftPluginManifest(
     string Sha256,
     string? DownloadUrl = null);
 
+public sealed record TftReviewScope(
+    bool IncludeAugments = true,
+    bool IncludeShop = true,
+    bool IncludeTraits = true)
+{
+    public static TftReviewScope All { get; } = new(true, true, true);
+    public bool HasAny => IncludeAugments || IncludeShop || IncludeTraits;
+}
+
 public interface ITftAugmentAnalyzer
 {
     Task<TftAugmentReview> AnalyzeAsync(
@@ -98,6 +107,19 @@ public interface ITftAugmentAnalyzer
         CancellationToken ct,
         Action<TftAugmentReviewProgress>? onProgress = null) =>
         AnalyzeAsync(clip, ffmpegPath, cards, champions, iconsDirectory, ct, onProgress);
+
+    Task<TftAugmentReview> AnalyzeAsync(
+        ClipRecord clip,
+        string ffmpegPath,
+        IReadOnlyList<TftAugmentCardInfo> cards,
+        IReadOnlyList<TftChampionInfo> champions,
+        IReadOnlyList<TftTraitCatalogItem> traits,
+        string? iconsDirectory,
+        TftReviewScope scope,
+        Action<TftAugmentReview>? onPartialResult,
+        CancellationToken ct,
+        Action<TftAugmentReviewProgress>? onProgress = null) =>
+        AnalyzeAsync(clip, ffmpegPath, cards, champions, traits, iconsDirectory, ct, onProgress);
 }
 
 public static class TftAugmentEvents

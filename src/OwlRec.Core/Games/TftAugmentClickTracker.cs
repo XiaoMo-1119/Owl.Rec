@@ -5,24 +5,42 @@ using OwlRec.Core.Plugins;
 namespace OwlRec.Core.Games;
 
 /// <summary>
-/// Tracks external Win32 mouse clicks inside TFT's augment card region only while the game
-/// process owns the foreground window. Performs zero DLL injection, hooks, or memory reading.
+/// Tracks external Win32 mouse clicks inside TFT's augment/shop regions and D/F hotkeys
+/// only while the game process owns the foreground window. Performs zero DLL injection,
+/// hooks, or memory reading.
 /// </summary>
 internal sealed class TftAugmentClickTracker : IAsyncDisposable
 {
     private const int VkLbutton = 0x01;
+    private const int VkReturn = 0x0D;
+    private const int VkShift = 0x10;
+    private const int VkControl = 0x11;
+    private const int VkMenu = 0x12; // Alt
+    private const int VkEscape = 0x1B;
+    private const int VkLwin = 0x5B;
+    private const int VkRwin = 0x5C;
+    private const int VkD = 0x44; // Default TFT Reroll hotkey
+    private const int VkF = 0x46; // Default TFT Buy XP hotkey
     private const int PollIntervalMs = 25;
     private const int MaxBufferedHints = 500;
+    private const int MaxBufferedShopActions = 2000;
     private const double SameSlotDebounceSeconds = 0.25;
+    private const double SameShopActionDebounceSeconds = 0.16;
+    private const double ChatAutoCloseSeconds = 25.0;
 
     private readonly object _gate = new();
     private readonly List<TftAugmentClickHint> _hints = [];
+    private readonly List<TftShopActionHint> _shopActions = [];
     private readonly RiotMonitoringTask _task = new();
 
-    public void Start(int processId, Func<DateTimeOffset, double?> elapsedProvider, CancellationToken ct)
+    public void Start(
+        int processId,
+        Func<DateTimeOffset, double?> elapsedProvider,
+        CancellationToken ct,
+        Func<(string RerollKey, string BuyXpKey)>? hotkeyProvider = null)
     {
         if (processId <= 0) return;
-        _task.Start(token => PollLoopAsync(processId, elapsedProvider, token), ct);
+        _task.Start(token => PollLoopAsync(processId, elapsedProvider, hotkeyProvider, token), ct);
     }
 
     public Task StopAsync() => _task.StopAsync();
@@ -32,6 +50,7 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
         lock (_gate)
         {
             _hints.Clear();
+            _shopActions.Clear();
         }
     }
 
@@ -40,6 +59,14 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
         lock (_gate)
         {
             return _hints.Count == 0 ? [] : _hints.ToArray();
+        }
+    }
+
+    public IReadOnlyList<TftShopActionHint> GetShopActionHintsSnapshot()
+    {
+        lock (_gate)
+        {
+            return _shopActions.Count == 0 ? [] : _shopActions.ToArray();
         }
     }
 
@@ -65,6 +92,70 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
         if (x1080 >= 747.0 && x1080 <= 1173.0) return 1;
         if (x1080 >= 1179.0 && x1080 <= 1605.0) return 2;
         return null;
+    }
+
+    /// <summary>
+    /// Maps a screen click coordinate inside the TFT client window to a shop button action
+    /// ("buy_xp" or "reroll") using calibrated 1920x1080 HUD coordinates.
+    /// </summary>
+    internal static string? MapScreenPointToShopAction(
+        int cursorX,
+        int cursorY,
+        int clientLeft,
+        int clientTop,
+        int clientWidth,
+        int clientHeight)
+    {
+        if (clientWidth < 320 || clientHeight < 200) return null;
+
+        var scale = 1080.0 / clientHeight;
+        var scaledW = clientWidth * scale;
+        var x1080 = (cursorX - clientLeft) * scale + (1920.0 - scaledW) / 2.0;
+        var y1080 = (cursorY - clientTop) * scale;
+
+        if (x1080 < 328.0 || x1080 > 534.0) return null;
+        if (y1080 >= 920.0 && y1080 <= 995.0) return "buy_xp";
+        if (y1080 > 995.0 && y1080 <= 1074.0) return "reroll";
+        return null;
+    }
+
+    internal static List<TftShopActionHint> MapShopActionsToSingleRange(
+        IReadOnlyList<TftShopActionHint> rawHints,
+        DateTimeOffset actualStart,
+        double durationSeconds)
+    {
+        if (rawHints.Count == 0 || durationSeconds <= 0) return [];
+
+        var actualEnd = actualStart.AddSeconds(durationSeconds);
+        var mapped = new List<TftShopActionHint>();
+        foreach (var hint in rawHints)
+        {
+            if (hint.TimestampUtc < actualStart || hint.TimestampUtc > actualEnd) continue;
+            var offset = Math.Clamp((hint.TimestampUtc - actualStart).TotalSeconds, 0, durationSeconds);
+            mapped.Add(hint with { OffsetSeconds = Math.Round(offset, 2) });
+        }
+        return mapped.Count > MaxBufferedShopActions
+            ? mapped.Skip(mapped.Count - MaxBufferedShopActions).ToList()
+            : mapped;
+    }
+
+    internal static List<TftShopActionHint> MapShopActionsToChapter(
+        IReadOnlyList<TftShopActionHint> rawHints,
+        DateTimeOffset actualStart,
+        double partDuration,
+        double offsetBase)
+    {
+        if (rawHints.Count == 0 || partDuration <= 0) return [];
+
+        var actualEnd = actualStart.AddSeconds(partDuration);
+        var mapped = new List<TftShopActionHint>();
+        foreach (var hint in rawHints)
+        {
+            if (hint.TimestampUtc < actualStart || hint.TimestampUtc > actualEnd) continue;
+            var offset = offsetBase + Math.Clamp((hint.TimestampUtc - actualStart).TotalSeconds, 0, partDuration);
+            mapped.Add(hint with { OffsetSeconds = Math.Round(offset, 2) });
+        }
+        return mapped;
     }
 
     internal static List<TftAugmentClickHint> MapToSingleRange(
@@ -128,47 +219,248 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
         return mapped;
     }
 
-    private async Task PollLoopAsync(int processId, Func<DateTimeOffset, double?> elapsedProvider, CancellationToken ct)
+    internal static bool TryParseVirtualKey(string? keyName, out int vk)
+    {
+        vk = 0;
+        if (string.IsNullOrWhiteSpace(keyName)) return false;
+        var k = keyName.Trim().ToUpperInvariant();
+        if (k is "NONE" or "OFF" or "DISABLED") return false;
+
+        if (k.Length == 1)
+        {
+            var ch = k[0];
+            if (ch is >= 'A' and <= 'Z' || ch is >= '0' and <= '9')
+            {
+                vk = ch;
+                return true;
+            }
+        }
+
+        if (k.StartsWith('F') && k.Length is 2 or 3 && int.TryParse(k[1..], out var fNum) && fNum is >= 1 and <= 12)
+        {
+            vk = 0x70 + (fNum - 1);
+            return true;
+        }
+
+        vk = k switch
+        {
+            "SPACE" => 0x20,
+            "TAB" => 0x09,
+            "MOUSE4" or "XBUTTON1" => 0x05,
+            "MOUSE5" or "XBUTTON2" => 0x06,
+            _ => 0
+        };
+        return vk != 0;
+    }
+
+    internal sealed class ChatInputSuppressor
+    {
+        private bool _isChatOpen;
+        private DateTimeOffset _chatOpenedUtc;
+
+        public bool IsChatOpen => _isChatOpen;
+
+        public void OnFocusLost() => _isChatOpen = false;
+
+        public void OnEnterPressed(DateTimeOffset nowUtc)
+        {
+            if (_isChatOpen && (nowUtc - _chatOpenedUtc).TotalSeconds > ChatAutoCloseSeconds)
+            {
+                // Previous Enter had timed out; this Enter opens a fresh chat box
+                _isChatOpen = true;
+                _chatOpenedUtc = nowUtc;
+                return;
+            }
+
+            _isChatOpen = !_isChatOpen;
+            if (_isChatOpen)
+            {
+                _chatOpenedUtc = nowUtc;
+            }
+        }
+
+        public void OnEscapePressed() => _isChatOpen = false;
+
+        public void OnLeftClickNormalized(double x1080, double y1080)
+        {
+            // TFT in-game chat box occupies roughly bottom-left (x: 0..540, y: 500..910).
+            // Clicking anywhere outside it (board, shop cards, Buy XP/Reroll buttons) dismisses chat focus.
+            if (_isChatOpen && (x1080 > 540.0 || y1080 < 500.0 || y1080 > 910.0))
+            {
+                _isChatOpen = false;
+            }
+        }
+
+        public bool ShouldAllowHotkey(DateTimeOffset nowUtc, bool anyModifierDown)
+        {
+            if (anyModifierDown) return false;
+            if (!_isChatOpen) return true;
+            if ((nowUtc - _chatOpenedUtc).TotalSeconds > ChatAutoCloseSeconds)
+            {
+                _isChatOpen = false;
+                return true;
+            }
+            return false;
+        }
+    }
+
+    private async Task PollLoopAsync(
+        int processId,
+        Func<DateTimeOffset, double?> elapsedProvider,
+        Func<(string RerollKey, string BuyXpKey)>? hotkeyProvider,
+        CancellationToken ct)
     {
         var wasDown = false;
+        var wasRerollDown = false;
+        var wasBuyXpDown = false;
+        var wasEnterDown = false;
+        var wasEscDown = false;
+        var lastRerollVk = VkD;
+        var lastBuyXpVk = VkF;
         var primed = false;
+        var chatGuard = new ChatInputSuppressor();
 
         while (!ct.IsCancellationRequested)
         {
             if (!TryGetForegroundClientRect(processId, out var clientRect))
             {
                 wasDown = false;
+                wasRerollDown = false;
+                wasBuyXpDown = false;
+                wasEnterDown = false;
+                wasEscDown = false;
                 primed = false;
+                chatGuard.OnFocusLost();
             }
             else
             {
+                var (rerollKeyName, buyXpKeyName) = hotkeyProvider is not null ? hotkeyProvider() : ("D", "F");
+                var rerollVk = TryParseVirtualKey(rerollKeyName, out var parsedReroll) ? parsedReroll : 0;
+                var buyXpVk = TryParseVirtualKey(buyXpKeyName, out var parsedBuyXp) ? parsedBuyXp : 0;
+                if (rerollVk != lastRerollVk)
+                {
+                    lastRerollVk = rerollVk;
+                    wasRerollDown = false;
+                }
+                if (buyXpVk != lastBuyXpVk)
+                {
+                    lastBuyXpVk = buyXpVk;
+                    wasBuyXpDown = false;
+                }
+
                 var state = GetAsyncKeyState(VkLbutton);
                 var isDown = (state & 0x8000) != 0;
                 var pressedSinceLast = (state & 0x0001) != 0;
 
+                var enterState = GetAsyncKeyState(VkReturn);
+                var isEnterDown = (enterState & 0x8000) != 0;
+                var enterPressedSinceLast = (enterState & 0x0001) != 0;
+
+                var escState = GetAsyncKeyState(VkEscape);
+                var isEscDown = (escState & 0x8000) != 0;
+                var escPressedSinceLast = (escState & 0x0001) != 0;
+
+                var rerollState = rerollVk != 0 ? GetAsyncKeyState(rerollVk) : (short)0;
+                var isRerollDown = (rerollState & 0x8000) != 0;
+                var rerollPressedSinceLast = (rerollState & 0x0001) != 0;
+
+                var buyXpState = buyXpVk != 0 ? GetAsyncKeyState(buyXpVk) : (short)0;
+                var isBuyXpDown = (buyXpState & 0x8000) != 0;
+                var buyXpPressedSinceLast = (buyXpState & 0x0001) != 0;
+
+                var anyModifierDown =
+                    ((GetAsyncKeyState(VkControl) & 0x8000) != 0) ||
+                    ((GetAsyncKeyState(VkMenu) & 0x8000) != 0) ||
+                    ((GetAsyncKeyState(VkShift) & 0x8000) != 0) ||
+                    ((GetAsyncKeyState(VkLwin) & 0x8000) != 0) ||
+                    ((GetAsyncKeyState(VkRwin) & 0x8000) != 0);
+
                 if (!primed)
                 {
                     wasDown = isDown;
+                    wasEnterDown = isEnterDown;
+                    wasEscDown = isEscDown;
+                    wasRerollDown = isRerollDown;
+                    wasBuyXpDown = isBuyXpDown;
                     primed = true;
                 }
                 else
                 {
-                    var clicked = (!wasDown && isDown) || (!wasDown && !isDown && pressedSinceLast) || (wasDown && !isDown);
+                    var now = DateTimeOffset.UtcNow;
+
+                    var enterTriggered = (!wasEnterDown && isEnterDown) || (!wasEnterDown && !isEnterDown && enterPressedSinceLast);
+                    wasEnterDown = isEnterDown;
+                    if (enterTriggered)
+                    {
+                        chatGuard.OnEnterPressed(now);
+                    }
+
+                    var escTriggered = (!wasEscDown && isEscDown) || (!wasEscDown && !isEscDown && escPressedSinceLast);
+                    wasEscDown = isEscDown;
+                    if (escTriggered)
+                    {
+                        chatGuard.OnEscapePressed();
+                    }
+
+                    var clickedDown = (!wasDown && isDown) || (!wasDown && !isDown && pressedSinceLast);
+                    var clicked = clickedDown || (wasDown && !isDown);
                     wasDown = isDown;
+
+                    var rerollTriggered = rerollVk != 0 && ((!wasRerollDown && isRerollDown) || (!wasRerollDown && !isRerollDown && rerollPressedSinceLast));
+                    wasRerollDown = isRerollDown;
+
+                    var buyXpTriggered = buyXpVk != 0 && ((!wasBuyXpDown && isBuyXpDown) || (!wasBuyXpDown && !isBuyXpDown && buyXpPressedSinceLast));
+                    wasBuyXpDown = isBuyXpDown;
 
                     if (clicked && GetCursorPos(out var pt))
                     {
+                        var width = clientRect.Right - clientRect.Left;
+                        var height = clientRect.Bottom - clientRect.Top;
+                        if (clickedDown && width >= 320 && height >= 200)
+                        {
+                            var scale = 1080.0 / height;
+                            var x1080 = (pt.X - clientRect.Left) * scale + (1920.0 - width * scale) / 2.0;
+                            var y1080 = (pt.Y - clientRect.Top) * scale;
+                            chatGuard.OnLeftClickNormalized(x1080, y1080);
+                        }
+
                         var slot = MapScreenPointToAugmentSlot(
                             pt.X,
                             pt.Y,
                             clientRect.Left,
                             clientRect.Top,
-                            clientRect.Right - clientRect.Left,
-                            clientRect.Bottom - clientRect.Top);
+                            width,
+                            height);
                         if (slot is int s)
                         {
-                            var now = DateTimeOffset.UtcNow;
                             RecordHint(s, now, elapsedProvider(now));
+                        }
+                        else if (clickedDown)
+                        {
+                            var shopAction = MapScreenPointToShopAction(
+                                pt.X,
+                                pt.Y,
+                                clientRect.Left,
+                                clientRect.Top,
+                                width,
+                                height);
+                            if (shopAction is not null)
+                            {
+                                RecordShopAction(shopAction, "click", now, elapsedProvider(now));
+                            }
+                        }
+                    }
+
+                    if (chatGuard.ShouldAllowHotkey(now, anyModifierDown))
+                    {
+                        if (rerollTriggered)
+                        {
+                            RecordShopAction("reroll", "key", now, elapsedProvider(now));
+                        }
+
+                        if (buyXpTriggered && buyXpVk != rerollVk)
+                        {
+                            RecordShopAction("buy_xp", "key", now, elapsedProvider(now));
                         }
                     }
                 }
@@ -182,6 +474,28 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
             {
                 break;
             }
+        }
+    }
+
+    private void RecordShopAction(string action, string source, DateTimeOffset timestampUtc, double? gameTimeSeconds)
+    {
+        lock (_gate)
+        {
+            if (_shopActions.Count > 0)
+            {
+                var last = _shopActions[^1];
+                if (last.Action == action && (timestampUtc - last.TimestampUtc).TotalSeconds <= SameShopActionDebounceSeconds)
+                {
+                    return;
+                }
+            }
+
+            if (_shopActions.Count >= MaxBufferedShopActions)
+            {
+                _shopActions.RemoveAt(0);
+            }
+
+            _shopActions.Add(new TftShopActionHint(0, timestampUtc, action, source, gameTimeSeconds));
         }
     }
 
