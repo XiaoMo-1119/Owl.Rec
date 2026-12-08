@@ -724,7 +724,7 @@ function ChampionPortraitCard({
   if (compact) {
     return (
       <div
-        className={`relative flex items-center gap-1.5 rounded-md border px-1.5 py-1 transition-colors ${shopCostBorder(card.cost)} ${
+        className={`relative min-w-0 flex items-center gap-1.5 rounded-md border px-1.5 py-1 transition-colors ${shopCostBorder(card.cost)} ${
           card.purchased ? 'ring-1 ring-[#F5D08A]/85' : ''
         }`}
         title={card.purchased ? `${card.name} (${t('tftShop.boughtTag')})` : card.name}
@@ -761,19 +761,19 @@ function ChampionPortraitCard({
   // Native TFT-style vertical shop card (portrait on top, cost-colored frame, name + cost bar below)
   return (
     <div
-      className={`group relative flex flex-col overflow-hidden rounded-lg border-2 transition-all ${shopCostBorder(card.cost)} ${
+      className={`group relative min-w-0 flex flex-col overflow-hidden rounded-lg border-2 transition-all ${shopCostBorder(card.cost)} ${
         card.purchased ? 'ring-2 ring-[#F5D08A]/90 shadow-[0_0_12px_rgba(245,208,138,0.22)]' : ''
       }`}
       title={card.purchased ? `${card.name} (${t('tftShop.boughtTag')})` : card.name}
     >
-      <div className="relative h-[86px] w-full overflow-hidden bg-black/35 flex items-center justify-center">
+      <div className="relative h-[86px] w-full shrink-0 overflow-hidden bg-black/35 flex items-center justify-center">
         {src && failedSrc !== src ? (
           <img
             src={src}
             alt={card.name}
             decoding="async"
             onError={() => setFailedSrc(src)}
-            className="h-full w-full object-cover object-top transition-transform duration-200 group-hover:scale-105"
+            className="block h-full w-full object-cover object-[50%_22%] transition-transform duration-200 group-hover:scale-105"
           />
         ) : (
           <div className="flex flex-col items-center justify-center gap-0.5">
@@ -802,6 +802,73 @@ function ChampionPortraitCard({
           </span>
         )}
       </div>
+    </div>
+  );
+}
+
+function ShopCardsRow({
+  cards,
+  keyPrefix,
+  mediaServerBaseUrl,
+  compact,
+}: {
+  cards: TftShopCard[];
+  keyPrefix: string;
+  mediaServerBaseUrl: string;
+  compact?: boolean;
+}) {
+  const { t } = useI18n();
+  if (cards.length === 0) {
+    return <span className="text-[10px] text-[#686B6E]">{t('tftShop.noCards')}</span>;
+  }
+
+  if (compact) {
+    return (
+      <div className="grid grid-cols-2 gap-1.5">
+        {cards.map((card, idx) => (
+          <ChampionPortraitCard
+            key={`${keyPrefix}-${card.slot}-${idx}-${card.name}`}
+            card={card}
+            mediaServerBaseUrl={mediaServerBaseUrl}
+            compact
+          />
+        ))}
+      </div>
+    );
+  }
+
+  // Always lock to fixed 5-slot columns (slots 1..5) so missing/purchased slots never shift neighboring cards left after rerolling.
+  const slots: Array<TftShopCard | null> = [null, null, null, null, null];
+  const overflow: TftShopCard[] = [];
+  for (const card of cards) {
+    const idx = card.slot >= 1 && card.slot <= 5 ? card.slot - 1 : -1;
+    if (idx >= 0 && slots[idx] === null) {
+      slots[idx] = card;
+    } else {
+      overflow.push(card);
+    }
+  }
+  for (const extra of overflow) {
+    const emptyIdx = slots.indexOf(null);
+    if (emptyIdx >= 0) slots[emptyIdx] = extra;
+  }
+
+  return (
+    <div className="grid grid-cols-5 gap-2">
+      {slots.map((card, slotIdx) =>
+        card ? (
+          <ChampionPortraitCard
+            key={`${keyPrefix}-slot${slotIdx + 1}-${card.name}`}
+            card={card}
+            mediaServerBaseUrl={mediaServerBaseUrl}
+          />
+        ) : (
+          <div
+            key={`${keyPrefix}-empty${slotIdx + 1}`}
+            className="min-w-0 min-h-[118px] rounded-lg border border-dashed border-white/[0.06] bg-white/[0.015]"
+          />
+        ),
+      )}
     </div>
   );
 }
@@ -856,15 +923,22 @@ function FinalTraitsStrip({
   onSeek,
   canSeek,
   compact = false,
+  showEmpty = false,
+  onQuickScan,
+  scanning = false,
 }: {
   traits: TftFinalTrait[];
   mediaServerBaseUrl: string;
   onSeek: (seconds: number) => void;
   canSeek: boolean;
   compact?: boolean;
+  showEmpty?: boolean;
+  onQuickScan?: () => void;
+  scanning?: boolean;
 }) {
   const { t } = useI18n();
-  if (!traits || traits.length === 0) return null;
+  const hasTraits = Array.isArray(traits) && traits.length > 0;
+  if (!hasTraits && !showEmpty) return null;
 
   return (
     <div className={`rounded-lg border border-white/[0.09] bg-white/[0.025] ${compact ? 'p-2 space-y-1.5' : 'p-3 space-y-2'}`}>
@@ -872,33 +946,49 @@ function FinalTraitsStrip({
         <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-[#CDCECF]">
           {t('tftTraits.title')}
         </span>
-        <span className="font-mono-stats text-[10px] text-[#9B9C9E]">
-          {traits.filter((tr) => tr.activeStyle > 0).length} / {traits.length}
-        </span>
-      </div>
-      <div className="flex flex-wrap gap-1.5">
-        {traits.map((tr) => (
+        {hasTraits ? (
+          <span className="font-mono-stats text-[10px] text-[#9B9C9E]">
+            {traits.filter((tr) => tr.activeStyle > 0).length} / {traits.length}
+          </span>
+        ) : onQuickScan ? (
           <button
-            key={`${tr.apiName}-${tr.name}`}
             type="button"
-            disabled={!canSeek}
-            onClick={() => onSeek(tr.offsetSeconds)}
-            title={`${tr.name} (${tr.count}${tr.nextBreakpoint ? `/${tr.nextBreakpoint}` : ''})`}
-            className={`inline-flex items-center gap-1.5 rounded-md border font-medium transition-colors cursor-pointer disabled:cursor-default ${
-              compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-1 text-[11px]'
-            } ${traitTierStyle(tr.activeStyle)}`}
+            disabled={scanning}
+            onClick={onQuickScan}
+            className="inline-flex items-center gap-1 rounded border border-[#82DBF7]/35 bg-[#82DBF7]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#82DBF7] hover:bg-[#82DBF7]/22 cursor-pointer disabled:opacity-45"
           >
-            <TraitIcon trait={tr} mediaServerBaseUrl={mediaServerBaseUrl} size={compact ? 13 : 16} />
-            <span className="font-mono-stats font-bold">{tr.count}</span>
-            <span className="truncate max-w-[110px]">{tr.name}</span>
-            {tr.source === 'deduced' && (
-              <span className="rounded bg-white/10 px-1 text-[8px] opacity-80">
-                {t('tftTraits.sourceDeduced')}
-              </span>
-            )}
+            <RefreshCw className={`h-2.5 w-2.5 ${scanning ? 'animate-spin' : ''}`} />
+            {t('tftTraits.scanNow')}
           </button>
-        ))}
+        ) : null}
       </div>
+      {hasTraits ? (
+        <div className="flex flex-wrap gap-1.5">
+          {traits.map((tr) => (
+            <button
+              key={`${tr.apiName}-${tr.name}`}
+              type="button"
+              disabled={!canSeek}
+              onClick={() => onSeek(tr.offsetSeconds)}
+              title={`${tr.name} (${tr.count}${tr.nextBreakpoint ? `/${tr.nextBreakpoint}` : ''})`}
+              className={`inline-flex items-center gap-1.5 rounded-md border font-medium transition-colors cursor-pointer disabled:cursor-default ${
+                compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-1 text-[11px]'
+              } ${traitTierStyle(tr.activeStyle)}`}
+            >
+              <TraitIcon trait={tr} mediaServerBaseUrl={mediaServerBaseUrl} size={compact ? 13 : 16} />
+              <span className="font-mono-stats font-bold">{tr.count}</span>
+              <span className="truncate max-w-[110px]">{tr.name}</span>
+              {tr.source === 'deduced' && (
+                <span className="rounded bg-white/10 px-1 text-[8px] opacity-80">
+                  {t('tftTraits.sourceDeduced')}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[10px] leading-relaxed text-[#9B9C9E]">{t('tftTraits.empty')}</p>
+      )}
     </div>
   );
 }
@@ -1150,9 +1240,9 @@ function TftShopReviewView({
                 </summary>
 
                 <div className="mt-3 space-y-3 border-t border-white/[0.08] pt-3">
-                  {/* Section 1: Initial Round Shop */}
+                  {/* Section 1: Initial Round Shop (exact same container padding as rerolls so all 5 slots align vertically) */}
                   {initialSnap && (
-                    <div className="space-y-1.5">
+                    <div className="rounded-md border border-white/[0.07] bg-white/[0.02] p-2 space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-[10px]">
                         <div className="flex items-center gap-2">
                           <span className="font-bold uppercase tracking-wider text-[#CDCECF]">
@@ -1175,20 +1265,12 @@ function TftShopReviewView({
                           {formatDuration(initialSnap.offsetSeconds)}
                         </button>
                       </div>
-                      <div className={`grid gap-2 ${compact ? 'grid-cols-2 gap-1.5' : 'grid-cols-5'}`}>
-                        {initialSnap.cards.length > 0 ? (
-                          initialSnap.cards.map((card) => (
-                            <ChampionPortraitCard
-                              key={`init-${card.slot}-${card.name}`}
-                              card={card}
-                              mediaServerBaseUrl={mediaServerBaseUrl}
-                              compact={compact}
-                            />
-                          ))
-                        ) : (
-                          <span className="text-[10px] text-[#686B6E]">{t('tftShop.noCards')}</span>
-                        )}
-                      </div>
+                      <ShopCardsRow
+                        cards={initialSnap.cards}
+                        keyPrefix={`init-${round.stage}`}
+                        mediaServerBaseUrl={mediaServerBaseUrl}
+                        compact={compact}
+                      />
                     </div>
                   )}
 
@@ -1234,20 +1316,12 @@ function TftShopReviewView({
                                   {formatDuration(snap.offsetSeconds)}
                                 </button>
                               </div>
-                              <div className={`grid gap-2 ${compact ? 'grid-cols-2 gap-1.5' : 'grid-cols-5'}`}>
-                                {snap.cards.length > 0 ? (
-                                  snap.cards.map((card) => (
-                                    <ChampionPortraitCard
-                                      key={`c-${snap.rollIndex}-${card.slot}-${card.name}`}
-                                      card={card}
-                                      mediaServerBaseUrl={mediaServerBaseUrl}
-                                      compact={compact}
-                                    />
-                                  ))
-                                ) : (
-                                  <span className="text-[10px] text-[#686B6E]">{t('tftShop.noCards')}</span>
-                                )}
-                              </div>
+                              <ShopCardsRow
+                                cards={snap.cards}
+                                keyPrefix={`roll-${round.stage}-${snap.rollIndex}-${idx}`}
+                                mediaServerBaseUrl={mediaServerBaseUrl}
+                                compact={compact}
+                              />
                             </div>
                           );
                         })}
@@ -1583,15 +1657,20 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
 
       {isAnalyzing && <AnalysisProgressBar progress={progress} reviewState={review.state} />}
 
-      {(review.finalTraits?.length ?? 0) > 0 && (
-        <FinalTraitsStrip
-          traits={review.finalTraits!}
-          mediaServerBaseUrl={mediaServerBaseUrl}
-          onSeek={onSeek}
-          canSeek={canSeek}
-          compact
-        />
-      )}
+      <FinalTraitsStrip
+        traits={review.finalTraits ?? []}
+        mediaServerBaseUrl={mediaServerBaseUrl}
+        onSeek={onSeek}
+        canSeek={canSeek}
+        compact
+        showEmpty={!isAnalyzing}
+        scanning={reanalyzing}
+        onQuickScan={
+          canSeek && !isAnalyzing
+            ? () => void confirmReanalyze({ includeAugments: false, includeShop: false, includeTraits: true })
+            : undefined
+        }
+      />
 
       {(!isAnalyzing || review.rounds.length > 0 || shopRounds.length > 0) && (
         <div className="grid grid-cols-2 gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] p-0.5 text-[10px]">
@@ -1933,12 +2012,19 @@ export function TftAugmentReviewStandaloneView({
 
         {isAnalyzing && <AnalysisProgressBar progress={progress} reviewState={review?.state} />}
 
-        {(review?.finalTraits?.length ?? 0) > 0 && (
+        {review && (
           <FinalTraitsStrip
-            traits={review!.finalTraits!}
+            traits={review.finalTraits ?? []}
             mediaServerBaseUrl={mediaServerBaseUrl}
             onSeek={seekClip}
             canSeek
+            showEmpty={!isAnalyzing}
+            scanning={reanalyzing}
+            onQuickScan={
+              !isAnalyzing
+                ? () => void confirmReanalyze({ includeAugments: false, includeShop: false, includeTraits: true })
+                : undefined
+            }
           />
         )}
 

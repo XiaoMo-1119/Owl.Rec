@@ -28,7 +28,11 @@ internal static class TftTraitsReviewer
         RegexOptions.CultureInvariant);
 
     private static readonly Regex FractionCountRegex = new(
-        @"(?<!\d)(\d{1,2})\s*/\s*(\d{1,2})(?!\d)",
+        @"(?<!\d)(\d{1,2})\s*/\s*(\d{1,2})(?!\s*/)(?!\d)",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex StandaloneCountRegex = new(
+        @"(?<!\d)(\d{1,2})(?!\d)",
         RegexOptions.CultureInvariant);
 
     private static readonly Regex EmblemKeywordRegex = new(
@@ -66,7 +70,7 @@ internal static class TftTraitsReviewer
         var leftBarObs = await ScanFinalLeftTraitBarAsync(
             clip.FilePath,
             ffmpegPath,
-            Math.Max(0, endAnchor - 36.0),
+            Math.Max(0, endAnchor - 75.0),
             Math.Max(3.0, endAnchor - 1.5),
             engines,
             traits,
@@ -158,7 +162,7 @@ internal static class TftTraitsReviewer
         try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
         _ = process.StandardError.ReadToEndAsync(CancellationToken.None);
 
-        var observations = new List<LeftBarTraitObservation>();
+        var frameBuckets = new List<List<LeftBarTraitObservation>>();
         try
         {
             var stdout = process.StandardOutput.BaseStream;
@@ -169,14 +173,14 @@ internal static class TftTraitsReviewer
             while (!ct.IsCancellationRequested)
             {
                 var read = await ReadExactAsync(stdout, buffer, ct);
-                if (!read) return observations;
+                if (!read) break;
 
                 var offset = startSeconds + frameIndex / (double)SampleRate;
                 frameIndex++;
 
-                // Sample every 5 seconds (~5-6 frames across final 30s) to keep CPU near zero
-                if (frameIndex % 5 != 1) continue;
-                if (++ocrRuns > 6) return observations;
+                // Sample every 6 seconds across the final 75s (~12 frames max) so lingering on victory/defeat overlays still finds the final board
+                if (frameIndex % 6 != 1) continue;
+                if (++ocrRuns > 12) break;
 
                 await Task.Delay(15, ct);
 
@@ -212,9 +216,19 @@ internal static class TftTraitsReviewer
                     }
                 }
 
-                observations.AddRange(bestFrameObs);
+                if (bestFrameObs.Count > 0)
+                {
+                    frameBuckets.Add(bestFrameObs);
+                }
             }
 
+            // Keep only the latest up to 3 frames that actually contained trait detections so earlier rounds don't mix into the final board
+            var tailStart = Math.Max(0, frameBuckets.Count - 3);
+            var observations = new List<LeftBarTraitObservation>();
+            for (var b = tailStart; b < frameBuckets.Count; b++)
+            {
+                observations.AddRange(frameBuckets[b]);
+            }
             return observations;
         }
         finally
@@ -244,8 +258,8 @@ internal static class TftTraitsReviewer
             var matched = MatchTrait(line, traits);
             if (matched is null) continue;
 
-            // Try extracting count from same line, or immediately preceding line (e.g. "3\n爵士樂")
-            var count = ExtractCountNearLine(lines, i);
+            // Try extracting count from same line (including digit-glued CJK like "3爵士樂"), or neighbor lines
+            var count = ExtractCountNearLine(lines, i, matched.Name);
             if (count is >= 1 and <= 15)
             {
                 results.Add(new LeftBarTraitObservation(matched.Name, count, Math.Round(offsetSeconds, 1)));
@@ -255,19 +269,35 @@ internal static class TftTraitsReviewer
         return results;
     }
 
-    private static int ExtractCountNearLine(string[] lines, int index)
+    private static int ExtractCountNearLine(string[] lines, int index, string matchedTraitName)
     {
         var line = lines[index];
 
-        // Match inactive trait fraction format like "主唱 1/2" or "2/3" on same or next line
-        var mf = FractionCountRegex.Match(line);
-        if (mf.Success && int.TryParse(mf.Groups[1].Value, out var cf) && cf is >= 1 and <= 15)
+        // Remove the matched trait name from the line first so digit-prefixed traits (e.g. "8位元", "8-bit")
+        // don't accidentally contribute their own name's digit as the unit count.
+        var remainder = line;
+        if (!string.IsNullOrWhiteSpace(matchedTraitName))
         {
-            return cf;
+            var idx = remainder.IndexOf(matchedTraitName, StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0)
+            {
+                remainder = string.Concat(remainder.AsSpan(0, idx), " ", remainder.AsSpan(idx + matchedTraitName.Length)).Trim();
+            }
+        }
+
+        // Match inactive trait fraction format like "主唱 1/2" (excluding multi-slash breakpoint lists like "2/4/6")
+        if (remainder.Count(c => c == '/') == 1)
+        {
+            var mf = FractionCountRegex.Match(remainder);
+            if (mf.Success && int.TryParse(mf.Groups[1].Value, out var cf) && cf is >= 1 and <= 15)
+            {
+                return cf;
+            }
         }
 
         var m1 = CountAndNameRegex.Match(line);
-        if (m1.Success && int.TryParse(m1.Groups[1].Value, out var c1) && c1 is >= 1 and <= 15)
+        if (m1.Success && int.TryParse(m1.Groups[1].Value, out var c1) && c1 is >= 1 and <= 15 &&
+            !matchedTraitName.StartsWith(m1.Groups[1].Value, StringComparison.Ordinal))
         {
             return c1;
         }
@@ -278,6 +308,16 @@ internal static class TftTraitsReviewer
             return c2;
         }
 
+        // Handle CJK digit-glued OCR lines like "3爵士樂", "4心鋼之聲", or "爵士樂3"
+        if (!string.IsNullOrWhiteSpace(remainder) && !remainder.Contains('/'))
+        {
+            var mRem = StandaloneCountRegex.Match(remainder);
+            if (mRem.Success && int.TryParse(mRem.Groups[1].Value, out var cRem) && cRem is >= 1 and <= 15)
+            {
+                return cRem;
+            }
+        }
+
         if (index > 0)
         {
             var prev = lines[index - 1].Trim();
@@ -285,22 +325,28 @@ internal static class TftTraitsReviewer
             {
                 return cp;
             }
-            var prevFrac = FractionCountRegex.Match(prev);
-            if (prevFrac.Success && prevFrac.Value.Trim().Length == prev.Length &&
-                int.TryParse(prevFrac.Groups[1].Value, out var cpf) && cpf is >= 1 and <= 15)
+            if (prev.Count(c => c == '/') == 1)
             {
-                return cpf;
+                var prevFrac = FractionCountRegex.Match(prev);
+                if (prevFrac.Success && prevFrac.Value.Trim().Length == prev.Length &&
+                    int.TryParse(prevFrac.Groups[1].Value, out var cpf) && cpf is >= 1 and <= 15)
+                {
+                    return cpf;
+                }
             }
         }
 
         if (index + 1 < lines.Length)
         {
             var next = lines[index + 1].Trim();
-            var nextFrac = FractionCountRegex.Match(next);
-            if (nextFrac.Success && nextFrac.Value.Trim().Length == next.Length &&
-                int.TryParse(nextFrac.Groups[1].Value, out var cnf) && cnf is >= 1 and <= 15)
+            if (next.Count(c => c == '/') == 1)
             {
-                return cnf;
+                var nextFrac = FractionCountRegex.Match(next);
+                if (nextFrac.Success && nextFrac.Value.Trim().Length == next.Length &&
+                    int.TryParse(nextFrac.Groups[1].Value, out var cnf) && cnf is >= 1 and <= 15)
+                {
+                    return cnf;
+                }
             }
         }
 

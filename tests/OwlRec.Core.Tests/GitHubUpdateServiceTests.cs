@@ -117,4 +117,71 @@ public class GitHubUpdateServiceTests
             Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void BuildApplyProcessStartInfo_UsesRunAsVerbWhenElevationRequired()
+    {
+        var elevated = GitHubUpdateService.BuildApplyProcessStartInfo(@"C:\temp\apply.ps1", requiresElevation: true);
+        Assert.Equal("powershell.exe", elevated.FileName);
+        Assert.True(elevated.UseShellExecute);
+        Assert.Equal("runas", elevated.Verb);
+        Assert.Equal(System.Diagnostics.ProcessWindowStyle.Hidden, elevated.WindowStyle);
+
+        var direct = GitHubUpdateService.BuildApplyProcessStartInfo(@"C:\temp\apply.ps1", requiresElevation: false);
+        Assert.Equal("powershell.exe", direct.FileName);
+        Assert.False(direct.UseShellExecute);
+        Assert.True(direct.CreateNoWindow);
+        Assert.True(string.IsNullOrEmpty(direct.Verb));
+    }
+
+    [Fact]
+    public void BuildApplyUpdateScript_DeElevatesRestartViaExplorerWhenElevated()
+    {
+        var elevatedScript = GitHubUpdateService.BuildApplyUpdateScript(
+            currentProcessId: 1234,
+            payloadRoot: @"C:\Users\test\AppData\Local\Owl.Rec\updates\staging",
+            targetDir: @"C:\Program Files (x86)\Owl.Rec",
+            exeToRestart: @"C:\Program Files (x86)\Owl.Rec\OwlRec.exe",
+            backupDir: @"C:\Users\test\AppData\Local\Owl.Rec\updates\rollback-1",
+            isPerFileDelta: true,
+            isPatchAsset: true,
+            deElevateRestart: true);
+
+        Assert.Contains("Start-Process -FilePath 'explorer.exe'", elevatedScript);
+        Assert.Contains("Assert-NoReparseChain $srcRoot $f.FullName", elevatedScript);
+        Assert.Contains("Remove-Item -LiteralPath $MyInvocation.MyCommand.Path", elevatedScript);
+
+        var normalScript = GitHubUpdateService.BuildApplyUpdateScript(
+            currentProcessId: 1234,
+            payloadRoot: @"C:\Users\test\AppData\Local\Owl.Rec\updates\staging",
+            targetDir: @"C:\Portable\Owl.Rec",
+            exeToRestart: @"C:\Portable\Owl.Rec\OwlRec.exe",
+            backupDir: @"C:\Users\test\AppData\Local\Owl.Rec\updates\rollback-2",
+            isPerFileDelta: true,
+            isPatchAsset: true,
+            deElevateRestart: false);
+
+        Assert.DoesNotContain("Start-Process -FilePath 'explorer.exe'", normalScript);
+    }
+
+    [Fact]
+    public void IsSelfContainedInstall_DetectsRuntimeBinaries()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "owlrec-install-check-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            Assert.False(GitHubUpdateService.IsSelfContainedInstall(tempDir));
+            File.WriteAllText(Path.Combine(tempDir, "OwlRec.dll"), "stub");
+            Assert.False(GitHubUpdateService.IsSelfContainedInstall(tempDir));
+            File.WriteAllText(Path.Combine(tempDir, "coreclr.dll"), "stub");
+            Assert.True(GitHubUpdateService.IsSelfContainedInstall(tempDir));
+            Assert.True(GitHubUpdateService.CanApplyInPlaceDelta(tempDir));
+            Assert.False(GitHubUpdateService.RequiresElevationForTargetDir(tempDir));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

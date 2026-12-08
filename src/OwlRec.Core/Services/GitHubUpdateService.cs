@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
@@ -142,15 +143,18 @@ public sealed class GitHubUpdateService
         return changed;
     }
 
-    public static bool CanApplyInPlaceDelta(string? baseDir = null)
+    public static bool IsSelfContainedInstall(string? baseDir = null)
     {
         var dir = baseDir ?? AppContext.BaseDirectory;
         if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return false;
-        if (!File.Exists(Path.Combine(dir, "OwlRec.dll")) ||
-            !File.Exists(Path.Combine(dir, "coreclr.dll")))
-        {
-            return false;
-        }
+        return File.Exists(Path.Combine(dir, "OwlRec.dll")) &&
+               File.Exists(Path.Combine(dir, "coreclr.dll"));
+    }
+
+    public static bool CanApplyInPlaceDelta(string? baseDir = null)
+    {
+        var dir = baseDir ?? AppContext.BaseDirectory;
+        if (!IsSelfContainedInstall(dir)) return false;
 
         var probePath = Path.Combine(dir, $".owlrec-write-probe-{Guid.NewGuid():N}.tmp");
         try
@@ -163,6 +167,12 @@ public sealed class GitHubUpdateService
         {
             return false;
         }
+    }
+
+    public static bool RequiresElevationForTargetDir(string? baseDir = null)
+    {
+        var dir = baseDir ?? AppContext.BaseDirectory;
+        return IsSelfContainedInstall(dir) && !CanApplyInPlaceDelta(dir);
     }
 
     public static string NormalizeVersionString(string? raw)
@@ -323,8 +333,36 @@ public sealed class GitHubUpdateService
                 a.Name.Contains("setup", StringComparison.OrdinalIgnoreCase));
             var setupBytes = setupExeAsset?.SizeBytes ?? 0;
 
-            if (hasUpdate && CanApplyInPlaceDelta())
+            var isSelfContained = IsSelfContainedInstall();
+            if (hasUpdate && isSelfContained)
             {
+                // Prefer per-file delta (~1-3 MB) first; fall back to -patch.zip (~9-10 MB).
+                // On Program Files installs without direct write access, ApplyStagedUpdateAndRestart
+                // requests UAC elevation only for the file-copy step instead of downloading ~80 MB Setup.exe.
+                var manifestUrl = $"https://raw.githubusercontent.com/{safeRepo}/updates/manifest.json";
+                var deltaProbe = await TryProbeDeltaManifestAsync(http, manifestUrl, latestNorm, setupBytes, ct);
+                if (deltaProbe is not null &&
+                    (patchZipAsset is null || deltaProbe.Value.TotalChangedBytes < patchZipAsset.SizeBytes))
+                {
+                    return new UpdateCheckResult(
+                        NormalizeVersionString(currentVersion),
+                        latestNorm,
+                        true,
+                        releaseName,
+                        body,
+                        htmlUrl,
+                        manifestUrl,
+                        $"delta-v{latestNorm}",
+                        deltaProbe.Value.TotalChangedBytes,
+                        false,
+                        DateTimeOffset.UtcNow,
+                        null,
+                        IsPatchAsset: true,
+                        DeltaManifestUrl: manifestUrl,
+                        DeltaChangedFileCount: deltaProbe.Value.ChangedCount,
+                        FallbackInstallerUrl: setupExeAsset?.DownloadUrl);
+                }
+
                 if (patchZipAsset is not null)
                 {
                     return new UpdateCheckResult(
@@ -344,8 +382,6 @@ public sealed class GitHubUpdateService
                         FallbackInstallerUrl: setupExeAsset?.DownloadUrl);
                 }
 
-                var manifestUrl = $"https://raw.githubusercontent.com/{safeRepo}/updates/manifest.json";
-                var deltaProbe = await TryProbeDeltaManifestAsync(http, manifestUrl, latestNorm, setupBytes, ct);
                 if (deltaProbe is not null)
                 {
                     return new UpdateCheckResult(
@@ -368,8 +404,8 @@ public sealed class GitHubUpdateService
                 }
             }
 
-            // Do not hand any patch zip to read-only installs that failed CanApplyInPlaceDelta().
-            var fallbackAssets = CanApplyInPlaceDelta()
+            // Do not hand any patch zip to non-self-contained installs (e.g. dev builds without coreclr.dll).
+            var fallbackAssets = isSelfContained
                 ? assets
                 : assets.Where(a => !(a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
                                       a.Name.Contains("patch", StringComparison.OrdinalIgnoreCase))).ToList();
@@ -804,12 +840,83 @@ public sealed class GitHubUpdateService
         var runToken = Guid.NewGuid().ToString("N")[..8];
         var backupDir = Path.Combine(_paths.UpdatesDir, $"rollback-{runToken}");
         var psScriptPath = Path.Combine(_paths.UpdatesDir, $"apply-update-{runToken}.ps1");
+        var needsElevation = !CanApplyInPlaceDelta(targetDir);
 
         if (Interlocked.Exchange(ref _applyLaunched, 1) != 0)
         {
             return;
         }
 
+        var scriptContent = BuildApplyUpdateScript(
+            currentProcessId,
+            payloadRoot,
+            targetDir,
+            exeToRestart,
+            backupDir,
+            isPerFileDelta,
+            isPatchAsset,
+            deElevateRestart: needsElevation);
+
+        // Use UTF-8 with BOM so Windows PowerShell 5.1 decodes non-ASCII paths cleanly on any system locale.
+        File.WriteAllText(psScriptPath, scriptContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+        try
+        {
+            var startInfo = BuildApplyProcessStartInfo(psScriptPath, needsElevation);
+            if (Process.Start(startInfo) is null)
+            {
+                Interlocked.Exchange(ref _applyLaunched, 0);
+                throw new InvalidOperationException("無法啟動更新套用程序。");
+            }
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            Interlocked.Exchange(ref _applyLaunched, 0);
+            try { File.Delete(psScriptPath); } catch { }
+            throw new OperationCanceledException("已取消系統管理員權限授權，更新尚未套用。", ex);
+        }
+        catch
+        {
+            Interlocked.Exchange(ref _applyLaunched, 0);
+            try { File.Delete(psScriptPath); } catch { }
+            throw;
+        }
+    }
+
+    internal static ProcessStartInfo BuildApplyProcessStartInfo(string psScriptPath, bool requiresElevation)
+    {
+        var args = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{psScriptPath}\"";
+        if (requiresElevation)
+        {
+            return new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = args,
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+        }
+
+        return new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            Arguments = args,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+    }
+
+    internal static string BuildApplyUpdateScript(
+        int currentProcessId,
+        string payloadRoot,
+        string targetDir,
+        string exeToRestart,
+        string backupDir,
+        bool isPerFileDelta,
+        bool isPatchAsset,
+        bool deElevateRestart)
+    {
         var script = new StringBuilder();
         script.AppendLine("$ErrorActionPreference = 'Stop'");
         script.AppendLine($"$pidToWait = {currentProcessId}");
@@ -841,6 +948,7 @@ public sealed class GitHubUpdateService
         // Differential file copy with full ancestor reparse checks BEFORE creating directories + rollback snapshot
         script.AppendLine($"    $files = Get-ChildItem -LiteralPath $srcRoot -Recurse -File | Where-Object {{ $_.Name -ne 'manifest.json' -and $_.Name -ne '{DeltaMarkerFileName}' -and $_.Name -ne '{KeepWwwrootFileName}' }}");
         script.AppendLine("    foreach ($f in $files) {");
+        script.AppendLine("        Assert-NoReparseChain $srcRoot $f.FullName");
         script.AppendLine("        $rel = $f.FullName.Substring($srcRoot.Length).TrimStart('\\', '/')");
         script.AppendLine("        $dstFile = Join-Path $dstRoot $rel");
         script.AppendLine("        Assert-NoReparseChain $dstRoot $dstFile");
@@ -916,11 +1024,34 @@ public sealed class GitHubUpdateService
         script.AppendLine("        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ShellIconRefresh { [DllImport(\"shell32.dll\")] public static extern void SHChangeNotify(int eventId, int flags, IntPtr item1, IntPtr item2); }' -ErrorAction SilentlyContinue");
         script.AppendLine("        [ShellIconRefresh]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)");
         script.AppendLine("    } catch {}");
-        script.AppendLine("    $newProc = Start-Process -FilePath $exeToRestart -PassThru");
-        script.AppendLine("    Start-Sleep -Seconds 3");
-        script.AppendLine("    if ($null -ne $newProc -and $newProc.HasExited -and $newProc.ExitCode -ne 0) { throw \"Updated process exited unexpectedly with code $($newProc.ExitCode)\" }");
+
+        if (deElevateRestart)
+        {
+            // Launch restarted OwlRec.exe through explorer.exe so it returns to standard (non-admin) user token.
+            script.AppendLine("    if (Get-Process -Name 'explorer' -ErrorAction SilentlyContinue) {");
+            script.AppendLine("        Start-Process -FilePath 'explorer.exe' -ArgumentList ('\"' + $exeToRestart + '\"')");
+            script.AppendLine("        Start-Sleep -Seconds 3");
+            script.AppendLine("        if (-not (Get-Process -Name 'OwlRec' -ErrorAction SilentlyContinue)) {");
+            script.AppendLine("            $newProc = Start-Process -FilePath $exeToRestart -PassThru");
+            script.AppendLine("            Start-Sleep -Seconds 3");
+            script.AppendLine("            if ($null -ne $newProc -and $newProc.HasExited -and $newProc.ExitCode -ne 0) { throw \"Updated process exited unexpectedly with code $($newProc.ExitCode)\" }");
+            script.AppendLine("        }");
+            script.AppendLine("    } else {");
+            script.AppendLine("        $newProc = Start-Process -FilePath $exeToRestart -PassThru");
+            script.AppendLine("        Start-Sleep -Seconds 3");
+            script.AppendLine("        if ($null -ne $newProc -and $newProc.HasExited -and $newProc.ExitCode -ne 0) { throw \"Updated process exited unexpectedly with code $($newProc.ExitCode)\" }");
+            script.AppendLine("    }");
+        }
+        else
+        {
+            script.AppendLine("    $newProc = Start-Process -FilePath $exeToRestart -PassThru");
+            script.AppendLine("    Start-Sleep -Seconds 3");
+            script.AppendLine("    if ($null -ne $newProc -and $newProc.HasExited -and $newProc.ExitCode -ne 0) { throw \"Updated process exited unexpectedly with code $($newProc.ExitCode)\" }");
+        }
+
         script.AppendLine("    Remove-Item -LiteralPath $backupRoot -Recurse -Force -ErrorAction SilentlyContinue");
         script.AppendLine("    Remove-Item -LiteralPath $srcRoot -Recurse -Force -ErrorAction SilentlyContinue");
+        script.AppendLine("    Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue");
         script.AppendLine("}");
         script.AppendLine("catch {");
         script.AppendLine("    $restoreFailed = $false");
@@ -937,19 +1068,18 @@ public sealed class GitHubUpdateService
         script.AppendLine("        } catch { $restoreFailed = $true }");
         script.AppendLine("    }");
         script.AppendLine("    if (-not $restoreFailed) { Remove-Item -LiteralPath $backupRoot -Recurse -Force -ErrorAction SilentlyContinue }");
-        script.AppendLine("    try { Start-Process -FilePath $exeToRestart } catch {}");
+        if (deElevateRestart)
+        {
+            script.AppendLine("    try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('\"' + $exeToRestart + '\"') } catch { try { Start-Process -FilePath $exeToRestart } catch {} }");
+        }
+        else
+        {
+            script.AppendLine("    try { Start-Process -FilePath $exeToRestart } catch {}");
+        }
+        script.AppendLine("    Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue");
         script.AppendLine("    exit 1");
         script.AppendLine("}");
-        // Use UTF-8 with BOM so Windows PowerShell 5.1 decodes non-ASCII paths cleanly on any system locale.
-        File.WriteAllText(psScriptPath, script.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-
-        Process.Start(new ProcessStartInfo
-        {
-            FileName = "powershell.exe",
-            Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{psScriptPath}\"",
-            UseShellExecute = false,
-            CreateNoWindow = true
-        });
+        return script.ToString();
     }
 
     public void LaunchUpdateAndPrepareExit(string downloadedPath, bool isInstallerAsset, int currentProcessId)

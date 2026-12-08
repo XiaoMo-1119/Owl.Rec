@@ -879,4 +879,22 @@ public sealed class TftAugmentReviewTests
         Assert.Contains(parsed, o => o.TraitName == "主唱" && o.Count == 1);
         Assert.Contains(parsed, o => o.TraitName == "保鏢" && o.Count == 2);
     }
+
+    [Fact]
+    public void ParseLeftBarOcrTextHandlesGluedCjkDigitsAndDigitPrefixedTraitNames()
+    {
+        var traits = new[]
+        {
+            new TftTraitCatalogItem("Set10_Jazz", "爵士樂", "zh_TW", "jazz.png"),
+            new TftTraitCatalogItem("Set10_Heartsteel", "心鋼之聲", "zh_TW", "heartsteel.png"),
+            new TftTraitCatalogItem("Set10_8Bit", "8位元", "zh_TW", "8bit.png")
+        };
+
+        var ocr = "3爵士樂\n2 / 3 / 4\n4心鋼之聲\n2 8位元\n2 / 4 / 6";
+        var parsed = TftTraitsReviewer.ParseLeftBarOcrText(ocr, traits, 1020.0);
+
+        Assert.Contains(parsed, o => o.TraitName == "爵士樂" && o.Count == 3);
+        Assert.Contains(parsed, o => o.TraitName == "心鋼之聲" && o.Count == 4);
+        Assert.Contains(parsed, o => o.TraitName == "8位元" && o.Count == 2);
+    }
 }
