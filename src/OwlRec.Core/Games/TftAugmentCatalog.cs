@@ -7,17 +7,86 @@ namespace OwlRec.Core.Games;
 internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
 {
     private const string FallbackDataDragonBuild = "16.23.1";
+    private const RegexOptions CatOpts = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
     private static readonly string[] Locales = ["zh_TW", "zh_CN", "en_US"];
     private static readonly Regex ValidImageFileRegex = new(@"^[A-Za-z0-9._+\-]+\.png$", RegexOptions.CultureInvariant);
+
+    private static readonly Regex EmblemIdRegex = new(
+        @"Circlet|Crown|Crest|Emblem|Spatula|FryingPan|WanderingTrainer|BranchingOut|TraitTracker|TomeOfTraits|Flexible|PrismaticTour",
+        CatOpts);
+    private static readonly Regex EmblemTextRegex = new(
+        @"徽章|紋章|纹章|鍋鏟|锅铲|平底鍋|平底锅|特性之書|纹章之书|轉職|转职|\b(?:Emblem|Spatula|Frying Pan|Tome of Traits)\b",
+        CatOpts);
+    private static readonly Regex EconIdRegex = new(
+        @"Econ|Gold|Reroll|Ticket|Invest|Loan|Mind|Level|XP|Interest|Birthday|Spoils|Rich|Hedge|Trade|Shopping|Patient|Money|Coin|Bank|Capital|CalculatedLoss|Payday|Cluttered|ClearMind|Upward|Fast|Hustler|AFK|Metabolic|TinyTitans|Tactician|Duplicator",
+        CatOpts);
+    private static readonly Regex EconStrongRegex = new(
+        @"利息|經驗值|经验值|免費.{0,4}(?:刷新|重抽)|免费.{0,4}(?:刷新|重抽)|商店刷新|商店重抽|每次升級|每次升级|購買經驗|购买经验|等級上限|等级上限|最大等級|最大等级|重抽次數|重抽機會|重抽机会|每回合.{0,8}(?:金錢|金幣|金币)|\b(?:interest|free shop refresh|reroll|buy XP|max level)\b",
+        CatOpts);
+    private static readonly Regex EconMediumRegex = new(
+        @"金錢|金幣|金币|\b(?:gold|XP|experience)\b",
+        CatOpts);
+    private static readonly Regex EconLightRegex = new(
+        @"重抽|刷新|\brefresh\b",
+        CatOpts);
+    private static readonly Regex ItemIdRegex = new(
+        @"Item|Smith|Anvil|Artifact|Radiant|Pandora|Gloves|Thieves|Shimmers|Forge|Component|GrabBag|Buried|Support|Remover|Reforger|Relic|Equip|ArmorStand|Belt|Sword|Bow|Rod|Vest|Cloak|Tear",
+        CatOpts);
+    private static readonly Regex ItemStrongRegex = new(
+        @"組件|组件|鐵砧|铁砧|神器|聖光|圣光|完整道具|成裝|成装|推薦道具|推荐装备|幸運道具寶箱|幸运装备宝箱|輔助道具|辅助装|竊賊手套|窃贼手套|重鑄器|重铸器|磁性卸除器|拆卸器|坦克道具|物理道具|魔攻道具|\b(?:component|anvil|artifact|radiant|support item|completed item|thief's gloves|reforger|magnetic remover|lucky item chest|recommended item)\b",
+        CatOpts);
+    private static readonly Regex ItemMediumRegex = new(
+        @"獲得\s*\d+\s*(?:件|個|把|副|頂|條|滴).{0,8}(?:道具|裝備|装备|手套|之劍|之刃|魔棒|神盔|腰帶|背心|斗篷|之淚)",
+        CatOpts);
+
     private readonly SemaphoreSlim _installGate = new(1, 1);
     private readonly SemaphoreSlim _iconGate = new(4, 4);
     private string? _resolvedBuild;
     private string IconsDirectory => Path.Combine(Path.GetDirectoryName(path)!, "icons");
 
-    internal sealed record Card(string Id, string Name, string? Description, string Locale, string? ImageFile = null);
+    internal sealed record Card(
+        string Id,
+        string Name,
+        string? Description,
+        string Locale,
+        string? ImageFile = null,
+        string? Category = null);
 
     public bool IsInstalled => File.Exists(path);
+
+    internal static string ClassifyCategory(string id, string name, string? description)
+    {
+        var combined = string.IsNullOrWhiteSpace(description) ? name : $"{name} {description}";
+        if ((!string.IsNullOrEmpty(id) && EmblemIdRegex.IsMatch(id)) ||
+            (!string.IsNullOrEmpty(combined) && EmblemTextRegex.IsMatch(combined)))
+        {
+            return "emblem";
+        }
+
+        var econScore = 0;
+        var itemScore = 0;
+
+        if (!string.IsNullOrEmpty(id))
+        {
+            if (EconIdRegex.IsMatch(id)) econScore += 3;
+            if (ItemIdRegex.IsMatch(id)) itemScore += 3;
+        }
+
+        if (!string.IsNullOrEmpty(combined))
+        {
+            if (EconStrongRegex.IsMatch(combined)) econScore += 3;
+            if (EconMediumRegex.IsMatch(combined)) econScore += 2;
+            if (EconLightRegex.IsMatch(combined)) econScore += 1;
+
+            if (ItemStrongRegex.IsMatch(combined)) itemScore += 3;
+            if (ItemMediumRegex.IsMatch(combined)) itemScore += 2;
+        }
+
+        if (econScore >= 2 && econScore >= itemScore) return "economy";
+        if (itemScore >= 2) return "item";
+        return "combat";
+    }
 
     public async Task InstallAsync(CancellationToken ct = default)
     {
@@ -177,8 +246,18 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                // Offline or transient CDN error: continue using locally cached catalog.
                 System.Diagnostics.Debug.WriteLine(ex);
+            }
+        }
+
+        for (var i = 0; i < cards.Length; i++)
+        {
+            if (string.IsNullOrWhiteSpace(cards[i].Category))
+            {
+                cards[i] = cards[i] with
+                {
+                    Category = ClassifyCategory(cards[i].Id, cards[i].Name, cards[i].Description)
+                };
             }
         }
         return cards;
@@ -315,7 +394,8 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
             {
                 imageFile = fullProp.GetString();
             }
-            cards.Add(new Card(id, name, description, locale, imageFile));
+            var category = ClassifyCategory(id, name, description);
+            cards.Add(new Card(id, name, description, locale, imageFile, category));
         }
         if (cards.Count == 0) throw new InvalidDataException("Empty TFT augment catalog.");
         return cards;

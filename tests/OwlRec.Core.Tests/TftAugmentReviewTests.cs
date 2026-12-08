@@ -275,4 +275,38 @@ public sealed class TftAugmentReviewTests
         Assert.False(catalog.HasHigherTierSibling(cards[1]));
         Assert.False(catalog.HasHigherTierSibling(cards[2]));
     }
+
+    [Fact]
+    public void EmptyAnvilFramesDoNotOverwriteLastOfferTimeAndTrySelectInWindowIgnoresJitter()
+    {
+        var tracker = new TftAugmentRoundTracker("4-2", 50);
+        var cardA = new TftAugmentCatalog.Card("a", "治癒靈球II", "575", "zh_TW", "a.png", "combat");
+        var cardB = new TftAugmentCatalog.Card("b", "貿易區", "Reroll", "zh_TW", "b.png", "economy");
+        var cardC = new TftAugmentCatalog.Card("c", "奧術大師之環", "Emblem", "zh_TW", "c.png", "emblem");
+
+        tracker.ObserveOptions([cardA, cardB, cardC], 50.0, [false, false, false]);
+        tracker.ObserveOptions([cardA, cardB, cardC], 50.2, [false, false, false]);
+        // Empty frames (e.g. Item Anvil sharing the "選一個" heading) must not advance LastOfferTime.
+        tracker.ObserveOptions([null, null, null], 54.0, [false, false, false]);
+        tracker.ObserveOptions([null, null, null], 56.0, [false, false, false]);
+        Assert.Equal(50.2, tracker.LastOfferTime);
+
+        // Window selection still commits even if timestamp is far from LastOfferTime.
+        Assert.True(tracker.TrySelectInWindow(cardC, 55.5));
+        Assert.Equal("emblem", tracker.GetResult().Selected?.Category);
+        Assert.Equal("奧術大師之環", tracker.GetResult().Selected?.Name);
+    }
+
+    [Fact]
+    public void ClassifiesAugmentsIntoEmblemEconomyItemAndCombat()
+    {
+        Assert.Equal("emblem", TftAugmentCatalog.ClassifyCategory(
+            "DA_19_ArcanistCirclet", "奧術大師之環", "獲得1枚奧術大師徽章、1滴女神之淚及1個斯溫。"));
+        Assert.Equal("economy", TftAugmentCatalog.ClassifyCategory(
+            "DA_CapitalGainsII", "資本利得II", "儲存相當於你所獲利息的金錢。立即獲得3金錢。"));
+        Assert.Equal("item", TftAugmentCatalog.ClassifyCategory(
+            "DA_BeltSmith2", "皮帶匠II", "立即獲得1件由巨人腰帶合成的隨機完整道具，且1回合後再獲得1件。"));
+        Assert.Equal("combat", TftAugmentCatalog.ClassifyCategory(
+            "DA_HealingOrbsII", "治癒靈球II", "敵軍陣亡後，1名鄰近友軍回復575生命。"));
+    }
 }

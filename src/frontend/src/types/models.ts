@@ -177,6 +177,7 @@ export interface TftAugmentChoice {
   description?: string | null;
   offsetSeconds: number;
   imageFile?: string | null;
+  category?: 'economy' | 'item' | 'emblem' | 'combat' | string | null;
 }
 
 export interface TftAugmentReviewProgress {

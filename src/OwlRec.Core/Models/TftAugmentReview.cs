@@ -4,7 +4,8 @@ public sealed record TftAugmentChoice(
     string Name,
     string? Description,
     double OffsetSeconds,
-    string? ImageFile = null);
+    string? ImageFile = null,
+    string? Category = null);
 
 public sealed record TftAugmentSlot(int Slot, TftAugmentChoice? Initial, IReadOnlyList<TftAugmentChoice> Replacements);
 

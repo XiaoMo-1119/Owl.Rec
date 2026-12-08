@@ -12,7 +12,7 @@ internal static class TftAugmentReviewer
 {
     internal const int PreRollSeconds = 25;
     internal const int PostRollSeconds = 70;
-    private const int ScanPostRollSeconds = 95;
+    private const int ScanPostRollSeconds = 180;
     private const int SampleRate = 6;
     private const int SelectionSampleRate = 20;
     private const int CropX = 300;
@@ -194,6 +194,11 @@ internal static class TftAugmentReviewer
                             onProgress?.Invoke(new(clip.Id, "Analyzing", pct, anchor.Stage, i, anchors.Count));
                         }
                     },
+                    () =>
+                    {
+                        var refinePct = Math.Min(98, basePct + (int)Math.Round(spanPct * 0.9));
+                        onProgress?.Invoke(new(clip.Id, "RefiningSelection", refinePct, anchor.Stage, i, anchors.Count));
+                    },
                     ct);
 
                 tracker.FinalizeSelection();
@@ -201,11 +206,12 @@ internal static class TftAugmentReviewer
                 if (tracker.GetResult().Selected is null &&
                     tracker.HasAnyObservedOffers &&
                     tracker.LastOfferTime is { } lastOffer &&
+                    session.LastRefinedOfferTime != lastOffer &&
                     session.ActiveEngine is { } activeEngine &&
                     session.ActiveCatalog is { } activeCatalog)
                 {
-                    var microStart = Math.Max(anchor.ScanStart, lastOffer - 0.25);
-                    var microEnd = Math.Min(anchor.ScanEnd, lastOffer + 2.15);
+                    var microStart = Math.Max(anchor.ScanStart, lastOffer - 1.5);
+                    var microEnd = Math.Min(anchor.ScanEnd, lastOffer + 5.0);
                     if (microEnd > microStart + 0.15)
                     {
                         var refinePct = Math.Min(98, basePct + (int)Math.Round(spanPct * 0.9));
@@ -480,7 +486,8 @@ internal static class TftAugmentReviewer
         (string Locale, OcrEngine Engine)? ActiveEngine,
         CardCatalog? ActiveCatalog,
         float[]?[] IconTemplates,
-        float[]?[] PanelTemplates);
+        float[]?[] PanelTemplates,
+        double? LastRefinedOfferTime);
 
     private static Process StartCropFfmpeg(string file, string ffmpeg, double start, double end, int fps)
     {
@@ -525,6 +532,7 @@ internal static class TftAugmentReviewer
         Dictionary<string, CardCatalog> catalogs,
         TftAugmentRoundTracker tracker,
         Action<double>? onOffset,
+        Action? onRefine,
         CancellationToken ct)
     {
         using var process = StartCropFfmpeg(file, ffmpeg, start, end, SampleRate);
@@ -538,6 +546,7 @@ internal static class TftAugmentReviewer
         var slotCommittedCardIds = new string?[3];
         var preClickIcons = new float[]?[3];
         var preClickPanels = new float[]?[3];
+        double? lastRefinedOfferTime = null;
 
         try
         {
@@ -602,7 +611,44 @@ internal static class TftAugmentReviewer
 
                 if (!visible && tracker.SelectionSettled(offset))
                 {
-                    return new FrameScanSession(active, activeCatalog, preClickIcons, preClickPanels);
+                    return new FrameScanSession(active, activeCatalog, preClickIcons, preClickPanels, lastRefinedOfferTime);
+                }
+
+                if (!visible &&
+                    tracker.GetResult().Selected is null &&
+                    tracker.HasAnyObservedOffers &&
+                    tracker.LastOfferTime is { } lo &&
+                    offset - lo >= 2.2 &&
+                    lastRefinedOfferTime != lo)
+                {
+                    lastRefinedOfferTime = lo;
+                    tracker.FinalizeSelection();
+                    if (tracker.GetResult().Selected is not null)
+                    {
+                        return new FrameScanSession(active, activeCatalog, preClickIcons, preClickPanels, lastRefinedOfferTime);
+                    }
+
+                    var microStart = Math.Max(start, lo - 1.5);
+                    var microEnd = Math.Min(end, lo + 5.0);
+                    if (microEnd > microStart + 0.15)
+                    {
+                        onRefine?.Invoke();
+                        await AnalyzeSelectionWindowAsync(
+                            file,
+                            ffmpeg,
+                            microStart,
+                            microEnd,
+                            active,
+                            activeCatalog,
+                            preClickIcons,
+                            preClickPanels,
+                            tracker,
+                            ct);
+                        if (tracker.GetResult().Selected is not null)
+                        {
+                            return new FrameScanSession(active, activeCatalog, preClickIcons, preClickPanels, lastRefinedOfferTime);
+                        }
+                    }
                 }
 
                 if (visible)
@@ -734,7 +780,7 @@ internal static class TftAugmentReviewer
             await stderr;
         }
 
-        return new FrameScanSession(selectedEngine, activeCatalog, preClickIcons, preClickPanels);
+        return new FrameScanSession(selectedEngine, activeCatalog, preClickIcons, preClickPanels, lastRefinedOfferTime);
     }
 
     private static void ObserveAndSnapshotTemplates(
@@ -763,7 +809,7 @@ internal static class TftAugmentReviewer
 
         tracker.ObserveOptions(slots, offset, sameVisual);
 
-        var hasMultiMatch = slots.Count(s => s is not null) >= 2;
+        var hasAnyMatch = slots.Any(s => s is not null);
         for (var slot = 0; slot < 3; slot++)
         {
             var committedId = tracker.CurrentSlotCardId(slot);
@@ -785,7 +831,8 @@ internal static class TftAugmentReviewer
                 icons[slot] = (card, slotCommittedIcons[slot] ?? currentIcons[slot]);
             }
 
-            if (hasMultiMatch && committedId is not null)
+            // Never overwrite templates on empty [null, null, null] frames (e.g. post-augment Item Anvils).
+            if (hasAnyMatch && committedId is not null)
             {
                 preClickIcons[slot] = slotCommittedIcons[slot] ?? currentIcons[slot];
                 preClickPanels[slot] = ReadCardPanel(frame, 528 + slot * 432, 420, 300, 350);
@@ -814,6 +861,9 @@ internal static class TftAugmentReviewer
         var stderr = process.StandardError.ReadToEndAsync();
         var dominanceFrames = new int[3];
         var dominanceMarginSum = new double[3];
+        var peakScore = new double[3];
+        var peakMargin = new double[3];
+        var lastStandingFrame = new int[3];
         var firstDominantTime = new double?[3];
         var closingFrameCount = 0;
 
@@ -851,6 +901,9 @@ internal static class TftAugmentReviewer
                     closingFrameCount = 0;
                     Array.Clear(dominanceFrames);
                     Array.Clear(dominanceMarginSum);
+                    Array.Clear(peakScore);
+                    Array.Clear(peakMargin);
+                    Array.Clear(lastStandingFrame);
                     Array.Clear(firstDominantTime);
                     continue;
                 }
@@ -870,9 +923,9 @@ internal static class TftAugmentReviewer
                         };
                         foreach (var cx in slideXs)
                         {
-                            foreach (var cy in new[] { 396, 412, 428 })
+                            foreach (var cy in new[] { 368, 392, 416, 440 })
                             {
-                                foreach (var sz in new[] { 123, 138, 153 })
+                                foreach (var sz in new[] { 96, 110, 123, 138, 156, 174 })
                                 {
                                     var obs = ReadIcon(frame, cx, cy, sz);
                                     iconScore = Math.Max(iconScore, DotProduct(iconTpl, obs));
@@ -892,41 +945,63 @@ internal static class TftAugmentReviewer
                     }
 
                     scores[slot] = Math.Max(iconScore, panelScore * 0.95);
+                    if (scores[slot] >= 0.42)
+                    {
+                        lastStandingFrame[slot] = closingFrameCount;
+                    }
                 }
 
                 var rank = Enumerable.Range(0, 3).OrderByDescending(i => scores[i]).ToArray();
                 var best = rank[0];
                 var second = rank[1];
                 var margin = scores[best] - scores[second];
-                if (scores[best] >= 0.30 && margin >= 0.12)
+                if (scores[best] >= 0.25 && margin >= 0.08)
                 {
                     dominanceFrames[best]++;
                     dominanceMarginSum[best] += margin;
+                    peakScore[best] = Math.Max(peakScore[best], scores[best]);
+                    peakMargin[best] = Math.Max(peakMargin[best], margin);
                     firstDominantTime[best] ??= offset;
                 }
 
-                // On early closing frames, also try expanded text OCR on the leading slot and center.
-                if (closingFrameCount <= 6 && closingFrameCount % 2 == 1)
+                // On early closing frames, OCR all 3 expanded card slots to catch any single remaining card.
+                if (closingFrameCount <= 12 && closingFrameCount % 2 == 1)
                 {
-                    var candidateSlotPositions = best == 1 ? new[] { 1 } : new[] { best, 1 };
-                    foreach (var pos in candidateSlotPositions)
+                    var matchedCandidates = new List<(int Pos, TftAugmentCatalog.Card Card)>(3);
+                    for (var pos = 0; pos < 3; pos++)
                     {
                         var lines = await RecognizeLinesAsync(
                             activeEngine.Engine, frame, 336 + pos * 432, 492, 384, 104, highContrast: false, ct);
                         var card = MatchCardLines(lines, catalog);
-                        if (card is null)
+                        if (card is null || catalog.HasHigherTierSibling(card))
                         {
                             var hcLines = await RecognizeLinesAsync(
                                 activeEngine.Engine, frame, 336 + pos * 432, 492, 384, 104, highContrast: true, ct);
-                            card = MatchCardLines(hcLines, catalog);
+                            var hcCard = MatchCardLines(hcLines, catalog);
+                            if (card is null && hcCard is not null)
+                            {
+                                card = hcCard;
+                            }
+                            else if (card is not null &&
+                                     hcCard is not null &&
+                                     hcCard.Id != card.Id &&
+                                     AreSameAugmentFamily(card.Name, hcCard.Name) &&
+                                     TierSpecificity(hcCard.Name) > TierSpecificity(card.Name))
+                            {
+                                card = hcCard;
+                            }
                         }
 
-                        if (card is not null &&
-                            tracker.IsActiveCandidate(card, pos == 1 ? null : pos, offset) &&
-                            tracker.TrySelect(card, offset))
+                        if (card is not null && tracker.IsActiveCandidate(card, pos == 1 ? null : pos, offset))
                         {
-                            return;
+                            matchedCandidates.Add((pos, card));
                         }
+                    }
+
+                    if (matchedCandidates.Count == 1 &&
+                        tracker.TrySelectInWindow(matchedCandidates[0].Card, offset))
+                    {
+                        return;
                     }
                 }
             }
@@ -950,16 +1025,34 @@ internal static class TftAugmentReviewer
         var finalRank = Enumerable.Range(0, 3)
             .OrderByDescending(i => dominanceFrames[i])
             .ThenByDescending(i => dominanceMarginSum[i])
+            .ThenByDescending(i => lastStandingFrame[i])
             .ToArray();
         var winner = finalRank[0];
         var runnerUp = finalRank[1];
 
-        if (dominanceFrames[winner] >= 2 &&
-            dominanceMarginSum[winner] >= 0.30 &&
+        var multiFrameDominance = dominanceFrames[winner] >= 2 &&
+            dominanceMarginSum[winner] >= 0.22 &&
             (dominanceFrames[winner] >= dominanceFrames[runnerUp] + 1 ||
-             dominanceMarginSum[winner] >= dominanceMarginSum[runnerUp] * 1.5))
+             dominanceMarginSum[winner] >= dominanceMarginSum[runnerUp] * 1.4);
+
+        var singleStrongPeak = dominanceFrames[winner] == 1 &&
+            peakScore[winner] >= 0.45 &&
+            peakMargin[winner] >= 0.16 &&
+            dominanceFrames[runnerUp] == 0;
+
+        var standingRank = Enumerable.Range(0, 3).OrderByDescending(i => lastStandingFrame[i]).ToArray();
+        var standingWinner = standingRank[0];
+        var standingRunnerUp = standingRank[1];
+        var persistedLonger = lastStandingFrame[standingWinner] >= 2 &&
+            lastStandingFrame[standingWinner] >= lastStandingFrame[standingRunnerUp] + 2;
+
+        if (multiFrameDominance || singleStrongPeak)
         {
             tracker.TrySelectSlot(winner, firstDominantTime[winner] ?? microStart);
+        }
+        else if (persistedLonger)
+        {
+            tracker.TrySelectSlot(standingWinner, firstDominantTime[standingWinner] ?? microStart);
         }
     }
 
@@ -1435,7 +1528,10 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
         double time,
         IReadOnlyList<bool>? sameVisual = null)
     {
-        _lastOfferFrame = time;
+        if (slots.Any(slot => slot is not null))
+        {
+            _lastOfferFrame = time;
+        }
         if (slots.Count(slot => slot is not null) >= 2)
         {
             _selected = null;
@@ -1474,7 +1570,8 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
                             card.Name,
                             card.Description ?? current.Choice.Description,
                             current.Choice.OffsetSeconds,
-                            card.ImageFile ?? current.Choice.ImageFile));
+                            card.ImageFile ?? current.Choice.ImageFile,
+                            card.Category ?? current.Choice.Category));
                     }
                     _pending[i] = default;
                     continue;
@@ -1519,13 +1616,14 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
                     confirmedCard.Name,
                     confirmedCard.Description,
                     updatedPending.FirstSeen,
-                    confirmedCard.ImageFile)));
+                    confirmedCard.ImageFile,
+                    confirmedCard.Category)));
             }
         }
     }
 
     internal bool CanObserveSelection(double time) =>
-        _selected is null && _lastOfferFrame is { } last && time - last is > 0 and <= 2.2;
+        _selected is null && _lastOfferFrame is { } last && time - last is > 0 and <= 4.5;
 
     internal bool SelectionSettled(double time) =>
         _selected is { } picked && time - picked.OffsetSeconds >= 1.8;
@@ -1544,7 +1642,7 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
             var pending = _pending[i];
             if (pending.Card is not null &&
                 pending.Confirmations >= 1 &&
-                time - pending.LastSeen <= 2.2 &&
+                time - pending.LastSeen <= 4.5 &&
                 (pending.Card.Id == card.Id || TftAugmentReviewer.AreSameAugmentFamily(pending.Card.Name, card.Name)))
             {
                 return true;
@@ -1556,7 +1654,17 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
     internal bool TrySelect(TftAugmentCatalog.Card? card, double time)
     {
         if (card is null || !CanObserveSelection(time)) return false;
+        return CommitSelectedCard(card, time);
+    }
 
+    internal bool TrySelectInWindow(TftAugmentCatalog.Card? card, double time)
+    {
+        if (card is null || _selected is not null) return false;
+        return CommitSelectedCard(card, time);
+    }
+
+    private bool CommitSelectedCard(TftAugmentCatalog.Card card, double time)
+    {
         var matchedSlot = -1;
         for (var i = 0; i < _slots.Length; i++)
         {
@@ -1576,7 +1684,7 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
                 var pending = _pending[i];
                 if (pending.Card is not null &&
                     pending.Confirmations >= 1 &&
-                    time - pending.LastSeen <= 2.2 &&
+                    time - pending.LastSeen <= 4.5 &&
                     (pending.Card.Id == card.Id ||
                      TftAugmentReviewer.AreSameAugmentFamily(pending.Card.Name, card.Name)))
                 {
@@ -1591,7 +1699,8 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
                             promoted.Name,
                             promoted.Description,
                             pending.FirstSeen,
-                            promoted.ImageFile)));
+                            promoted.ImageFile,
+                            promoted.Category)));
                     }
                     matchedSlot = i;
                     break;
@@ -1607,8 +1716,14 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
                 card.Name,
                 card.Description ?? currentChoice.Description,
                 currentChoice.OffsetSeconds,
-                card.ImageFile ?? currentChoice.ImageFile));
-            _selected = new(card.Name, card.Description ?? currentChoice.Description, time, card.ImageFile ?? currentChoice.ImageFile);
+                card.ImageFile ?? currentChoice.ImageFile,
+                card.Category ?? currentChoice.Category));
+            _selected = new(
+                card.Name,
+                card.Description ?? currentChoice.Description,
+                time,
+                card.ImageFile ?? currentChoice.ImageFile,
+                card.Category ?? currentChoice.Category);
         }
         else
         {
@@ -1616,7 +1731,8 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
                 currentChoice.Name,
                 currentChoice.Description ?? card.Description,
                 time,
-                currentChoice.ImageFile ?? card.ImageFile);
+                currentChoice.ImageFile ?? card.ImageFile,
+                currentChoice.Category ?? card.Category);
         }
         return true;
     }

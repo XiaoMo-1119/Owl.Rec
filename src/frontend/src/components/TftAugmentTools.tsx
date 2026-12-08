@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowRight,
+  ChevronRight,
   Cpu,
   ExternalLink,
   Minus,
@@ -96,11 +98,16 @@ function buildRoundMetrics(round: TftAugmentReview['rounds'][number]) {
     ...step,
   }));
 
-  const slotRerollOrders = new Map<number, number[]>();
+  const stepBySlotAndIndex = new Map<string, RerollStep>();
   for (const step of rerolls) {
-    const list = slotRerollOrders.get(step.slot) ?? [];
-    list.push(step.order);
-    slotRerollOrders.set(step.slot, list);
+    const slot = round.slots.find((s) => s.slot === step.slot);
+    if (!slot) continue;
+    const idx = slot.replacements.findIndex(
+      (rep) => rep === step.to || (rep.name === step.to.name && rep.offsetSeconds === step.to.offsetSeconds),
+    );
+    if (idx >= 0) {
+      stepBySlotAndIndex.set(`${step.slot}:${idx}`, step);
+    }
   }
 
   const pickedSlot = round.selected
@@ -110,7 +117,40 @@ function buildRoundMetrics(round: TftAugmentReview['rounds'][number]) {
       })?.slot ?? null
     : null;
 
-  return { rerolls, slotRerollOrders, pickedSlot };
+  return { rerolls, stepBySlotAndIndex, pickedSlot };
+}
+
+function CategoryBadge({
+  category,
+  compact = false,
+}: {
+  category?: string | null;
+  compact?: boolean;
+}) {
+  const { t } = useI18n();
+  if (!category) return null;
+
+  const style = category === 'economy'
+    ? 'border-amber-400/35 bg-amber-400/12 text-amber-200'
+    : category === 'item'
+      ? 'border-sky-400/35 bg-sky-400/12 text-sky-200'
+      : category === 'emblem'
+        ? 'border-purple-400/35 bg-purple-400/15 text-purple-200'
+        : 'border-rose-400/35 bg-rose-400/12 text-rose-200';
+
+  const label = category === 'economy'
+    ? t(compact ? 'tftAugment.catEconomyShort' : 'tftAugment.catEconomy')
+    : category === 'item'
+      ? t(compact ? 'tftAugment.catItemShort' : 'tftAugment.catItem')
+      : category === 'emblem'
+        ? t(compact ? 'tftAugment.catEmblemShort' : 'tftAugment.catEmblem')
+        : t(compact ? 'tftAugment.catCombatShort' : 'tftAugment.catCombat');
+
+  return (
+    <span className={`inline-flex shrink-0 items-center rounded border px-1 py-0.2 font-medium ${compact ? 'text-[9px]' : 'text-[10px] px-1.5'} ${style}`}>
+      {label}
+    </span>
+  );
 }
 
 function AugmentIcon({
@@ -408,7 +448,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
       ) : review.rounds.length > 0 ? (
         <div className="space-y-2">
           {review.rounds.map((round) => {
-            const { rerolls, slotRerollOrders, pickedSlot } = buildRoundMetrics(round);
+            const { rerolls, stepBySlotAndIndex, pickedSlot } = buildRoundMetrics(round);
             const roundTitle = /^\d+-\d+$/.test(round.stage)
               ? `Stage ${round.stage}`
               : t('tftAugment.genericRound');
@@ -430,119 +470,131 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
                   {round.selected && (
                     <div className="flex min-w-0 items-center gap-1.5">
                       <AugmentIcon choice={round.selected} mediaServerBaseUrl={mediaServerBaseUrl} size={18} highlight />
-                      <span className="max-w-[96px] truncate text-[11px] font-medium text-[#F5D08A]">
+                      <span className="max-w-[92px] truncate text-[11px] font-medium text-[#F5D08A]">
                         {round.selected.name}
                       </span>
                     </div>
                   )}
                 </summary>
 
-                <div className="mt-2.5 space-y-2.5">
-                  <div className="space-y-1">
-                    <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#686B6E]">
-                      {t('tftAugment.initialOffers')}
-                    </div>
-                    <ul className="space-y-1">
-                      {round.slots.map((slot) => {
-                        const orders = slotRerollOrders.get(slot.slot) ?? [];
-                        const wasRerolled = orders.length > 0;
-                        const isInitialPicked = !wasRerolled && pickedSlot === slot.slot;
-                        return (
-                          <li key={slot.slot} className="flex items-center justify-between gap-1.5 rounded bg-white/[0.025] px-1.5 py-1">
-                            <div className="flex min-w-0 items-center gap-1.5">
+                <div className="mt-2.5 space-y-2">
+                  {/* Unified Before -> After slot cards */}
+                  <ul className="space-y-1.5">
+                    {round.slots.map((slot) => {
+                      const hasReroll = slot.replacements.length > 0;
+                      const isInitialPicked = !hasReroll && pickedSlot === slot.slot;
+                      return (
+                        <li
+                          key={slot.slot}
+                          className={`rounded border px-2 py-1.5 space-y-1 ${
+                            pickedSlot === slot.slot
+                              ? 'border-[#F5D08A]/35 bg-[#F5D08A]/[0.05]'
+                              : 'border-white/[0.07] bg-white/[0.02]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="flex min-w-0 items-center gap-1">
                               <span className="inline-flex h-4 min-w-[18px] shrink-0 items-center justify-center rounded bg-white/[0.08] px-1 text-[10px] font-semibold text-[#CDCECF]">
                                 {slotLabel(slot.slot)}
                               </span>
+                              {hasReroll && (
+                                <span className="shrink-0 rounded bg-white/[0.06] px-1 text-[9px] text-[#9B9C9E]">
+                                  {t('tftAugment.beforeReroll')}
+                                </span>
+                              )}
                               <AugmentIcon
                                 choice={slot.initial}
                                 mediaServerBaseUrl={mediaServerBaseUrl}
-                                size={20}
+                                size={18}
                                 highlight={isInitialPicked}
                               />
                               {choiceNameButton(
                                 slot.initial,
-                                wasRerolled
+                                hasReroll
                                   ? 'text-[#9B9C9E] line-through enabled:hover:text-[#CDCECF]'
                                   : isInitialPicked
                                     ? 'font-medium text-[#F5D08A] enabled:hover:underline'
                                     : 'text-[#C5D0FF] enabled:hover:underline',
                               )}
-                              {orders.map((order) => (
-                                <span
-                                  key={order}
-                                  className="shrink-0 rounded bg-[#82DBF7]/15 px-1 py-0.2 font-mono-stats text-[10px] font-semibold text-[#82DBF7]"
-                                >
-                                  #{order}
-                                </span>
-                              ))}
+                              <CategoryBadge category={slot.initial?.category} compact />
                               {isInitialPicked && (
-                                <span className="shrink-0 rounded bg-[#F5D08A]/15 px-1 py-0.2 text-[10px] font-semibold text-[#F5D08A]">
+                                <span className="shrink-0 rounded bg-[#F5D08A]/18 px-1 text-[9px] font-semibold text-[#F5D08A]">
                                   {t('tftAugment.pickedTag')}
                                 </span>
                               )}
                             </div>
                             {timeButton(slot.initial)}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
+                          </div>
 
-                  {rerolls.length > 0 && (
-                    <div className="space-y-1 border-t border-white/[0.06] pt-2">
-                      <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#686B6E]">
-                        {t('tftAugment.rerollOrder')}
-                      </div>
-                      <ol className="space-y-1.5">
-                        {rerolls.map((step) => {
-                          const isPickedTarget = step.isLastInSlot && round.selected?.name === step.to.name;
-                          return (
-                            <li
-                              key={`${step.slot}-${step.order}-${step.to.offsetSeconds}`}
-                              className="rounded border border-white/[0.06] bg-white/[0.02] px-1.5 py-1"
-                            >
-                              <div className="flex items-center justify-between gap-1.5">
-                                <div className="flex items-center gap-1">
-                                  <span className="rounded bg-[#A6B0F2]/20 px-1 py-0.2 font-mono-stats text-[10px] font-bold text-[#A6B0F2]">
-                                    #{step.order}
-                                  </span>
-                                  <span className="inline-flex h-4 min-w-[18px] items-center justify-center rounded bg-white/[0.08] px-1 text-[10px] font-semibold text-[#CDCECF]">
-                                    {slotLabel(step.slot)}
-                                  </span>
-                                </div>
-                                {timeButton(step.to)}
-                              </div>
-                              <div className="mt-1 flex items-center gap-1 text-[11px]">
-                                <AugmentIcon choice={step.from} mediaServerBaseUrl={mediaServerBaseUrl} size={18} />
-                                {choiceNameButton(
-                                  step.from,
-                                  'max-w-[36%] text-[#9B9C9E] enabled:hover:text-[#CDCECF]',
-                                )}
-                                <ArrowRight className="h-3 w-3 shrink-0 text-[#686B6E]" />
-                                <AugmentIcon
-                                  choice={step.to}
-                                  mediaServerBaseUrl={mediaServerBaseUrl}
-                                  size={18}
-                                  highlight={isPickedTarget}
-                                />
-                                <div className="flex min-w-0 flex-1 items-center gap-1">
+                          {slot.replacements.map((choice, idx) => {
+                            const step = stepBySlotAndIndex.get(`${slot.slot}:${idx}`);
+                            const isLast = idx === slot.replacements.length - 1;
+                            const isFinalPicked = isLast && pickedSlot === slot.slot;
+                            return (
+                              <div
+                                key={`${slot.slot}-rep-${idx}-${choice.offsetSeconds}`}
+                                className="flex items-center justify-between gap-1.5 border-t border-white/[0.05] pt-1 pl-1"
+                              >
+                                <div className="flex min-w-0 items-center gap-1">
+                                  <span className="shrink-0 text-[#82DBF7]/80">↳</span>
+                                  {step && (
+                                    <span className="shrink-0 rounded bg-[#82DBF7]/15 px-1 font-mono-stats text-[9px] font-bold text-[#82DBF7]">
+                                      #{step.order}
+                                    </span>
+                                  )}
+                                  {isLast && (
+                                    <span className="shrink-0 rounded bg-emerald-400/12 px-1 text-[9px] font-medium text-emerald-200">
+                                      {t('tftAugment.afterReroll')}
+                                    </span>
+                                  )}
+                                  <AugmentIcon
+                                    choice={choice}
+                                    mediaServerBaseUrl={mediaServerBaseUrl}
+                                    size={18}
+                                    highlight={isFinalPicked}
+                                  />
                                   {choiceNameButton(
-                                    step.to,
-                                    isPickedTarget
+                                    choice,
+                                    isFinalPicked
                                       ? 'font-medium text-[#F5D08A] enabled:hover:underline'
                                       : 'text-[#C5D0FF] enabled:hover:underline',
                                   )}
-                                  {isPickedTarget && <Star className="h-2.5 w-2.5 shrink-0 fill-[#F5D08A] text-[#F5D08A]" />}
+                                  <CategoryBadge category={choice.category} compact />
+                                  {isFinalPicked && <Star className="h-2.5 w-2.5 shrink-0 fill-[#F5D08A] text-[#F5D08A]" />}
                                 </div>
+                                {timeButton(choice)}
                               </div>
-                            </li>
-                          );
-                        })}
-                      </ol>
+                            );
+                          })}
+                        </li>
+                      );
+                    })}
+                  </ul>
+
+                  {/* Compact chronological reroll order strip */}
+                  {rerolls.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1 rounded bg-white/[0.02] px-2 py-1.5 text-[10px]">
+                      <span className="font-semibold text-[#686B6E] mr-0.5">{t('tftAugment.rerollOrder')}</span>
+                      {rerolls.map((step, i) => (
+                        <span key={`seq-${step.order}-${step.slot}`} className="inline-flex items-center gap-1">
+                          {i > 0 && <ChevronRight className="h-2.5 w-2.5 text-[#686B6E]" />}
+                          <button
+                            type="button"
+                            disabled={!canSeek}
+                            onClick={() => onSeek(step.to.offsetSeconds)}
+                            className="inline-flex items-center gap-1 rounded bg-[#A6B0F2]/15 px-1.5 py-0.5 text-[#C5D0FF] hover:bg-[#A6B0F2]/25 cursor-pointer disabled:cursor-default"
+                          >
+                            <span className="font-mono-stats font-bold text-[#A6B0F2]">#{step.order}</span>
+                            <span>{slotLabel(step.slot)}</span>
+                            <span className="font-mono-stats text-[#9B9C9E]">{formatDuration(step.to.offsetSeconds)}</span>
+                          </button>
+                        </span>
+                      ))}
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between gap-1.5 rounded border border-[#F5D08A]/20 bg-[#F5D08A]/[0.06] px-2 py-1.5">
+                  {/* Final pick footer */}
+                  <div className="flex items-center justify-between gap-1.5 rounded border border-[#F5D08A]/25 bg-[#F5D08A]/[0.07] px-2 py-1.5">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span className="shrink-0 text-[10px] font-semibold text-[#F5D08A]/90">
                         {t('tftAugment.selected')}
@@ -552,8 +604,9 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
                           {slotLabel(pickedSlot)}
                         </span>
                       )}
-                      <AugmentIcon choice={round.selected} mediaServerBaseUrl={mediaServerBaseUrl} size={22} highlight />
+                      <AugmentIcon choice={round.selected} mediaServerBaseUrl={mediaServerBaseUrl} size={20} highlight />
                       {choiceNameButton(round.selected, 'font-semibold text-[#F5D08A] enabled:hover:underline')}
+                      <CategoryBadge category={round.selected?.category} compact />
                     </div>
                     {timeButton(round.selected)}
                   </div>
@@ -698,7 +751,7 @@ export function TftAugmentReviewStandaloneView({
         ) : review && review.rounds.length > 0 ? (
           <div className="space-y-4">
             {review.rounds.map((round) => {
-              const { rerolls, slotRerollOrders, pickedSlot } = buildRoundMetrics(round);
+              const { rerolls, stepBySlotAndIndex, pickedSlot } = buildRoundMetrics(round);
               const roundTitle = /^\d+-\d+$/.test(round.stage)
                 ? `Stage ${round.stage}`
                 : t('tftAugment.genericRound');
@@ -706,8 +759,9 @@ export function TftAugmentReviewStandaloneView({
               return (
                 <section
                   key={`${round.stage}-${round.offsetSeconds}`}
-                  className="dpm-glass rounded-xl border border-white/[0.1] bg-white/[0.025] p-4 space-y-4"
+                  className="dpm-glass rounded-xl border border-white/[0.1] bg-white/[0.025] p-4 space-y-3.5"
                 >
+                  {/* Stage Header */}
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
                     <div className="flex items-center gap-2">
                       <h2 className="text-sm font-bold text-white">{roundTitle}</h2>
@@ -727,40 +781,69 @@ export function TftAugmentReviewStandaloneView({
                     </button>
                   </div>
 
-                  {/* Initial 3 offers with icons & full effects */}
-                  <div className="space-y-2">
-                    <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#686B6E]">
-                      {t('tftAugment.initialOffers')}
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                      {round.slots.map((slot) => {
-                        const orders = slotRerollOrders.get(slot.slot) ?? [];
-                        const wasRerolled = orders.length > 0;
-                        const isInitialPicked = !wasRerolled && pickedSlot === slot.slot;
-                        return (
-                          <div
-                            key={slot.slot}
-                            className={`rounded-lg border p-3 space-y-2 ${
-                              isInitialPicked
-                                ? 'border-[#F5D08A]/40 bg-[#F5D08A]/[0.06]'
-                                : 'border-white/[0.08] bg-white/[0.02]'
-                            }`}
+                  {/* Chronological Reroll Flow Strip */}
+                  {rerolls.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-[11px]">
+                      <span className="font-semibold text-[#686B6E] mr-1">{t('tftAugment.rerollOrder')}</span>
+                      {rerolls.map((step, i) => (
+                        <span key={`flow-${step.order}-${step.slot}`} className="inline-flex items-center gap-1.5">
+                          {i > 0 && <ChevronRight className="h-3 w-3 text-[#686B6E]" />}
+                          <button
+                            type="button"
+                            onClick={() => seekClip(step.to.offsetSeconds)}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 hover:bg-white/[0.08] cursor-pointer"
                           >
+                            <span className="font-mono-stats font-bold text-[#A6B0F2]">#{step.order}</span>
+                            <span className="rounded bg-white/[0.08] px-1 text-[10px] font-semibold text-[#CDCECF]">
+                              {slotLabel(step.slot)}
+                            </span>
+                            <span className="text-[#9B9C9E]">{step.from?.name ?? t('tftAugment.unknown')}</span>
+                            <ArrowRight className="h-3 w-3 text-[#686B6E]" />
+                            <span className="font-medium text-[#C5D0FF]">{step.to.name}</span>
+                            <span className="font-mono-stats text-[10px] text-[#9B9C9E]">
+                              {formatDuration(step.to.offsetSeconds)}
+                            </span>
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 3-Column Before -> After Board */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {round.slots.map((slot) => {
+                      const hasReroll = slot.replacements.length > 0;
+                      const isInitialPicked = !hasReroll && pickedSlot === slot.slot;
+                      const isFinalSlot = pickedSlot === slot.slot;
+
+                      return (
+                        <div
+                          key={slot.slot}
+                          className={`rounded-lg border p-3 flex flex-col gap-2.5 ${
+                            isFinalSlot
+                              ? 'border-[#F5D08A]/45 bg-[#F5D08A]/[0.05]'
+                              : 'border-white/[0.09] bg-white/[0.02]'
+                          }`}
+                        >
+                          {/* Top card: Before Reroll (or Kept if never rerolled) */}
+                          <div className="space-y-2">
                             <div className="flex items-center justify-between gap-1.5">
                               <div className="flex items-center gap-1.5">
                                 <span className="inline-flex h-5 min-w-[22px] items-center justify-center rounded bg-white/[0.09] px-1.5 text-[11px] font-semibold text-[#CDCECF]">
                                   {slotLabel(slot.slot)}
                                 </span>
-                                {orders.map((order) => (
-                                  <span
-                                    key={order}
-                                    className="rounded bg-[#82DBF7]/18 px-1.5 py-0.5 font-mono-stats text-[10px] font-bold text-[#82DBF7]"
-                                  >
-                                    #{order}
-                                  </span>
-                                ))}
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                    hasReroll
+                                      ? 'bg-white/[0.06] text-[#9B9C9E]'
+                                      : 'bg-white/[0.05] text-[#9B9C9E]/80'
+                                  }`}
+                                >
+                                  {t(hasReroll ? 'tftAugment.beforeReroll' : 'tftAugment.notRerolled')}
+                                </span>
                                 {isInitialPicked && (
-                                  <span className="rounded bg-[#F5D08A]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#F5D08A]">
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-[#F5D08A]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#F5D08A]">
+                                    <Star className="h-2.5 w-2.5 fill-[#F5D08A]" />
                                     {t('tftAugment.pickedTag')}
                                   </span>
                                 )}
@@ -776,94 +859,94 @@ export function TftAugmentReviewStandaloneView({
                               )}
                             </div>
 
-                            <div className="flex items-start gap-2.5">
+                            <div className={`flex items-start gap-2.5 ${hasReroll ? 'opacity-75' : ''}`}>
                               <AugmentIcon
                                 choice={slot.initial}
                                 mediaServerBaseUrl={mediaServerBaseUrl}
-                                size={44}
+                                size={hasReroll ? 34 : 44}
                                 highlight={isInitialPicked}
                               />
                               <div className="min-w-0 flex-1 space-y-1">
-                                <div
-                                  className={`text-xs font-semibold ${
-                                    wasRerolled
-                                      ? 'text-[#9B9C9E] line-through'
-                                      : isInitialPicked
-                                        ? 'text-[#F5D08A]'
-                                        : 'text-white'
-                                  }`}
-                                >
-                                  {slot.initial?.name ?? t('tftAugment.unknown')}
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`text-xs font-semibold ${
+                                      hasReroll
+                                        ? 'text-[#9B9C9E] line-through'
+                                        : isInitialPicked
+                                          ? 'text-[#F5D08A]'
+                                          : 'text-white'
+                                    }`}
+                                  >
+                                    {slot.initial?.name ?? t('tftAugment.unknown')}
+                                  </span>
+                                  <CategoryBadge category={slot.initial?.category} compact={hasReroll} />
                                 </div>
-                                <p className="text-[11px] leading-relaxed text-[#9B9C9E]">
-                                  {slot.initial?.description || t('tftAugment.noDescription')}
-                                </p>
+                                {!hasReroll && (
+                                  <p className="text-[11px] leading-relaxed text-[#9B9C9E]">
+                                    {slot.initial?.description || t('tftAugment.noDescription')}
+                                  </p>
+                                )}
                               </div>
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  </div>
 
-                  {/* Chronological Reroll Order */}
-                  {rerolls.length > 0 && (
-                    <div className="space-y-2 border-t border-white/[0.08] pt-3">
-                      <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#686B6E]">
-                        {t('tftAugment.rerollOrder')}
-                      </div>
-                      <ol className="space-y-2">
-                        {rerolls.map((step) => {
-                          const isPickedTarget = step.isLastInSlot && round.selected?.name === step.to.name;
-                          return (
-                            <li
-                              key={`${step.slot}-${step.order}-${step.to.offsetSeconds}`}
-                              className="rounded-lg border border-white/[0.08] bg-white/[0.025] p-2.5 space-y-1.5"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="rounded bg-[#A6B0F2]/20 px-1.5 py-0.5 font-mono-stats text-[11px] font-bold text-[#A6B0F2]">
-                                    #{step.order}
-                                  </span>
-                                  <span className="inline-flex h-5 min-w-[22px] items-center justify-center rounded bg-white/[0.08] px-1.5 text-[11px] font-semibold text-[#CDCECF]">
-                                    {slotLabel(step.slot)}
-                                  </span>
-                                  <div className="flex items-center gap-1.5 text-xs">
-                                    <AugmentIcon choice={step.from} mediaServerBaseUrl={mediaServerBaseUrl} size={22} />
-                                    <span className="text-[#9B9C9E]">{step.from?.name ?? t('tftAugment.unknown')}</span>
-                                    <ArrowRight className="h-3.5 w-3.5 text-[#686B6E]" />
-                                    <AugmentIcon
-                                      choice={step.to}
-                                      mediaServerBaseUrl={mediaServerBaseUrl}
-                                      size={24}
-                                      highlight={isPickedTarget}
-                                    />
-                                    <span className={isPickedTarget ? 'font-semibold text-[#F5D08A]' : 'font-semibold text-[#C5D0FF]'}>
-                                      {step.to.name}
-                                    </span>
-                                    {isPickedTarget && <Star className="h-3.5 w-3.5 fill-[#F5D08A] text-[#F5D08A]" />}
-                                  </div>
-                                </div>
+                          {/* Replacements: After Reroll */}
+                          {slot.replacements.map((choice, idx) => {
+                            const step = stepBySlotAndIndex.get(`${slot.slot}:${idx}`);
+                            const isLast = idx === slot.replacements.length - 1;
+                            const isFinalPicked = isLast && isFinalSlot;
+
+                            return (
+                              <div key={`${slot.slot}-colrep-${idx}-${choice.offsetSeconds}`} className="space-y-2">
                                 <button
                                   type="button"
-                                  onClick={() => seekClip(step.to.offsetSeconds)}
-                                  className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-0.5 font-mono-stats text-[11px] text-[#9B9C9E] hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                                  onClick={() => seekClip(choice.offsetSeconds)}
+                                  className="w-full flex items-center justify-between gap-2 rounded bg-[#82DBF7]/[0.08] border border-[#82DBF7]/20 px-2 py-1 text-[10px] text-[#82DBF7] hover:bg-[#82DBF7]/15 cursor-pointer"
                                 >
-                                  <Play className="h-2.5 w-2.5" />
-                                  {formatDuration(step.to.offsetSeconds)}
+                                  <span className="inline-flex items-center gap-1 font-semibold">
+                                    <ArrowDown className="h-3 w-3" />
+                                    {step ? t('tftAugment.rerollStepLabel', { order: step.order }) : t('tftAugment.afterReroll')}
+                                  </span>
+                                  <span className="font-mono-stats">{formatDuration(choice.offsetSeconds)}</span>
                                 </button>
+
+                                <div className="flex items-start gap-2.5">
+                                  <AugmentIcon
+                                    choice={choice}
+                                    mediaServerBaseUrl={mediaServerBaseUrl}
+                                    size={44}
+                                    highlight={isFinalPicked}
+                                  />
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      {isLast && (
+                                        <span className="rounded bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                                          {t('tftAugment.afterReroll')}
+                                        </span>
+                                      )}
+                                      <span className={`text-xs font-semibold ${isFinalPicked ? 'text-[#F5D08A]' : 'text-white'}`}>
+                                        {choice.name}
+                                      </span>
+                                      <CategoryBadge category={choice.category} />
+                                      {isFinalPicked && (
+                                        <span className="inline-flex items-center gap-0.5 rounded bg-[#F5D08A]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#F5D08A]">
+                                          <Star className="h-2.5 w-2.5 fill-[#F5D08A]" />
+                                          {t('tftAugment.pickedTag')}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-[11px] leading-relaxed text-[#CDCECF]/85">
+                                      {choice.description || t('tftAugment.noDescription')}
+                                    </p>
+                                  </div>
+                                </div>
                               </div>
-                              {step.to.description && (
-                                <p className="pl-12 text-[11px] leading-relaxed text-[#9B9C9E]">
-                                  {step.to.description}
-                                </p>
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ol>
-                    </div>
-                  )}
+                            );
+                          })}
+                        </div>
+                      );
+                    })}
+                  </div>
 
                   {/* Final Selection Spotlight */}
                   <div className="rounded-lg border border-[#F5D08A]/35 bg-[#F5D08A]/[0.07] p-3.5 flex flex-wrap items-start justify-between gap-3">
@@ -882,6 +965,7 @@ export function TftAugmentReviewStandaloneView({
                           <span className="text-sm font-bold text-white">
                             {round.selected?.name ?? t('tftAugment.unknown')}
                           </span>
+                          <CategoryBadge category={round.selected?.category} />
                         </div>
                         <p className="text-xs leading-relaxed text-[#E8E8E8]/90">
                           {round.selected?.description || t('tftAugment.noDescription')}

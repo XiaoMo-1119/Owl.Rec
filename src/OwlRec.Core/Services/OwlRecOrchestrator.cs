@@ -2844,16 +2844,24 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         TftAugmentChoice? EnrichChoice(TftAugmentChoice? choice)
         {
             if (choice is null) return null;
-            if (!string.IsNullOrWhiteSpace(choice.ImageFile) && !string.IsNullOrWhiteSpace(choice.Description))
+            if (!string.IsNullOrWhiteSpace(choice.ImageFile) &&
+                !string.IsNullOrWhiteSpace(choice.Description) &&
+                !string.IsNullOrWhiteSpace(choice.Category))
             {
                 return choice;
             }
             var key = TftAugmentCatalog.Normalize(choice.Name);
-            if (key.Length == 0 || !lookup.TryGetValue(key, out var card)) return choice;
+            if (key.Length == 0 || !lookup.TryGetValue(key, out var card))
+            {
+                return string.IsNullOrWhiteSpace(choice.Category)
+                    ? choice with { Category = TftAugmentCatalog.ClassifyCategory("", choice.Name, choice.Description) }
+                    : choice;
+            }
             return choice with
             {
                 Description = choice.Description ?? card.Description,
-                ImageFile = choice.ImageFile ?? card.ImageFile
+                ImageFile = choice.ImageFile ?? card.ImageFile,
+                Category = choice.Category ?? card.Category ?? TftAugmentCatalog.ClassifyCategory(card.Id, card.Name, card.Description)
             };
         }
 
