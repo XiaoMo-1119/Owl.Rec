@@ -1,5 +1,5 @@
 {
-  "version": "2.8.6",
+  "version": "2.8.7",
   "baseUrl": "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/payload/",
   "files": [
     {
@@ -214,23 +214,23 @@
     },
     {
       "path": "OwlRec.Core.dll",
-      "size": 692224,
-      "sha256": "FD790348574B435105A57071517D51C964D0DBE4B8B457675D7B5A4A9B0BBA22"
+      "size": 694784,
+      "sha256": "735DACDD76D616C969888333CBF5D715E531E527CA2073668E6F8306D8A6B58E"
     },
     {
       "path": "OwlRec.deps.json",
       "size": 52721,
-      "sha256": "DA6A1B7EC338AD2F5508DC4A76B2ABDBDA4B4070EAE63B34E9E8F674FC108349"
+      "sha256": "B8D37CA26C606DBC9213248C53F6E4C2D5FAF5040FA8FE8A6413CBBE1944516F"
     },
     {
       "path": "OwlRec.dll",
       "size": 332800,
-      "sha256": "C4100BB4D15D1984DBF922BDBB70A899D1B5C73561162A575ECD64D80B149D4F"
+      "sha256": "9B1C990A86BA3222036025A7F76CE90A7672D0DBF8E165F2EDA561817712B861"
     },
     {
       "path": "OwlRec.exe",
       "size": 224256,
-      "sha256": "A07E6C49B3CBC402F3874DAA7261610E48DC6B752E7A93E73145BAF39FC75B0F"
+      "sha256": "74E6D4C2D70F9E83EDA691E2CA4F0DE9E8B25F115CC1F7BBF2FC8C375CFFAB36"
     },
     {
       "path": "OwlRec.runtimeconfig.json",
@@ -1370,7 +1370,7 @@
     {
       "path": "wwwroot/index.html",
       "size": 1012,
-      "sha256": "E1394523AD889EFFB31A994745BA97EDE86F32467448667BF54A0A8499812C27"
+      "sha256": "581BE62F4D848F7D030F1B95CE501ECBEA5F785E25787B4E04F551966DB3F71F"
     },
     {
       "path": "wwwroot/owlrec-logo.png",
@@ -1383,9 +1383,9 @@
       "sha256": "D28AD00C5D4EBBFE3FBC851FD431988A7304FF48606E7BBD03557539A43E374F"
     },
     {
-      "path": "wwwroot/assets/index-CXFpushd.js",
-      "size": 593955,
-      "sha256": "4D152F827F3E512DC04F634448B3736BED344B8761C4B420139DF95EB42E595E"
+      "path": "wwwroot/assets/index-hzxQpRIP.js",
+      "size": 595267,
+      "sha256": "83AE8B82D1D12E9DF4AB066D0C6CB4D883E5917EF4A6E409AF88CD2A7F814089"
     },
     {
       "path": "zh-Hans/Microsoft.VisualBasic.Forms.resources.dll",
