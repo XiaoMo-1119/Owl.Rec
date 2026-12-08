@@ -40,6 +40,29 @@ public sealed class ClipRepositoryAndQuotaTests : IDisposable
     }
 
     [Fact]
+    public async Task CompRefreshDoesNotQueueOcrOrOverwriteNewerReview()
+    {
+        var clip = new ClipRecord { GameId = "tft", FilePath = Path.Combine(_tempDir, "tft.mp4"), Title = "Manual title" };
+        await _repo.InsertClipAsync(clip);
+        await _repo.QueueTftAugmentReviewAsync(clip.Id);
+        await _repo.SaveTftAugmentReviewAsync(clip.Id, new("Ready", [new("2-1", 2, [], new("Card A", null, 3))]), default);
+        var (original, version) = await _repo.LoadTftReviewVersionAsync(clip.Id);
+        Assert.NotNull(original);
+        Assert.NotNull(version);
+        var refresh = original with { CompProviderReviews = [new("tftacademy", "cached"), new("chokomkp", "stale")] };
+        Assert.True(await _repo.TrySaveRefreshedTftCompsAsync(clip.Id, refresh, version));
+        Assert.False(await _repo.TrySaveRefreshedTftCompsAsync(clip.Id, original, version));
+        Assert.Null(await _repo.NextTftAugmentReviewAsync(default));
+        var (saved, newVersion) = await _repo.LoadTftReviewVersionAsync(clip.Id);
+        Assert.Equal("Card A", Assert.Single(saved!.Rounds).Selected?.Name);
+        Assert.Equal(2, saved.CompProviderReviews!.Count);
+        Assert.Equal("Manual title", (await _repo.GetClipByIdAsync(clip.Id))!.Title);
+        await _repo.RequeueTftAugmentReviewAsync(clip.Id);
+        Assert.False(await _repo.TrySaveRefreshedTftCompsAsync(clip.Id, refresh, newVersion!));
+        Assert.Equal(clip.Id, await _repo.NextTftAugmentReviewAsync(default));
+    }
+
+    [Fact]
     public async Task InsertsQueriesAndCascadeDeletesEvents()
     {
         var clip = new ClipRecord

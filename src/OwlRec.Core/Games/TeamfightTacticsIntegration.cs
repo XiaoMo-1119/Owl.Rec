@@ -1064,7 +1064,8 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
             if (!TryReadStandaloneGameId(root, out var gameId) || gameId != match.GameId ||
                 RiotLocalClient.Integer(root, "queueId") != match.QueueId) return true;
 
-            var roster = RiotLocalClient.Property(RiotLocalClient.Property(root, "statsBlock"), "players");
+            var stats = RiotLocalClient.Property(root, "statsBlock");
+            var roster = RiotLocalClient.Property(stats, "players");
             if (roster.ValueKind != JsonValueKind.Array) return true;
 
             foreach (var player in roster.EnumerateArray())
@@ -1081,7 +1082,8 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
                         RiotLocalClient.Number(other, "health") is <= 0)
                     : health <= 0;
                 if (placementIsFinal)
-                    EmitDetectedEvent(TftEventParser.CreatePlacementEvent(rank, timestampUtc));
+                    EmitDetectedEvent(TftEventParser.CreatePlacementEvent(rank, timestampUtc),
+                        TftFinalBoardReader.Read(player, RiotLocalClient.Text(stats, "setCoreName")));
                 return true;
             }
 
@@ -1143,7 +1145,7 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
         EmitDetectedEvent(detected);
     }
 
-    private void EmitDetectedEvent(DetectedGameEvent detected)
+    private void EmitDetectedEvent(DetectedGameEvent detected, TftFinalBoard? finalBoard = null)
     {
         var now = detected.TimestampUtc;
         if (_matchEnded) return;
@@ -1157,6 +1159,7 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
 
         var gameTime = _pendingEnd?.GameTimeSeconds ?? detected.GameTimeSeconds ?? Elapsed(now);
         var metadata = BuildMetadata(detected.MetadataSnapshot?.Result, now);
+        if (detected.EventType == TimelineEventType.MissionEnd) metadata.TftFinalBoard = finalBoard;
         GameEventDetected?.Invoke(detected with { MetadataSnapshot = metadata, GameTimeSeconds = gameTime });
         if (detected.EventType == TimelineEventType.MissionEnd)
         {

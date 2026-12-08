@@ -40,6 +40,10 @@ export interface HighlightChapter {
   recordedAtUtc?: string | null;
 }
 
+export interface TftFinalBoard {
+  units: { championId: string; stars: number; itemIds?: string[] | null }[];
+}
+
 export interface ClipMetadata {
   recordingMode?: RecordingMode | null;
   championName?: string | null;
@@ -66,6 +70,7 @@ export interface ClipMetadata {
   chapters?: HighlightChapter[];
   shareTargetMb?: number | null;
   hasRebasedChapters?: boolean;
+  tftFinalBoard?: TftFinalBoard | null;
   recordingStartGameSeconds?: number | null;
 }
 
@@ -130,7 +135,7 @@ export interface AudioSettings {
 
 export interface AppSettings {
   tftAugmentReviewEnabled?: boolean;
-  tftCompSource?: 'chokomkp' | 'tftacademy';
+  tftCompSource?: TftCompSource;
   tftPluginPromptDismissed?: boolean;
   tftRerollHotkey?: string;
   tftBuyXpHotkey?: string;
@@ -261,6 +266,17 @@ export interface TftFinalTrait {
   iconFile?: string | null;
 }
 
+export type TftPluginStatus = 'checking' | 'ready' | 'missing' | 'unknown';
+
+export type TftCompProvider = 'chokomkp' | 'tftacademy';
+export type TftCompSource = TftCompProvider | 'both';
+export type TftCompCatalogStatus = 'live' | 'cached' | 'stale' | 'unavailable' | 'notAnalyzed';
+export interface TftCompProviderReview {
+  provider: TftCompProvider;
+  status: TftCompCatalogStatus;
+  match?: TftDetectedComp | null;
+}
+
 export interface TftDetectedComp {
   name: string;
   tier?: string | null;
@@ -283,6 +299,7 @@ export interface TftAugmentReview {
   detectedComp?: TftDetectedComp | null;
   compCatalogProvider?: 'chokomkp' | 'tftacademy' | null;
   compCatalogStatus?: 'live' | 'cached' | 'stale' | 'unavailable' | null;
+  compProviderReviews?: TftCompProviderReview[] | null;
 }
 
 export interface StorageMigrationProgress {

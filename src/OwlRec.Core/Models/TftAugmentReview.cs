@@ -149,6 +149,8 @@ public sealed record TftShopRound
     public int XpGoldSpent { get; init; }
 }
 
+// A left_bar_name row has a recognized name but no readable count. Keep 0 as
+// the unknown-count sentinel to preserve the independently updated plugin ABI.
 public sealed record TftFinalTrait(
     string ApiName,
     string Name,
@@ -166,6 +168,8 @@ public sealed record TftDetectedComp(
     string Source,
     string? CompId = null,
     string? Url = null);
+
+public sealed record TftCompProviderReview(string Provider, string Status, TftDetectedComp? Match = null);
 
 public sealed record TftAugmentReview
 {
@@ -202,9 +206,13 @@ public sealed record TftAugmentReview
     public IReadOnlyList<TftAugmentRound> Rounds { get; init; }
     public IReadOnlyList<TftShopRound>? ShopRounds { get; init; }
     public IReadOnlyList<TftFinalTrait>? FinalTraits { get; init; }
+    // Only positive from a spatially and temporally corroborated sidebar fold indicator.
+    // Older plugin DLLs and previous saved reviews leave it null.
+    public int? TraitOverflowCount { get; init; }
     public TftDetectedComp? DetectedComp { get; init; }
     public string? CompCatalogProvider { get; init; }
     public string? CompCatalogStatus { get; init; }
+    public IReadOnlyList<TftCompProviderReview>? CompProviderReviews { get; init; }
 }
 
 public sealed record TftAugmentReviewProgress(

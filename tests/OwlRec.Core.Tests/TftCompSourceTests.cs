@@ -100,6 +100,44 @@ public class TftCompSourceTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => TftCompSources.LoadAsync(Path.GetTempPath(),
             "chokomkp", (_, _) => Task.FromResult(Array.Empty<TftCompCatalogEntry>()), new CancellationToken(true)));
 
+    [Theory]
+    [InlineData(null, "chokomkp")]
+    [InlineData("chokomkp", "chokomkp")]
+    [InlineData("tftacademy", "tftacademy")]
+    [InlineData("both", "tftacademy,chokomkp")]
+    public void SelectedProvidersPreserveLegacySingleSetting(string? setting, string ids) =>
+        Assert.Equal(ids.Split(','), TftCompSources.SelectedProviders(setting));
+
+    [Fact]
+    public void BothSourcesMatchIndependentlyAndDisplayCanBeFilteredWithoutDataLoss()
+    {
+        var academy = Assert.Single(Parse(PublicGuide));
+        var choko = academy with { Source = "chokomkp", Id = "choko-guide", Name = "Different guide" };
+        var observed = academy.BoardTraitMaps[0].Select(p => new TftFinalTrait(p.Key, p.Key, p.Value, 1, null, 5, "left_bar")).ToArray();
+        var input = new TftAugmentReview("Ready", [], null, observed);
+        var matched = TftCompSources.MatchReview(input,
+            [new("tftacademy", "live", [academy]), new("chokomkp", "cached", [choko])], [], Champions);
+        var all = TftCompSources.ForDisplay(matched, "both").CompProviderReviews!;
+        Assert.Equal(["tftacademy", "chokomkp"], all.Select(c => c.Provider));
+        Assert.Equal([academy.Name, choko.Name], all.Select(c => c.Match!.Name));
+        Assert.Same(observed, matched.FinalTraits);
+        Assert.Equal(choko.Name, Assert.Single(TftCompSources.ForDisplay(matched, "chokomkp").CompProviderReviews!).Match!.Name);
+        Assert.Equal(2, matched.CompProviderReviews!.Count);
+        var missing = TftCompSources.ForDisplay(input with { CompCatalogProvider = "tftacademy", CompCatalogStatus = "live", DetectedComp = all[0].Match }, "both");
+        Assert.Equal(academy.Name, missing.CompProviderReviews![0].Match!.Name);
+        Assert.Equal("notAnalyzed", missing.CompProviderReviews[1].Status);
+        Assert.Null(missing.CompProviderReviews[1].Match);
+        var none = TftCompSources.MatchReview(input, [new("tftacademy", "unavailable", [])], [], Champions);
+        var unavailable = Assert.Single(none.CompProviderReviews!);
+        Assert.Equal("unavailable", unavailable.Status);
+        Assert.Null(unavailable.Match);
+        Assert.Equal("traits", none.DetectedComp?.Source);
+        var refreshedSingle = TftCompSources.KeepInactiveResults(matched, none);
+        var backToBoth = TftCompSources.ForDisplay(refreshedSingle, "both").CompProviderReviews!;
+        Assert.Equal("unavailable", backToBoth[0].Status);
+        Assert.Equal(choko.Name, backToBoth[1].Match!.Name);
+    }
+
     [Fact]
     public void SavedSourceAndReviewStatusSurviveJsonRoundTrip()
     {

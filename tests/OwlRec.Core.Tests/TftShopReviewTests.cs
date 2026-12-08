@@ -21,6 +21,221 @@ public sealed class TftShopReviewTests
     ];
 
     [Fact]
+    public void MouseClicksAreCapturedAndCountedWithKeyboardAndOcr()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var mouse = new TftAugmentClickTracker.ShopMousePress();
+        string? Hit(int x, int y) =>
+            TftAugmentClickTracker.MapScreenPointToShopAction(x, y, -200, 100, 2560, 1080);
+
+        // Ultrawide, on another monitor: shop is anchored to the middle and bottom.
+        Assert.Equal("buy_xp", Hit(550, 1055));
+        Assert.Equal("reroll", Hit(550, 1130));
+        Assert.Null(Hit(900, 1130)); // Champion cards are not shop controls.
+        Assert.Null(Hit(550, 1180)); // Outside the game client.
+        Assert.Null(mouse.Update(true, false, true, null, start));
+        Assert.Null(mouse.Update(false, true, false, Hit(550, 1130), start)); // Drag onto button.
+        Assert.Null(mouse.Update(true, false, true, Hit(550, 1130), start));
+        mouse.Reset(); // Alt-tab between pressing and releasing.
+        Assert.Null(mouse.Update(false, true, false, Hit(550, 1130), start));
+
+        var raw = new List<TftShopActionHint>();
+        void AddClick((string Action, DateTimeOffset At)? click)
+        {
+            Assert.True(click.HasValue);
+            var (action, at) = click.Value;
+            raw.Add(new(0, at, action, "click"));
+        }
+
+        // Both clicks occur within the old 160 ms debounce window.
+        Assert.Null(mouse.Update(true, false, true, Hit(550, 1130), start.AddSeconds(1.07)));
+        AddClick(mouse.Update(false, true, false, Hit(550, 1130), start.AddSeconds(1.10)));
+        AddClick(mouse.Update(true, false, false, Hit(550, 1130), start.AddSeconds(1.20)));
+        AddClick(mouse.Update(true, false, false, Hit(550, 1055), start.AddSeconds(1.30)));
+        raw.Add(new(0, start.AddSeconds(1.40), "reroll", "key"));
+        var hints = TftAugmentClickTracker.MapShopActionsToSingleRange(raw, start, 10);
+
+        var frames = new TftShopReviewer.ObservedShopFrame[]
+        {
+            new(1, 30, 6, [new(1, "Ahri", 1, false)], XpCur: 4, XpMax: 36),
+            new(2, 26, 6, [new(1, "Ekko", 2, false)], XpCur: 8, XpMax: 36),
+        };
+        var round = Assert.Single(TftShopReviewer.BuildShopRounds(frames, [], shopActionHints: hints));
+        Assert.Equal(3, round.RollCount); // One visual refresh is not counted independently.
+        Assert.Equal(0, round.RollGoldSpent);
+        Assert.Equal(1, round.XpBuyCount);
+        Assert.Equal(4, round.XpGoldSpent);
+        Assert.True(round.Snapshots[1].IsFreeRoll);
+    }
+
+    [Fact]
+    public void AClickedRollWithoutRecognizedCardsOnlyCountsObservedSpend()
+    {
+        var frames = new TftShopReviewer.ObservedShopFrame[]
+        {
+            new(1, 20, 6, [new(1, "Ahri", 1, false)]),
+            new(2, 18, 6, [], IsXpOnlyUpdate: true),
+        };
+        var captured = new[]
+        {
+            new TftShopActionHint(1.1, DateTimeOffset.UnixEpoch, "reroll", "click"),
+            new TftShopActionHint(1.2, DateTimeOffset.UnixEpoch, "reroll", "click"),
+            new TftShopActionHint(2.1, DateTimeOffset.UnixEpoch, "reroll", "click"),
+        };
+        var round = Assert.Single(TftShopReviewer.BuildShopRounds(frames, [], shopActionHints: captured));
+        Assert.Equal(3, round.RollCount);
+        Assert.Equal(2, round.RollGoldSpent); // Mixed paid, free, and unpriced inputs.
+        Assert.Equal(0, round.XpBuyCount);
+        Assert.Equal(2, round.TotalGoldSpent);
+        Assert.Single(round.Snapshots);
+
+        var noFrames = Assert.Single(TftShopReviewer.BuildShopRounds([], [], shopActionHints: captured));
+        Assert.Equal(3, noFrames.RollCount);
+        Assert.Equal(0, noFrames.RollGoldSpent);
+    }
+
+    [Fact]
+    public void RerollClickGoldThenStableCardsIsOnePaidRoll()
+    {
+        var frames = new TftShopReviewer.ObservedShopFrame[]
+        {
+            new(1.0, 20, 6, [new(1, "Ahri", 1, false)]),
+            new(1.5, 18, 6, [], IsXpOnlyUpdate: true),
+            new(2.0, 18, 6, [new(1, "Ekko", 2, false)]),
+        };
+        var hints = new[] { new TftShopActionHint(1.1, DateTimeOffset.UnixEpoch, "reroll", "click") };
+        var round = Assert.Single(TftShopReviewer.BuildShopRounds(frames, [], shopActionHints: hints));
+        Assert.Equal(1, round.RollCount);
+        Assert.Equal(2, round.RollGoldSpent);
+        Assert.Equal(2, round.TotalGoldSpent);
+        Assert.False(round.Snapshots[1].IsFreeRoll);
+    }
+
+    [Fact]
+    public void BuyXpClickGoldThenXpCounterRecordsOnePurchase()
+    {
+        var frames = new TftShopReviewer.ObservedShopFrame[]
+        {
+            new(1.0, 20, 6, [new(1, "Ahri", 1, false)], XpCur: 4, XpMax: 36),
+            new(1.5, 16, 6, [], XpCur: 4, XpMax: 36, IsXpOnlyUpdate: true, XpIsFresh: false),
+            new(2.0, 16, 6, [], XpCur: 8, XpMax: 36, IsXpOnlyUpdate: true, GoldIsFresh: false),
+        };
+        var hints = new[] { new TftShopActionHint(1.1, DateTimeOffset.UnixEpoch, "buy_xp", "click") };
+        var round = Assert.Single(TftShopReviewer.BuildShopRounds(frames, [], shopActionHints: hints));
+        Assert.Equal(0, round.RollCount);
+        Assert.Equal(1, round.XpBuyCount);
+        Assert.Equal(4, round.XpGoldSpent);
+        Assert.Equal(4, round.TotalGoldSpent);
+    }
+
+    [Theory]
+    [InlineData(0, 0, false, 0)]
+    [InlineData(20, 16, false, 1)]
+    [InlineData(20, 16, true, 0)]
+    public void XpInputNeedsHudProgressionOrAnUnambiguousDebit(int before, int after, bool readableXp, int expected)
+    {
+        int? xp = readableXp ? 4 : null;
+        var frames = new TftShopReviewer.ObservedShopFrame[]
+        {
+            new(1.0, before, 6, [new(1, "Ahri", 1, false)], XpCur: xp),
+            new(1.5, after, 6, [], XpCur: xp, IsXpOnlyUpdate: true),
+            new(2.0, after, 6, [], XpCur: xp, IsXpOnlyUpdate: true),
+        };
+        var hints = new[] { new TftShopActionHint(1.1, DateTimeOffset.UnixEpoch, "buy_xp", "click") };
+        var round = Assert.Single(TftShopReviewer.BuildShopRounds(frames, [], shopActionHints: hints));
+        Assert.Equal(expected, round.XpBuyCount);
+        Assert.Equal(expected * 4, round.XpGoldSpent);
+        Assert.Equal(expected * 4, round.TotalGoldSpent);
+    }
+
+    [Fact]
+    public void UnitPurchaseDoesNotPriceAnUnrelatedRerollOrXpClick()
+    {
+        var frames = new TftShopReviewer.ObservedShopFrame[]
+        {
+            new(1.0, 20, 6, [new(1, "Ahri", 4, true, PurchasedAt: 1.6)]),
+            new(1.5, 20, 6, [], IsXpOnlyUpdate: true),
+            new(2.0, 16, 6, [new(1, "Ekko", 2, false)]),
+        };
+        var hints = new[]
+        {
+            new TftShopActionHint(1.1, DateTimeOffset.UnixEpoch, "reroll", "click"),
+            new TftShopActionHint(1.2, DateTimeOffset.UnixEpoch, "buy_xp", "click"),
+        };
+        var round = Assert.Single(TftShopReviewer.BuildShopRounds(frames, [], shopActionHints: hints));
+        Assert.Equal(1, round.RollCount);
+        Assert.Equal(0, round.RollGoldSpent);
+        Assert.Equal(0, round.XpBuyCount);
+        Assert.Equal(4, round.TotalGoldSpent);
+        Assert.True(round.Snapshots[1].IsFreeRoll);
+    }
+
+    [Fact]
+    public void OldInputCannotConsumeALaterVisibleRollAndMissingPriceIsNotFree()
+    {
+        var frames = new TftShopReviewer.ObservedShopFrame[]
+        {
+            new(1.0, 20, 6, [new(1, "Ahri", 1, false)]),
+            new(1.5, null, 6, [], IsXpOnlyUpdate: true),
+            new(4.0, null, 6, [new(1, "Ekko", 2, false)]),
+        };
+        var hints = new[] { new TftShopActionHint(1.1, DateTimeOffset.UnixEpoch, "reroll", "click") };
+        var round = Assert.Single(TftShopReviewer.BuildShopRounds(frames, [], shopActionHints: hints));
+        Assert.Equal(2, round.RollCount);
+        Assert.Equal(0, round.RollGoldSpent);
+        Assert.False(round.Snapshots[1].IsFreeRoll);
+    }
+
+    [Fact]
+    public async Task PluginPreservesRerollHintsEvenWhenItCannotScanVideo()
+    {
+        var clip = new ClipRecord
+        {
+            FilePath = "",
+            Metadata = new ClipMetadata
+            {
+                TftShopActionHints =
+                [
+                    new(1.1, DateTimeOffset.UnixEpoch, "reroll", "click"),
+                    new(1.2, DateTimeOffset.UnixEpoch, "reroll", "key"),
+                    new(1.3, DateTimeOffset.UnixEpoch, "buy_xp", "key"),
+                ],
+            },
+        };
+        var plugin = new OwlRec.Plugin.TftAugments.TftAugmentPluginEntry();
+        var review = await plugin.AnalyzeAsync(clip, "", [], [], [], null, new(false, true, false), null, CancellationToken.None);
+        var round = Assert.Single(review.ShopRounds!);
+        Assert.Equal(2, round.RollCount);
+        Assert.Equal(0, round.RollGoldSpent);
+        Assert.Equal(0, round.XpBuyCount);
+        Assert.Equal(0, round.XpGoldSpent);
+        Assert.Empty(round.Snapshots);
+    }
+
+    [Fact]
+    public void ClickNearStageMarkerIsCountedOnceAndSharesTheFrameBucket()
+    {
+        var now = DateTimeOffset.UnixEpoch;
+        var events = new[]
+        {
+            new TimelineEvent("stage1", "clip", TimelineEventType.Objective, "Stage 4-1", 10, now),
+            new TimelineEvent("stage2", "clip", TimelineEventType.Objective, "Stage 4-2", 50, now),
+        };
+        var frames = new TftShopReviewer.ObservedShopFrame[]
+        {
+            new(20, 30, 6, [new(1, "Ahri", 1, false)]),
+            new(48, 30, 6, [new(1, "Viktor", 2, false)]),
+            new(49.8, 30, 6, [new(1, "Ekko", 2, false)]),
+        };
+        var hints = new[] { new TftShopActionHint(49.2, now, "reroll", "click") };
+        var rounds = TftShopReviewer.BuildShopRounds(frames, events, shopActionHints: hints);
+        Assert.Equal(2, rounds.Count);
+        Assert.Equal(0, rounds[0].RollCount);
+        Assert.Equal(1, rounds[1].RollCount);
+        Assert.Equal(0, rounds[1].RollGoldSpent);
+    }
+
+    [Fact]
     public void MatchesChampionsAcrossLocalesWithCostSuffixAndOcrNoise()
     {
         var (twChamp, twCost) = TftShopReviewer.MatchChampion("凱特琳 5", SampleChampions);
@@ -159,7 +374,7 @@ public sealed class TftShopReviewTests
             // XP-only update: player clicked Buy XP 3 times (+12 XP -> Lv.8 0/68, 50g -> 38g), shop unchanged
             new(112, 38, 8, [], XpCur: 0, XpMax: 68, IsXpOnlyUpdate: true),
 
-            // Another XP-only update without XP OCR, inferred from -8g drop (38g -> 30g = 2 XP buys)
+            // Unknown 8g drop: without XP OCR or a correlated input do not call this an XP purchase.
             new(120, 30, 8, [], XpCur: null, XpMax: null, IsXpOnlyUpdate: true),
         };
 
@@ -170,8 +385,8 @@ public sealed class TftShopReviewTests
         Assert.Equal(7, r41.StartLevel);
         Assert.Equal(8, r41.EndLevel);
         Assert.Equal(0, r41.RollCount);
-        Assert.Equal(5, r41.XpBuyCount);
-        Assert.Equal(20, r41.XpGoldSpent);
+        Assert.Equal(3, r41.XpBuyCount);
+        Assert.Equal(12, r41.XpGoldSpent);
         Assert.Single(r41.Snapshots);
         Assert.Equal("TFT13_Ekko.png", r41.Snapshots[0].Cards[0].ImageFile);
     }
@@ -256,7 +471,7 @@ public sealed class TftShopReviewTests
         };
 
         var leftBar = new[] { new TftTraitsReviewer.LeftBarTraitObservation(traits[0].Name, 1, 1210) };
-        var result = TftTraitsReviewer.CombineFinalTraits(leftBar, augmentRounds, shopRounds, champions, traits, 1220);
+        var result = TftTraitsReviewer.CombineFinalTraits(leftBar, traits);
         var row = Assert.Single(result);
         Assert.Equal(traits[0].ApiName, row.ApiName);
         Assert.Equal(1, row.Count);
@@ -265,21 +480,24 @@ public sealed class TftShopReviewTests
         Assert.Equal(result.ToArray(), TftCompMatcher.SupplementDeducedTraits(result, augmentRounds, shopRounds, champions, traits, 1220).ToArray());
 
         // A purchase (or emblem in inventory) alone is not final-board evidence.
-        Assert.Empty(TftTraitsReviewer.CombineFinalTraits([], augmentRounds, shopRounds, champions, traits, 1220));
+        Assert.Single(TftCompMatcher.SupplementDeducedTraits(result, augmentRounds, shopRounds, champions, traits, 1220, 1));
 
         var recent = shopRounds[0] with { StarHits = [new(champions[0].Name, 2, 4, 1210, "event"),
             new(champions[1].Name, 2, 1, 1215, "event"), new(champions[0].Name, 3, 4, 1218, "event")] };
         var shopOnly = recent with { StarHits = recent.StarHits.Select(h => h with { Source = "shop" }).ToArray() };
-        Assert.Empty(TftTraitsReviewer.CombineFinalTraits([], augmentRounds, [shopOnly], champions, traits, 1220));
+        Assert.Single(TftCompMatcher.SupplementDeducedTraits(result, augmentRounds, [shopOnly], champions, traits, 1220, 1));
         var uncertain = new[] { leftBar[0], leftBar[0] with { Count = 4, OffsetSeconds = 1215 } };
-        var fallback = TftTraitsReviewer.CombineFinalTraits(uncertain, augmentRounds, [recent], champions, traits, 1220);
+        Assert.Empty(TftTraitsReviewer.CombineFinalTraits(uncertain, traits));
+        Assert.Empty(TftCompMatcher.SupplementDeducedTraits([], augmentRounds, [recent], champions, traits, 1220));
+        var fallback = TftCompMatcher.SupplementDeducedTraits(result, augmentRounds, [recent], champions, traits, 1220, 1);
         Assert.Equal(2, fallback.Count);
-        Assert.All(fallback, t => { Assert.Equal("deduced", t.Source); Assert.Equal(2, t.Count); });
-        Assert.Equal(fallback.ToArray(), TftCompMatcher.SupplementDeducedTraits([], augmentRounds, [recent], champions, traits, 1220).ToArray());
+        var hidden = Assert.Single(fallback, t => t.Source == "deduced");
+        Assert.Equal((traits[2].ApiName, 2), (hidden.ApiName, hidden.Count));
         var clip = new ClipRecord { DurationSeconds = 1500, Events = [
             new("e", "clip", TimelineEventType.MissionEnd, "end", 1220, DateTimeOffset.UnixEpoch)] };
-        Assert.Equal(fallback.ToArray(), TftCompMatcher.SupplementDeducedTraits([], augmentRounds, [recent], champions, traits, HostTraitEvidence.FinalBoardAnchor(clip)).ToArray());
-        Assert.Empty(TftTraitsReviewer.CombineFinalTraits([], augmentRounds, [recent], champions, traits, 1500));
+        Assert.Equal(fallback.ToArray(), TftCompMatcher.SupplementDeducedTraits(result, augmentRounds, [recent], champions,
+            traits, HostTraitEvidence.FinalBoardAnchor(clip), 1).ToArray());
+        Assert.Single(TftCompMatcher.SupplementDeducedTraits(result, augmentRounds, [recent], champions, traits, 1500, 1));
     }
 
     [Fact]

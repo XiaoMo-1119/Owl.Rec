@@ -25,6 +25,7 @@ import { EventIcon, getEventVisual } from '../components/EventIcon';
 import { ClipPortrait } from '../components/ClipPortrait';
 import { FavoriteDeleteConfirmModal } from '../components/FavoriteDeleteConfirmModal';
 import { GameIcon } from '../components/GameIcon';
+import { TftFinalBoardStrip } from '../components/TftFinalBoardStrip';
 import { useI18n } from '../i18n';
 import type { ClipRecord, DownloadProgress, GameProfile, RecorderStatusSnapshot, TimelineEvent } from '../types/models';
 import { getCharacterDisplayName } from '../utils/characterPortraits';
@@ -157,6 +158,8 @@ function MatchRow({
   const eventLabels = groupedEvents.map(({ sample, count }) =>
     formatEventLabel(sample.label, language, clip.gameId) + (count > 1 ? ` x${count}` : ''));
   const eventSummary = eventLabels.join('\n');
+  const finalBoard = clip.gameId === 'tft' && clip.metadata?.tftFinalBoard?.units?.length
+    ? clip.metadata.tftFinalBoard : null;
 
   const typeText = getClipTypeLabel(clip, t, members);
 
@@ -170,12 +173,12 @@ function MatchRow({
       ? t('library.hoursAgo', { n: Math.floor(diffMin / 60) })
       : t('library.daysAgo', { n: Math.floor(diffMin / 1440) });
 
-  return (
+  const row = (
     <div
       onClick={() => (selectionMode ? onToggleSelect() : onOpenClip(clip))}
       data-clip-type={clip.clipType}
       data-result={result}
-      className={`clip-card match-row neon-edge-left group h-[80px] rounded-md border flex items-stretch cursor-pointer ${
+      className={`clip-card match-row neon-edge-left group h-[80px] ${finalBoard ? "rounded-t-md" : "rounded-md"} border flex items-stretch cursor-pointer ${
         isSelected ? 'ring-2 ring-[#A6B0F2] border-[#A6B0F2]/60' : 'border-white/[0.09]'
       }`}
     >
@@ -397,6 +400,8 @@ function MatchRow({
       )}
     </div>
   );
+
+  return finalBoard ? <div>{row}<TftFinalBoardStrip board={finalBoard} /></div> : row;
 }
 
 export function LibraryPage({

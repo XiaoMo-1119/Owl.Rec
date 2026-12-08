@@ -9,10 +9,12 @@ import {
   Database,
   Scissors,
   Info,
+  Lock,
+  Puzzle,
 } from 'lucide-react';
 import { formatBytes } from '../api/bridge';
 import { useI18n } from '../i18n';
-import type { AppSettings, RecorderStatusSnapshot, UpdateCheckResult } from '../types/models';
+import type { AppSettings, RecorderStatusSnapshot, TftPluginStatus, UpdateCheckResult } from '../types/models';
 
 export type NavTab =
   | 'library'
@@ -21,6 +23,7 @@ export type NavTab =
   | 'settings-general'
   | 'settings-recording'
   | 'settings-storage'
+  | 'settings-tft'
   | 'settings-system'
   | 'settings-about';
 
@@ -34,6 +37,7 @@ interface SidebarProps {
   status: RecorderStatusSnapshot;
   settings: AppSettings;
   usedStorageBytes: number;
+  tftPluginStatus: TftPluginStatus;
 }
 
 export function Sidebar({
@@ -46,6 +50,7 @@ export function Sidebar({
   status,
   settings,
   usedStorageBytes,
+  tftPluginStatus,
 }: SidebarProps) {
   const { t } = useI18n();
   const maxBytes = settings.maxStorageGb * 1024 * 1024 * 1024;
@@ -180,6 +185,19 @@ export function Sidebar({
                 className={`w-4 h-4 shrink-0 ${activeTab === 'settings-storage' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`}
               />
               {!collapsed && <span className="truncate">{t('nav.storage')}</span>}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectTab('settings-tft')}
+              aria-current={activeTab === 'settings-tft' ? 'page' : undefined}
+              aria-label={t('nav.tft')}
+              title={tftPluginStatus === 'missing' ? t('settings.tft.installRequired') : collapsed ? t('nav.tft') : undefined}
+              className={navBtnClass(activeTab === 'settings-tft') + (tftPluginStatus !== 'ready' ? ' opacity-65 hover:opacity-100 focus-visible:opacity-100' : '')}
+            >
+              {tftPluginStatus === 'ready'
+                ? <Puzzle aria-hidden="true" className={`w-4 h-4 shrink-0 ${activeTab === 'settings-tft' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`} />
+                : <Lock aria-hidden="true" className="w-4 h-4 shrink-0 text-[#9B9C9E]" />}
+              {!collapsed && <span className="truncate">{t('nav.tft')}</span>}
             </button>
             <button
               onClick={() => onSelectTab('settings-system')}

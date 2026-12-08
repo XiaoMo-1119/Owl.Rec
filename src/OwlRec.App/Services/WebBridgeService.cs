@@ -94,7 +94,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.21";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.22";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -486,15 +486,23 @@ public sealed class WebBridgeService
                 return _orchestrator.TftAugmentCatalogInstalled;
 
             case "tft-augments:install":
-                await _orchestrator.InstallTftAugmentCatalogAsync();
-                return true;
-
             case "tft-augments:remove":
-                await _orchestrator.RemoveTftAugmentCatalogAsync();
-                return false;
+                try
+                {
+                    if (method == "tft-augments:install") await _orchestrator.InstallTftAugmentCatalogAsync();
+                    else await _orchestrator.RemoveTftAugmentCatalogAsync();
+                    return _orchestrator.TftAugmentCatalogInstalled;
+                }
+                finally
+                {
+                    PushEvent("tft-augments:statusChanged", new { installed = _orchestrator.TftAugmentCatalogInstalled });
+                }
 
             case "tft-augments:review":
                 return await _orchestrator.GetEnrichedTftAugmentReviewAsync(GetString(p, "clipId"));
+
+            case "tft-augments:reanalyzeComps":
+                return await _orchestrator.ReanalyzeTftCompsAsync(GetString(p, "clipId"));
 
             case "tft-augments:reanalyze":
             {

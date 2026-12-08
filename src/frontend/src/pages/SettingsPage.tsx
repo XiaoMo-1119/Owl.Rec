@@ -28,6 +28,7 @@ import { api, bridge, formatBytes } from '../api/bridge';
 import { EditableNumberValue } from '../components/EditableNumberValue';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import { SelectDropdown } from '../components/SelectDropdown';
+import { TftAugmentSettings } from '../components/TftAugmentTools';
 import { useI18n } from '../i18n';
 import type {
   AppLanguage,
@@ -43,16 +44,19 @@ import type {
   ReleaseChangelogEntry,
   StorageMigrationProgress,
   StorageMigrationResult,
+  TftPluginStatus,
   UpdateCheckResult,
   VideoCodec,
   VideoResolutionPreset,
 } from '../types/models';
 
-export type SettingsSection = 'general' | 'recording' | 'storage' | 'system' | 'about';
+export type SettingsSection = 'general' | 'recording' | 'storage' | 'tft' | 'system' | 'about';
 type RecordingSubTab = 'video' | 'audio' | 'hotkeys';
 
 interface SettingsPageProps {
   section: SettingsSection;
+  tftPluginStatus: TftPluginStatus;
+  onRefreshTftPluginStatus: () => void;
   recordingSubTabResetTick?: number;
   onOpenDisclaimer: () => void;
   appVersion: string;
@@ -131,6 +135,8 @@ const LANGUAGE_OPTIONS: { value: AppLanguage; label: string }[] = [
 
 export function SettingsPage({
   section,
+  tftPluginStatus,
+  onRefreshTftPluginStatus,
   recordingSubTabResetTick = 0,
   onOpenDisclaimer,
   appVersion,
@@ -326,7 +332,7 @@ export function SettingsPage({
   };
 
   const handleConfirmReset = async () => {
-    if (section === 'about') return;
+    if (section === 'about' || section === 'tft') return;
     setResetting(true);
     try {
       await onResetSettingsSection(section);
@@ -345,6 +351,8 @@ export function SettingsPage({
       ? { title: t('settings.recording'), subtitle: t('settings.recording.sub') }
       : section === 'storage'
       ? { title: t('settings.storage'), subtitle: t('settings.storage.sub') }
+      : section === 'tft'
+      ? { title: t('nav.tft'), subtitle: t('settings.tft.sub') }
       : section === 'about'
       ? { title: t('about.title'), subtitle: t('about.subtitle') }
       : { title: t('settings.system'), subtitle: t('settings.system.sub') };
@@ -1393,6 +1401,22 @@ export function SettingsPage({
       )}
 
       {/* SECTION 4: SYSTEM, FFMPEG, UPDATES & CHANGELOG */}
+      {section === 'tft' && (
+        <TftAugmentSettings
+          pluginStatus={tftPluginStatus}
+          onRefreshPluginStatus={onRefreshTftPluginStatus}
+          enabled={settings.tftAugmentReviewEnabled === true}
+          compSource={settings.tftCompSource === 'both' || settings.tftCompSource === 'tftacademy' ? settings.tftCompSource : 'chokomkp'}
+          onCompSource={(tftCompSource) => onSaveSettings((prev) => ({ ...prev, tftCompSource }))}
+          rerollHotkey={settings.tftRerollHotkey ?? 'D'}
+          buyXpHotkey={settings.tftBuyXpHotkey ?? 'F'}
+          onEnable={(tftAugmentReviewEnabled) => onSaveSettings((prev) => ({ ...prev, tftAugmentReviewEnabled }))}
+          onUpdateHotkeys={(tftRerollHotkey, tftBuyXpHotkey) =>
+            onSaveSettings((prev) => ({ ...prev, tftRerollHotkey, tftBuyXpHotkey }))
+          }
+        />
+      )}
+
       {section === 'system' && (
         <div className="space-y-5">
           {/* FFmpeg Card */}
@@ -1720,7 +1744,7 @@ export function SettingsPage({
       )}
 
       {/* Footer: Restore Default Settings (Scoped per-tab, Full-reset Warning Modal on System) */}
-      {section !== 'about' && (
+      {section !== 'about' && section !== 'tft' && (
         <div className="dpm-glass card-hover-lift rounded-md px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
           <span className="text-[#9B9C9E]">
             {section === 'system'

@@ -79,7 +79,7 @@ internal static class TftShopReviewer
         @"^(二星升級|三星升級)(?:\s*[·•:\-：]\s*(.+))?$",
         RegexOptions.CultureInvariant);
 
-    internal sealed record ObservedSlot(int Slot, string Name, int Cost, bool Purchased, string? ImageFile = null);
+    internal sealed record ObservedSlot(int Slot, string Name, int Cost, bool Purchased, string? ImageFile = null, double? PurchasedAt = null);
 
     internal sealed record ObservedShopFrame(
         double OffsetSeconds,
@@ -88,7 +88,9 @@ internal static class TftShopReviewer
         IReadOnlyList<ObservedSlot> Slots,
         int? XpCur = null,
         int? XpMax = null,
-        bool IsXpOnlyUpdate = false);
+        bool IsXpOnlyUpdate = false,
+        bool GoldIsFresh = true,
+        bool XpIsFresh = true);
 
     private sealed class MutableShopFrame
     {
@@ -98,6 +100,8 @@ internal static class TftShopReviewer
         public int? XpCur { get; set; }
         public int? XpMax { get; set; }
         public bool IsXpOnlyUpdate { get; set; }
+        public bool GoldIsFresh { get; set; }
+        public bool XpIsFresh { get; set; }
         public ObservedSlot?[] Slots { get; } = new ObservedSlot?[5];
         public bool[] Occupied { get; } = new bool[5];
         public byte[][] Signatures { get; } = new byte[5][];
@@ -110,9 +114,13 @@ internal static class TftShopReviewer
         CancellationToken ct,
         Action<int>? onPercent = null)
     {
-        if (string.IsNullOrWhiteSpace(clip.FilePath) || !File.Exists(clip.FilePath) || champions.Count == 0)
+        IReadOnlyList<TftShopRound> WithoutOcr() => BuildShopRounds(
+            [], clip.Events ?? [], BuildCostLookup(champions), BuildImageLookup(champions), clip.Metadata?.TftShopActionHints);
+
+        if (string.IsNullOrWhiteSpace(clip.FilePath) || !File.Exists(clip.FilePath) || champions.Count == 0 ||
+            string.IsNullOrWhiteSpace(ffmpegPath) || !File.Exists(ffmpegPath))
         {
-            return [];
+            return WithoutOcr();
         }
 
         var engines = OcrEngine.AvailableRecognizerLanguages
@@ -126,7 +134,7 @@ internal static class TftShopReviewer
 
         if (engines.Length == 0)
         {
-            return [];
+            return WithoutOcr();
         }
 
         var championsByLocale = champions
@@ -335,7 +343,7 @@ internal static class TftShopReviewer
                                 active.Occupied[s] = false;
                                 if (active.Slots[s] is { } card)
                                 {
-                                    active.Slots[s] = card with { Purchased = true };
+                                    active.Slots[s] = card with { Purchased = true, PurchasedAt = offsetSeconds };
                                 }
                             }
                         }
@@ -380,7 +388,9 @@ internal static class TftShopReviewer
                                     Level = nextLevel,
                                     XpCur = nextXpCur,
                                     XpMax = nextXpMax,
-                                    IsXpOnlyUpdate = true
+                                    IsXpOnlyUpdate = true,
+                                    GoldIsFresh = hudGold.HasValue,
+                                    XpIsFresh = hudXp.HasValue
                                 });
 
                                 lastHudGold = nextGold;
@@ -494,7 +504,9 @@ internal static class TftShopReviewer
                                 Level = nextLevel,
                                 XpCur = nextXpCur,
                                 XpMax = nextXpMax,
-                                IsXpOnlyUpdate = true
+                                IsXpOnlyUpdate = true,
+                                GoldIsFresh = gold.HasValue,
+                                XpIsFresh = xp.HasValue
                             });
                             lastHudGold = nextGold;
                             lastHudLevel = nextLevel;
@@ -506,7 +518,7 @@ internal static class TftShopReviewer
                             if (active.Occupied[s] && !occupied[s] && active.Slots[s] is { } existing)
                             {
                                 active.Occupied[s] = false;
-                                active.Slots[s] = existing with { Purchased = true };
+                                active.Slots[s] = existing with { Purchased = true, PurchasedAt = offsetSeconds };
                             }
                         }
                     }
@@ -522,7 +534,9 @@ internal static class TftShopReviewer
                     Level = level,
                     XpCur = xp?.Cur,
                     XpMax = xp?.Max,
-                    IsXpOnlyUpdate = false
+                    IsXpOnlyUpdate = false,
+                    GoldIsFresh = gold.HasValue,
+                    XpIsFresh = xp.HasValue
                 };
                 for (var s = 0; s < 5; s++)
                 {
@@ -609,7 +623,9 @@ internal static class TftShopReviewer
                 f.Slots.OfType<ObservedSlot>().ToArray(),
                 f.XpCur,
                 f.XpMax,
-                f.IsXpOnlyUpdate))
+                f.IsXpOnlyUpdate,
+                f.GoldIsFresh,
+                f.XpIsFresh))
             .ToList();
 
     private static bool IsDuplicateShop(MutableShopFrame prev, ObservedSlot?[] nextSlots, bool[] nextOccupied)
@@ -979,11 +995,32 @@ internal static class TftShopReviewer
             buckets.Add(($"Round {roundIdx}", bucketStart, double.MaxValue, currentList));
         }
 
+        var actionHints = (shopActionHints ?? [])
+            .Where(h => double.IsFinite(h.OffsetSeconds) && h.OffsetSeconds >= 0 &&
+                        (string.Equals(h.Action, "buy_xp", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(h.Action, "reroll", StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(h => h.OffsetSeconds)
+            .ToArray();
+        if (buckets.Count == 0 && actionHints.Length > 0)
+        {
+            buckets.Add(("Round 1", actionHints[0].OffsetSeconds, double.MaxValue, []));
+        }
+        var nextHint = 0;
         var purchaseCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var rounds = new List<TftShopRound>();
 
-        foreach (var bucket in buckets)
+        for (var bucketIndex = 0; bucketIndex < buckets.Count; bucketIndex++)
         {
+            var bucket = buckets[bucketIndex];
+            // Use the same early-stage tolerance as the frame assignment. Each input
+            // belongs to exactly one bucket, including around delayed stage markers.
+            var hintEnd = stageMarkers.Count > 0 && bucketIndex + 1 < buckets.Count
+                ? bucket.EndOffset - 2.0
+                : bucket.EndOffset;
+            var hintLimit = nextHint;
+            while (hintLimit < actionHints.Length && actionHints[hintLimit].OffsetSeconds < hintEnd)
+                hintLimit++;
+
             var roundStarHits = new List<TftStarHit>();
 
             foreach (var se in starEvents)
@@ -1017,46 +1054,26 @@ internal static class TftShopReviewer
                 }
             }
 
-            var hintBuyXpCount = 0;
-            var hintRerollCount = 0;
-            if (shopActionHints is { Count: > 0 })
-            {
-                foreach (var hint in shopActionHints)
-                {
-                    if (hint.OffsetSeconds >= bucket.StartOffset - 1.0 && hint.OffsetSeconds < bucket.EndOffset)
-                    {
-                        if (string.Equals(hint.Action, "buy_xp", StringComparison.OrdinalIgnoreCase))
-                        {
-                            hintBuyXpCount++;
-                        }
-                        else if (string.Equals(hint.Action, "reroll", StringComparison.OrdinalIgnoreCase))
-                        {
-                            hintRerollCount++;
-                        }
-                    }
-                }
-            }
-
             if (bucket.Frames.Count == 0 && roundStarHits.Count == 0 && eventMaxLevel is null &&
-                hintBuyXpCount == 0 && hintRerollCount == 0)
+                nextHint == hintLimit)
             {
                 continue;
             }
 
+            var accounted = AccountShopActions(bucket.Frames, actionHints[nextHint..hintLimit]);
+            nextHint = hintLimit;
             var snapshots = new List<TftShopSnapshot>();
-            var rollCount = 0;
-            var rollGoldSpent = 0;
-            var xpBuyCount = 0;
+            var (rollCount, rollGoldSpent, xpBuyCount, xpGoldSpent, freeRollFrames) = accounted;
             var boughtGoldTotal = 0;
             int? startGold = null;
             int? endGold = null;
             int? startLevel = null;
             int? endLevel = null;
-            ObservedShopFrame? prevObserved = null;
             var shopSnapshotIdx = 0;
 
-            foreach (var frame in bucket.Frames)
+            for (var frameIndex = 0; frameIndex < bucket.Frames.Count; frameIndex++)
             {
+                var frame = bucket.Frames[frameIndex];
                 if (frame.Gold.HasValue)
                 {
                     startGold ??= frame.Gold;
@@ -1066,80 +1083,6 @@ internal static class TftShopReviewer
                 {
                     startLevel ??= frame.Level;
                     endLevel = endLevel.HasValue ? Math.Max(endLevel.Value, frame.Level.Value) : frame.Level.Value;
-                }
-
-                var stepRollCost = 0;
-                var isFreeRoll = false;
-
-                if (prevObserved is not null)
-                {
-                    var prevBoughtCost = prevObserved.IsXpOnlyUpdate
-                        ? 0
-                        : prevObserved.Slots.Where(s => s.Purchased).Sum(s => Math.Max(0, s.Cost));
-
-                    // Compute XP delta from HUD XP counter if both frames have valid XP
-                    var deltaXp = ComputeXpDelta(prevObserved, frame);
-                    var levelIncreased = prevObserved.Level.HasValue && frame.Level.HasValue &&
-                                         frame.Level.Value > prevObserved.Level.Value;
-
-                    if (!frame.IsXpOnlyUpdate && shopSnapshotIdx > 0)
-                    {
-                        rollCount++;
-                        if (prevObserved.Gold.HasValue && frame.Gold.HasValue)
-                        {
-                            var goldDrop = prevObserved.Gold.Value - frame.Gold.Value;
-                            var netDelta = goldDrop - prevBoughtCost;
-                            if (deltaXp >= 4)
-                            {
-                                var xpClicks = deltaXp / 4;
-                                xpBuyCount += xpClicks;
-                                var afterXp = netDelta - xpClicks * 4;
-                                if (afterXp <= 0) isFreeRoll = true;
-                                else stepRollCost = Math.Clamp(afterXp, 1, 2);
-                            }
-                            else if (netDelta <= 0)
-                            {
-                                isFreeRoll = true;
-                            }
-                            else if (netDelta is >= 1 and <= 2)
-                            {
-                                stepRollCost = netDelta;
-                            }
-                            else if (netDelta >= 6 && ((netDelta - 2) % 4 == 0 || levelIncreased))
-                            {
-                                // Combined 2g roll + k*4g Buy XP between frames
-                                var xpClicks = (netDelta - 2) / 4;
-                                xpBuyCount += xpClicks;
-                                stepRollCost = 2;
-                            }
-                            else
-                            {
-                                stepRollCost = 2;
-                            }
-                        }
-                        else
-                        {
-                            stepRollCost = 2;
-                            if (deltaXp >= 4) xpBuyCount += deltaXp / 4;
-                        }
-                        rollGoldSpent += stepRollCost;
-                    }
-                    else
-                    {
-                        // XP-only HUD update (same shop cards, no reroll!)
-                        var goldDrop = prevObserved.Gold.HasValue && frame.Gold.HasValue
-                            ? Math.Max(0, prevObserved.Gold.Value - frame.Gold.Value - prevBoughtCost)
-                            : 0;
-
-                        if (deltaXp >= 4)
-                        {
-                            xpBuyCount += deltaXp / 4;
-                        }
-                        else if (goldDrop >= 4 && (goldDrop % 4 == 0 || levelIncreased))
-                        {
-                            xpBuyCount += goldDrop / 4;
-                        }
-                    }
                 }
 
                 if (!frame.IsXpOnlyUpdate)
@@ -1175,7 +1118,7 @@ internal static class TftShopReviewer
                         frame.OffsetSeconds,
                         frame.Gold,
                         shopSnapshotIdx,
-                        isFreeRoll,
+                        freeRollFrames.Contains(frameIndex),
                         frame.Slots.Select(s =>
                         {
                             var img = s.ImageFile;
@@ -1187,8 +1130,6 @@ internal static class TftShopReviewer
                         }).ToArray()));
                     shopSnapshotIdx++;
                 }
-
-                prevObserved = frame;
             }
 
             if (eventMaxLevel.HasValue)
@@ -1197,25 +1138,8 @@ internal static class TftShopReviewer
                 startLevel ??= eventMaxLevel.Value > 1 ? eventMaxLevel.Value - 1 : eventMaxLevel.Value;
             }
 
-            // Reconcile live D/F & Buy XP / Reroll button action hints with OCR observations:
-            // - Buy XP hints directly capture rapid F presses / clicks that OCR may miss between frames.
-            // - Reroll hints capture rapid D Roll-Downs faster than 2fps frame stability.
-            if (hintBuyXpCount > xpBuyCount)
-            {
-                xpBuyCount = hintBuyXpCount;
-            }
-            if (hintRerollCount > rollCount)
-            {
-                var extraRolls = hintRerollCount - rollCount;
-                rollCount = hintRerollCount;
-                rollGoldSpent += extraRolls * 2;
-            }
-
-            var xpGoldSpent = xpBuyCount * 4;
             var dedupedHits = DeduplicateStarHits(roundStarHits);
-            var totalGoldSpent = startGold.HasValue && endGold.HasValue && startGold.Value > endGold.Value
-                ? Math.Max(rollGoldSpent + xpGoldSpent, startGold.Value - endGold.Value)
-                : rollGoldSpent + xpGoldSpent + boughtGoldTotal;
+            var totalGoldSpent = rollGoldSpent + xpGoldSpent + boughtGoldTotal;
             var isRollDown = rollCount >= 3 || rollGoldSpent >= 6;
             var roundOffset = snapshots.Count > 0
                 ? snapshots[0].OffsetSeconds
@@ -1241,6 +1165,197 @@ internal static class TftShopReviewer
 
         return rounds;
     }
+
+    private sealed class RollEvidence(double offset, bool fromInput = true)
+    {
+        public double Offset { get; } = offset;
+        public bool FromInput { get; } = fromInput;
+        public int? VisualIndex { get; set; }
+        public double? VisualOffset { get; set; }
+        public int ObservedSpend { get; set; }
+        public bool PossiblyPaid { get; set; }
+        public bool HasZeroDebit { get; set; }
+    }
+
+    private sealed class GoldStep(double before, double after, int net, bool xpReadable)
+    {
+        public double Before { get; } = before;
+        public double After { get; } = after;
+        public int Net { get; } = net;
+        public bool XpReadable { get; } = xpReadable;
+        public int Remaining { get; set; } = net;
+        public bool Contains(double offset) => offset > Before && offset <= After;
+    }
+
+    private sealed record ShopAccounting(
+        int RollCount, int RollGold, int XpBuys, int XpGold, HashSet<int> FreeRollFrames);
+
+    // At 2 fps a new shop must survive two samples. Gold or XP may become
+    // readable on a different sample from the stable cards (or from each other).
+    private const double ActionObservationWindow = 1.5;
+
+    private static ShopAccounting AccountShopActions(
+        IReadOnlyList<ObservedShopFrame> frames, TftShopActionHint[] hints)
+    {
+        var rolls = hints.Where(h => h.Action.Equals("reroll", StringComparison.OrdinalIgnoreCase))
+            .Select(h => new RollEvidence(h.OffsetSeconds)).ToList();
+        var xpHints = hints.Where(h => h.Action.Equals("buy_xp", StringComparison.OrdinalIgnoreCase))
+            .Select(h => h.OffsetSeconds).ToArray();
+        var consumedXp = new bool[xpHints.Length];
+        var xpActions = new List<(double Confirmed, double? Input)>();
+        var gold = new List<GoldStep>();
+        var purchased = frames.SelectMany((frame, i) => frame.Slots
+            .Where(s => s.Purchased && s.Cost > 0)
+            // The scanner timestamps purchases. Old/synthetic frame data without a
+            // timestamp places them in the interval after the displayed shop.
+            .Select(s => (Offset: s.PurchasedAt ?? (i + 1 < frames.Count ? frames[i + 1].OffsetSeconds : double.PositiveInfinity), s.Cost)))
+            .OrderBy(p => p.Offset).ToArray();
+        var purchaseIndex = 0;
+        var sawShop = false;
+        ObservedShopFrame? previousGold = null;
+        ObservedShopFrame? previousXp = null;
+
+        for (var frameIndex = 0; frameIndex < frames.Count; frameIndex++)
+        {
+            var frame = frames[frameIndex];
+            var offset = frame.OffsetSeconds;
+            if (!frame.IsXpOnlyUpdate)
+            {
+                if (sawShop)
+                {
+                    // Match in chronological order, once per input and once per
+                    // stable refresh. Don't consume a hint at the earlier gold sample.
+                    var roll = rolls.FirstOrDefault(r => !r.VisualIndex.HasValue &&
+                        r.Offset <= offset && offset - r.Offset <= ActionObservationWindow);
+                    if (roll is null)
+                    {
+                        roll = new RollEvidence(offset, fromInput: false);
+                        rolls.Add(roll);
+                    }
+                    roll.VisualIndex = frameIndex;
+                    roll.VisualOffset = offset;
+                }
+                sawShop = true;
+            }
+
+            if (frame.XpIsFresh && frame.XpCur.HasValue)
+            {
+                if (previousXp is not null)
+                {
+                    var confirmed = ComputeXpDelta(previousXp, frame) / 4;
+                    for (var x = 0; x < confirmed; x++)
+                    {
+                        double? input = null;
+                        for (var i = 0; i < xpHints.Length; i++)
+                        {
+                            var hint = xpHints[i];
+                            if (hint > offset) break;
+                            if (consumedXp[i] || hint <= previousXp.OffsetSeconds ||
+                                offset - hint > ActionObservationWindow) continue;
+                            consumedXp[i] = true;
+                            input = hint;
+                            break;
+                        }
+                        xpActions.Add((offset, input));
+                    }
+                }
+                previousXp = frame;
+            }
+
+            if (frame.GoldIsFresh && frame.Gold is int after)
+            {
+                var bought = 0;
+                while (purchaseIndex < purchased.Length && purchased[purchaseIndex].Offset <= offset)
+                {
+                    if (previousGold is not null && purchased[purchaseIndex].Offset > previousGold.OffsetSeconds)
+                        bought += purchased[purchaseIndex].Cost;
+                    purchaseIndex++;
+                }
+                if (previousGold?.Gold is int before)
+                    gold.Add(new(previousGold.OffsetSeconds, offset, before - after - bought,
+                        previousGold.XpIsFresh && previousGold.XpCur.HasValue && frame.XpIsFresh && frame.XpCur.HasValue));
+                previousGold = frame;
+            }
+        }
+
+        // Confirm XP by actual HUD progression, never a key/click or a 4g
+        // gold decrease alone. Settle XP debits before allocating reroll costs.
+        var xpGold = 0;
+        foreach (var (confirmed, input) in xpActions)
+        {
+            var step = gold.Where(g => g.Remaining >= 4 &&
+                    (g.Contains(confirmed) || (input.HasValue && g.Contains(input.Value)) ||
+                        Math.Abs(g.After - confirmed) <= ActionObservationWindow))
+                .OrderBy(g => input.HasValue && g.Contains(input.Value) ? 0 : g.Contains(confirmed) ? 1 : 2)
+                .ThenBy(g => Math.Abs(g.After - confirmed))
+                .FirstOrDefault();
+            if (step is null) continue;
+            step.Remaining -= 4;
+            xpGold += 4;
+        }
+
+        var xpBuys = xpActions.Count;
+        foreach (var step in gold)
+        {
+            // An unmatched F/button input plus an exact 4g debit can confirm XP
+            // when the XP counter is unreadable and there are no competing rolls.
+            // A visible unchanged XP counter or a click on its own is not a buy.
+            if (!step.XpReadable && step.Remaining > 0 && step.Remaining % 4 == 0 &&
+                !EligibleRolls(rolls, step).Any())
+            {
+                var eligible = xpHints.Select((t, i) => (t, i))
+                    .Where(h => !consumedXp[h.i] && (step.Contains(h.t) ||
+                        (h.t <= step.Before && step.After - h.t <= ActionObservationWindow)))
+                    .Select(h => h.i).ToArray();
+                var purchasedXp = step.Remaining / 4;
+                if (purchasedXp <= eligible.Length)
+                {
+                    foreach (var i in eligible.Take(purchasedXp)) consumedXp[i] = true;
+                    xpGold += step.Remaining;
+                    step.Remaining = 0;
+                    xpBuys += purchasedXp;
+                }
+            }
+
+            // Input time or the later visual confirmation can bound the same
+            // action. Without an input, allow gold to precede the stable cards
+            // by at most the stability window, not another arbitrary interval.
+            var candidates = EligibleRolls(rolls, step)
+                .OrderBy(r => step.Contains(r.Offset) ? 0 : 1)
+                .ThenBy(r => Math.Abs(r.Offset - step.After))
+                .ToArray();
+            if (step.Net >= 0 && step.Remaining == 0)
+            {
+                foreach (var roll in candidates.Where(r => r.Offset <= step.After)) roll.HasZeroDebit = true;
+            }
+            else
+            {
+                // Gold increases mask possible spending; ambiguous or unexplained
+                // drops are not free rolls and are never clamped into a 2g charge.
+                foreach (var roll in candidates) roll.PossiblyPaid = true;
+            }
+            if (step.Remaining <= 0 || step.Remaining > candidates.Sum(r => 2 - r.ObservedSpend))
+                continue;
+            var remaining = step.Remaining;
+            foreach (var roll in candidates)
+            {
+                var cost = Math.Min(remaining, 2 - roll.ObservedSpend);
+                roll.ObservedSpend += cost;
+                remaining -= cost;
+                if (remaining == 0) break;
+            }
+        }
+
+        var free = rolls.Where(r => r.VisualIndex.HasValue && r.HasZeroDebit && !r.PossiblyPaid && r.ObservedSpend == 0)
+            .Select(r => r.VisualIndex!.Value).ToHashSet();
+        return new(rolls.Count, rolls.Sum(r => r.ObservedSpend), xpBuys, xpGold, free);
+    }
+
+    private static IEnumerable<RollEvidence> EligibleRolls(IEnumerable<RollEvidence> rolls, GoldStep step) =>
+        rolls.Where(r => step.Contains(r.Offset) ||
+            (r.Offset <= step.Before && step.After - r.Offset <= ActionObservationWindow) ||
+            (!r.FromInput && r.VisualOffset is double visual && visual > step.After &&
+                visual - step.After <= ActionObservationWindow));
 
     private static int ComputeXpDelta(ObservedShopFrame prev, ObservedShopFrame curr)
     {

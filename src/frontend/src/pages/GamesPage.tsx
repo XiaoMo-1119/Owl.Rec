@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { TftAugmentSettings } from '../components/TftAugmentTools';
 import { Plus, Trash2, FileSearch, Terminal, Radio, ScanSearch, Search, Check, Loader2, X, ChevronDown, HardDrive, ChevronsRight, ChevronsDown, RefreshCw, ArrowUp, Sparkles, Clapperboard, Gamepad2, Keyboard, Ban, Lock } from 'lucide-react';
 import { api } from '../api/bridge';
 import { EditableNumberValue } from '../components/EditableNumberValue';
@@ -23,6 +22,7 @@ interface GamesPageProps {
   darktideDiagnostics: DarktideDiagnosticEntry[];
   darktideLogsDir: string;
   darktideActiveLog?: string | null;
+  onOpenTftSettings?: () => void;
   onSaveSettings: (next: AppSettings | ((prev: AppSettings) => AppSettings)) => Promise<void>;
 }
 
@@ -148,6 +148,7 @@ export function GamesPage({
   darktideDiagnostics,
   darktideLogsDir,
   darktideActiveLog,
+  onOpenTftSettings,
   onSaveSettings,
 }: GamesPageProps) {
   const { t } = useI18n();
@@ -931,18 +932,11 @@ export function GamesPage({
                   </p>
                 )}
 
-              {gid === 'tft' && (
-                <TftAugmentSettings
-                  enabled={settings.tftAugmentReviewEnabled === true}
-                  compSource={settings.tftCompSource ?? 'chokomkp'}
-                  onCompSource={(tftCompSource) => onSaveSettings((prev) => ({ ...prev, tftCompSource }))}
-                  rerollHotkey={settings.tftRerollHotkey ?? 'D'}
-                  buyXpHotkey={settings.tftBuyXpHotkey ?? 'F'}
-                  onEnable={(enabled) => onSaveSettings((prev) => ({ ...prev, tftAugmentReviewEnabled: enabled }))}
-                  onUpdateHotkeys={(tftRerollHotkey, tftBuyXpHotkey) =>
-                    onSaveSettings((prev) => ({ ...prev, tftRerollHotkey, tftBuyXpHotkey }))
-                  }
-                />
+              {gid === 'tft' && onOpenTftSettings && (
+                <button type="button" onClick={onOpenTftSettings}
+                  className="btn-press inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-semibold text-[#CDCECF] hover:bg-white/[0.09] hover:text-white cursor-pointer">
+                  {t('settings.tft.openSettings')}
+                </button>
               )}
 
               {gid === 'darktide' && (

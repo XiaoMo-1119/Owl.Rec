@@ -3117,7 +3117,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             foreach (var action in chapterShopActions)
             {
                 if (!session.TftShopActionHints.Any(existing =>
-                        existing.Action == action.Action && existing.TimestampUtc == action.TimestampUtc))
+                        existing.Action == action.Action && existing.Source == action.Source &&
+                        existing.TimestampUtc == action.TimestampUtc))
                 {
                     session.TftShopActionHints.Add(action);
                 }
@@ -3447,11 +3448,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
         else if (review is { State: "Queued" } && IsTftReviewPausedByActiveMatch && !_tftReviewProgress.ContainsKey(clipId))
         {
-            return review with { State = "Paused" };
+            review = review with { State = "Paused" };
         }
+        if (review is not null) review = HostTraitEvidence.RemoveLegacyEstimates(review);
         if (review is null || !_tftAugmentCatalog.IsInstalled)
         {
-            return review;
+            return review is null ? null : TftCompSources.ForDisplay(review, _settings.TftCompSource);
         }
 
         var enrichedRounds = review.Rounds;
@@ -3533,7 +3535,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
         }
 
-        var enriched = review with { Rounds = enrichedRounds, ShopRounds = enrichedShopRounds };
+        var enriched = TftCompSources.ForDisplay(review with { Rounds = enrichedRounds, ShopRounds = enrichedShopRounds }, _settings.TftCompSource);
         _ = Task.Run(() => _tftAugmentCatalog.PrewarmReviewIconsAsync(enriched, CancellationToken.None));
         return enriched;
     }
@@ -3637,10 +3639,43 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         var rounds = scope.IncludeAugments ? incoming.Rounds : existing.Rounds;
         var shopRounds = scope.IncludeShop ? incoming.ShopRounds : existing.ShopRounds;
         var finalTraits = scope.IncludeTraits ? incoming.FinalTraits : existing.FinalTraits;
+        var traitOverflow = scope.IncludeTraits ? incoming.TraitOverflowCount : existing.TraitOverflowCount;
         var detectedComp = scope.IncludeTraits
             ? incoming.DetectedComp
             : (incoming.DetectedComp ?? existing.DetectedComp);
-        return new TftAugmentReview(incoming.State, rounds, shopRounds, finalTraits, detectedComp);
+        return incoming with { Rounds = rounds, ShopRounds = shopRounds, FinalTraits = finalTraits,
+            TraitOverflowCount = traitOverflow, DetectedComp = detectedComp };
+    }
+
+    private Task<TftCompCatalogResult[]> LoadTftCompCatalogsAsync(string? selection, IReadOnlyList<TftChampionInfo> champions, CancellationToken ct) =>
+        Task.WhenAll(TftCompSources.SelectedProviders(selection).Select(provider => _tftAugmentCatalog.LoadCompsAsync(provider, champions, ct)));
+
+    public async Task<string> ReanalyzeTftCompsAsync(string clipId)
+    {
+        var (snapshot, version) = await _clipRepo.LoadTftReviewVersionAsync(clipId);
+        if (snapshot?.State is "Queued" or "Paused") return "busy";
+        if (snapshot is not { State: "Ready" } || version is null) return "noEvidence";
+        var clip = await _clipRepo.GetClipByIdAsync(clipId);
+        if (clip is not { GameId: "tft", DeletedAtUtc: null }) return "noEvidence";
+        var finalBoard = clip.Metadata?.TftFinalBoard;
+        snapshot = HostTraitEvidence.RemoveLegacyEstimates(snapshot);
+        if (!TftCompSources.HasCompEvidence(snapshot, finalBoard)) return "noEvidence";
+
+        // Saved evidence only: do not reopen the video, invoke the plugin, or rename an existing clip.
+        var selection = _settings.TftCompSource;
+        var champions = await _tftAugmentCatalog.LoadChampionsAsync(CancellationToken.None);
+        var traits = await _tftAugmentCatalog.LoadTraitsAsync(CancellationToken.None);
+        var evidence = TftCompMatcher.SupplementDeducedTraits(snapshot.FinalTraits, snapshot.Rounds, snapshot.ShopRounds,
+            champions, traits, HostTraitEvidence.FinalBoardAnchor(clip), snapshot.TraitOverflowCount, finalBoard);
+        if (!evidence.Any(t => t.Count > 0) && finalBoard?.Units is not { Count: > 0 }) return "noEvidence";
+        var catalogs = await LoadTftCompCatalogsAsync(selection, champions, CancellationToken.None);
+        var updated = TftCompSources.KeepInactiveResults(snapshot,
+            TftCompSources.MatchReview(snapshot with { FinalTraits = evidence }, catalogs, traits, champions, finalBoard))
+            with { FinalTraits = snapshot.FinalTraits };
+        // A full re-scan or another window can replace the same review while the catalogs are loading.
+        if (!await _clipRepo.TrySaveRefreshedTftCompsAsync(clipId, updated, version)) return "busy";
+        TftAugmentReviewUpdated?.Invoke(clipId);
+        return "ready";
     }
 
     public async Task<bool> ReanalyzeTftAugmentReviewAsync(string clipId, TftReviewScope? scope = null)
@@ -3716,8 +3751,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     var cards = await _tftAugmentCatalog.LoadAsync(ct);
                     var champions = await _tftAugmentCatalog.LoadChampionsAsync(ct);
                     var traits = await _tftAugmentCatalog.LoadTraitsAsync(ct);
-                    var catalog = await _tftAugmentCatalog.LoadCompsAsync(_settings.TftCompSource, champions, ct);
-                    var comps = catalog.Entries;
+                    var catalogs = await LoadTftCompCatalogsAsync(_settings.TftCompSource, champions, ct);
                     _tftCatalogLookupCache = null;
                     _tftChampionImageLookupCache = null;
                     var cardInfos = cards
@@ -3738,6 +3772,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                         scope,
                         partial =>
                         {
+                            var finalBoard = clip.Metadata?.TftFinalBoard;
                             var partialScope = new TftReviewScope(
                                 IncludeAugments: scope.IncludeAugments && partial.Rounds.Count > 0,
                                 IncludeShop: scope.IncludeShop && partial.ShopRounds is not null,
@@ -3751,21 +3786,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                                     mergedPartial.ShopRounds,
                                     champions,
                                     traits,
-                                    HostTraitEvidence.FinalBoardAnchor(clip));
-                                var partialComp = TftCompMatcher.MatchBestComp(
-                                    supTraits,
-                                    mergedPartial.ShopRounds,
-                                    mergedPartial.Rounds,
-                                    comps,
-                                    traits,
-                                    champions);
-                                mergedPartial = mergedPartial with
-                                {
-                                    FinalTraits = supTraits,
-                                    DetectedComp = partialComp
-                                };
+                                    HostTraitEvidence.FinalBoardAnchor(clip), mergedPartial.TraitOverflowCount, finalBoard);
+                                mergedPartial = mergedPartial with { FinalTraits = supTraits };
                             }
-                            mergedPartial = mergedPartial with { CompCatalogProvider = catalog.Provider, CompCatalogStatus = catalog.Status };
+                            mergedPartial = TftCompSources.MatchReview(mergedPartial, catalogs, traits, champions, finalBoard);
                             _inProgressTftReviews[id] = mergedPartial;
                             _ = Task.Run(() => _tftAugmentCatalog.PrewarmReviewIconsAsync(mergedPartial, CancellationToken.None));
                             TftAugmentReviewUpdated?.Invoke(id);
@@ -3777,10 +3801,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                             TftAugmentReviewProgressChanged?.Invoke(progress);
                         });
 
-                    result = MergeTftReviewWithScope(existingReview, result, scope) with
-                    {
-                        CompCatalogProvider = catalog.Provider, CompCatalogStatus = catalog.Status, DetectedComp = null
-                    };
+                    result = MergeTftReviewWithScope(existingReview, result, scope);
 
                     if (scope.IncludeTraits || result.FinalTraits is { Count: > 0 } || result.ShopRounds is { Count: > 0 })
                     {
@@ -3790,20 +3811,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                             result.ShopRounds,
                             champions,
                             traits,
-                            HostTraitEvidence.FinalBoardAnchor(clip));
-                        var detectedComp = TftCompMatcher.MatchBestComp(
-                            supplementedTraits,
-                            result.ShopRounds,
-                            result.Rounds,
-                            comps,
-                            traits,
-                            champions);
-                        result = result with
-                        {
-                            FinalTraits = supplementedTraits,
-                            DetectedComp = detectedComp
-                        };
+                            HostTraitEvidence.FinalBoardAnchor(clip), result.TraitOverflowCount, clip.Metadata?.TftFinalBoard);
+                        result = result with { FinalTraits = supplementedTraits };
                     }
+                    result = TftCompSources.MatchReview(result, catalogs, traits, champions, clip.Metadata?.TftFinalBoard);
                 }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)

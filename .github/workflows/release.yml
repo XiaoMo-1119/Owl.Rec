@@ -69,11 +69,22 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $ver = $tag.Substring(1)
+          $notesPath = Join-Path "docs/release-notes" "$tag.md"
+          if (Test-Path -LiteralPath $notesPath -PathType Leaf) {
+            if ([string]::IsNullOrWhiteSpace((Get-Content -LiteralPath $notesPath -Raw -Encoding UTF8))) {
+              throw "Release notes file '$notesPath' must not be empty."
+            }
+            $notesArgs = @("--title", "Owl.Rec beta $ver", "--notes-file", $notesPath)
+          } elseif ($tag -eq "v2.9.22") {
+            throw "Missing required release notes file '$notesPath'."
+          } else {
+            $notesArgs = @("--generate-notes")
+          }
           $existing = gh release view $tag --json isDraft 2>$null
           if ($LASTEXITCODE -eq 0) {
             throw "Release $tag already exists; refusing to overwrite assets. Recover from the verified workflow artifact if necessary."
           }
-          gh release create $tag "dist/releases/Owl.Rec-v$ver-Setup.exe" "dist/releases/Owl.Rec-v$ver-patch.zip" --verify-tag --draft --generate-notes
+          gh release create $tag "dist/releases/Owl.Rec-v$ver-Setup.exe" "dist/releases/Owl.Rec-v$ver-patch.zip" --verify-tag --draft @notesArgs
           if ($LASTEXITCODE -ne 0) { throw "Could not stage the release and its assets." }
 
           git config user.name "github-actions[bot]"

@@ -29,6 +29,7 @@ import type {
   MonitorInfo,
   RecorderStatusSnapshot,
   ReleaseChangelogEntry,
+  TftPluginStatus,
   UpdateCheckResult,
 } from './types/models';
 
@@ -135,6 +136,25 @@ function MainApp() {
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const [tftPromptOpen, setTftPromptOpen] = useState(false);
+  const [tftPluginStatus, setTftPluginStatus] = useState<TftPluginStatus>('checking');
+  const tftStatusRequest = useRef(0);
+  const refreshTftPluginStatus = useCallback(() => {
+    const request = ++tftStatusRequest.current;
+    setTftPluginStatus('checking');
+    void api.getTftAugmentStatus().then(installed => {
+      if (request === tftStatusRequest.current) setTftPluginStatus(installed === true ? 'ready' : installed === false ? 'missing' : 'unknown');
+    }).catch(() => {
+      if (request === tftStatusRequest.current) setTftPluginStatus('unknown');
+    });
+  }, []);
+  useEffect(() => {
+    const off = bridge.on<{ installed: boolean }>('tft-augments:statusChanged', ({ installed }) => {
+      ++tftStatusRequest.current;
+      setTftPluginStatus(installed ? 'ready' : 'missing');
+    });
+    refreshTftPluginStatus();
+    return () => { ++tftStatusRequest.current; off(); };
+  }, [refreshTftPluginStatus]);
   const [disclaimerViewOpen, setDisclaimerViewOpen] = useState(false);
   const [montageExportProgress, setMontageExportProgress] = useState<number | null>(null);
   const [focusSearchTick, setFocusSearchTick] = useState(0);
@@ -696,6 +716,7 @@ function MainApp() {
     tab === 'settings-general' ||
     tab === 'settings-recording' ||
     tab === 'settings-storage' ||
+    tab === 'settings-tft' ||
     tab === 'settings-system' ||
     tab === 'settings-about';
   const settingsSection: SettingsSection =
@@ -703,6 +724,8 @@ function MainApp() {
       ? 'recording'
       : tab === 'settings-storage'
       ? 'storage'
+      : tab === 'settings-tft'
+      ? 'tft'
       : tab === 'settings-system'
       ? 'system'
       : tab === 'settings-about'
@@ -740,12 +763,14 @@ function MainApp() {
 
         <div className="flex-1 min-h-0 flex overflow-hidden">
           <Sidebar
+            tftPluginStatus={tftPluginStatus}
             appVersion={appVersion}
             isLocalTestBuild={isLocalTestBuild}
             updateInfo={updateInfo}
             activeTab={tab}
             collapsed={sidebarCollapsed}
             onSelectTab={(t) => {
+              if (t === 'settings-tft') refreshTftPluginStatus();
               setTab(t);
               setSelectedClip(null);
               setSelectedSessionKey(undefined);
@@ -839,6 +864,7 @@ function MainApp() {
                 />
               ) : tab === 'games' ? (
                 <GamesPage
+                  onOpenTftSettings={() => { refreshTftPluginStatus(); setTab('settings-tft'); }}
                   settings={settings}
                   status={status}
                   darktideDiagnostics={darktideDiagnostics}
@@ -849,6 +875,8 @@ function MainApp() {
               ) : isSettingsTab ? (
                 <SettingsPage
                   section={settingsSection}
+                  tftPluginStatus={tftPluginStatus}
+                  onRefreshTftPluginStatus={refreshTftPluginStatus}
                   recordingSubTabResetTick={recordingSubTabResetTick}
                   onOpenDisclaimer={() => setDisclaimerViewOpen(true)}
                   appVersion={appVersion}

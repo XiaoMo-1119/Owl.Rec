@@ -15,6 +15,58 @@ internal static class TftCompSources
     internal const string AcademyFeed = "https://tftacademy.com/api/tierlist/comps?set=19";
     internal static string Select(string? setting) => setting == Academy ? Academy : Choko;
 
+    internal static string[] SelectedProviders(string? setting) => setting == "both" ? [Academy, Choko] : [Select(setting)];
+
+    internal static bool HasCompEvidence(TftAugmentReview? review, TftFinalBoard? finalBoard = null) =>
+        review?.FinalTraits?.Any(t => t.Count > 0) == true || finalBoard?.Units is { Count: > 1 };
+
+    internal static TftAugmentReview MatchReview(
+        TftAugmentReview review,
+        IReadOnlyList<TftCompCatalogResult> catalogs,
+        IReadOnlyList<TftTraitCatalogItem> traits,
+        IReadOnlyList<TftChampionInfo> champions,
+        TftFinalBoard? finalBoard = null)
+    {
+        var providerResults = catalogs.Select(c =>
+        {
+            var matched = TftCompMatcher.MatchBestComp(review.FinalTraits, review.ShopRounds, review.Rounds, c.Entries, traits, champions, finalBoard);
+            return new TftCompProviderReview(c.Provider, c.Status, matched?.Source == c.Provider ? matched : null);
+        }).ToArray();
+        // Unambiguous deterministic primary for backward compatibility and a single title update.
+        var primary = providerResults.Where(r => r.Match is not null).OrderByDescending(r => r.Match!.Confidence).FirstOrDefault();
+        return review with
+        {
+            CompProviderReviews = providerResults,
+            DetectedComp = primary?.Match ?? TftCompMatcher.MatchBestComp(review.FinalTraits, review.ShopRounds, review.Rounds, [], traits, champions, finalBoard),
+            CompCatalogProvider = primary?.Provider ?? providerResults.FirstOrDefault()?.Provider,
+            CompCatalogStatus = primary?.Status ?? providerResults.FirstOrDefault()?.Status
+        };
+    }
+
+    internal static TftAugmentReview KeepInactiveResults(TftAugmentReview original, TftAugmentReview refreshed)
+    {
+        var current = refreshed.CompProviderReviews ?? [];
+        var inactive = ForDisplay(original, "both").CompProviderReviews!.Where(p => p.Status != "notAnalyzed" &&
+            current.All(c => c.Provider != p.Provider));
+        return refreshed with { CompProviderReviews = [.. current, .. inactive] };
+    }
+
+    internal static TftAugmentReview ForDisplay(TftAugmentReview review, string? setting)
+    {
+        var legacy = review.CompCatalogProvider ?? (review.DetectedComp?.Source is Academy or Choko ? review.DetectedComp.Source : null);
+        var providers = review.CompProviderReviews ?? (legacy is null ? [] : [new TftCompProviderReview(legacy,
+            review.CompCatalogStatus ?? "cached", review.DetectedComp?.Source == legacy ? review.DetectedComp : null)]);
+        return review with
+        {
+            DetectedComp = TftChokoGuideUrl.Repair(review.DetectedComp),
+            CompProviderReviews = SelectedProviders(setting).Select(source =>
+            {
+                var result = providers.FirstOrDefault(r => r.Provider == source);
+                return result is null ? new TftCompProviderReview(source, "notAnalyzed") : result with { Match = TftChokoGuideUrl.Repair(result.Match) };
+            }).ToArray()
+        };
+    }
+
     internal static async Task<TftCompCatalogResult> LoadAsync(
         string root, string? selected, Func<string, CancellationToken, Task<TftCompCatalogEntry[]>> fetch, CancellationToken ct)
     {
@@ -74,7 +126,8 @@ internal static class TftCompSources
             !string.IsNullOrWhiteSpace(e.Id) && !string.IsNullOrWhiteSpace(e.Name) && e.CoreUnits is not null &&
             e.BoardTraitMaps is { Count: > 0 } && e.BoardUnits?.Count == e.BoardTraitMaps.Count &&
             e.BoardTraitMaps.All(b => b is { Count: > 0 } && b.All(t => !string.IsNullOrWhiteSpace(t.Key) && t.Value > 0)) &&
-            e.BoardUnits.All(b => b is { Count: > 0 } && b.All(u => !string.IsNullOrWhiteSpace(u)))).ToArray();
+            e.BoardUnits.All(b => b is { Count: > 0 } && b.All(u => !string.IsNullOrWhiteSpace(u))))
+        .Select(e => e.Source == Choko ? e with { Url = TftChokoGuideUrl.Build(e.Id, e.SetNumber) } : e).ToArray();
 
     // Pages can ship non-public drafts alongside published guides. Never import those, titles alone,
     // early-game boards or unresolved partial boards as if they were full public compositions.

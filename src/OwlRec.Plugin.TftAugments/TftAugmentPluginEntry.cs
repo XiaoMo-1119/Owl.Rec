@@ -6,6 +6,18 @@ namespace OwlRec.Plugin.TftAugments;
 
 public sealed class TftAugmentPluginEntry : ITftAugmentAnalyzer
 {
+    // Plugin DLLs update independently. A host without the optional property can
+    // still run the plugin and receive OCR-visible traits, with no new ABI reference.
+    private static readonly System.Reflection.PropertyInfo? TraitOverflowProperty =
+        typeof(TftAugmentReview).GetProperty("TraitOverflowCount");
+
+    private static TftAugmentReview WithTraitOverflow(TftAugmentReview review, int? hiddenCount)
+    {
+        if (hiddenCount is >= 1 and <= 15 && TraitOverflowProperty?.PropertyType == typeof(int?))
+            TraitOverflowProperty.SetValue(review, hiddenCount);
+        return review;
+    }
+
     public Task<TftAugmentReview> AnalyzeAsync(
         ClipRecord clip,
         string ffmpegPath,
@@ -52,7 +64,8 @@ public sealed class TftAugmentPluginEntry : ITftAugmentAnalyzer
 
         var runTraits = scope.IncludeTraits && traits.Count > 0;
         var runAugments = scope.IncludeAugments;
-        var runShop = scope.IncludeShop && champions.Count > 0;
+        var runShop = scope.IncludeShop &&
+            (champions.Count > 0 || clip.Metadata?.TftShopActionHints is { Count: > 0 });
 
         // Compute progress bands dynamically based on selected passes
         var traitsSpan = runTraits ? (runAugments || runShop ? 8 : 95) : 0;
@@ -62,8 +75,7 @@ public sealed class TftAugmentPluginEntry : ITftAugmentAnalyzer
         var cursor = 2;
 
         // Pass 1 (Instant, ~1-2s): Scan final screenshot left trait bar FIRST so Final Traits appear immediately!
-        List<TftTraitsReviewer.LeftBarTraitObservation> leftBarObs = [];
-        double traitsEndAnchor = clip.DurationSeconds;
+        int? traitOverflow = null;
         IReadOnlyList<TftFinalTrait>? finalTraits = null;
 
         if (runTraits)
@@ -71,11 +83,12 @@ public sealed class TftAugmentPluginEntry : ITftAugmentAnalyzer
             onProgress?.Invoke(new TftAugmentReviewProgress(clip.Id, "AnalyzingTraits", cursor, null, 0, 0));
             try
             {
-                (leftBarObs, traitsEndAnchor) = await TftTraitsReviewer.ScanFinalLeftBarAsync(clip, ffmpegPath, traits, ct);
-                finalTraits = TftTraitsReviewer.CombineFinalTraits(leftBarObs, [], [], champions, traits, traitsEndAnchor);
+                var (leftBarObs, overflowCount) = await TftTraitsReviewer.ScanFinalLeftBarAsync(clip, ffmpegPath, traits, ct);
+                finalTraits = TftTraitsReviewer.CombineFinalTraits(leftBarObs, traits);
+                traitOverflow = overflowCount;
                 if (runAugments || runShop)
                 {
-                    onPartialResult?.Invoke(new TftAugmentReview("Queued", [], null, finalTraits));
+                    onPartialResult?.Invoke(WithTraitOverflow(new TftAugmentReview("Queued", [], null, finalTraits), traitOverflow));
                 }
             }
             catch (OperationCanceledException)
@@ -86,6 +99,7 @@ public sealed class TftAugmentPluginEntry : ITftAugmentAnalyzer
             {
                 System.Diagnostics.Debug.WriteLine($"TFT traits fast-scan failed: {ex}");
                 finalTraits = [];
+                traitOverflow = null;
             }
             cursor += traitsSpan;
         }
@@ -113,10 +127,8 @@ public sealed class TftAugmentPluginEntry : ITftAugmentAnalyzer
 
             if (runShop)
             {
-                var interimTraits = runTraits
-                    ? TftTraitsReviewer.CombineFinalTraits(leftBarObs, augmentReview.Rounds, [], champions, traits, traitsEndAnchor)
-                    : finalTraits;
-                onPartialResult?.Invoke(new TftAugmentReview("Queued", augmentReview.Rounds, null, interimTraits));
+                onPartialResult?.Invoke(WithTraitOverflow(
+                    new TftAugmentReview("Queued", augmentReview.Rounds, null, finalTraits), traitOverflow));
             }
             cursor += augSpan;
         }
@@ -151,18 +163,6 @@ public sealed class TftAugmentPluginEntry : ITftAugmentAnalyzer
             }
         }
 
-        // Pass 4 (<1ms, zero video decode): Refine final traits with newly deduced emblems + late-game units
-        if (runTraits && (runAugments || runShop))
-        {
-            finalTraits = TftTraitsReviewer.CombineFinalTraits(
-                leftBarObs,
-                augmentReview.Rounds,
-                shopRounds ?? [],
-                champions,
-                traits,
-                traitsEndAnchor);
-        }
-
         onProgress?.Invoke(new TftAugmentReviewProgress(clip.Id, "Done", 100, null, 0, 0));
 
         var finalState = runAugments && augmentReview.State == "OcrUnavailable" &&
@@ -170,10 +170,10 @@ public sealed class TftAugmentPluginEntry : ITftAugmentAnalyzer
             ? "OcrUnavailable"
             : "Ready";
 
-        return new TftAugmentReview(
+        return WithTraitOverflow(new TftAugmentReview(
             finalState,
             augmentReview.Rounds,
             runShop ? shopRounds : null,
-            runTraits ? finalTraits : null);
+            runTraits ? finalTraits : null), traitOverflow);
     }
 }

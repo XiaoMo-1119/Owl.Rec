@@ -254,6 +254,8 @@ export const api = {
   installTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:install'),
   removeTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:remove'),
   getTftAugmentReview: (clipId: string) => bridge.invoke<TftAugmentReview | null>('tft-augments:review', { clipId }),
+  reanalyzeTftComps: (clipId: string) =>
+    bridge.invoke<'ready' | 'noEvidence' | 'busy'>('tft-augments:reanalyzeComps', { clipId }),
   reanalyzeTftAugmentReview: (
     clipId: string,
     scope?: { includeAugments: boolean; includeShop: boolean; includeTraits: boolean },

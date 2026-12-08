@@ -25,7 +25,6 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
     private const int MaxBufferedHints = 500;
     private const int MaxBufferedShopActions = 2000;
     private const double SameSlotDebounceSeconds = 0.25;
-    private const double SameShopActionDebounceSeconds = 0.16;
     private const double ChatAutoCloseSeconds = 25.0;
 
     private readonly object _gate = new();
@@ -107,6 +106,8 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
         int clientHeight)
     {
         if (clientWidth < 320 || clientHeight < 200) return null;
+        if (cursorX < clientLeft || cursorY < clientTop ||
+            cursorX - clientLeft >= clientWidth || cursorY - clientTop >= clientHeight) return null;
 
         var scale = 1080.0 / clientHeight;
         var scaledW = clientWidth * scale;
@@ -117,6 +118,37 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
         if (y1080 >= 920.0 && y1080 <= 995.0) return "buy_xp";
         if (y1080 > 995.0 && y1080 <= 1074.0) return "reroll";
         return null;
+    }
+
+    internal sealed class ShopMousePress
+    {
+        private string? _pressedAction;
+        private DateTimeOffset _pressedAt;
+
+        public (string Action, DateTimeOffset At)? Update(
+            bool pressed, bool released, bool isDown, string? actionUnderPointer, DateTimeOffset now)
+        {
+            if (pressed)
+            {
+                // A quick press and release can happen within one polling interval.
+                if (!isDown)
+                {
+                    Reset();
+                    return actionUnderPointer is not null ? (actionUnderPointer, now) : null;
+                }
+                _pressedAction = actionUnderPointer;
+                _pressedAt = now;
+            }
+
+            if (!released) return null;
+            (string Action, DateTimeOffset At)? click = _pressedAction is not null && _pressedAction == actionUnderPointer
+                ? (_pressedAction, _pressedAt)
+                : null;
+            Reset();
+            return click;
+        }
+
+        public void Reset() => _pressedAction = null;
     }
 
     internal static List<TftShopActionHint> MapShopActionsToSingleRange(
@@ -319,6 +351,7 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
         var lastBuyXpVk = VkF;
         var primed = false;
         var chatGuard = new ChatInputSuppressor();
+        var shopMousePress = new ShopMousePress();
 
         while (!ct.IsCancellationRequested)
         {
@@ -331,6 +364,7 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
                 wasEscDown = false;
                 primed = false;
                 chatGuard.OnFocusLost();
+                shopMousePress.Reset();
             }
             else
             {
@@ -403,7 +437,8 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
                     }
 
                     var clickedDown = (!wasDown && isDown) || (!wasDown && !isDown && pressedSinceLast);
-                    var clicked = clickedDown || (wasDown && !isDown);
+                    var released = wasDown && !isDown;
+                    var clicked = clickedDown || released;
                     wasDown = isDown;
 
                     var rerollTriggered = rerollVk != 0 && ((!wasRerollDown && isRerollDown) || (!wasRerollDown && !isRerollDown && rerollPressedSinceLast));
@@ -435,20 +470,22 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
                         {
                             RecordHint(s, now, elapsedProvider(now));
                         }
-                        else if (clickedDown)
-                        {
-                            var shopAction = MapScreenPointToShopAction(
+                        var shopAction = shopMousePress.Update(clickedDown, released, isDown,
+                            slot is null ? MapScreenPointToShopAction(
                                 pt.X,
                                 pt.Y,
                                 clientRect.Left,
                                 clientRect.Top,
                                 width,
-                                height);
-                            if (shopAction is not null)
-                            {
-                                RecordShopAction(shopAction, "click", now, elapsedProvider(now));
-                            }
+                                height) : null, now);
+                        if (shopAction is { } click)
+                        {
+                            RecordShopAction(click.Action, "click", click.At, elapsedProvider(click.At));
                         }
+                    }
+                    else if (clicked)
+                    {
+                        shopMousePress.Reset();
                     }
 
                     if (chatGuard.ShouldAllowHotkey(now, anyModifierDown))
@@ -481,15 +518,6 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
     {
         lock (_gate)
         {
-            if (_shopActions.Count > 0)
-            {
-                var last = _shopActions[^1];
-                if (last.Action == action && (timestampUtc - last.TimestampUtc).TotalSeconds <= SameShopActionDebounceSeconds)
-                {
-                    return;
-                }
-            }
-
             if (_shopActions.Count >= MaxBufferedShopActions)
             {
                 _shopActions.RemoveAt(0);

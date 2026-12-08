@@ -31,23 +31,22 @@ internal static class TftCompMatcher
         @"^(?:聯盟戰棋|联盟战棋|Teamfight\s+Tactics|TFT)(?:\s*(?:對局|对局|對局精華|对局精华|完整對局|完整对局|Match|Replay|Highlight|·\s*(?:對局結束|对局结束|第\s*[1-8]\s*名(?:\s*·\s*前四勝出)?|#[1-8])))?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    // Never reinterpret a counted HUD row as shop evidence. Old "both" counts may already
-    // be inflated: keep their provenance intact; only a fresh trait scan can recover them.
+    // Existing inferred rows are never evidence. Only a newly corroborated sidebar
+    // fold marker can unlock bounded, separately labelled hidden-trait estimates.
     internal static IReadOnlyList<TftFinalTrait> SupplementDeducedTraits(
         IReadOnlyList<TftFinalTrait>? existingTraits,
         IReadOnlyList<TftAugmentRound>? augmentRounds,
         IReadOnlyList<TftShopRound>? shopRounds,
         IReadOnlyList<TftChampionInfo> champions,
         IReadOnlyList<TftTraitCatalogItem> traits,
-        double fallbackOffsetSeconds)
+        double fallbackOffsetSeconds,
+        int? traitOverflowCount = null,
+        TftFinalBoard? finalBoard = null)
     {
-        var observed = existingTraits?.Where(t => t.Count is >= 1 and <= 15 &&
-            t.Source is "left_bar" or "both").ToArray();
-        if (observed is { Length: > 0 }) return observed;
-        // Without additional shop data there is nothing new to estimate.
-        if (existingTraits is { Count: > 0 } && shopRounds is not { Count: > 0 })
-            return existingTraits;
-        return HostTraitEvidence.Estimate(shopRounds, champions, traits, fallbackOffsetSeconds);
+        var observed = HostTraitEvidence.VisibleTraits(existingTraits);
+        var hidden = HostTraitEvidence.EstimateHidden(shopRounds, champions, traits, fallbackOffsetSeconds,
+            finalBoard, observed, traitOverflowCount);
+        return hidden.Count > 0 ? [.. observed, .. hidden] : observed;
     }
 
     internal static TftDetectedComp? MatchBestComp(
@@ -56,24 +55,23 @@ internal static class TftCompMatcher
         IReadOnlyList<TftAugmentRound>? augmentRounds,
         IReadOnlyList<TftCompCatalogEntry> comps,
         IReadOnlyList<TftTraitCatalogItem> traits,
-        IReadOnlyList<TftChampionInfo> champions)
+        IReadOnlyList<TftChampionInfo> champions,
+        TftFinalBoard? finalBoard = null)
     {
-        if (finalTraits is null || finalTraits.Count == 0)
-        {
-            return null;
-        }
-
-        // Build canonical trait alias lookup so DataDragon apiNames (DA_Jazz19), localized names (爵士樂),
-        // and chokomkp keys (Jazz / IonicSpark / ILLBEATS / Encore) all resolve to the same canonical key.
-        var aliasToCanonical = BuildTraitAliasMap(traits);
-        var champAliasToCanonical = BuildChampionAliasMap(champions);
+        var hasFinalBoard = finalBoard?.Units is { Count: > 0 };
+        var boardSet = hasFinalBoard ? TftCompBoardEvidence.SetNumber(finalBoard!) : null;
+        var aliases = BuildTraitAliasMap(traits);
+        var championAliases = TftCompBoardEvidence.BuildAliases(champions);
+        var played = TftCompBoardEvidence.UnitSet(hasFinalBoard ? finalBoard!.Units.Select(u => u.ChampionId) : [], championAliases);
+        if (!hasFinalBoard && finalTraits is not { Count: > 0 }) return null;
 
         var observedVector = new Dictionary<string, (int Count, int ActiveStyle)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var ft in finalTraits)
+        foreach (var ft in finalTraits ?? [])
         {
+            if (hasFinalBoard && ft.Source != "left_bar") continue;
             if (ft.Count <= 0) continue;
-            var key = CanonicalizeTrait(ft.ApiName, aliasToCanonical)
-                ?? CanonicalizeTrait(ft.Name, aliasToCanonical)
+            var key = CanonicalizeTrait(ft.ApiName, aliases)
+                ?? CanonicalizeTrait(ft.Name, aliases)
                 ?? TftAugmentText.Normalize(ft.Name);
             if (string.IsNullOrWhiteSpace(key)) continue;
 
@@ -83,43 +81,21 @@ internal static class TftCompMatcher
             }
         }
 
-        if (observedVector.Count == 0)
-        {
-            return null;
-        }
-
-        // Collect player's late-game units (2★/3★ hits + late-game purchased cards)
-        var playerUnits = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (shopRounds is { Count: > 0 })
-        {
-            var lateStart = shopRounds.Count > 4 ? shopRounds.Count / 2 : 0;
-            for (var i = 0; i < shopRounds.Count; i++)
-            {
-                var r = shopRounds[i];
-                foreach (var hit in r.StarHits)
-                {
-                    AddUnitTokens(playerUnits, hit.UnitName, champAliasToCanonical);
-                }
-                if (i >= lateStart)
-                {
-                    foreach (var snap in r.Snapshots)
-                    {
-                        foreach (var card in snap.Cards)
-                        {
-                            if (card.Purchased)
-                            {
-                                AddUnitTokens(playerUnits, card.Name, champAliasToCanonical);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Collect player's emblem augment traits
+        // In the absence of Riot's recorded final roster, unit names from purchases,
+        // chat or upgrade pop-ups are not proof that a champion was fielded at the end.
         var playerEmblems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var hasAnyEmblemAugment = false;
-        if (augmentRounds is { Count: > 0 })
+        var hasAnyEmblem = false;
+        var equipmentKnown = hasFinalBoard && finalBoard!.Units.All(u => u.ItemIds is not null);
+        if (hasFinalBoard)
+        {
+            foreach (var item in finalBoard!.Units.SelectMany(u => u.ItemIds ?? []))
+            {
+                if (TftCompBoardEvidence.ReadEmblemTrait(item) is not { } trait) continue;
+                playerEmblems.Add(CanonicalizeTrait(trait, aliases) ?? TftAugmentText.Normalize(trait));
+            }
+            hasAnyEmblem = playerEmblems.Count > 0;
+        }
+        else if (augmentRounds is { Count: > 0 })
         {
             foreach (var round in augmentRounds)
             {
@@ -129,16 +105,13 @@ internal static class TftCompMatcher
                                EmblemWordRegex.IsMatch(sel.Name) ||
                                (!string.IsNullOrWhiteSpace(sel.Description) && EmblemWordRegex.IsMatch(sel.Description));
                 if (!isEmblem) continue;
-                hasAnyEmblemAugment = true;
+                hasAnyEmblem = true;
 
-                var combined = $"{sel.Name} {sel.Description}";
-                var normText = TftAugmentText.Normalize(combined);
-                foreach (var (alias, canon) in aliasToCanonical)
+                var combined = TftAugmentText.Normalize($"{sel.Name} {sel.Description}");
+                foreach (var (alias, canon) in aliases)
                 {
-                    if (alias.Length >= 2 && normText.Contains(alias, StringComparison.OrdinalIgnoreCase))
-                    {
+                    if (alias.Length >= 2 && combined.Contains(alias, StringComparison.OrdinalIgnoreCase))
                         playerEmblems.Add(canon);
-                    }
                 }
             }
         }
@@ -150,7 +123,10 @@ internal static class TftCompMatcher
         {
             foreach (var comp in comps)
             {
-                if (comp.BoardTraitMaps.Count == 0) continue;
+                if (comp.BoardTraitMaps.Count == 0 || boardSet is not null && boardSet != comp.SetNumber) continue;
+                if (hasFinalBoard && played.Count < 2) continue;
+                var coreUnits = hasFinalBoard ? TftCompBoardEvidence.UnitSet(comp.CoreUnits, championAliases) : [];
+                var coreFraction = coreUnits.Count == 0 ? 0d : coreUnits.Count(played.Contains) / (double)coreUnits.Count;
 
                 var compBestBoardScore = 0.0;
                 for (var b = 0; b < comp.BoardTraitMaps.Count; b++)
@@ -162,57 +138,48 @@ internal static class TftCompMatcher
                     foreach (var (rawKey, cnt) in rawBoardTraits)
                     {
                         if (cnt <= 0) continue;
-                        var canon = CanonicalizeTrait(rawKey, aliasToCanonical) ?? TftAugmentText.Normalize(rawKey);
+                        var canon = CanonicalizeTrait(rawKey, aliases) ?? TftAugmentText.Normalize(rawKey);
                         if (string.IsNullOrWhiteSpace(canon)) continue;
                         boardTraits[canon] = Math.Max(boardTraits.GetValueOrDefault(canon, 0), cnt);
                     }
 
-                    if (boardTraits.Count == 0) continue;
-
                     var traitSim = ComputeWeightedTraitSimilarity(observedVector, boardTraits);
-                    if (traitSim <= 0.25) continue;
-
-                    var score = traitSim;
-
-                    // Core unit overlap bonus (when shop data exists)
-                    if (playerUnits.Count > 0 && comp.CoreUnits.Count > 0)
+                    double score;
+                    if (hasFinalBoard)
                     {
-                        var coreHits = 0;
-                        foreach (var cu in comp.CoreUnits)
-                        {
-                            var canonUnit = CanonicalizeUnit(cu, champAliasToCanonical);
-                            if (playerUnits.Contains(canonUnit) || playerUnits.Contains(TftAugmentText.Normalize(cu)))
-                            {
-                                coreHits++;
-                            }
-                        }
-                        score += 0.22 * ((double)coreHits / comp.CoreUnits.Count);
+                        if (b >= comp.BoardUnits.Count) continue;
+                        var guideUnits = TftCompBoardEvidence.UnitSet(comp.BoardUnits[b], championAliases);
+                        var overlap = guideUnits.Count(played.Contains);
+                        if (overlap < 2) continue;
+                        // Bidirectional overlap: avoid a partial or unrelated board winning just
+                        // because all two of its guide units happen to be on a much larger board.
+                        var unitSim = 2d * overlap / (played.Count + guideUnits.Count);
+                        if (unitSim < 0.35) continue;
+                        score = observedVector.Count > 0
+                            ? 0.74 * unitSim + 0.22 * traitSim + 0.04 * coreFraction
+                            : 0.94 * unitSim + 0.06 * coreFraction;
                     }
-
-                    // Board unit overlap bonus
-                    if (playerUnits.Count > 0 && b < comp.BoardUnits.Count && comp.BoardUnits[b].Count > 0)
+                    else
                     {
-                        var boardHits = 0;
-                        foreach (var bu in comp.BoardUnits[b])
-                        {
-                            var canonUnit = CanonicalizeUnit(bu, champAliasToCanonical);
-                            if (playerUnits.Contains(canonUnit) || playerUnits.Contains(TftAugmentText.Normalize(bu)))
-                            {
-                                boardHits++;
-                            }
-                        }
-                        score += 0.10 * ((double)boardHits / comp.BoardUnits[b].Count);
+                        if (traitSim <= 0.25) continue;
+                        score = traitSim;
                     }
 
                     // Emblem variant adjustment: penalize emblem variants when player lacks a matching emblem
                     if (comp.RequiresEmblem)
                     {
                         var reqCanon = !string.IsNullOrWhiteSpace(comp.RequiredEmblemTrait)
-                            ? CanonicalizeTrait(comp.RequiredEmblemTrait, aliasToCanonical) ?? TftAugmentText.Normalize(comp.RequiredEmblemTrait)
+                            ? CanonicalizeTrait(comp.RequiredEmblemTrait, aliases) ?? TftAugmentText.Normalize(comp.RequiredEmblemTrait)
                             : null;
                         var hasMatchingEmblem = (reqCanon is not null && playerEmblems.Contains(reqCanon)) ||
-                                                (reqCanon is null && hasAnyEmblemAugment);
-                        score += hasMatchingEmblem ? 0.06 : -0.14;
+                                                (reqCanon is null && hasAnyEmblem);
+                        if (hasFinalBoard)
+                        {
+                            // Only an actually equipped emblem is positive board evidence.
+                            if (hasMatchingEmblem) score += 0.025;
+                            else if (equipmentKnown) score -= 0.08;
+                        }
+                        else score += hasMatchingEmblem ? 0.06 : -0.14;
                     }
 
                     // Slight meta tier tie-breaker
@@ -250,7 +217,7 @@ internal static class TftCompMatcher
         }
 
         // Fallback: synthesize a readable comp label from top 2 active traits
-        var topActive = finalTraits
+        var topActive = (finalTraits ?? [])
             .Where(t => t.ActiveStyle > 0)
             .OrderByDescending(t => t.ActiveStyle)
             .ThenByDescending(t => t.Count)
@@ -420,54 +387,5 @@ internal static class TftCompMatcher
         return null;
     }
 
-    private static Dictionary<string, string> BuildChampionAliasMap(IReadOnlyList<TftChampionInfo> champions)
-    {
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var c in champions)
-        {
-            var idNorm = TftAugmentText.Normalize(StripChampionPrefix(c.Id));
-            var nameNorm = TftAugmentText.Normalize(c.Name);
-            var canon = idNorm.Length > 0 ? idNorm : nameNorm;
-            if (canon.Length == 0) continue;
 
-            if (idNorm.Length > 0 && !map.ContainsKey(idNorm)) map[idNorm] = canon;
-            if (nameNorm.Length > 0 && !map.ContainsKey(nameNorm)) map[nameNorm] = canon;
-            var fullIdNorm = TftAugmentText.Normalize(c.Id);
-            if (fullIdNorm.Length > 0 && !map.ContainsKey(fullIdNorm)) map[fullIdNorm] = canon;
-        }
-        return map;
-    }
-
-    private static void AddUnitTokens(HashSet<string> target, string rawName, Dictionary<string, string> champMap)
-    {
-        var norm = TftAugmentText.Normalize(rawName);
-        if (norm.Length == 0) return;
-        target.Add(norm);
-        if (champMap.TryGetValue(norm, out var canon))
-        {
-            target.Add(canon);
-        }
-    }
-
-    private static string CanonicalizeUnit(string raw, Dictionary<string, string> champMap)
-    {
-        var norm = TftAugmentText.Normalize(StripChampionPrefix(raw));
-        if (champMap.TryGetValue(norm, out var canon)) return canon;
-        var rawNorm = TftAugmentText.Normalize(raw);
-        return champMap.TryGetValue(rawNorm, out var canon2) ? canon2 : norm;
-    }
-
-    private static string StripChampionPrefix(string id)
-    {
-        if (string.IsNullOrWhiteSpace(id)) return string.Empty;
-        var idx = id.IndexOf('_');
-        if (idx > 0 && idx < id.Length - 1 &&
-            (id.StartsWith("TFT", StringComparison.OrdinalIgnoreCase) || id.StartsWith("DA_", StringComparison.OrdinalIgnoreCase)))
-        {
-            var stripped = id[(idx + 1)..];
-            // Strip trailing set digits like "19" or "18"
-            return Regex.Replace(stripped, @"(?:1[0-9]|2[0-9])$", string.Empty);
-        }
-        return id;
-    }
 }

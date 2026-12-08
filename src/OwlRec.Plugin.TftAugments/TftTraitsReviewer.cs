@@ -43,9 +43,13 @@ internal static class TftTraitsReviewer
         @"(?<!\d)(\d{1,2})(?!\d)",
         RegexOptions.CultureInvariant);
 
-    internal sealed record LeftBarTraitObservation(string TraitName, int Count, double OffsetSeconds);
+    internal sealed record LeftBarTraitObservation(string TraitName, int? Count, double OffsetSeconds,
+        string? ApiName = null, bool ExactNameConfirmed = false, bool CountConflicted = false);
 
-    internal static async Task<(List<LeftBarTraitObservation> Observations, double EndAnchor)> ScanFinalLeftBarAsync(
+    private sealed record SidebarPass(List<LeftBarTraitObservation> Observations,
+        List<TftTraitOverflowReader.Trait> Rows, List<TftTraitOverflowReader.Marker> Markers);
+
+    internal static async Task<(List<LeftBarTraitObservation> Observations, int? OverflowCount)> ScanFinalLeftBarAsync(
         ClipRecord clip,
         string ffmpegPath,
         IReadOnlyList<TftTraitCatalogItem> traits,
@@ -54,7 +58,7 @@ internal static class TftTraitsReviewer
         var endAnchor = PluginTraitEvidence.FinalBoardAnchor(clip);
         if (traits.Count == 0 || string.IsNullOrWhiteSpace(clip.FilePath) || !File.Exists(clip.FilePath) || endAnchor < 8.0)
         {
-            return ([], endAnchor);
+            return ([], null);
         }
 
         var engines = OcrEngine.AvailableRecognizerLanguages
@@ -68,10 +72,10 @@ internal static class TftTraitsReviewer
 
         if (engines.Length == 0)
         {
-            return ([], endAnchor);
+            return ([], null);
         }
 
-        var leftBarObs = await ScanFinalLeftTraitBarAsync(
+        return await ScanFinalLeftTraitBarAsync(
             clip.FilePath,
             ffmpegPath,
             Math.Max(0, endAnchor - 75.0),
@@ -79,28 +83,9 @@ internal static class TftTraitsReviewer
             engines,
             traits,
             ct);
-        return (leftBarObs, endAnchor);
     }
 
-    internal static async Task<IReadOnlyList<TftFinalTrait>> AnalyzeAsync(
-        ClipRecord clip,
-        string ffmpegPath,
-        IReadOnlyList<TftChampionInfo> champions,
-        IReadOnlyList<TftTraitCatalogItem> traits,
-        IReadOnlyList<TftAugmentRound> augmentRounds,
-        IReadOnlyList<TftShopRound> shopRounds,
-        CancellationToken ct)
-    {
-        if (traits.Count == 0)
-        {
-            return [];
-        }
-
-        var (leftBarObs, endAnchor) = await ScanFinalLeftBarAsync(clip, ffmpegPath, traits, ct);
-        return CombineFinalTraits(leftBarObs, augmentRounds, shopRounds, champions, traits, endAnchor);
-    }
-
-    private static async Task<List<LeftBarTraitObservation>> ScanFinalLeftTraitBarAsync(
+    private static async Task<(List<LeftBarTraitObservation> Observations, int? OverflowCount)> ScanFinalLeftTraitBarAsync(
         string filePath,
         string ffmpegPath,
         double startSeconds,
@@ -109,7 +94,7 @@ internal static class TftTraitsReviewer
         IReadOnlyList<TftTraitCatalogItem> traits,
         CancellationToken ct)
     {
-        if (endSeconds <= startSeconds + 1.0) return [];
+        if (endSeconds <= startSeconds + 1.0) return ([], null);
 
         var vf =
             $"fps={SampleRate},scale=w='trunc(iw*1080/ih/2)*2':h=1080:flags=lanczos," +
@@ -147,11 +132,12 @@ internal static class TftTraitsReviewer
             }
         };
 
-        if (!process.Start()) return [];
+        if (!process.Start()) return ([], null);
         try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
         _ = process.StandardError.ReadToEndAsync(CancellationToken.None);
 
         var frameBuckets = new List<List<LeftBarTraitObservation>>();
+        var markerFrames = new List<TftTraitOverflowReader.Frame>();
         try
         {
             var stdout = process.StandardOutput.BaseStream;
@@ -173,7 +159,15 @@ internal static class TftTraitsReviewer
 
                 await Task.Delay(15, ct);
 
-                var bestFrameObs = new List<LeftBarTraitObservation>();
+                var candidates = new List<LeftBarTraitObservation>();
+                var markerCandidates = new List<TftTraitOverflowReader.Marker>();
+                var sidebarRows = new List<TftTraitOverflowReader.Trait>();
+                void AddPass(SidebarPass pass)
+                {
+                    candidates.AddRange(pass.Observations);
+                    markerCandidates.AddRange(pass.Markers);
+                    sidebarRows.AddRange(pass.Rows);
+                }
                 var digitEngine = engines.FirstOrDefault(e => e.Locale == "en_US").Engine ?? engines[0].Engine;
                 foreach (var (locale, engine) in engines)
                 {
@@ -181,25 +175,23 @@ internal static class TftTraitsReviewer
                     var pool = localeTraits.Length > 0 ? localeTraits : traits;
 
                     var parsed = await ScanFrameLeftBar2TilesAsync(buffer, engine, digitEngine, pool, offset, enhanceContrast: false, ct);
-                    if (parsed.Count < 3)
+                    AddPass(parsed);
+                    if (parsed.Observations.Count(o => o.Count.HasValue) < 3 || parsed.Observations.Any(o => !o.Count.HasValue))
                     {
                         var boostedParsed = await ScanFrameLeftBar2TilesAsync(buffer, engine, digitEngine, pool, offset, enhanceContrast: true, ct);
-                        if (boostedParsed.Count > parsed.Count)
-                        {
-                            parsed = boostedParsed;
-                        }
-                    }
-
-                    if (parsed.Count > bestFrameObs.Count)
-                    {
-                        bestFrameObs = parsed;
-                        if (parsed.Count >= 4) break;
+                        AddPass(boostedParsed);
                     }
                 }
 
-                if (bestFrameObs.Count > 0)
+                var frameObservations = MergeFrameObservations(candidates);
+                if (frameObservations.Count > 0)
                 {
-                    frameBuckets.Add(bestFrameObs);
+                    frameBuckets.Add(frameObservations);
+                    var confirmedRows = sidebarRows.Where(row => frameObservations.Any(o => o.ExactNameConfirmed &&
+                            string.Equals(o.ApiName, row.ApiName, StringComparison.OrdinalIgnoreCase)))
+                        .Select(row => row with { HasCount = frameObservations.Any(o => o.Count.HasValue &&
+                            string.Equals(o.ApiName, row.ApiName, StringComparison.OrdinalIgnoreCase)) }).ToArray();
+                    markerFrames.Add(new(offset, TftTraitOverflowReader.ReadFrame(markerCandidates, confirmedRows)));
                 }
             }
 
@@ -210,7 +202,7 @@ internal static class TftTraitsReviewer
             {
                 observations.AddRange(frameBuckets[b]);
             }
-            return observations;
+            return (observations, TftTraitOverflowReader.ConfirmFinalMarker(markerFrames, endSeconds));
         }
         finally
         {
@@ -240,9 +232,11 @@ internal static class TftTraitsReviewer
             if (matched is null) continue;
 
             var count = TryExtractExplicitCountNearLine(lines, i, matched);
-            if (count is >= 1 and <= 15)
+            var exactName = IsExactTraitName(line, matched, traits, count.HasValue);
+            if (count is >= 1 and <= 15 || exactName)
             {
-                results.Add(new LeftBarTraitObservation(matched.Name, count.Value, Math.Round(offsetSeconds, 1)));
+                results.Add(new(matched.Name, count is >= 1 and <= 15 ? count : null,
+                    Math.Round(offsetSeconds, 1), matched.ApiName, exactName));
             }
         }
 
@@ -302,6 +296,10 @@ internal static class TftTraitsReviewer
             }
         }
 
+        // A single-unit name is useful by itself. Never color it active based on an
+        // adjacent line that can be the count or breakpoint of a different trait.
+        if (IsSingleUnitTrait(trait)) return null;
+
         // A floating digit/fraction between two name lines is not reliably attached
         // to either one. Do not assign the very same OCR token to both traits.
         if (index > 0 && (index < 2 || !lines[index - 2].Any(char.IsLetter)))
@@ -339,7 +337,7 @@ internal static class TftTraitsReviewer
         return null;
     }
 
-    private static async Task<List<LeftBarTraitObservation>> ScanFrameLeftBar2TilesAsync(
+    private static async Task<SidebarPass> ScanFrameLeftBar2TilesAsync(
         byte[] frame,
         OcrEngine textEngine,
         OcrEngine digitEngine,
@@ -354,15 +352,16 @@ internal static class TftTraitsReviewer
             (300, CropHeight - 300)
         ];
 
-        var conflictingRows = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var byTraitApi = new Dictionary<string, LeftBarTraitObservation>(StringComparer.OrdinalIgnoreCase);
+        var candidates = new List<LeftBarTraitObservation>();
+        var rows = new List<TftTraitOverflowReader.Trait>();
+        var markers = new List<TftTraitOverflowReader.Marker>();
 
         foreach (var (srcY, srcH) in tiles)
         {
             var ocrResult = await OcrTile3xPaddedAsync(frame, 0, srcY, CropWidth, srcH, TileScale, TilePad, textEngine, enhanceContrast, ct);
             if (ocrResult?.Lines is not { Count: > 0 }) continue;
 
-            var lineInfos = new List<(string Text, double RawTopY, double RawBottomY)>(ocrResult.Lines.Count);
+            var lineInfos = new List<(string Text, double RawTopY, TftTraitOverflowReader.Bounds? Box)>(ocrResult.Lines.Count);
             foreach (var l in ocrResult.Lines)
             {
                 var text = l.Text?.Trim();
@@ -370,21 +369,28 @@ internal static class TftTraitsReviewer
 
                 double minY = double.MaxValue;
                 double maxY = 0;
+                double minX = double.MaxValue;
+                double maxX = 0;
                 foreach (var w in l.Words)
                 {
-                    if (w.BoundingRect.Y < minY) minY = w.BoundingRect.Y;
-                    var b = w.BoundingRect.Y + w.BoundingRect.Height;
-                    if (b > maxY) maxY = b;
+                    var rect = w.BoundingRect;
+                    minX = Math.Min(minX, rect.X);
+                    maxX = Math.Max(maxX, rect.X + rect.Width);
+                    minY = Math.Min(minY, rect.Y);
+                    maxY = Math.Max(maxY, rect.Y + rect.Height);
                 }
                 if (minY == double.MaxValue)
                 {
-                    minY = TilePad;
-                    maxY = TilePad + 24;
+                    lineInfos.Add((text, srcY, null));
+                    continue;
                 }
 
                 var rawTop = srcY + (minY - TilePad) / TileScale;
                 var rawBottom = srcY + (maxY - TilePad) / TileScale;
-                lineInfos.Add((text, rawTop, rawBottom));
+                var box = new TftTraitOverflowReader.Bounds((minX - TilePad) / TileScale, rawTop,
+                    (maxX - TilePad) / TileScale, rawBottom);
+                lineInfos.Add((text, rawTop, box));
+                if (TftTraitOverflowReader.ParseMarker(text, box) is { } marker) markers.Add(marker);
             }
 
             // Sort top-to-bottom so neighbor-line checks (fraction / breakpoint track) are accurate
@@ -408,20 +414,33 @@ internal static class TftTraitsReviewer
                 }
 
                 var count = explicitCount ?? pillCount;
-                if (count is not (>= 1 and <= 15) || conflictingRows.Contains(matched.ApiName)) continue;
-
-                // Two overlapping tiles are not two independent reads. Do not choose the higher count.
-                if (byTraitApi.TryGetValue(matched.ApiName, out var previous) && previous.Count != count)
-                {
-                    byTraitApi.Remove(matched.ApiName);
-                    conflictingRows.Add(matched.ApiName);
-                    continue;
-                }
-                byTraitApi[matched.ApiName] = new(matched.Name, count.Value, Math.Round(offsetSeconds, 1));
+                var exactName = IsExactTraitName(texts[i], matched, traits, count.HasValue);
+                if (count is not (>= 1 and <= 15) && !exactName) continue;
+                // Delay reconciliation until all tiles, contrast passes and languages have
+                // contributed. Otherwise a later pass can silently overwrite a disagreement.
+                candidates.Add(new(matched.Name, count is >= 1 and <= 15 ? count : null,
+                    Math.Round(offsetSeconds, 1), matched.ApiName, exactName));
+                if (exactName && lineInfos[i].Box is { } box) rows.Add(new(matched.ApiName, box, count.HasValue));
             }
         }
 
-        return byTraitApi.Values.ToList();
+        return new(candidates, rows, markers);
+    }
+
+    internal static List<LeftBarTraitObservation> MergeFrameObservations(IEnumerable<LeftBarTraitObservation> candidates)
+    {
+        var merged = new List<LeftBarTraitObservation>();
+        foreach (var group in candidates.GroupBy(o => o.ApiName ?? TftAugmentText.Normalize(o.TraitName),
+                     StringComparer.OrdinalIgnoreCase))
+        {
+            var exact = group.FirstOrDefault(o => o.ExactNameConfirmed);
+            var measured = group.Where(o => o.Count is >= 1 and <= 15).DistinctBy(o => o.Count).Take(2).ToArray();
+            if (measured.Length == 1)
+                merged.Add(measured[0] with { ExactNameConfirmed = exact is not null });
+            else if (exact is not null)
+                merged.Add(exact with { Count = null, CountConflicted = measured.Length > 1 });
+        }
+        return merged;
     }
 
     private static async Task<int?> TryReadCountPillAsync(
@@ -573,11 +592,7 @@ internal static class TftTraitsReviewer
     /// </summary>
     internal static IReadOnlyList<TftFinalTrait> CombineFinalTraits(
         IReadOnlyList<LeftBarTraitObservation> leftBarObservations,
-        IReadOnlyList<TftAugmentRound> augmentRounds,
-        IReadOnlyList<TftShopRound> shopRounds,
-        IReadOnlyList<TftChampionInfo> champions,
-        IReadOnlyList<TftTraitCatalogItem> traits,
-        double fallbackOffsetSeconds)
+        IReadOnlyList<TftTraitCatalogItem> traits)
     {
         var byName = new Dictionary<string, TftTraitCatalogItem>(StringComparer.OrdinalIgnoreCase);
         foreach (var t in traits)
@@ -587,27 +602,57 @@ internal static class TftTraitsReviewer
         }
 
         var reliable = new List<TftFinalTrait>();
-        var rows = leftBarObservations.Where(o => o.Count is >= 1 and <= 15)
-            .Select(o => (Row: o, Trait: byName.GetValueOrDefault(TftAugmentText.Normalize(o.TraitName))))
+        var rows = leftBarObservations.Where(o => o.Count is >= 1 and <= 15 || o.ExactNameConfirmed)
+            .Select(o => (Row: o, Trait: byName.GetValueOrDefault(TftAugmentText.Normalize(o.ApiName ?? o.TraitName))))
             .Where(x => x.Trait is not null).GroupBy(x => x.Trait!.ApiName, StringComparer.OrdinalIgnoreCase);
         foreach (var group in rows)
         {
             // Vote once per frame; overlapping tiles or language passes must not inflate support.
-            var votes = group.GroupBy(x => x.Row.OffsetSeconds)
-                .Where(frame => frame.Select(x => x.Row.Count).Distinct().Count() == 1)
-                .Select(frame => frame.First().Row).ToArray();
+            var decisiveFrames = group.Select(x => x.Row).Where(o => o.Count is >= 1 and <= 15 || o.CountConflicted)
+                .GroupBy(o => o.OffsetSeconds).ToArray();
+            var votes = decisiveFrames.Where(frame => !frame.Any(o => o.CountConflicted) &&
+                    frame.Select(o => o.Count).Distinct().Count() == 1)
+                .Select(frame => frame.First()).ToArray();
             var best = votes.GroupBy(o => o.Count).OrderByDescending(g => g.Count()).FirstOrDefault();
-            if (best is null || best.Count() * 2 <= votes.Length) continue;
             var trait = group.First().Trait!;
-            var (style, next) = PluginTraitEvidence.Breakpoint(trait, best.Key);
-            reliable.Add(new(trait.ApiName, trait.Name, best.Key, style, next,
-                best.Max(o => o.OffsetSeconds), "left_bar", trait.IconFile));
+            if (best is not null && best.Count() * 2 > decisiveFrames.Length && best.Key is int count)
+            {
+                var (style, next) = PluginTraitEvidence.Breakpoint(trait, count);
+                reliable.Add(new(trait.ApiName, trait.Name, count, style, next,
+                    best.Max(o => o.OffsetSeconds), "left_bar", trait.IconFile));
+            }
+            else if (group.Any(x => x.Row.ExactNameConfirmed))
+            {
+                reliable.Add(new(trait.ApiName, trait.Name, 0, 0, null,
+                    group.Where(x => x.Row.ExactNameConfirmed).Max(x => x.Row.OffsetSeconds),
+                    "left_bar_name", trait.IconFile));
+            }
         }
 
-        return reliable.Count > 0
-            ? reliable.OrderByDescending(t => t.ActiveStyle).ThenByDescending(t => t.Count)
-                .ThenBy(t => t.Name, StringComparer.Ordinal).ToArray()
-            : PluginTraitEvidence.Estimate(shopRounds, champions, traits, fallbackOffsetSeconds);
+        return reliable.OrderByDescending(t => t.ActiveStyle).ThenByDescending(t => t.Count)
+            .ThenBy(t => t.Name, StringComparer.Ordinal).ToArray();
+    }
+
+    private static bool IsSingleUnitTrait(TftTraitCatalogItem trait) =>
+        trait.Breakpoints is [ { MinUnits: 1 } ];
+
+    private static bool IsExactTraitName(string text, TftTraitCatalogItem matched,
+        IReadOnlyList<TftTraitCatalogItem> traits, bool numberRead)
+    {
+        var normalized = TftAugmentText.Normalize(text);
+        var withoutDigits = numberRead ? TftAugmentText.Normalize(Regex.Replace(text, @"\d+", string.Empty)) : normalized;
+        bool NameMatches(string name)
+        {
+            var candidate = TftAugmentText.Normalize(name);
+            return candidate == normalized || (!name.Any(char.IsDigit) && candidate == withoutDigits);
+        }
+        return normalized.Length >= 2 &&
+            (EnumerateTraitNames(matched).Any(NameMatches) ||
+                // The reported one-character OCR variant of the localized Hype Man name.
+                (string.Equals(matched.ApiName, "DA_Teemo19_UniqueTrait", StringComparison.OrdinalIgnoreCase) &&
+                    withoutDigits == "熱潮製作者")) &&
+            !traits.Any(t => !string.Equals(t.ApiName, matched.ApiName, StringComparison.OrdinalIgnoreCase) &&
+                EnumerateTraitNames(t).Any(NameMatches));
     }
 
     internal static TftTraitCatalogItem? MatchTrait(string text, IReadOnlyList<TftTraitCatalogItem> traits)

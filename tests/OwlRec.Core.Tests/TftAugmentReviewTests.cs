@@ -786,10 +786,10 @@ public sealed class TftAugmentReviewTests
         Assert.Single(rounds);
         var r = rounds[0];
         Assert.Equal("4-2", r.Stage);
-        Assert.Equal(3, r.XpBuyCount);
-        Assert.Equal(12, r.XpGoldSpent);
+        Assert.Equal(0, r.XpBuyCount); // Raw XP inputs alone are not confirmed purchases.
+        Assert.Equal(0, r.XpGoldSpent);
         Assert.Equal(4, r.RollCount);
-        Assert.Equal(8, r.RollGoldSpent);
+        Assert.Equal(0, r.RollGoldSpent); // No post-action gold observation to price these four rerolls.
         Assert.True(r.IsRollDown);
     }
 
@@ -917,7 +917,10 @@ public sealed class TftAugmentReviewTests
         var parsed = TftTraitsReviewer.ParseLeftBarOcrText(ocr, traits, 1100.0);
 
         Assert.Contains(parsed, o => o.TraitName == "要不要來首安可曲" && o.Count == 2);
-        Assert.DoesNotContain(parsed, o => o.TraitName == "奧術大師");
+        Assert.DoesNotContain(parsed, o => o.TraitName == "奧術大師"); // The fixture deliberately truncates that OCR name.
+        var exactUncounted = Assert.Single(TftTraitsReviewer.ParseLeftBarOcrText("奧 術 大 師\n2 > 4 > 6", traits, 1100));
+        Assert.Equal("奧術大師", exactUncounted.TraitName);
+        Assert.Null(exactUncounted.Count);
         Assert.Equal(4, TftTraitsReviewer.DecodeRepeatedPillDigits("44 4 4", 8));
         Assert.Equal(2, TftTraitsReviewer.DecodeRepeatedPillDigits("2222", 8));
         Assert.Equal(10, TftTraitsReviewer.DecodeRepeatedPillDigits("10 10 10 10", 14));
@@ -1004,19 +1007,19 @@ public sealed class TftAugmentReviewTests
     public void NoisyCountsAndAmbiguousTraitNamesRemainUnknown()
     {
         TftTraitCatalogItem[] traits = [new("A", "Jazz", "en_US", null), new("B", "Jaxx", "en_US", null), new("C", "Jaxz", "en_US", null)];
-        Assert.Empty(TftTraitsReviewer.ParseLeftBarOcrText("Jazz", traits, 10));
-        Assert.Empty(TftTraitsReviewer.ParseLeftBarOcrText("Jazz\n1/2\nJaxx", traits, 10));
+        Assert.Null(Assert.Single(TftTraitsReviewer.ParseLeftBarOcrText("Jazz", traits, 10)).Count);
+        Assert.All(TftTraitsReviewer.ParseLeftBarOcrText("Jazz\n1/2\nJaxx", traits, 10), t => Assert.Null(t.Count));
         Assert.Empty(TftTraitsReviewer.ParseLeftBarOcrText("Jazz 2 > 4 > 6", traits, 10));
         Assert.Empty(TftTraitsReviewer.ParseLeftBarOcrText("3 Jax", traits, 10));
         TftTraitCatalogItem[] aliasTraits = [new("Eight", "8位元", "zh_TW", null, null, null, ["8-Bit"])];
-        Assert.Empty(TftTraitsReviewer.ParseLeftBarOcrText("8-Bit", aliasTraits, 10));
+        Assert.Null(Assert.Single(TftTraitsReviewer.ParseLeftBarOcrText("8-Bit", aliasTraits, 10)).Count);
         Assert.Contains(TftTraitsReviewer.ParseLeftBarOcrText("3 8-Bit", aliasTraits, 10), t => t.Count == 3);
         Assert.Null(TftTraitsReviewer.DecodeRepeatedPillDigits("2 2 4 4", 8));
         Assert.Null(TftTraitsReviewer.DecodeRepeatedPillDigits("10 10 12 12", 14));
         Assert.Null(TftTraitsReviewer.DecodeRepeatedPillDigits("|", 3));
         var row = new TftTraitsReviewer.LeftBarTraitObservation("Jazz", 3, 10);
         var counts = new[] { row, row, row with { OffsetSeconds = 16 }, row with { Count = 6, OffsetSeconds = 22 } };
-        var result = Assert.Single(TftTraitsReviewer.CombineFinalTraits(counts, [], [], [], traits, 25));
+        var result = Assert.Single(TftTraitsReviewer.CombineFinalTraits(counts, traits));
         Assert.Equal(3, result.Count);
         Assert.Equal(16.0, result.OffsetSeconds);
     }
@@ -1053,11 +1056,11 @@ public sealed class TftAugmentReviewTests
 
         var supplemented = TftCompMatcher.SupplementDeducedTraits(visibleLeftBar, [], shopRounds, champions, traits, 1200.0);
         Assert.Equal(visibleLeftBar, supplemented.ToArray());
-        // A previous release mixed OCR and estimates. Do not increase its count, erase
-        // its ambiguous provenance, or retain deduced-only rows alongside readable ones.
+        // A previous release mixed OCR and estimates. Only its visible name remains trustworthy.
         var legacy = visibleLeftBar[0] with { Source = "both" };
         var mixed = new[] { legacy, legacy with { ApiName = "DA_Frontman19", Source = "deduced" } };
-        Assert.Equal(legacy, Assert.Single(TftCompMatcher.SupplementDeducedTraits(mixed, [], shopRounds, champions, traits, 620)));
+        Assert.Equal(legacy with { Count = 0, ActiveStyle = 0, NextBreakpoint = null, Source = "left_bar_name" },
+            Assert.Single(TftCompMatcher.SupplementDeducedTraits(mixed, [], shopRounds, champions, traits, 620)));
     }
 
     [Fact]

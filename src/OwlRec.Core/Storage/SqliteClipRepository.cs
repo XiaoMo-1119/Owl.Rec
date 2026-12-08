@@ -398,19 +398,36 @@ public sealed class SqliteClipRepository
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task<TftAugmentReview?> GetTftAugmentReviewAsync(string clipId)
+    internal async Task<(TftAugmentReview? Review, string? Version)> LoadTftReviewVersionAsync(string clipId)
     {
         await using var conn = OpenConnection();
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT result_json FROM tft_augment_reviews WHERE clip_id = $id;";
         cmd.Parameters.AddWithValue("$id", clipId);
-        return (await cmd.ExecuteScalarAsync()) switch
+        return await cmd.ExecuteScalarAsync() switch
         {
-            DBNull => new TftAugmentReview("Queued", []),
-            string json => JsonSerializer.Deserialize<TftAugmentReview>(json, OwlJsonOptions.Default),
-            _ => null
+            DBNull => (new TftAugmentReview("Queued", []), null),
+            string json => (JsonSerializer.Deserialize<TftAugmentReview>(json, OwlJsonOptions.Default), json),
+            _ => (null, null)
         };
     }
+
+    internal async Task<bool> TrySaveRefreshedTftCompsAsync(string clipId, TftAugmentReview result, string expectedVersion)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE tft_augment_reviews SET result_json = $json WHERE clip_id = $id AND result_json = $expected
+            AND EXISTS (SELECT 1 FROM clips WHERE id = $id AND game_id = 'tft' AND deleted_at_utc IS NULL);
+            """;
+        cmd.Parameters.AddWithValue("$id", clipId);
+        cmd.Parameters.AddWithValue("$expected", expectedVersion);
+        cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(result, OwlJsonOptions.Default));
+        return await cmd.ExecuteNonQueryAsync() == 1;
+    }
+
+    public async Task<TftAugmentReview?> GetTftAugmentReviewAsync(string clipId) =>
+        (await LoadTftReviewVersionAsync(clipId)).Review;
 
     public async Task<ClipRecord?> GetClipByIdAsync(string clipId, CancellationToken ct = default)
     {

@@ -1126,9 +1126,7 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
             }
         }
 
-        var baseSiteUrl = sourceUrl is not null && sourceUrl.Contains("/s19/", StringComparison.OrdinalIgnoreCase)
-            ? "https://www.chokomkp.com/?s=19"
-            : "https://www.chokomkp.com/";
+        var linkSet = setNum != 0 ? setNum : TftChokoGuideUrl.SetFromFeed(sourceUrl);
 
         var comps = new List<TftCompCatalogEntry>();
         if (root.TryGetProperty("comps", out var compsArr) && compsArr.ValueKind == JsonValueKind.Array)
@@ -1249,7 +1247,7 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
                     requiresEmblem,
                     reqEmblemTrait,
                     "chokomkp",
-                    baseSiteUrl));
+                    TftChokoGuideUrl.Build(id, linkSet)));
             }
         }
 

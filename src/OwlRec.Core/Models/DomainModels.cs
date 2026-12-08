@@ -162,6 +162,7 @@ public sealed class ClipMetadata
     public List<TftAugmentClickHint>? TftClickHints { get; set; }
     public List<TftShopActionHint>? TftShopActionHints { get; set; }
     public string? TftAutoCompTitle { get; set; }
+    public TftFinalBoard? TftFinalBoard { get; set; }
     public double? ShareTargetMb { get; set; }
     public bool HasRebasedChapters { get; set; }
 
