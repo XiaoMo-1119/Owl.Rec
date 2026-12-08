@@ -23,9 +23,10 @@ public sealed class ClipExporter
         IReadOnlyList<string> tsFiles,
         string outputMp4Path,
         CancellationToken ct = default,
-        bool isHevc = false)
+        bool isHevc = false,
+        bool fastStart = true)
     {
-        await ConcatFilesLosslessAsync(tsFiles, outputMp4Path, isHevc, ct);
+        await ConcatFilesLosslessAsync(tsFiles, outputMp4Path, isHevc, ct, fastStart);
     }
 
     public Task AppendHighlightToSessionMp4Async(
@@ -46,7 +47,8 @@ public sealed class ClipExporter
         IReadOnlyList<string> files,
         string outputMp4Path,
         bool isHevc,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool fastStart = true)
     {
         if (files.Count == 0)
         {
@@ -72,7 +74,8 @@ public sealed class ClipExporter
             await File.WriteAllTextAsync(listPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), ct);
 
             var tagArg = isHevc ? "-tag:v hvc1 " : string.Empty;
-            var args = $"-y -hide_banner -loglevel error -fflags +genpts -f concat -safe 0 -i \"{listPath}\" -c copy -map 0 {tagArg}-avoid_negative_ts make_zero -movflags +faststart \"{outputMp4Path}\"";
+            var fastStartArg = fastStart ? "-movflags +faststart " : string.Empty;
+            var args = $"-y -hide_banner -loglevel error -fflags +genpts -f concat -safe 0 -i \"{listPath}\" -c copy -map 0 {tagArg}-avoid_negative_ts make_zero {fastStartArg}\"{outputMp4Path}\"";
             await RunFfmpegAsync(args, 0, null, ct);
         }
         finally
@@ -129,6 +132,7 @@ public sealed class ClipExporter
             using var proc = Process.Start(psi);
             if (proc is not null)
             {
+                TrySetBelowNormalPriority(proc);
                 var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
                 await proc.WaitForExitAsync(ct);
                 if (double.TryParse(stdout.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
@@ -189,6 +193,7 @@ public sealed class ClipExporter
             };
             using var proc = Process.Start(psi);
             if (proc is null) return string.Empty;
+            TrySetBelowNormalPriority(proc);
             var stderr = await proc.StandardError.ReadToEndAsync(ct);
             await proc.WaitForExitAsync(ct);
             return stderr;
@@ -320,6 +325,7 @@ public sealed class ClipExporter
             Arguments = $"-v error -select_streams a -show_entries stream=index -of csv=p=0 \"{path}\"",
             RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true
         }) ?? throw new InvalidOperationException("無法啟動 FFprobe。");
+        TrySetBelowNormalPriority(process);
         var output = await process.StandardOutput.ReadToEndAsync(ct);
         await process.WaitForExitAsync(ct);
         if (process.ExitCode != 0) throw new InvalidOperationException("無法讀取影片音軌。");
@@ -350,6 +356,7 @@ public sealed class ClipExporter
                 using var proc = Process.Start(psi);
                 if (proc is not null)
                 {
+                    TrySetBelowNormalPriority(proc);
                     var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
                     await proc.WaitForExitAsync(ct);
                     return !string.IsNullOrWhiteSpace(stdout);
@@ -370,6 +377,7 @@ public sealed class ClipExporter
                 using var fbProc = Process.Start(fbPsi);
                 if (fbProc is not null)
                 {
+                    TrySetBelowNormalPriority(fbProc);
                     var stderr = await fbProc.StandardError.ReadToEndAsync(ct);
                     await fbProc.WaitForExitAsync(ct);
                     return stderr.Contains("Audio:", StringComparison.OrdinalIgnoreCase);
@@ -408,6 +416,7 @@ public sealed class ClipExporter
                 using var proc = Process.Start(psi);
                 if (proc is not null)
                 {
+                    TrySetBelowNormalPriority(proc);
                     var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
                     await proc.WaitForExitAsync(ct);
                     return stdout.Trim().Contains("hevc", StringComparison.OrdinalIgnoreCase);
@@ -604,6 +613,7 @@ public sealed class ClipExporter
         };
 
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException("無法啟動 FFmpeg 進程。");
+        TrySetBelowNormalPriority(proc);
         using var reg = ct.Register(() =>
         {
             try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
@@ -638,5 +648,11 @@ public sealed class ClipExporter
         }
 
         progress?.Report(100);
+    }
+
+    private static void TrySetBelowNormalPriority(Process proc)
+    {
+        try { proc.PriorityClass = ProcessPriorityClass.BelowNormal; }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
     }
 }

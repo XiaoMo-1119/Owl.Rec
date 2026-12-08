@@ -262,16 +262,27 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
 
     private async Task RefreshProcessSourcesAsync(CancellationToken ct)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
         try
         {
-            while (await timer.WaitForNextTickAsync(ct))
+            while (!ct.IsCancellationRequested)
             {
+                int delayMs;
+                lock (_systemGate)
+                {
+                    delayMs = _reportedUnavailableProcess ? 2000 : 5000;
+                }
+
+                await Task.Delay(delayMs, ct);
+
                 lock (_systemGate)
                 {
                     if (_disposed) return;
-                    if (_systemSettings is { CaptureSystemAudio: true } settings && UsesSelectedProcesses(settings))
-                        _systemWriter?.ReplaceSystemSources(CreateSystemAudioSources(settings));
+                    if (_systemSettings is { CaptureSystemAudio: true } settings &&
+                        UsesSelectedProcesses(settings) &&
+                        TryRefreshSystemAudioSources(settings, out var updated))
+                    {
+                        _systemWriter?.ReplaceSystemSources(updated);
+                    }
                 }
             }
         }
@@ -283,13 +294,21 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
 
     private List<AudioSourceStream> CreateSystemAudioSources(AudioSettings settings)
     {
+        TryRefreshSystemAudioSources(settings, out var sources);
+        return sources;
+    }
+
+    private bool TryRefreshSystemAudioSources(AudioSettings settings, out List<AudioSourceStream> sources)
+    {
         var volume = (float)settings.SystemVolume;
         if (!UsesSelectedProcesses(settings))
         {
             var device = AudioSourceStream.TryCreateDeviceLoopback(settings.SystemDeviceId, volume);
-            return device is null ? [] : [device];
+            sources = device is null ? [] : [device];
+            return true;
         }
 
+        var changed = false;
         var processIds = settings.CaptureGameAndDiscordAudio
             ? ResolveRootProcessIdsByNames(DiscordProcessNames)
             : [];
@@ -297,7 +316,11 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
 
         foreach (var pid in _processSources.Keys.ToArray())
         {
-            if (!processIds.Contains(pid) || !_processSources[pid].IsActive) _processSources.Remove(pid);
+            if (!processIds.Contains(pid) || !_processSources[pid].IsActive)
+            {
+                _processSources.Remove(pid);
+                changed = true;
+            }
         }
 
         foreach (var pid in processIds)
@@ -307,6 +330,7 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
             try
             {
                 _processSources.Add(pid, AudioSourceStream.FromCapture(capture, volume));
+                changed = true;
             }
             catch (Exception ex)
             {
@@ -318,7 +342,8 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
         var sourceUnavailable = _processSources.Count < processIds.Count;
         if (sourceUnavailable && !_reportedUnavailableProcess) onIsolationUnavailable?.Invoke();
         _reportedUnavailableProcess = sourceUnavailable;
-        return _processSources.Values.ToList();
+        sources = changed ? _processSources.Values.ToList() : [];
+        return changed;
     }
 
     public async ValueTask DisposeAsync()

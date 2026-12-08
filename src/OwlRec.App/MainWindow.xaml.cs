@@ -142,6 +142,7 @@ public partial class MainWindow : Window
             ShowInTaskbar = false;
             WindowState = WindowState.Minimized;
             Hide();
+            _bridge.SetPrimaryWindowActive(false);
             _ = Dispatcher.BeginInvoke(async () =>
             {
                 EnsureHotkeysInitialized();
@@ -150,6 +151,7 @@ public partial class MainWindow : Window
         }
 
         StateChanged += OnWindowStateChanged;
+        IsVisibleChanged += (_, _) => UpdateBridgeWindowVisibility();
         SizeChanged += OnWindowSizeChanged;
         Loaded += OnLoaded;
     }
@@ -381,11 +383,17 @@ public partial class MainWindow : Window
         catch { }
     }
 
+    private void UpdateBridgeWindowVisibility()
+    {
+        _bridge.SetPrimaryWindowActive(IsVisible && WindowState != WindowState.Minimized);
+    }
+
     private void OnWindowStateChanged(object? sender, EventArgs e)
     {
         RootBorder.Padding = new Thickness(0);
         RootBorder.BorderThickness = new Thickness(0);
         ApplyDwmWindowStyle();
+        UpdateBridgeWindowVisibility();
         ScheduleWindowBoundsSave();
     }
 

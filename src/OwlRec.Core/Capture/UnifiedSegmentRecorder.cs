@@ -22,6 +22,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     private Process? _ffmpegProcess;
     private WasapiAudioPipeMixer? _audioMixer;
     private readonly HashSet<long> _registeredSegmentIndices = [];
+    private long _nextSegmentIndex;
     private WgcWindowCapture? _wgcCapture;
     private CancellationTokenSource? _monitorCts;
     private Task? _monitorTask;
@@ -98,6 +99,11 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             _lastReplaySegments = null;
             _activeEncoder = EncoderProber.ResolveEncoder(settings.EncoderPreference, settings.VideoCodec, availableEncoders);
 
+            lock (_registeredSegmentIndices)
+            {
+                _registeredSegmentIndices.Clear();
+                _nextSegmentIndex = 0;
+            }
             _sessionBufferDir = Path.Combine(_paths.BufferRootDir, $"{DateTimeOffset.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}"[..24]);
             Directory.CreateDirectory(_sessionBufferDir);
 
@@ -179,7 +185,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             var resolvedHwnd = WgcWindowCapture.ResolveBestWindowHandle(resolvedPid, targetWindowHandle);
             for (var attempt = 0; attempt < 4 && resolvedHwnd == IntPtr.Zero && resolvedPid is > 0; attempt++)
             {
-                await Task.Delay(250, ct);
+                await Task.Delay(1000, ct);
                 resolvedHwnd = WgcWindowCapture.ResolveBestWindowHandle(resolvedPid, targetWindowHandle);
             }
 
@@ -363,6 +369,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         var deadline = DateTimeOffset.UtcNow.AddSeconds(3.0);
         while (DateTimeOffset.UtcNow < deadline && IsRunning)
         {
+            RegisterNewSegments();
             if (_ringBuffer.IsEndCoveredByFinalizedSegment(endUtc))
             {
                 break;
@@ -493,6 +500,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         var deadline = DateTimeOffset.UtcNow.AddSeconds(3.0);
         while (DateTimeOffset.UtcNow < deadline && IsRunning)
         {
+            RegisterNewSegments();
             if (_ringBuffer.IsEndCoveredByFinalizedSegment(endUtc))
             {
                 break;
@@ -507,7 +515,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         }
 
         var exporter = new ClipExporter(_ffmpegPath, _ffprobePath);
-        await exporter.ConcatSegmentsToMp4Async(files, partOutputPath, ct, EncoderProber.IsHevcEncoder(_activeEncoder));
+        await exporter.ConcatSegmentsToMp4Async(files, partOutputPath, ct, EncoderProber.IsHevcEncoder(_activeEncoder), fastStart: false);
 
         var probedDuration = await exporter.ProbeDurationSecondsAsync(partOutputPath, ct);
         var actualStart = firstSegStart.Value;
@@ -719,7 +727,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             _audioMixer = null;
         }
 
-        RegisterNewSegments();
+        RegisterNewSegments(fullScan: true);
         _ringBuffer.FinalizeAll(DateTimeOffset.UtcNow);
     }
 
@@ -744,7 +752,11 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
 
     private Task CleanupBufferFilesAsync()
     {
-        lock (_registeredSegmentIndices) _registeredSegmentIndices.Clear();
+        lock (_registeredSegmentIndices)
+        {
+            _registeredSegmentIndices.Clear();
+            _nextSegmentIndex = 0;
+        }
         _ringBuffer.ClearAll(deleteFiles: true);
         if (!string.IsNullOrEmpty(_sessionBufferDir) && Directory.Exists(_sessionBufferDir))
         {
@@ -788,7 +800,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
                     _ringBuffer.PruneExpiredSegments(DateTimeOffset.UtcNow, retention);
                 }
 
-                await Task.Delay(250, ct);
+                await Task.Delay(1000, ct);
             }
             catch (OperationCanceledException)
             {
@@ -801,19 +813,42 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         }
     }
 
-    private void RegisterNewSegments()
+    private void RegisterNewSegments(bool fullScan = false)
     {
         lock (_registeredSegmentIndices)
         {
             if (!Directory.Exists(_sessionBufferDir)) return;
+
+            if (!fullScan && _registeredSegmentIndices.Count > 0)
+            {
+                while (true)
+                {
+                    var candidate = Path.Combine(_sessionBufferDir, $"seg_{_nextSegmentIndex:D8}.ts");
+                    if (!File.Exists(candidate)) break;
+
+                    if (!_registeredSegmentIndices.Contains(_nextSegmentIndex))
+                    {
+                        var created = File.GetCreationTimeUtc(candidate);
+                        var startUtc = created > DateTime.MinValue ? new DateTimeOffset(created, TimeSpan.Zero) : DateTimeOffset.UtcNow;
+                        _ringBuffer.RegisterActiveSegment(_nextSegmentIndex, candidate, startUtc);
+                        _registeredSegmentIndices.Add(_nextSegmentIndex);
+                    }
+                    _nextSegmentIndex++;
+                }
+                return;
+            }
+
             var files = Directory.GetFiles(_sessionBufferDir, "seg_*.ts");
             Array.Sort(files, StringComparer.OrdinalIgnoreCase);
 
             foreach (var file in files)
             {
                 var name = Path.GetFileNameWithoutExtension(file);
-                if (!long.TryParse(name.AsSpan(4), NumberStyles.Integer, CultureInfo.InvariantCulture, out var index) ||
-                    _registeredSegmentIndices.Contains(index)) continue;
+                if (!long.TryParse(name.AsSpan(4), NumberStyles.Integer, CultureInfo.InvariantCulture, out var index))
+                    continue;
+
+                _nextSegmentIndex = Math.Max(_nextSegmentIndex, index + 1);
+                if (_registeredSegmentIndices.Contains(index)) continue;
 
                 var created = File.GetCreationTimeUtc(file);
                 var startUtc = created > DateTime.MinValue ? new DateTimeOffset(created, TimeSpan.Zero) : DateTimeOffset.UtcNow;
@@ -951,6 +986,13 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         }
 
         // Video encoder parameters tuned for real-time smooth 60fps CFR capture
+        var isHardwareEncoder = encoder is "h264_nvenc" or "hevc_nvenc" or "h264_amf" or "hevc_amf" or "h264_qsv" or "hevc_qsv";
+        if (isHardwareEncoder && videoFilter is not null)
+        {
+            // Prevent CPU swscale/format conversion from spawning all cores during gameplay when using a GPU encoder.
+            args.Add("-filter_threads 2 -threads 2");
+        }
+
         var encoderExtra = encoder switch
         {
             "h264_nvenc" or "hevc_nvenc" => "-preset p1 -tune ll -rc vbr -bf 0",

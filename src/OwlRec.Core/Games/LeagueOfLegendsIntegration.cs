@@ -544,7 +544,7 @@ public sealed class LeagueOfLegendsIntegration : IGameIntegration
 
             try
             {
-                await Task.Delay(750, ct);
+                await Task.Delay(_inMatch ? 1500 : 750, ct);
             }
             catch (OperationCanceledException)
             {

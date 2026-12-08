@@ -28,11 +28,16 @@ public sealed class WgcWindowCapture : IAsyncDisposable
 
     private readonly IntPtr _hwnd;
     private readonly int _fps;
+    private readonly long _minCaptureIntervalTicks;
     private readonly CancellationTokenSource _cts = new();
 
     private ID3D11Device? _d3dDevice;
     private ID3D11DeviceContext? _d3dContext;
-    private ID3D11Texture2D? _stagingTexture;
+    private readonly ID3D11Texture2D?[] _stagingTextures = new ID3D11Texture2D?[2];
+    private int _stagingWriteIndex;
+    private bool _stagingReadReady;
+    private int _stagingPrevCopyW;
+    private int _stagingPrevCopyH;
     private int _stagingWidth;
     private int _stagingHeight;
     private IDirect3DDevice? _winrtDevice;
@@ -44,6 +49,11 @@ public sealed class WgcWindowCapture : IAsyncDisposable
     private readonly object _frameGate = new();
     private byte[]? _frontFrame;
     private byte[]? _backFrame;
+    private byte[]? _sendFrame;
+    private long _frontVersion;
+    private long _sentVersion;
+    private long _lastCapturedTicks;
+    private bool _hasPrimedFrame;
     private int _width;
     private int _height;
     private volatile bool _disposed;
@@ -59,7 +69,15 @@ public sealed class WgcWindowCapture : IAsyncDisposable
     {
         _hwnd = hwnd;
         _fps = Math.Clamp(fps, 15, 144);
+        _minCaptureIntervalTicks = (long)(Stopwatch.Frequency / (_fps * 1.05));
     }
+
+    internal static bool ShouldSkipFrameArrival(
+        long nowTicks,
+        long lastCapturedTicks,
+        long minIntervalTicks,
+        bool hasPrimedFrame) =>
+        hasPrimedFrame && (nowTicks - lastCapturedTicks) < minIntervalTicks;
 
     public static async Task<(WgcWindowCapture? Capture, string? Error)> TryStartAsync(
         IntPtr hwnd, int processId, int fps, Action<string> log, CancellationToken ct = default)
@@ -231,11 +249,15 @@ public sealed class WgcWindowCapture : IAsyncDisposable
 
             _stagingWidth = _width;
             _stagingHeight = _height;
-            _stagingTexture = CreateStagingTexture(_width, _height);
+            _stagingTextures[0] = CreateStagingTexture(_width, _height);
+            _stagingTextures[1] = CreateStagingTexture(_width, _height);
+            _stagingWriteIndex = 0;
+            _stagingReadReady = false;
 
             var frameBytes = _width * _height * 4;
             _frontFrame = new byte[frameBytes];
             _backFrame = new byte[frameBytes];
+            _sendFrame = new byte[frameBytes];
 
             var pipeName = $"owlrec_wgc_{Guid.NewGuid():N}";
             PipePath = $@"\\.\pipe\{pipeName}";
@@ -310,7 +332,8 @@ public sealed class WgcWindowCapture : IAsyncDisposable
 
     private unsafe void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
     {
-        if (_disposed || _d3dDevice is null || _d3dContext is null || _stagingTexture is null)
+        if (_disposed || _d3dDevice is null || _d3dContext is null ||
+            _stagingTextures[0] is null || _stagingTextures[1] is null)
         {
             return;
         }
@@ -320,6 +343,13 @@ public sealed class WgcWindowCapture : IAsyncDisposable
             using var frame = sender.TryGetNextFrame();
             if (frame is null) return;
 
+            var nowTicks = Stopwatch.GetTimestamp();
+            if (ShouldSkipFrameArrival(nowTicks, _lastCapturedTicks, _minCaptureIntervalTicks, _hasPrimedFrame))
+            {
+                return;
+            }
+            _lastCapturedTicks = nowTicks;
+
             var contentSize = frame.ContentSize;
             if (contentSize.Width > 0 && contentSize.Height > 0 &&
                 (contentSize.Width != _stagingWidth || contentSize.Height != _stagingHeight))
@@ -328,8 +358,12 @@ public sealed class WgcWindowCapture : IAsyncDisposable
                 var nextH = Math.Max(2, contentSize.Height & ~1);
                 _stagingWidth = nextW;
                 _stagingHeight = nextH;
-                _stagingTexture.Dispose();
-                _stagingTexture = CreateStagingTexture(nextW, nextH);
+                _stagingTextures[0]?.Dispose();
+                _stagingTextures[1]?.Dispose();
+                _stagingTextures[0] = CreateStagingTexture(nextW, nextH);
+                _stagingTextures[1] = CreateStagingTexture(nextW, nextH);
+                _stagingWriteIndex = 0;
+                _stagingReadReady = false;
                 if (_winrtDevice is not null)
                 {
                     _framePool?.Recreate(
@@ -348,8 +382,11 @@ public sealed class WgcWindowCapture : IAsyncDisposable
             var copyH = Math.Min(_stagingHeight, (int)srcDesc.Height);
             if (copyW <= 0 || copyH <= 0) return;
 
+            var writeTex = _stagingTextures[_stagingWriteIndex];
+            if (writeTex is null) return;
+
             _d3dContext.CopySubresourceRegion(
-                _stagingTexture,
+                writeTex,
                 0,
                 0,
                 0,
@@ -358,15 +395,28 @@ public sealed class WgcWindowCapture : IAsyncDisposable
                 0,
                 new Vortice.Mathematics.Box(0, 0, 0, copyW, copyH, 1));
 
+            // Map the previous frame's completed staging texture to avoid stalling the GPU pipeline.
+            var readIdx = _stagingReadReady ? 1 - _stagingWriteIndex : _stagingWriteIndex;
+            var readTex = _stagingTextures[readIdx];
+            if (readTex is null) return;
+
+            var mapW = _stagingReadReady ? _stagingPrevCopyW : copyW;
+            var mapH = _stagingReadReady ? _stagingPrevCopyH : copyH;
+            _stagingPrevCopyW = copyW;
+            _stagingPrevCopyH = copyH;
+            _stagingWriteIndex = 1 - _stagingWriteIndex;
+            _stagingReadReady = true;
+            _hasPrimedFrame = true;
+
             var targetBuf = _backFrame;
             if (targetBuf is null) return;
 
-            var mapped = _d3dContext.Map(_stagingTexture, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+            var mapped = _d3dContext.Map(readTex, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
             try
             {
                 var pipeStride = _width * 4;
-                var drawW = Math.Min(_width, copyW);
-                var drawH = Math.Min(_height, copyH);
+                var drawW = Math.Min(_width, mapW);
+                var drawH = Math.Min(_height, mapH);
                 var drawBytes = drawW * 4;
 
                 if (drawW < _width || drawH < _height)
@@ -375,20 +425,36 @@ public sealed class WgcWindowCapture : IAsyncDisposable
                 }
 
                 var srcBase = (byte*)mapped.DataPointer;
-                for (var y = 0; y < drawH; y++)
+                fixed (byte* dstBase = targetBuf)
                 {
-                    Marshal.Copy((IntPtr)(srcBase + (long)y * mapped.RowPitch), targetBuf, y * pipeStride, drawBytes);
+                    if (mapped.RowPitch == pipeStride && drawW == _width)
+                    {
+                        var totalBytes = (long)drawH * pipeStride;
+                        Buffer.MemoryCopy(srcBase, dstBase, targetBuf.Length, totalBytes);
+                    }
+                    else
+                    {
+                        for (var y = 0; y < drawH; y++)
+                        {
+                            Buffer.MemoryCopy(
+                                srcBase + (long)y * mapped.RowPitch,
+                                dstBase + (long)y * pipeStride,
+                                pipeStride,
+                                drawBytes);
+                        }
+                    }
                 }
             }
             finally
             {
-                _d3dContext.Unmap(_stagingTexture, 0);
+                _d3dContext.Unmap(readTex, 0);
             }
 
             lock (_frameGate)
             {
                 _backFrame = _frontFrame;
                 _frontFrame = targetBuf;
+                _frontVersion++;
             }
         }
         catch
@@ -417,10 +483,18 @@ public sealed class WgcWindowCapture : IAsyncDisposable
 
         while (!token.IsCancellationRequested && _pipeServer.IsConnected)
         {
-            byte[]? frameToSend;
+            byte[]? frameToSend = null;
             lock (_frameGate)
             {
-                frameToSend = _frontFrame;
+                if (_frontFrame is not null)
+                {
+                    if (_frontVersion != _sentVersion)
+                    {
+                        (_sendFrame, _frontFrame) = (_frontFrame, _sendFrame);
+                        _sentVersion = _frontVersion;
+                    }
+                    frameToSend = _sendFrame;
+                }
             }
 
             if (frameToSend is not null)
@@ -441,7 +515,7 @@ public sealed class WgcWindowCapture : IAsyncDisposable
             if (remainingTicks > 0)
             {
                 var remainingMs = (int)(remainingTicks * 1000 / Stopwatch.Frequency);
-                if (remainingMs > 2)
+                if (remainingMs >= 2)
                 {
                     try
                     {
@@ -453,9 +527,9 @@ public sealed class WgcWindowCapture : IAsyncDisposable
                     }
                 }
 
-                while (!token.IsCancellationRequested && sw.ElapsedTicks < targetTicks)
+                if (!token.IsCancellationRequested && sw.ElapsedTicks < targetTicks)
                 {
-                    Thread.SpinWait(20);
+                    Thread.Sleep(0);
                 }
             }
             else if (-remainingTicks > intervalTicks * 3)
@@ -473,7 +547,8 @@ public sealed class WgcWindowCapture : IAsyncDisposable
         try { _session?.Dispose(); } catch { }
         try { _framePool?.Dispose(); } catch { }
         try { _winrtDevice?.Dispose(); } catch { }
-        try { _stagingTexture?.Dispose(); } catch { }
+        try { _stagingTextures[0]?.Dispose(); _stagingTextures[0] = null; } catch { }
+        try { _stagingTextures[1]?.Dispose(); _stagingTextures[1] = null; } catch { }
         try { _d3dContext?.Dispose(); } catch { }
         try { _d3dDevice?.Dispose(); } catch { }
         try { _pipeServer?.Dispose(); } catch { }

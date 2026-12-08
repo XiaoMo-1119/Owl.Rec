@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using OwlRec.Core.Capture;
+using OwlRec.Core.Games;
 using OwlRec.Core.Models;
 using OwlRec.Core.Storage;
 using Xunit;
@@ -201,7 +202,113 @@ public sealed class FfmpegArgumentsTests : IDisposable
         await proc.WaitForExitAsync();
 
         Assert.True(proc.ExitCode == 0, $"FFmpeg WGC rawvideo exited with {proc.ExitCode}: {stderr}");
-        Assert.NotEmpty(Directory.GetFiles(_tempDir, "seg_*.ts"));
+        var segments = Directory.GetFiles(_tempDir, "seg_*.ts").OrderBy(x => x).ToList();
+        Assert.NotEmpty(segments);
+
+        // Intermediate highlight parts can skip -movflags +faststart cleanly.
+        var exporter = new ClipExporter(loc.FfmpegPath, loc.FfprobePath);
+        var partMp4 = Path.Combine(_tempDir, "part_nofaststart.mp4");
+        await exporter.ConcatSegmentsToMp4Async(segments, partMp4, fastStart: false);
+        Assert.True(File.Exists(partMp4) && new FileInfo(partMp4).Length > 0);
+        Assert.True(await exporter.ProbeDurationSecondsAsync(partMp4) > 0.5);
+    }
+
+    [Fact]
+    public void WgcFrameThrottleSkipsExcessArrivalsAfterPriming()
+    {
+        var minIntervalTicks = (long)(Stopwatch.Frequency / (60 * 1.05));
+        const long startTicks = 10_000_000L;
+
+        // First frame must never be throttled regardless of timestamp.
+        Assert.False(WgcWindowCapture.ShouldSkipFrameArrival(startTicks, 0, minIntervalTicks, hasPrimedFrame: false));
+
+        // 240fps frame (~4.1ms later) is throttled while capturing at 60fps.
+        var quarterInterval = minIntervalTicks / 4;
+        Assert.True(WgcWindowCapture.ShouldSkipFrameArrival(startTicks + quarterInterval, startTicks, minIntervalTicks, hasPrimedFrame: true));
+
+        // Frame arriving at or after the interval is accepted.
+        Assert.False(WgcWindowCapture.ShouldSkipFrameArrival(startTicks + minIntervalTicks, startTicks, minIntervalTicks, hasPrimedFrame: true));
+    }
+
+    [Fact]
+    public void BuildFfmpegArgumentsCapsCpuFilterThreadsForHardwareEncodersWithFilter()
+    {
+        var wgcSettings = new AppSettings
+        {
+            CaptureSource = CaptureSourceMode.GameWindowWgc,
+            Fps = 60,
+            Resolution = VideoResolutionPreset.P1080
+        };
+        var wgcNvenc = UnifiedSegmentRecorder.BuildFfmpegArguments(
+            wgcSettings, "h264_nvenc", 0, 1920, 1080,
+            new UnifiedSegmentRecorder.WindowInput(1920, 1080, 60, @"\\.\pipe\wgc"),
+            useZeroCopyGpu: false, useGdigrabFallback: false,
+            null, null, _tempDir);
+        Assert.Contains("-filter_threads 2 -threads 2", wgcNvenc);
+
+        var dxgiZeroCopySettings = new AppSettings
+        {
+            CaptureSource = CaptureSourceMode.AutoGameMonitorDxgi,
+            Fps = 60,
+            Resolution = VideoResolutionPreset.P1080
+        };
+        var dxgiZeroCopy = UnifiedSegmentRecorder.BuildFfmpegArguments(
+            dxgiZeroCopySettings, "h264_nvenc", 0, 1920, 1080, null,
+            useZeroCopyGpu: true, useGdigrabFallback: false,
+            null, null, _tempDir);
+        Assert.DoesNotContain("-filter_threads 2 -threads 2", dxgiZeroCopy);
+    }
+
+    [Fact]
+    public void DetectFromSnapshotsResolvesWindowHandleLazilyForMatchedProcessOnly()
+    {
+        var settings = new AppSettings
+        {
+            GameProfiles =
+            [
+                new GameProfile
+                {
+                    GameId = "lol",
+                    DisplayName = "英雄聯盟",
+                    ProcessNames = ["League of Legends"],
+                    RecordingMode = RecordingMode.ReplayBufferAndHighlights,
+                    IsBuiltIn = true,
+                    ModeConfirmed = true
+                }
+            ]
+        };
+
+        var snapshots = new List<GameDetectionManager.ProcessSnapshot>
+        {
+            new(100, "explorer", IntPtr.Zero),
+            new(200, "chrome", IntPtr.Zero),
+            new(300, "Discord", IntPtr.Zero),
+            new(400, "League of Legends", IntPtr.Zero, @"C:\Riot Games\League of Legends\Game\League of Legends.exe")
+        };
+
+        var resolvedPids = new List<int>();
+        var pendingPid = 0;
+        var pendingHits = 0;
+
+        var detected = GameDetectionManager.DetectFromSnapshots(
+            settings,
+            snapshots,
+            sticky: null,
+            fgHwnd: IntPtr.Zero,
+            fgFullscreenPid: null,
+            ref pendingPid,
+            ref pendingHits,
+            resolveExecutablePath: null,
+            resolveWindowHandle: pid =>
+            {
+                resolvedPids.Add(pid);
+                return new IntPtr(0xBEEF);
+            });
+
+        Assert.NotNull(detected);
+        Assert.Equal("lol", detected!.Profile.GameId);
+        Assert.Equal(new IntPtr(0xBEEF), detected.MainWindowHandle);
+        Assert.Equal([400], resolvedPids);
     }
 
     public void Dispose()

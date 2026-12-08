@@ -36,6 +36,8 @@ public sealed class TrayIconService : IDisposable
 
     private string _language = "zh-TW";
     private string _lastStatusLabel = "Owl.Rec — 待命中";
+    private string _lastTrayLabel = "Owl.Rec — 待命中";
+    private bool _lastTrayIsRec;
     private RecorderState _lastState = RecorderState.Idle;
     private RecordingMode _lastRecordingMode = RecordingMode.Disabled;
     private bool _lastIsManualRecording;
@@ -115,7 +117,12 @@ public sealed class TrayIconService : IDisposable
         _lastState = status.State;
         _lastRecordingMode = status.RecordingMode;
         _lastIsManualRecording = status.IsManualRecording;
-        AddOrUpdateNotifyIcon(NIM_MODIFY, isRec ? _recIcon : _idleIcon, label);
+        if (isRec != _lastTrayIsRec || !string.Equals(label, _lastTrayLabel, StringComparison.Ordinal))
+        {
+            _lastTrayIsRec = isRec;
+            _lastTrayLabel = label;
+            AddOrUpdateNotifyIcon(NIM_MODIFY, isRec ? _recIcon : _idleIcon, label);
+        }
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)

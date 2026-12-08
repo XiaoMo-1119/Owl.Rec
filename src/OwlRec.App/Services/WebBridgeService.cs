@@ -25,6 +25,7 @@ public sealed class WebBridgeService
     private readonly Action<string>? _openTftAugmentWindow;
     private readonly object _viewsLock = new();
     private readonly List<(Window Window, CoreWebView2 WebView)> _secondaryViews = [];
+    private volatile bool _primaryWindowActive = true;
     private (string DownloadedPath, bool IsInstaller, bool IsPatch, string Version)? _pendingUpdate;
     private CoreWebView2? _webView;
 
@@ -86,7 +87,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.7";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.8";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -113,11 +114,32 @@ public sealed class WebBridgeService
         }
     }
 
+    public void SetPrimaryWindowActive(bool active)
+    {
+        var wasActive = _primaryWindowActive;
+        _primaryWindowActive = active;
+        if (active && !wasActive)
+        {
+            PushEvent("status:updated", _orchestrator.GetStatusSnapshot());
+        }
+    }
+
     public void PushEvent(string eventName, object? payload)
     {
+        var skipPrimary = string.Equals(eventName, "status:updated", StringComparison.Ordinal) && !_primaryWindowActive;
+        (Window Window, CoreWebView2 WebView)[] secondaries;
+        lock (_viewsLock)
+        {
+            secondaries = _secondaryViews.Count > 0 ? _secondaryViews.ToArray() : [];
+        }
+        if ((skipPrimary || _webView is null) && secondaries.Length == 0)
+        {
+            return;
+        }
+
         var json = JsonSerializer.Serialize(new { @event = eventName, payload }, OwlJsonOptions.Default);
 
-        if (_webView is { } primary)
+        if (!skipPrimary && _webView is { } primary)
         {
             _window.Dispatcher.BeginInvoke(() =>
             {
@@ -125,11 +147,6 @@ public sealed class WebBridgeService
             });
         }
 
-        (Window Window, CoreWebView2 WebView)[] secondaries;
-        lock (_viewsLock)
-        {
-            secondaries = _secondaryViews.ToArray();
-        }
         foreach (var (win, view) in secondaries)
         {
             win.Dispatcher.BeginInvoke(() =>

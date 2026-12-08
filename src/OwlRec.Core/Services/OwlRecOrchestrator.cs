@@ -92,6 +92,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         public List<TftAugmentClickHint> TftClickHints { get; } = [];
         public double TotalDurationSeconds { get; set; }
         public double LatestGameTimeSeconds { get; set; }
+        public int? AudioTrackCount { get; set; }
         public ClipMetadata? LatestMetadata { get; set; }
     }
 
@@ -2611,7 +2612,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         meta.EncoderUsed = _recorder.ActiveEncoder;
         meta.Resolution = _settings.Resolution.ToString();
         meta.Fps = _settings.Fps;
-        meta.AudioTrackCount = await exporter.CountAudioStreamsAsync(finalMp4, ct);
+        session.AudioTrackCount ??= await exporter.CountAudioStreamsAsync(finalMp4, ct);
+        meta.AudioTrackCount = session.AudioTrackCount.Value;
 
         var champTag = !string.IsNullOrWhiteSpace(meta.ChampionName) ? $" · {meta.ChampionName}" : string.Empty;
         var title = $"{gameName}{champTag} 對局精華";

@@ -162,15 +162,21 @@ public sealed class GameDetectionManager : IAsyncDisposable
 
     private ActiveGameProcess? DetectRunningGame(AppSettings settings)
     {
+        ActiveGameProcess? sticky;
+        lock (_gate) { sticky = _current; }
+
+        if (sticky is not null && TryFastPathSticky(settings, sticky, out var fastResult))
+        {
+            return fastResult;
+        }
+
         var processes = Process.GetProcesses();
         try
         {
+            // Defer MainWindowHandle resolution until a single matching game process is selected.
             var snapshots = processes
-                .Select(p => new ProcessSnapshot(p.Id, p.ProcessName, SafeGetWindowHandle(p)))
+                .Select(p => new ProcessSnapshot(p.Id, p.ProcessName, IntPtr.Zero))
                 .ToList();
-
-            ActiveGameProcess? sticky;
-            lock (_gate) { sticky = _current; }
 
             var fgHwnd = GetForegroundWindow();
             int? fgFullscreenPid = null;
@@ -188,7 +194,8 @@ public sealed class GameDetectionManager : IAsyncDisposable
                 fgFullscreenPid,
                 ref _pendingFullscreenPid,
                 ref _pendingFullscreenHits,
-                TryGetProcessExecutablePath);
+                TryGetProcessExecutablePath,
+                SafeGetWindowHandleByPid);
         }
         finally
         {
@@ -199,6 +206,74 @@ public sealed class GameDetectionManager : IAsyncDisposable
         }
     }
 
+    private bool TryFastPathSticky(AppSettings settings, ActiveGameProcess sticky, out ActiveGameProcess? result)
+    {
+        result = null;
+        if (IsAutoOrGenericId(sticky.Profile.GameId))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var proc = Process.GetProcessById(sticky.ProcessId);
+            if (!string.Equals(proc.ProcessName, sticky.ProcessName, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            try
+            {
+                if (proc.HasExited) return false;
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                // Protected anti-cheat processes may reject exit-code queries despite still running.
+            }
+
+            var latestProfile = MatchLatestProfile(settings, sticky.ProcessName, sticky.Profile);
+            if (latestProfile.RecordingMode == RecordingMode.Disabled && !ShouldProbeTftViaLol(settings, latestProfile))
+            {
+                result = null;
+                return true;
+            }
+
+            var hwnd = sticky.MainWindowHandle != IntPtr.Zero && IsWindow(sticky.MainWindowHandle)
+                ? sticky.MainWindowHandle
+                : SafeGetWindowHandle(proc);
+
+            result = sticky with
+            {
+                Profile = latestProfile,
+                MainWindowHandle = hwnd != IntPtr.Zero ? hwnd : sticky.MainWindowHandle
+            };
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsAutoOrGenericId(string? id) =>
+        string.IsNullOrWhiteSpace(id) ||
+        id.Equals("generic", StringComparison.OrdinalIgnoreCase) ||
+        id.StartsWith("auto_", StringComparison.OrdinalIgnoreCase);
+
+    private static bool ShouldProbeTftViaLol(AppSettings settings, GameProfile g) =>
+        string.Equals(g.GameId, "lol", StringComparison.OrdinalIgnoreCase) &&
+        settings.GameProfiles.Any(t =>
+            string.Equals(t.GameId, "tft", StringComparison.OrdinalIgnoreCase) &&
+            t.RecordingMode != RecordingMode.Disabled);
+
+    private static GameProfile MatchLatestProfile(AppSettings settings, string processName, GameProfile fallback) =>
+        settings.GameProfiles.FirstOrDefault(g =>
+            !g.GameId.Equals("generic", StringComparison.OrdinalIgnoreCase) &&
+            (g.GameId.Equals(fallback.GameId, StringComparison.OrdinalIgnoreCase) ||
+             g.ProcessNames.Any(pn => string.Equals(Path.GetFileNameWithoutExtension(pn), processName, StringComparison.OrdinalIgnoreCase))))
+        ?? settings.GameProfiles.FirstOrDefault(g => g.GameId.Equals(fallback.GameId, StringComparison.OrdinalIgnoreCase))
+        ?? fallback;
+
     internal static ActiveGameProcess? DetectFromSnapshots(
         AppSettings settings,
         IReadOnlyList<ProcessSnapshot> processes,
@@ -207,13 +282,9 @@ public sealed class GameDetectionManager : IAsyncDisposable
         int? fgFullscreenPid,
         ref int pendingFullscreenPid,
         ref int pendingFullscreenHits,
-        Func<int, string?>? resolveExecutablePath = null)
+        Func<int, string?>? resolveExecutablePath = null,
+        Func<int, IntPtr>? resolveWindowHandle = null)
     {
-        static bool IsAutoOrGenericId(string? id) =>
-            string.IsNullOrWhiteSpace(id) ||
-            id.Equals("generic", StringComparison.OrdinalIgnoreCase) ||
-            id.StartsWith("auto_", StringComparison.OrdinalIgnoreCase);
-
         static int ProfilePriority(GameProfile g) => g.GameId.ToLowerInvariant() switch
         {
             "lol" => 0,
@@ -230,16 +301,10 @@ public sealed class GameDetectionManager : IAsyncDisposable
             _ => 11
         };
 
-        bool ShouldProbeTftViaLol(GameProfile g) =>
-            string.Equals(g.GameId, "lol", StringComparison.OrdinalIgnoreCase) &&
-            settings.GameProfiles.Any(t =>
-                string.Equals(t.GameId, "tft", StringComparison.OrdinalIgnoreCase) &&
-                t.RecordingMode != RecordingMode.Disabled);
-
         ActiveGameProcess? MatchConfiguredProfile(bool excludeAutoProfiles)
         {
             var orderedProfiles = settings.GameProfiles
-                .Where(g => (g.RecordingMode != RecordingMode.Disabled || ShouldProbeTftViaLol(g)) &&
+                .Where(g => (g.RecordingMode != RecordingMode.Disabled || ShouldProbeTftViaLol(settings, g)) &&
                             g.ProcessNames.Count > 0 &&
                             (!excludeAutoProfiles || !IsAutoOrGenericId(g.GameId)))
                 .OrderBy(ProfilePriority);
@@ -260,11 +325,15 @@ public sealed class GameDetectionManager : IAsyncDisposable
                             continue;
                         }
 
+                        var hwnd = match.MainWindowHandle != IntPtr.Zero
+                            ? match.MainWindowHandle
+                            : resolveWindowHandle?.Invoke(match.ProcessId) ?? IntPtr.Zero;
+
                         return new ActiveGameProcess(
                             profile,
                             match.ProcessId,
                             match.ProcessName,
-                            match.MainWindowHandle,
+                            hwnd,
                             exe);
                     }
                 }
@@ -280,19 +349,14 @@ public sealed class GameDetectionManager : IAsyncDisposable
             if (stillAlive is not null)
             {
                 var stickyExe = sticky.ExecutablePath ?? stillAlive.ExecutablePath ?? resolveExecutablePath?.Invoke(stillAlive.ProcessId);
-                var latestProfile = settings.GameProfiles.FirstOrDefault(g =>
-                    !g.GameId.Equals("generic", StringComparison.OrdinalIgnoreCase) &&
-                    (g.GameId.Equals(sticky.Profile.GameId, StringComparison.OrdinalIgnoreCase) ||
-                     g.ProcessNames.Any(pn => string.Equals(Path.GetFileNameWithoutExtension(pn), sticky.ProcessName, StringComparison.OrdinalIgnoreCase))))
-                    ?? settings.GameProfiles.FirstOrDefault(g => g.GameId.Equals(sticky.Profile.GameId, StringComparison.OrdinalIgnoreCase))
-                    ?? sticky.Profile;
+                var latestProfile = MatchLatestProfile(settings, sticky.ProcessName, sticky.Profile);
 
                 var stickyIsAutoOrGeneric = IsAutoOrGenericId(latestProfile.GameId);
                 if (stickyIsAutoOrGeneric && IsExcludedGenericFullscreenProcess(sticky.ProcessName, stickyExe))
                 {
                     sticky = null;
                 }
-                else if (latestProfile.RecordingMode == RecordingMode.Disabled && !ShouldProbeTftViaLol(latestProfile))
+                else if (latestProfile.RecordingMode == RecordingMode.Disabled && !ShouldProbeTftViaLol(settings, latestProfile))
                 {
                     return null;
                 }
@@ -323,7 +387,8 @@ public sealed class GameDetectionManager : IAsyncDisposable
                             fgPid,
                             ref pendingFullscreenPid,
                             ref pendingFullscreenHits,
-                            resolveExecutablePath);
+                            resolveExecutablePath,
+                            resolveWindowHandle);
                         if (preemptingFg is not null)
                         {
                             return preemptingFg;
@@ -331,6 +396,13 @@ public sealed class GameDetectionManager : IAsyncDisposable
                     }
 
                     var hwnd = stillAlive.MainWindowHandle;
+                    if (hwnd == IntPtr.Zero)
+                    {
+                        hwnd = sticky.MainWindowHandle != IntPtr.Zero &&
+                               (resolveWindowHandle is null || IsWindow(sticky.MainWindowHandle))
+                            ? sticky.MainWindowHandle
+                            : resolveWindowHandle?.Invoke(stillAlive.ProcessId) ?? IntPtr.Zero;
+                    }
                     return sticky with
                     {
                         Profile = latestProfile,
@@ -360,7 +432,8 @@ public sealed class GameDetectionManager : IAsyncDisposable
                 fallbackFgPid,
                 ref pendingFullscreenPid,
                 ref pendingFullscreenHits,
-                resolveExecutablePath);
+                resolveExecutablePath,
+                resolveWindowHandle);
             if (fgDetected is not null)
             {
                 return fgDetected;
@@ -380,7 +453,8 @@ public sealed class GameDetectionManager : IAsyncDisposable
         int fgPid,
         ref int pendingFullscreenPid,
         ref int pendingFullscreenHits,
-        Func<int, string?>? resolveExecutablePath)
+        Func<int, string?>? resolveExecutablePath,
+        Func<int, IntPtr>? resolveWindowHandle = null)
     {
         var generic = settings.GameProfiles.FirstOrDefault(g => g.GameId == "generic");
         if (!settings.AutoDetectFullscreenGames || generic is not { RecordingMode: not RecordingMode.Disabled })
@@ -441,11 +515,16 @@ public sealed class GameDetectionManager : IAsyncDisposable
             PostRollSeconds = generic.PostRollSeconds,
             ExecutablePath = exePath
         };
+        var resolvedHwnd = fgHwnd != IntPtr.Zero
+            ? fgHwnd
+            : (fgProc.MainWindowHandle != IntPtr.Zero
+                ? fgProc.MainWindowHandle
+                : resolveWindowHandle?.Invoke(fgProc.ProcessId) ?? IntPtr.Zero);
         return new ActiveGameProcess(
             customProfile,
             fgProc.ProcessId,
             fgProc.ProcessName,
-            fgHwnd != IntPtr.Zero ? fgHwnd : fgProc.MainWindowHandle,
+            resolvedHwnd,
             exePath);
     }
 
@@ -500,6 +579,19 @@ public sealed class GameDetectionManager : IAsyncDisposable
         }
     }
 
+    private static IntPtr SafeGetWindowHandleByPid(int processId)
+    {
+        try
+        {
+            using var proc = Process.GetProcessById(processId);
+            return proc.MainWindowHandle;
+        }
+        catch
+        {
+            return IntPtr.Zero;
+        }
+    }
+
     public static string? TryGetProcessExecutablePath(int processId)
     {
         var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)processId);
@@ -536,6 +628,9 @@ public sealed class GameDetectionManager : IAsyncDisposable
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
 
     public async ValueTask DisposeAsync()
     {
