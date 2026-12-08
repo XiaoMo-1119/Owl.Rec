@@ -186,6 +186,12 @@ internal static class TftShopReviewer
         Action<int>? onPercent,
         CancellationToken ct)
     {
+        var vf =
+            $"fps={SampleRate},scale=w='trunc(iw*1080/ih/2)*2':h=1080:flags=lanczos," +
+            "crop=w='min(iw,1920)':h=1080:x='(iw-ow)/2':y=0," +
+            "pad=w=1920:h=1080:x='(ow-iw)/2':y=0," +
+            $"crop={CropWidth}:{CropHeight}:{CropX}:{CropY},format=gray";
+
         var args = string.Join(" ",
             "-nostdin",
             "-hide_banner",
@@ -194,7 +200,7 @@ internal static class TftShopReviewer
             "-i", $"\"{filePath}\"",
             "-map", "0:v:0",
             "-filter_threads", "1",
-            "-vf", $"\"scale=1920:1080,crop={CropWidth}:{CropHeight}:{CropX}:{CropY},fps={SampleRate},format=gray\"",
+            "-vf", $"\"{vf}\"",
             "-an", "-sn",
             "-threads", "1",
             "-f", "rawvideo",

@@ -213,7 +213,7 @@ export function VideoPlayer({
       ref={containerRef}
       onMouseMove={bumpActivity}
       onMouseLeave={() => playing && setControlsVisible(false)}
-      className={`group/player relative flex-1 min-h-[280px] rounded-md bg-[#05070D] border border-white/[0.1] overflow-hidden flex items-center justify-center shadow-2xl select-none ${
+      className={`group/player relative flex-1 min-h-[320px] rounded-md bg-[#05070D] border border-white/[0.1] overflow-hidden flex items-center justify-center shadow-2xl select-none ${
         isFullscreen ? 'rounded-none border-none' : ''
       }`}
     >
@@ -243,7 +243,7 @@ export function VideoPlayer({
           if (Number.isFinite(d) && d > 0) onLoadedMetadata(d);
         }}
         onTimeUpdate={(e) => onTimeUpdate(e.currentTarget.currentTime)}
-        className={`w-full h-full object-contain cursor-pointer ${isFullscreen ? 'max-h-screen' : 'max-h-[560px]'}`}
+        className={`w-full h-full object-contain cursor-pointer ${isFullscreen ? 'max-h-screen' : 'max-h-[calc(100vh-240px)]'}`}
       />
       {!fileMissing && microphoneSrc && (
         <audio ref={microphoneRef} src={microphoneSrc} preload="metadata" />

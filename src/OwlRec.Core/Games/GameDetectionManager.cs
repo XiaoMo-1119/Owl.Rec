@@ -314,10 +314,16 @@ public sealed class GameDetectionManager : IAsyncDisposable
                 foreach (var procName in profile.ProcessNames)
                 {
                     var cleanName = Path.GetFileNameWithoutExtension(procName);
-                    var match = processes.FirstOrDefault(p =>
-                        string.Equals(p.ProcessName, cleanName, StringComparison.OrdinalIgnoreCase));
+                    var matchingProcs = processes
+                        .Where(p => string.Equals(p.ProcessName, cleanName, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
 
-                    if (match is not null)
+                    if (matchingProcs.Count == 0) continue;
+
+                    ActiveGameProcess? fallbackCandidate = null;
+                    ActiveGameProcess? windowedCandidate = null;
+
+                    foreach (var match in matchingProcs)
                     {
                         var exe = match.ExecutablePath ?? resolveExecutablePath?.Invoke(match.ProcessId);
                         if (IsAutoOrGenericId(profile.GameId) && IsExcludedGenericFullscreenProcess(match.ProcessName, exe))
@@ -329,13 +335,28 @@ public sealed class GameDetectionManager : IAsyncDisposable
                             ? match.MainWindowHandle
                             : resolveWindowHandle?.Invoke(match.ProcessId) ?? IntPtr.Zero;
 
-                        return new ActiveGameProcess(
+                        var candidate = new ActiveGameProcess(
                             profile,
                             match.ProcessId,
                             match.ProcessName,
                             hwnd,
                             exe);
+
+                        // Prefer the active foreground fullscreen PID when multiple instances share a process name
+                        if (fgFullscreenPid.HasValue && match.ProcessId == fgFullscreenPid.Value)
+                        {
+                            return candidate;
+                        }
+
+                        if (hwnd != IntPtr.Zero && windowedCandidate is null)
+                        {
+                            windowedCandidate = candidate;
+                        }
+                        fallbackCandidate ??= candidate;
                     }
+
+                    if (windowedCandidate is not null) return windowedCandidate;
+                    if (fallbackCandidate is not null) return fallbackCandidate;
                 }
             }
 
@@ -584,7 +605,9 @@ public sealed class GameDetectionManager : IAsyncDisposable
         try
         {
             using var proc = Process.GetProcessById(processId);
-            return proc.MainWindowHandle;
+            var main = proc.MainWindowHandle;
+            var best = WgcWindowCapture.ResolveBestWindowHandle(processId, main);
+            return best != IntPtr.Zero ? best : main;
         }
         catch
         {

@@ -423,9 +423,9 @@ public sealed class MonitorLocator
         var winWidth = winRect.Right - winRect.Left;
         var winHeight = winRect.Bottom - winRect.Top;
 
-        return winWidth >= monWidth - 4 &&
-               winHeight >= monHeight - 4 &&
-               winRect.Left <= mi.rcMonitor.Left + 4 &&
-               winRect.Top <= mi.rcMonitor.Top + 4;
+        return winWidth >= monWidth - 8 &&
+               winHeight >= monHeight - 8 &&
+               winRect.Left <= mi.rcMonitor.Left + 8 &&
+               winRect.Top <= mi.rcMonitor.Top + 8;
     }
 }

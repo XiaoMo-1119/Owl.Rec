@@ -25,6 +25,7 @@ import type {
   TftAugmentChoice,
   TftAugmentReview,
   TftAugmentReviewProgress,
+  TftFinalTrait,
   TftPluginInstallProgress,
   TftShopCard,
   TftShopRound,
@@ -374,17 +375,19 @@ function ReanalyzeWarningBox({
 function AnalysisProgressBar({ progress }: { progress: TftAugmentReviewProgress | null }) {
   const { t } = useI18n();
   const percent = Math.max(0, Math.min(100, progress?.percent ?? 0));
-  const stageText = progress?.phase === 'AnalyzingShop'
-    ? t('tftAugment.analyzingShop')
-    : progress?.phase === 'RefiningSelection' && progress.stage
-      ? t('tftAugment.refiningSelection', { stage: progress.stage })
-      : progress?.stage && progress.totalRounds > 0
-        ? t('tftAugment.analyzingStage', {
-            stage: progress.stage,
-            done: Math.min(progress.completedRounds + 1, progress.totalRounds),
-            total: progress.totalRounds,
-          })
-        : t('tftAugment.analyzingGeneric');
+  const stageText = progress?.phase === 'AnalyzingTraits'
+    ? t('tftAugment.analyzingTraits')
+    : progress?.phase === 'AnalyzingShop'
+      ? t('tftAugment.analyzingShop')
+      : progress?.phase === 'RefiningSelection' && progress.stage
+        ? t('tftAugment.refiningSelection', { stage: progress.stage })
+        : progress?.stage && progress.totalRounds > 0
+          ? t('tftAugment.analyzingStage', {
+              stage: progress.stage,
+              done: Math.min(progress.completedRounds + 1, progress.totalRounds),
+              total: progress.totalRounds,
+            })
+          : t('tftAugment.analyzingGeneric');
 
   return (
     <div className="rounded-md border border-[#82DBF7]/25 bg-[#82DBF7]/[0.06] p-2.5 space-y-1.5">
@@ -516,6 +519,103 @@ function ChampionPortraitCard({
             </span>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+function traitTierStyle(style: number): string {
+  switch (style) {
+    case 4:
+    case 5:
+      return 'border-fuchsia-300/60 bg-gradient-to-r from-fuchsia-500/20 via-cyan-400/20 to-amber-300/20 text-white';
+    case 3:
+      return 'border-amber-300/55 bg-amber-400/18 text-amber-100';
+    case 2:
+      return 'border-slate-300/45 bg-slate-300/14 text-slate-100';
+    case 1:
+      return 'border-orange-400/45 bg-orange-500/14 text-orange-200';
+    default:
+      return 'border-white/12 bg-white/[0.03] text-[#9B9C9E]';
+  }
+}
+
+function TraitIcon({
+  trait,
+  mediaServerBaseUrl,
+  size = 16,
+}: {
+  trait: TftFinalTrait;
+  mediaServerBaseUrl: string;
+  size?: number;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const src =
+    trait.iconFile && mediaServerBaseUrl
+      ? `${mediaServerBaseUrl}/tft-trait-icon/${encodeURIComponent(trait.iconFile)}`
+      : null;
+
+  if (!src || failedSrc === src) return null;
+  return (
+    <img
+      src={src}
+      alt={trait.name}
+      style={{ width: size, height: size }}
+      loading="lazy"
+      onError={() => setFailedSrc(src)}
+      className="shrink-0 object-contain opacity-95"
+    />
+  );
+}
+
+function FinalTraitsStrip({
+  traits,
+  mediaServerBaseUrl,
+  onSeek,
+  canSeek,
+  compact = false,
+}: {
+  traits: TftFinalTrait[];
+  mediaServerBaseUrl: string;
+  onSeek: (seconds: number) => void;
+  canSeek: boolean;
+  compact?: boolean;
+}) {
+  const { t } = useI18n();
+  if (!traits || traits.length === 0) return null;
+
+  return (
+    <div className={`rounded-lg border border-white/[0.09] bg-white/[0.025] ${compact ? 'p-2 space-y-1.5' : 'p-3 space-y-2'}`}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-[#CDCECF]">
+          {t('tftTraits.title')}
+        </span>
+        <span className="font-mono-stats text-[10px] text-[#9B9C9E]">
+          {traits.filter((tr) => tr.activeStyle > 0).length} / {traits.length}
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {traits.map((tr) => (
+          <button
+            key={`${tr.apiName}-${tr.name}`}
+            type="button"
+            disabled={!canSeek}
+            onClick={() => onSeek(tr.offsetSeconds)}
+            title={`${tr.name} (${tr.count}${tr.nextBreakpoint ? `/${tr.nextBreakpoint}` : ''})`}
+            className={`inline-flex items-center gap-1.5 rounded-md border font-medium transition-colors cursor-pointer disabled:cursor-default ${
+              compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-1 text-[11px]'
+            } ${traitTierStyle(tr.activeStyle)}`}
+          >
+            <TraitIcon trait={tr} mediaServerBaseUrl={mediaServerBaseUrl} size={compact ? 13 : 16} />
+            <span className="font-mono-stats font-bold">{tr.count}</span>
+            <span className="truncate max-w-[110px]">{tr.name}</span>
+            {tr.source === 'deduced' && (
+              <span className="rounded bg-white/10 px-1 text-[8px] opacity-80">
+                {t('tftTraits.sourceDeduced')}
+              </span>
+            )}
+          </button>
+        ))}
       </div>
     </div>
   );
@@ -1165,6 +1265,16 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
 
       {isAnalyzing && <AnalysisProgressBar progress={progress} />}
 
+      {!isAnalyzing && (review.finalTraits?.length ?? 0) > 0 && (
+        <FinalTraitsStrip
+          traits={review.finalTraits!}
+          mediaServerBaseUrl={mediaServerBaseUrl}
+          onSeek={onSeek}
+          canSeek={canSeek}
+          compact
+        />
+      )}
+
       {!isAnalyzing && (
         <div className="grid grid-cols-2 gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] p-0.5 text-[10px]">
           <button
@@ -1503,6 +1613,15 @@ export function TftAugmentReviewStandaloneView({
         )}
 
         {isAnalyzing && <AnalysisProgressBar progress={progress} />}
+
+        {!isAnalyzing && (review?.finalTraits?.length ?? 0) > 0 && (
+          <FinalTraitsStrip
+            traits={review!.finalTraits!}
+            mediaServerBaseUrl={mediaServerBaseUrl}
+            onSeek={seekClip}
+            canSeek
+          />
+        )}
 
         {!isAnalyzing && review && (
           <div className="inline-flex items-center gap-1 rounded-lg border border-white/[0.09] bg-white/[0.03] p-1 text-xs">

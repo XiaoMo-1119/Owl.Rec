@@ -6,7 +6,7 @@ using OwlRec.Core.Plugins;
 
 namespace OwlRec.Core.Games;
 
-internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
+internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, string? userCacheDir = null)
 {
     private const string FallbackDataDragonBuild = "16.23.1";
     private const string DefaultPluginManifestUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments/manifest.json";
@@ -53,6 +53,16 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
     private string PluginDirectory => Path.GetDirectoryName(path)!;
     private string IconsDirectory => Path.Combine(PluginDirectory, "icons");
     private string ChampionIconsDirectory => Path.Combine(PluginDirectory, "champ-icons");
+    private string UserCacheRoot => !string.IsNullOrWhiteSpace(userCacheDir)
+        ? userCacheDir
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OwlRec", "cache", "tft");
+    private string CacheIconsDirectory => Path.Combine(UserCacheRoot, "icons");
+    private string CacheChampionIconsDirectory => Path.Combine(UserCacheRoot, "champ-icons");
+    private string CacheTraitIconsDirectory => Path.Combine(UserCacheRoot, "trait-icons");
+    private string CacheChampionsPath => Path.Combine(UserCacheRoot, "champions-19.1.json");
+    private string CacheTraitsPath => Path.Combine(UserCacheRoot, "traits-v1.json");
+    private Dictionary<string, string>? _championIconUrlMap;
+    private Dictionary<string, string>? _traitIconUrlMap;
 
     public string PluginDllPath => Path.Combine(PluginDirectory, "OwlRec.Plugin.TftAugments.dll");
     public string PluginManifestPath => Path.Combine(PluginDirectory, "plugin-manifest.json");
@@ -500,14 +510,38 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
 
     public async Task<TftChampionInfo[]> LoadChampionsAsync(CancellationToken ct)
     {
-        if (File.Exists(ChampionsPath))
+        foreach (var candidatePath in new[] { CacheChampionsPath, ChampionsPath })
         {
+            if (!File.Exists(candidatePath)) continue;
             try
             {
                 var loaded = JsonSerializer.Deserialize<TftChampionInfo[]>(
-                    await File.ReadAllTextAsync(ChampionsPath, ct),
+                    await File.ReadAllTextAsync(candidatePath, ct),
                     OwlJsonOptions.Default);
-                if (loaded is { Length: > 0 }) return loaded;
+                if (loaded is { Length: > 0 })
+                {
+                    IndexChampionIconUrls(loaded);
+                    // If cached data already has Traits populated, return immediately; else try enriching once below
+                    if (loaded.Any(c => c.Traits is { Count: > 0 }))
+                    {
+                        return loaded;
+                    }
+                    // Try merging CDragon traits & icon URLs into writable user cache
+                    var (cdragonChamps, cdragonTraits) = await TryDownloadCommunityDragonAsync(ct);
+                    if (cdragonChamps.Count > 0)
+                    {
+                        var merged = MergeChampionData(loaded, cdragonChamps);
+                        IndexChampionIconUrls(merged);
+                        await TrySaveJsonToWritableAsync(ChampionsPath, CacheChampionsPath, merged, ct);
+                        if (cdragonTraits.Count > 0)
+                        {
+                            IndexTraitIconUrls(cdragonTraits);
+                            await TrySaveJsonToWritableAsync(null, CacheTraitsPath, cdragonTraits, ct);
+                        }
+                        return merged;
+                    }
+                    return loaded;
+                }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
@@ -522,20 +556,20 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
             await _installGate.WaitAsync(ct);
             try
             {
-                if (File.Exists(ChampionsPath))
+                var ddChamps = await DownloadAllChampionsAsync(ct);
+                var (cdragonChamps, cdragonTraits) = await TryDownloadCommunityDragonAsync(ct);
+                var merged = MergeChampionData(ddChamps, cdragonChamps);
+                if (merged.Length > 0)
                 {
-                    var cached = JsonSerializer.Deserialize<TftChampionInfo[]>(
-                        await File.ReadAllTextAsync(ChampionsPath, ct),
-                        OwlJsonOptions.Default);
-                    if (cached is { Length: > 0 }) return cached;
+                    IndexChampionIconUrls(merged);
+                    await TrySaveJsonToWritableAsync(ChampionsPath, CacheChampionsPath, merged, ct);
                 }
-
-                var downloaded = await DownloadAllChampionsAsync(ct);
-                if (downloaded.Length > 0)
+                if (cdragonTraits.Count > 0)
                 {
-                    await SaveChampionsAtomicAsync(downloaded, ct);
+                    IndexTraitIconUrls(cdragonTraits);
+                    await TrySaveJsonToWritableAsync(null, CacheTraitsPath, cdragonTraits, ct);
                 }
-                return downloaded;
+                return merged;
             }
             finally
             {
@@ -547,6 +581,286 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
             System.Diagnostics.Debug.WriteLine(ex);
             return [];
         }
+    }
+
+    public async Task<TftTraitCatalogItem[]> LoadTraitsAsync(CancellationToken ct)
+    {
+        if (File.Exists(CacheTraitsPath))
+        {
+            try
+            {
+                var loaded = JsonSerializer.Deserialize<TftTraitCatalogItem[]>(
+                    await File.ReadAllTextAsync(CacheTraitsPath, ct),
+                    OwlJsonOptions.Default);
+                if (loaded is { Length: > 0 })
+                {
+                    IndexTraitIconUrls(loaded);
+                    return loaded;
+                }
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                System.Diagnostics.Debug.WriteLine(ex);
+            }
+        }
+
+        if (!IsInstalled) return [];
+
+        try
+        {
+            var (_, traits) = await TryDownloadCommunityDragonAsync(ct);
+            if (traits.Count > 0)
+            {
+                var arr = traits.ToArray();
+                IndexTraitIconUrls(arr);
+                await TrySaveJsonToWritableAsync(null, CacheTraitsPath, arr, ct);
+                return arr;
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+        }
+        return [];
+    }
+
+    private void IndexChampionIconUrls(IEnumerable<TftChampionInfo> champions)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in champions)
+        {
+            if (!string.IsNullOrWhiteSpace(c.ImageFile) && !string.IsNullOrWhiteSpace(c.IconUrl))
+            {
+                map[c.ImageFile] = c.IconUrl;
+            }
+        }
+        if (map.Count > 0) _championIconUrlMap = map;
+    }
+
+    private void IndexTraitIconUrls(IEnumerable<TftTraitCatalogItem> traits)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var t in traits)
+        {
+            if (!string.IsNullOrWhiteSpace(t.IconFile) && !string.IsNullOrWhiteSpace(t.IconUrl))
+            {
+                map[t.IconFile] = t.IconUrl;
+            }
+        }
+        if (map.Count > 0) _traitIconUrlMap = map;
+    }
+
+    private static async Task TrySaveJsonToWritableAsync<T>(string? primaryPath, string fallbackPath, T data, CancellationToken ct)
+    {
+        var json = JsonSerializer.Serialize(data, OwlJsonOptions.Default);
+        if (!string.IsNullOrWhiteSpace(primaryPath))
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(primaryPath)!);
+                await WriteTextAtomicAsync(primaryPath, json, ct);
+                return;
+            }
+            catch (UnauthorizedAccessException) { }
+            catch (IOException) { }
+        }
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(fallbackPath)!);
+            await WriteTextAtomicAsync(fallbackPath, json, ct);
+        }
+        catch { }
+    }
+
+    private static TftChampionInfo[] MergeChampionData(
+        IReadOnlyList<TftChampionInfo> ddChamps,
+        IReadOnlyList<TftChampionInfo> cdragonChamps)
+    {
+        if (cdragonChamps.Count == 0) return ddChamps.ToArray();
+
+        var cdByLocaleAndName = new Dictionary<string, TftChampionInfo>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in cdragonChamps)
+        {
+            var key = $"{c.Locale}:{Normalize(c.Name)}";
+            cdByLocaleAndName[key] = c;
+        }
+
+        var result = new List<TftChampionInfo>(Math.Max(ddChamps.Count, cdragonChamps.Count));
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var dd in ddChamps)
+        {
+            var key = $"{dd.Locale}:{Normalize(dd.Name)}";
+            seen.Add(key);
+            if (cdByLocaleAndName.TryGetValue(key, out var cd))
+            {
+                result.Add(dd with
+                {
+                    Traits = cd.Traits ?? dd.Traits,
+                    IconUrl = cd.IconUrl ?? dd.IconUrl,
+                    ImageFile = !string.IsNullOrWhiteSpace(dd.ImageFile) ? dd.ImageFile : cd.ImageFile
+                });
+            }
+            else
+            {
+                result.Add(dd);
+            }
+        }
+
+        foreach (var cd in cdragonChamps)
+        {
+            var key = $"{cd.Locale}:{Normalize(cd.Name)}";
+            if (seen.Add(key))
+            {
+                result.Add(cd);
+            }
+        }
+
+        return result.ToArray();
+    }
+
+    private static async Task<(List<TftChampionInfo> Champions, List<TftTraitCatalogItem> Traits)> TryDownloadCommunityDragonAsync(CancellationToken ct)
+    {
+        var allChamps = new List<TftChampionInfo>();
+        var allTraits = new List<TftTraitCatalogItem>();
+        var localeMap = new (string Locale, string CdCode)[]
+        {
+            ("zh_TW", "zh_tw"),
+            ("zh_CN", "zh_cn"),
+            ("en_US", "en_us")
+        };
+
+        using var cdHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        foreach (var (locale, cdCode) in localeMap)
+        {
+            try
+            {
+                var url = $"https://raw.communitydragon.org/latest/cdragon/tft/{cdCode}.json";
+                var json = await cdHttp.GetStringAsync(url, ct);
+                ParseCommunityDragonJson(json, locale, allChamps, allTraits);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                System.Diagnostics.Debug.WriteLine($"CommunityDragon TFT fetch ({cdCode}) skipped: {ex.Message}");
+            }
+        }
+
+        return (allChamps, allTraits);
+    }
+
+    internal static void ParseCommunityDragonJson(
+        string json,
+        string locale,
+        List<TftChampionInfo> championsOut,
+        List<TftTraitCatalogItem> traitsOut)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("setData", out var setData) || setData.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        // Collect champions & traits across the newest active sets (latest 3 setData entries by set number)
+        var setElements = new List<(int SetNum, JsonElement Elem)>();
+        foreach (var entry in setData.EnumerateArray())
+        {
+            var num = entry.TryGetProperty("number", out var nProp) && nProp.TryGetInt32(out var n) ? n : 0;
+            setElements.Add((num, entry));
+        }
+
+        var latestSets = setElements
+            .OrderByDescending(x => x.SetNum)
+            .Take(4)
+            .Select(x => x.Elem);
+
+        var seenChamp = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenTrait = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var setElem in latestSets)
+        {
+            if (setElem.TryGetProperty("traits", out var traitsArr) && traitsArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var t in traitsArr.EnumerateArray())
+                {
+                    var apiName = t.TryGetProperty("apiName", out var a) ? a.GetString()?.Trim() : null;
+                    var name = t.TryGetProperty("name", out var nm) ? nm.GetString()?.Trim() : null;
+                    if (string.IsNullOrWhiteSpace(apiName) || string.IsNullOrWhiteSpace(name)) continue;
+                    if (!seenTrait.Add(apiName)) continue;
+
+                    var iconRaw = t.TryGetProperty("icon", out var ic) ? ic.GetString() : null;
+                    var iconUrl = BuildCommunityDragonAssetUrl(iconRaw);
+                    var iconFile = BuildSafeIconFileName(apiName);
+
+                    var breakpoints = new List<TftTraitBreakpoint>();
+                    if (t.TryGetProperty("effects", out var effArr) && effArr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var eff in effArr.EnumerateArray())
+                        {
+                            var minUnits = eff.TryGetProperty("minUnits", out var mu) && mu.TryGetInt32(out var m) ? m : 0;
+                            var style = eff.TryGetProperty("style", out var st) && st.TryGetInt32(out var s) ? s : 1;
+                            if (minUnits > 0) breakpoints.Add(new TftTraitBreakpoint(minUnits, style));
+                        }
+                    }
+
+                    traitsOut.Add(new TftTraitCatalogItem(
+                        apiName,
+                        name,
+                        locale,
+                        iconFile,
+                        iconUrl,
+                        breakpoints.OrderBy(b => b.MinUnits).ToArray()));
+                }
+            }
+
+            if (setElem.TryGetProperty("champions", out var champsArr) && champsArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var c in champsArr.EnumerateArray())
+                {
+                    var apiName = c.TryGetProperty("apiName", out var a) ? a.GetString()?.Trim() : null;
+                    var name = c.TryGetProperty("name", out var nm) ? nm.GetString()?.Trim() : null;
+                    var cost = c.TryGetProperty("cost", out var co) && co.TryGetInt32(out var cv) ? cv : 0;
+                    if (string.IsNullOrWhiteSpace(apiName) || string.IsNullOrWhiteSpace(name) || cost is < 1 or > 7) continue;
+
+                    var traitsList = new List<string>();
+                    if (c.TryGetProperty("traits", out var trArr) && trArr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var tr in trArr.EnumerateArray())
+                        {
+                            var trName = tr.GetString()?.Trim();
+                            if (!string.IsNullOrWhiteSpace(trName)) traitsList.Add(trName);
+                        }
+                    }
+                    if (traitsList.Count == 0) continue;
+                    if (!seenChamp.Add(Normalize(name))) continue;
+
+                    var iconRaw = c.TryGetProperty("squareIcon", out var sq) ? sq.GetString()
+                        : (c.TryGetProperty("tileIcon", out var ti) ? ti.GetString()
+                            : (c.TryGetProperty("icon", out var ic) ? ic.GetString() : null));
+                    var iconUrl = BuildCommunityDragonAssetUrl(iconRaw);
+                    var iconFile = BuildSafeIconFileName(apiName);
+
+                    championsOut.Add(new TftChampionInfo(apiName, name, cost, locale, iconFile, traitsList.ToArray(), iconUrl));
+                }
+            }
+        }
+    }
+
+    internal static string? BuildCommunityDragonAssetUrl(string? rawAssetPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawAssetPath)) return null;
+        var p = rawAssetPath.Trim().Replace('\\', '/').TrimStart('/');
+        if (p.EndsWith(".tex", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".dds", StringComparison.OrdinalIgnoreCase))
+        {
+            p = p[..^4] + ".png";
+        }
+        return $"https://raw.communitydragon.org/latest/game/{p.ToLowerInvariant()}";
+    }
+
+    private static string BuildSafeIconFileName(string apiName)
+    {
+        var safe = Regex.Replace(apiName, @"[^A-Za-z0-9._+\-]", "_");
+        return $"{safe}.png";
     }
 
     public async Task<bool> EnsureLatestPluginModuleAsync(CancellationToken ct)
@@ -673,31 +987,24 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
             return null;
         }
 
-        var targetPath = Path.Combine(IconsDirectory, imageFile);
-        if (File.Exists(targetPath)) return targetPath;
+        var pluginPath = Path.Combine(IconsDirectory, imageFile);
+        if (File.Exists(pluginPath)) return pluginPath;
+
+        var cachePath = Path.Combine(CacheIconsDirectory, imageFile);
+        if (File.Exists(cachePath)) return cachePath;
 
         await _iconGate.WaitAsync(ct);
         try
         {
-            if (File.Exists(targetPath)) return targetPath;
+            if (File.Exists(pluginPath)) return pluginPath;
+            if (File.Exists(cachePath)) return cachePath;
+
             var build = await ResolveBuildAsync(ct);
             var url = $"https://ddragon.leagueoflegends.com/cdn/{build}/img/tft-augment/{Uri.EscapeDataString(imageFile)}";
             var bytes = await Http.GetByteArrayAsync(url, ct);
             if (bytes.Length == 0) return null;
 
-            await _installGate.WaitAsync(ct);
-            try
-            {
-                if (!IsInstalled) return null;
-                if (File.Exists(targetPath)) return targetPath;
-                Directory.CreateDirectory(IconsDirectory);
-                await WriteBytesAtomicAsync(targetPath, bytes, ct);
-            }
-            finally
-            {
-                _installGate.Release();
-            }
-            return targetPath;
+            return await SaveIconToWritableLocationAsync(IconsDirectory, CacheIconsDirectory, imageFile, bytes, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -717,32 +1024,40 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
             return null;
         }
 
-        var targetPath = Path.Combine(ChampionIconsDirectory, imageFile);
-        if (File.Exists(targetPath)) return targetPath;
+        var pluginPath = Path.Combine(ChampionIconsDirectory, imageFile);
+        if (File.Exists(pluginPath)) return pluginPath;
+
+        var cachePath = Path.Combine(CacheChampionIconsDirectory, imageFile);
+        if (File.Exists(cachePath)) return cachePath;
 
         await _iconGate.WaitAsync(ct);
         try
         {
-            if (File.Exists(targetPath)) return targetPath;
-            var build = await ResolveBuildAsync(ct);
-            var url = $"https://ddragon.leagueoflegends.com/cdn/{build}/img/tft-champion/{Uri.EscapeDataString(imageFile)}";
-            var bytes = await Http.GetByteArrayAsync(url, ct);
-            if (bytes.Length == 0) return null;
+            if (File.Exists(pluginPath)) return pluginPath;
+            if (File.Exists(cachePath)) return cachePath;
 
-            await _installGate.WaitAsync(ct);
-            try
+            byte[]? bytes = null;
+
+            // 1. Try CommunityDragon direct URL if indexed (most reliable for current & revival TFT sets)
+            if (_championIconUrlMap is null)
             {
-                if (!IsInstalled) return null;
-                if (File.Exists(targetPath)) return targetPath;
-                RejectLinkedPackageFolders();
-                Directory.CreateDirectory(ChampionIconsDirectory);
-                await WriteBytesAtomicAsync(targetPath, bytes, ct);
+                _ = await LoadChampionsAsync(ct);
             }
-            finally
+            if (_championIconUrlMap is not null && _championIconUrlMap.TryGetValue(imageFile, out var cdUrl))
             {
-                _installGate.Release();
+                bytes = await TryDownloadBytesAsync(cdUrl, ct);
             }
-            return targetPath;
+
+            // 2. Fallback to Data Dragon tft-champion CDN
+            if (bytes is null or { Length: 0 })
+            {
+                var build = await ResolveBuildAsync(ct);
+                var ddUrl = $"https://ddragon.leagueoflegends.com/cdn/{build}/img/tft-champion/{Uri.EscapeDataString(imageFile)}";
+                bytes = await TryDownloadBytesAsync(ddUrl, ct);
+            }
+
+            if (bytes is null or { Length: 0 }) return null;
+            return await SaveIconToWritableLocationAsync(ChampionIconsDirectory, CacheChampionIconsDirectory, imageFile, bytes, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -753,6 +1068,96 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
         {
             _iconGate.Release();
         }
+    }
+
+    public async Task<string?> EnsureTraitIconAsync(string imageFile, CancellationToken ct = default)
+    {
+        if (!IsInstalled || !ValidIconName(imageFile))
+        {
+            return null;
+        }
+
+        var cachePath = Path.Combine(CacheTraitIconsDirectory, imageFile);
+        if (File.Exists(cachePath)) return cachePath;
+
+        await _iconGate.WaitAsync(ct);
+        try
+        {
+            if (File.Exists(cachePath)) return cachePath;
+
+            if (_traitIconUrlMap is null)
+            {
+                _ = await LoadTraitsAsync(ct);
+            }
+
+            byte[]? bytes = null;
+            if (_traitIconUrlMap is not null && _traitIconUrlMap.TryGetValue(imageFile, out var cdUrl))
+            {
+                bytes = await TryDownloadBytesAsync(cdUrl, ct);
+            }
+
+            if (bytes is null or { Length: 0 }) return null;
+            return await SaveIconToWritableLocationAsync(null, CacheTraitIconsDirectory, imageFile, bytes, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            return null;
+        }
+        finally
+        {
+            _iconGate.Release();
+        }
+    }
+
+    private static async Task<byte[]?> TryDownloadBytesAsync(string url, CancellationToken ct)
+    {
+        try
+        {
+            using var resp = await Http.GetAsync(url, ct);
+            if (!resp.IsSuccessStatusCode) return null;
+            var data = await resp.Content.ReadAsByteArrayAsync(ct);
+            return data.Length > 0 ? data : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async Task<string?> SaveIconToWritableLocationAsync(
+        string? pluginDir,
+        string userCacheDirPath,
+        string imageFile,
+        byte[] bytes,
+        CancellationToken ct)
+    {
+        // Always prefer writable user cache so standard (non-admin) users never hit Program Files UnauthorizedAccessException
+        try
+        {
+            Directory.CreateDirectory(userCacheDirPath);
+            var cacheTarget = Path.Combine(userCacheDirPath, imageFile);
+            await WriteBytesAtomicAsync(cacheTarget, bytes, ct);
+            return cacheTarget;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+        }
+
+        if (!string.IsNullOrWhiteSpace(pluginDir))
+        {
+            try
+            {
+                Directory.CreateDirectory(pluginDir);
+                var pluginTarget = Path.Combine(pluginDir, imageFile);
+                await WriteBytesAtomicAsync(pluginTarget, bytes, ct);
+                return pluginTarget;
+            }
+            catch { }
+        }
+
+        return null;
     }
 
     private static async Task WriteBytesAtomicAsync(string targetPath, byte[] bytes, CancellationToken ct)

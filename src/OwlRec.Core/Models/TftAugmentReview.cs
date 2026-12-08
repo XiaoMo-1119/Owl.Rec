@@ -51,10 +51,21 @@ public sealed record TftShopRound(
     int XpBuyCount = 0,
     int XpGoldSpent = 0);
 
+public sealed record TftFinalTrait(
+    string ApiName,
+    string Name,
+    int Count,
+    int ActiveStyle,
+    int? NextBreakpoint,
+    double OffsetSeconds,
+    string Source,
+    string? IconFile = null);
+
 public sealed record TftAugmentReview(
     string State,
     IReadOnlyList<TftAugmentRound> Rounds,
-    IReadOnlyList<TftShopRound>? ShopRounds = null);
+    IReadOnlyList<TftShopRound>? ShopRounds = null,
+    IReadOnlyList<TftFinalTrait>? FinalTraits = null);
 
 public sealed record TftAugmentReviewProgress(
     string ClipId,

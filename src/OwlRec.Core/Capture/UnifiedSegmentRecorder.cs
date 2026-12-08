@@ -284,8 +284,11 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         {
             // A live FFmpeg process can still be waiting on one of its input pipes.
             var startup = Stopwatch.StartNew();
+            var startupTimeout = _wgcCapture is { Width: >= 2560 }
+                ? TimeSpan.FromSeconds(12)
+                : TimeSpan.FromSeconds(8);
             var hasVideo = false;
-            while (!exit.IsCompleted && startup.Elapsed < TimeSpan.FromSeconds(8))
+            while (!exit.IsCompleted && startup.Elapsed < startupTimeout)
             {
                 hasVideo = Directory.EnumerateFiles(_sessionBufferDir, "seg_*.ts")
                     .Any(path => new FileInfo(path).Length > 0);

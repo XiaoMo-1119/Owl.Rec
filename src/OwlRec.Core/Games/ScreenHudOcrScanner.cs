@@ -124,8 +124,8 @@ internal sealed class ScreenHudOcrScanner : IDisposable
             var region = regions[i];
             var x = clientRect.Left + (int)Math.Round(region.X * clientWidth);
             var y = clientRect.Top + (int)Math.Round(region.Y * clientHeight);
-            var w = Math.Clamp((int)Math.Round(region.Width * clientWidth), 32, 1920);
-            var h = Math.Clamp((int)Math.Round(region.Height * clientHeight), 24, 1080);
+            var w = Math.Clamp((int)Math.Round(region.Width * clientWidth), 32, 3840);
+            var h = Math.Clamp((int)Math.Round(region.Height * clientHeight), 24, 2160);
 
             var captured = TryCaptureRegionBgra(x, y, w, h, out var bgra);
             ulong activeHash = 0;
@@ -168,7 +168,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
             }
 
             _lastRegionHashes[i] = activeHash;
-            var recognized = await RecognizeWithEnhancementAsync(bgra, w, h, region, ct);
+            var recognized = await RecognizeWithEnhancementAsync(bgra, w, h, clientHeight, region, ct);
             _lastRegionTexts[i] = recognized;
             if (!string.IsNullOrWhiteSpace(recognized))
             {
@@ -230,28 +230,51 @@ internal sealed class ScreenHudOcrScanner : IDisposable
         }
     }
 
-    private async Task<string> RecognizeWithEnhancementAsync(byte[] bgra, int width, int height, NormalizedRect region, CancellationToken ct)
+    private async Task<string> RecognizeWithEnhancementAsync(byte[] bgra, int width, int height, int clientHeight, NormalizedRect region, CancellationToken ct)
     {
         var ocrBgra = bgra;
         var ocrW = width;
         var ocrH = height;
+        var resScale = Math.Max(0.5, clientHeight / 1080.0);
 
-        // 3x upscale very compact HUD pills (e.g. 14px TFT stage/level tags); 2x upscale medium regions.
-        if (height < 120 && width < 640)
+        if (resScale >= 1.75)
         {
-            ocrW = width * 3;
-            ocrH = height * 3;
-            ocrBgra = UpscaleNxBgra(bgra, width, height, 3);
+            // 4K (2160p): large HUD regions downscale 2x to 1080p-equivalent text height for faster, crisper Windows OCR;
+            // compact HUD pills already have 2x native pixels so skip blind 3x blowup.
+            if (width > 1200 || height > 420)
+            {
+                ocrBgra = Downscale2xBgra(bgra, width, height, out ocrW, out ocrH);
+            }
         }
-        else if (width < 1100 || height < 360)
+        else if (resScale >= 1.20)
         {
-            ocrW = width * 2;
-            ocrH = height * 2;
-            ocrBgra = Upscale2xBgra(bgra, width, height);
+            // 2K (1440p): upscale only compact HUD pills by 2x; larger regions already have ideal OCR pixel density.
+            if (height < 130 && width < 720)
+            {
+                ocrW = width * 2;
+                ocrH = height * 2;
+                ocrBgra = Upscale2xBgra(bgra, width, height);
+            }
+        }
+        else
+        {
+            // 1080p & below: 3x upscale very compact HUD pills (e.g. 14px TFT stage/level tags); 2x upscale medium regions.
+            if (height < 120 && width < 640)
+            {
+                ocrW = width * 3;
+                ocrH = height * 3;
+                ocrBgra = UpscaleNxBgra(bgra, width, height, 3);
+            }
+            else if (width < 1100 || height < 360)
+            {
+                ocrW = width * 2;
+                ocrH = height * 2;
+                ocrBgra = Upscale2xBgra(bgra, width, height);
+            }
         }
 
         var text = await RecognizeBgraAsync(ocrBgra, ocrW, ocrH, region.PreserveLines, ct, region.DetectOverwatchEliminationBadge);
-        if (!region.EnhanceHudText && CountNonWhitespace(text) >= 2 && (height >= 120 || ContainsDigitOrLetter(text)))
+        if (!region.EnhanceHudText && CountNonWhitespace(text) >= 2 && (ocrH >= 120 || ContainsDigitOrLetter(text)))
         {
             return text;
         }
@@ -262,6 +285,33 @@ internal sealed class ScreenHudOcrScanner : IDisposable
         if (string.IsNullOrWhiteSpace(contrastText) || contrastText == text) return text;
         if (string.IsNullOrWhiteSpace(text)) return contrastText;
         return $"{text}\n{contrastText}";
+    }
+
+    private static byte[] Downscale2xBgra(byte[] src, int srcW, int srcH, out int dstW, out int dstH)
+    {
+        dstW = Math.Max(2, srcW / 2);
+        dstH = Math.Max(2, srcH / 2);
+        var dst = new byte[dstW * dstH * 4];
+        var srcStride = srcW * 4;
+        var dstStride = dstW * 4;
+
+        for (var y = 0; y < dstH; y++)
+        {
+            var sy0 = Math.Min(srcH - 1, y * 2) * srcStride;
+            var sy1 = Math.Min(srcH - 1, y * 2 + 1) * srcStride;
+            var dy = y * dstStride;
+            for (var x = 0; x < dstW; x++)
+            {
+                var sx0 = Math.Min(srcW - 1, x * 2) * 4;
+                var sx1 = Math.Min(srcW - 1, x * 2 + 1) * 4;
+                var d = dy + x * 4;
+                for (var c = 0; c < 4; c++)
+                {
+                    dst[d + c] = (byte)((src[sy0 + sx0 + c] + src[sy0 + sx1 + c] + src[sy1 + sx0 + c] + src[sy1 + sx1 + c]) >> 2);
+                }
+            }
+        }
+        return dst;
     }
 
     private static bool ContainsDigitOrLetter(string? text) =>

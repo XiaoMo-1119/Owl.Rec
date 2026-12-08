@@ -10,6 +10,7 @@ public sealed class AppPaths
     public string ThumbnailsDir => Path.Combine(DataRoot, "thumbnails");
     public string GameIconsDir => Path.Combine(DataRoot, "game_icons");
     public string UpdatesDir => Path.Combine(DataRoot, "updates");
+    public string TftCacheDir => Path.Combine(DataRoot, "cache", "tft");
     internal string TftAugmentPluginDir => Path.Combine(AppContext.BaseDirectory, "Plugins", "tft-augments");
     internal string TftAugmentPluginDllPath => Path.Combine(TftAugmentPluginDir, "OwlRec.Plugin.TftAugments.dll");
     internal string TftAugmentPluginManifestPath => Path.Combine(TftAugmentPluginDir, "plugin-manifest.json");

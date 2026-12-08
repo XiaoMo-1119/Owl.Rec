@@ -214,4 +214,104 @@ public sealed class TftShopReviewTests
         var scoresWithBaseline = TftAugmentReviewer.MatchLeftTotemFrame(after, w, h, templates, null, baseline);
         Assert.True(scoresWithBaseline[0] < 0.05, $"Expected baseline-masked icon to be skipped, got {scoresWithBaseline[0]}");
     }
+
+    [Fact]
+    public void CombinesLeftTraitBarWithCommunityDragonUnitAndEmblemDeduction()
+    {
+        var traits = new TftTraitCatalogItem[]
+        {
+            new("TFT13_Scrap", "拾荒者", "zh_TW", "TFT13_Scrap.png", null, [new(2, 1), new(4, 2), new(6, 3)]),
+            new("TFT13_Enforcer", "執法者", "zh_TW", "TFT13_Enforcer.png", null, [new(2, 1), new(4, 2), new(6, 3)]),
+            new("TFT13_Ambusher", "伏擊者", "zh_TW", "TFT13_Ambusher.png", null, [new(2, 1), new(4, 3)]),
+        };
+
+        var champions = new TftChampionInfo[]
+        {
+            new("TFT13_Ekko", "艾克", 4, "zh_TW", "TFT13_Ekko.png", ["拾荒者", "伏擊者"]),
+            new("TFT13_Powder", "爆爆", 1, "zh_TW", "TFT13_Powder.png", ["拾荒者", "伏擊者"]),
+            new("TFT13_Caitlyn", "凱特琳", 5, "zh_TW", "TFT13_Caitlyn.png", ["執法者"]),
+            new("TFT13_Vi", "菲艾", 4, "zh_TW", "TFT13_Vi.png", ["執法者"]),
+        };
+
+        var augmentRounds = new TftAugmentRound[]
+        {
+            new("3-2", 600, [], new TftAugmentChoice("執法者之徽", "獲得 1 個執法者紋章", 605, null, "emblem"))
+        };
+
+        var shopRounds = new TftShopRound[]
+        {
+            new("5-1", 1200, 8, 30, 10, 2, 4, 20, false,
+            [
+                new(1205, 20, 0, false,
+                [
+                    new(1, "艾克", 4, true),
+                    new(2, "爆爆", 1, true),
+                    new(3, "凱特琳", 5, true),
+                    new(4, "菲艾", 4, true),
+                ])
+            ],
+            [
+                new("艾克", 2, 4, 1210, "shop")
+            ])
+        };
+
+        // Suppose left bar captured 拾荒者 (2) and 執法者 (4), while 伏擊者 (2) was collapsed below the 2+ overflow!
+        var leftBar = new TftTraitsReviewer.LeftBarTraitObservation[]
+        {
+            new("拾荒者", 2, 1400),
+            new("執法者", 4, 1400),
+        };
+
+        var finalTraits = TftTraitsReviewer.CombineFinalTraits(
+            leftBar, augmentRounds, shopRounds, champions, traits, fallbackOffsetSeconds: 1410);
+
+        // 執法者 = 4 (Silver style 2, both)
+        var enforcer = Assert.Single(finalTraits, t => t.ApiName == "TFT13_Enforcer");
+        Assert.Equal(4, enforcer.Count);
+        Assert.Equal(2, enforcer.ActiveStyle);
+        Assert.Equal("both", enforcer.Source);
+
+        // 伏擊者 = 2 (deduced from Ekko + Powder, bypassing left bar collapse!)
+        var ambusher = Assert.Single(finalTraits, t => t.ApiName == "TFT13_Ambusher");
+        Assert.Equal(2, ambusher.Count);
+        Assert.Equal(1, ambusher.ActiveStyle);
+        Assert.Equal("deduced", ambusher.Source);
+    }
+
+    [Fact]
+    public void GameDetectionPrefersWindowedPidOverHeadlessBootstrapperWithSameProcessName()
+    {
+        var settings = new AppSettings();
+        settings.GameProfiles.Add(new GameProfile
+        {
+            GameId = "custom_multi",
+            DisplayName = "MultiProc Game",
+            ProcessNames = ["GameClient"],
+            RecordingMode = RecordingMode.FullGame,
+            ModeConfirmed = true
+        });
+
+        var snapshots = new List<GameDetectionManager.ProcessSnapshot>
+        {
+            new(1001, "GameClient", IntPtr.Zero), // Headless helper / bootstrapper
+            new(2002, "GameClient", IntPtr.Zero), // Actual game window PID
+        };
+
+        var pendingPid = 0;
+        var pendingHits = 0;
+        var detected = GameDetectionManager.DetectFromSnapshots(
+            settings,
+            snapshots,
+            sticky: null,
+            fgHwnd: IntPtr.Zero,
+            fgFullscreenPid: null,
+            ref pendingPid,
+            ref pendingHits,
+            resolveExecutablePath: _ => @"C:\Games\MultiProc\GameClient.exe",
+            resolveWindowHandle: pid => pid == 2002 ? new IntPtr(0x12345) : IntPtr.Zero);
+
+        Assert.NotNull(detected);
+        Assert.Equal(2002, detected.ProcessId);
+        Assert.Equal(new IntPtr(0x12345), detected.MainWindowHandle);
+    }
 }

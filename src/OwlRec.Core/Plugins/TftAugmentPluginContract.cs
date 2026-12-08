@@ -10,12 +10,24 @@ public sealed record TftAugmentCardInfo(
     string? ImageFile = null,
     string? Category = null);
 
+public sealed record TftTraitBreakpoint(int MinUnits, int Style);
+
+public sealed record TftTraitCatalogItem(
+    string ApiName,
+    string Name,
+    string Locale,
+    string? IconFile = null,
+    string? IconUrl = null,
+    IReadOnlyList<TftTraitBreakpoint>? Breakpoints = null);
+
 public sealed record TftChampionInfo(
     string Id,
     string Name,
     int Cost,
     string Locale,
-    string? ImageFile = null);
+    string? ImageFile = null,
+    IReadOnlyList<string>? Traits = null,
+    string? IconUrl = null);
 
 public sealed record TftPluginInstallProgress(
     string Phase,
@@ -49,6 +61,17 @@ public interface ITftAugmentAnalyzer
         CancellationToken ct,
         Action<TftAugmentReviewProgress>? onProgress = null) =>
         AnalyzeAsync(clip, ffmpegPath, cards, iconsDirectory, ct, onProgress);
+
+    Task<TftAugmentReview> AnalyzeAsync(
+        ClipRecord clip,
+        string ffmpegPath,
+        IReadOnlyList<TftAugmentCardInfo> cards,
+        IReadOnlyList<TftChampionInfo> champions,
+        IReadOnlyList<TftTraitCatalogItem> traits,
+        string? iconsDirectory,
+        CancellationToken ct,
+        Action<TftAugmentReviewProgress>? onProgress = null) =>
+        AnalyzeAsync(clip, ffmpegPath, cards, champions, iconsDirectory, ct, onProgress);
 }
 
 public static class TftAugmentEvents

@@ -241,6 +241,17 @@ export interface TftShopRound {
   xpGoldSpent?: number;
 }
 
+export interface TftFinalTrait {
+  apiName: string;
+  name: string;
+  count: number;
+  activeStyle: number;
+  nextBreakpoint?: number | null;
+  offsetSeconds: number;
+  source: 'left_bar' | 'deduced' | 'both' | string;
+  iconFile?: string | null;
+}
+
 export interface TftAugmentReview {
   state: 'Queued' | 'Ready' | 'Failed' | 'OcrUnavailable';
   rounds: {
@@ -250,6 +261,7 @@ export interface TftAugmentReview {
     selected: TftAugmentChoice | null;
   }[];
   shopRounds?: TftShopRound[] | null;
+  finalTraits?: TftFinalTrait[] | null;
 }
 
 export interface StorageMigrationProgress {

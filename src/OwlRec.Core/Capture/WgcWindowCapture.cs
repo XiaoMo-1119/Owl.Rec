@@ -261,7 +261,7 @@ public sealed class WgcWindowCapture : IAsyncDisposable
 
             var pipeName = $"owlrec_wgc_{Guid.NewGuid():N}";
             PipePath = $@"\\.\pipe\{pipeName}";
-            var pipeBufferBytes = Math.Clamp(frameBytes * 2, 2 * 1024 * 1024, 16 * 1024 * 1024);
+            var pipeBufferBytes = Math.Clamp(frameBytes * 2, 2 * 1024 * 1024, 96 * 1024 * 1024);
             _pipeServer = new NamedPipeServerStream(
                 pipeName,
                 PipeDirection.Out,

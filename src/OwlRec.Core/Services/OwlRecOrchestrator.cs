@@ -134,7 +134,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         _settings = _settingsStore.Load();
         _editorProjectStore = new EditorProjectStore(_paths);
         _clipRepo = new SqliteClipRepository(_paths.DatabasePath);
-        _tftAugmentCatalog = new TftAugmentCatalog(_paths.TftAugmentCatalogPath, _paths.LegacyTftAugmentCatalogPath);
+        _tftAugmentCatalog = new TftAugmentCatalog(_paths.TftAugmentCatalogPath, _paths.LegacyTftAugmentCatalogPath, _paths.TftCacheDir);
         _quotaCleaner = new StorageQuotaCleaner(_clipRepo);
         _ffmpegProvisioner = new FfmpegProvisioner(_paths);
         _encoderProber = new EncoderProber();
@@ -3378,6 +3378,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public Task<string?> EnsureTftChampionIconAsync(string imageFile, CancellationToken ct = default) =>
         _tftAugmentCatalog.EnsureChampionIconAsync(imageFile, ct);
 
+    public Task<string?> EnsureTftTraitIconAsync(string imageFile, CancellationToken ct = default) =>
+        _tftAugmentCatalog.EnsureTraitIconAsync(imageFile, ct);
+
     public async Task<TftAugmentReview?> GetEnrichedTftAugmentReviewAsync(string clipId, CancellationToken ct = default)
     {
         var review = await _clipRepo.GetTftAugmentReviewAsync(clipId);
@@ -3589,7 +3592,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 {
                     var cards = await _tftAugmentCatalog.LoadAsync(ct);
                     var champions = await _tftAugmentCatalog.LoadChampionsAsync(ct);
+                    var traits = await _tftAugmentCatalog.LoadTraitsAsync(ct);
                     _tftCatalogLookupCache = null;
+                    _tftChampionImageLookupCache = null;
                     var cardInfos = cards
                         .Select(c => new TftAugmentCardInfo(c.Id, c.Name, c.Description, c.Locale, c.ImageFile, c.Category))
                         .ToArray();
@@ -3598,6 +3603,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                         ffmpeg,
                         cardInfos,
                         champions,
+                        traits,
                         _tftAugmentCatalog.IconsDirectoryPath,
                         ct,
                         progress =>
