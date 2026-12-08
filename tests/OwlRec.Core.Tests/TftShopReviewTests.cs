@@ -216,7 +216,7 @@ public sealed class TftShopReviewTests
     }
 
     [Fact]
-    public void CombinesLeftTraitBarWithCommunityDragonUnitAndEmblemDeduction()
+    public void ReadableSidebarWinsOverConflictingShopAndEmblemEvidence()
     {
         var traits = new TftTraitCatalogItem[]
         {
@@ -255,27 +255,31 @@ public sealed class TftShopReviewTests
             ])
         };
 
-        // Suppose left bar captured 拾荒者 (2) and 執法者 (4), while 伏擊者 (2) was collapsed below the 2+ overflow!
-        var leftBar = new TftTraitsReviewer.LeftBarTraitObservation[]
-        {
-            new("拾荒者", 2, 1400),
-            new("執法者", 4, 1400),
-        };
+        var leftBar = new[] { new TftTraitsReviewer.LeftBarTraitObservation(traits[0].Name, 1, 1210) };
+        var result = TftTraitsReviewer.CombineFinalTraits(leftBar, augmentRounds, shopRounds, champions, traits, 1220);
+        var row = Assert.Single(result);
+        Assert.Equal(traits[0].ApiName, row.ApiName);
+        Assert.Equal(1, row.Count);
+        Assert.Equal(0, row.ActiveStyle);
+        Assert.Equal("left_bar", row.Source);
+        Assert.Equal(result.ToArray(), TftCompMatcher.SupplementDeducedTraits(result, augmentRounds, shopRounds, champions, traits, 1220).ToArray());
 
-        var finalTraits = TftTraitsReviewer.CombineFinalTraits(
-            leftBar, augmentRounds, shopRounds, champions, traits, fallbackOffsetSeconds: 1410);
+        // A purchase (or emblem in inventory) alone is not final-board evidence.
+        Assert.Empty(TftTraitsReviewer.CombineFinalTraits([], augmentRounds, shopRounds, champions, traits, 1220));
 
-        // 執法者 = 4 (Silver style 2, both)
-        var enforcer = Assert.Single(finalTraits, t => t.ApiName == "TFT13_Enforcer");
-        Assert.Equal(4, enforcer.Count);
-        Assert.Equal(2, enforcer.ActiveStyle);
-        Assert.Equal("both", enforcer.Source);
-
-        // 伏擊者 = 2 (deduced from Ekko + Powder, bypassing left bar collapse!)
-        var ambusher = Assert.Single(finalTraits, t => t.ApiName == "TFT13_Ambusher");
-        Assert.Equal(2, ambusher.Count);
-        Assert.Equal(1, ambusher.ActiveStyle);
-        Assert.Equal("deduced", ambusher.Source);
+        var recent = shopRounds[0] with { StarHits = [new(champions[0].Name, 2, 4, 1210, "event"),
+            new(champions[1].Name, 2, 1, 1215, "event"), new(champions[0].Name, 3, 4, 1218, "event")] };
+        var shopOnly = recent with { StarHits = recent.StarHits.Select(h => h with { Source = "shop" }).ToArray() };
+        Assert.Empty(TftTraitsReviewer.CombineFinalTraits([], augmentRounds, [shopOnly], champions, traits, 1220));
+        var uncertain = new[] { leftBar[0], leftBar[0] with { Count = 4, OffsetSeconds = 1215 } };
+        var fallback = TftTraitsReviewer.CombineFinalTraits(uncertain, augmentRounds, [recent], champions, traits, 1220);
+        Assert.Equal(2, fallback.Count);
+        Assert.All(fallback, t => { Assert.Equal("deduced", t.Source); Assert.Equal(2, t.Count); });
+        Assert.Equal(fallback.ToArray(), TftCompMatcher.SupplementDeducedTraits([], augmentRounds, [recent], champions, traits, 1220).ToArray());
+        var clip = new ClipRecord { DurationSeconds = 1500, Events = [
+            new("e", "clip", TimelineEventType.MissionEnd, "end", 1220, DateTimeOffset.UnixEpoch)] };
+        Assert.Equal(fallback.ToArray(), TftCompMatcher.SupplementDeducedTraits([], augmentRounds, [recent], champions, traits, HostTraitEvidence.FinalBoardAnchor(clip)).ToArray());
+        Assert.Empty(TftTraitsReviewer.CombineFinalTraits([], augmentRounds, [recent], champions, traits, 1500));
     }
 
     [Fact]

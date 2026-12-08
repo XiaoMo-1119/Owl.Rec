@@ -203,6 +203,8 @@ public sealed record TftAugmentReview
     public IReadOnlyList<TftShopRound>? ShopRounds { get; init; }
     public IReadOnlyList<TftFinalTrait>? FinalTraits { get; init; }
     public TftDetectedComp? DetectedComp { get; init; }
+    public string? CompCatalogProvider { get; init; }
+    public string? CompCatalogStatus { get; init; }
 }
 
 public sealed record TftAugmentReviewProgress(

@@ -934,6 +934,8 @@ export function GamesPage({
               {gid === 'tft' && (
                 <TftAugmentSettings
                   enabled={settings.tftAugmentReviewEnabled === true}
+                  compSource={settings.tftCompSource ?? 'chokomkp'}
+                  onCompSource={(tftCompSource) => onSaveSettings((prev) => ({ ...prev, tftCompSource }))}
                   rerollHotkey={settings.tftRerollHotkey ?? 'D'}
                   buyXpHotkey={settings.tftBuyXpHotkey ?? 'F'}
                   onEnable={(enabled) => onSaveSettings((prev) => ({ ...prev, tftAugmentReviewEnabled: enabled }))}

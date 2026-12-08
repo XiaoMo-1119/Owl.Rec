@@ -3716,7 +3716,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     var cards = await _tftAugmentCatalog.LoadAsync(ct);
                     var champions = await _tftAugmentCatalog.LoadChampionsAsync(ct);
                     var traits = await _tftAugmentCatalog.LoadTraitsAsync(ct);
-                    var comps = await _tftAugmentCatalog.LoadCompsAsync(ct);
+                    var catalog = await _tftAugmentCatalog.LoadCompsAsync(_settings.TftCompSource, champions, ct);
+                    var comps = catalog.Entries;
                     _tftCatalogLookupCache = null;
                     _tftChampionImageLookupCache = null;
                     var cardInfos = cards
@@ -3741,7 +3742,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                                 IncludeAugments: scope.IncludeAugments && partial.Rounds.Count > 0,
                                 IncludeShop: scope.IncludeShop && partial.ShopRounds is not null,
                                 IncludeTraits: scope.IncludeTraits && partial.FinalTraits is not null);
-                            var mergedPartial = MergeTftReviewWithScope(existingReview, partial with { State = "Queued" }, partialScope);
+                            var mergedPartial = MergeTftReviewWithScope(existingReview, partial with { State = "Queued" }, partialScope) with { DetectedComp = null };
                             if (mergedPartial.FinalTraits is { Count: > 0 } || (mergedPartial.ShopRounds is { Count: > 0 } && scope.IncludeTraits))
                             {
                                 var supTraits = TftCompMatcher.SupplementDeducedTraits(
@@ -3750,7 +3751,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                                     mergedPartial.ShopRounds,
                                     champions,
                                     traits,
-                                    clip.DurationSeconds);
+                                    HostTraitEvidence.FinalBoardAnchor(clip));
                                 var partialComp = TftCompMatcher.MatchBestComp(
                                     supTraits,
                                     mergedPartial.ShopRounds,
@@ -3761,9 +3762,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                                 mergedPartial = mergedPartial with
                                 {
                                     FinalTraits = supTraits,
-                                    DetectedComp = partialComp ?? mergedPartial.DetectedComp
+                                    DetectedComp = partialComp
                                 };
                             }
+                            mergedPartial = mergedPartial with { CompCatalogProvider = catalog.Provider, CompCatalogStatus = catalog.Status };
                             _inProgressTftReviews[id] = mergedPartial;
                             _ = Task.Run(() => _tftAugmentCatalog.PrewarmReviewIconsAsync(mergedPartial, CancellationToken.None));
                             TftAugmentReviewUpdated?.Invoke(id);
@@ -3775,7 +3777,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                             TftAugmentReviewProgressChanged?.Invoke(progress);
                         });
 
-                    result = MergeTftReviewWithScope(existingReview, result, scope);
+                    result = MergeTftReviewWithScope(existingReview, result, scope) with
+                    {
+                        CompCatalogProvider = catalog.Provider, CompCatalogStatus = catalog.Status, DetectedComp = null
+                    };
 
                     if (scope.IncludeTraits || result.FinalTraits is { Count: > 0 } || result.ShopRounds is { Count: > 0 })
                     {
@@ -3785,7 +3790,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                             result.ShopRounds,
                             champions,
                             traits,
-                            clip.DurationSeconds);
+                            HostTraitEvidence.FinalBoardAnchor(clip));
                         var detectedComp = TftCompMatcher.MatchBestComp(
                             supplementedTraits,
                             result.ShopRounds,
@@ -3796,7 +3801,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                         result = result with
                         {
                             FinalTraits = supplementedTraits,
-                            DetectedComp = detectedComp ?? result.DetectedComp
+                            DetectedComp = detectedComp
                         };
                     }
                 }
@@ -3809,7 +3814,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
             ct.ThrowIfCancellationRequested();
             await _clipRepo.SaveTftAugmentReviewAsync(id, result, ct);
-            await TryApplyTftAutoCompTitleAsync(clip, result.DetectedComp, ct);
+            await TryApplyTftAutoCompTitleAsync(clip, result.DetectedComp, result.FinalTraits, ct);
             _pendingTftReviewScopes.TryRemove(id, out _);
             _inProgressTftReviews.TryRemove(id, out _);
             _ = Task.Run(() => _tftAugmentCatalog.PrewarmReviewIconsAsync(result, CancellationToken.None));
@@ -3833,7 +3838,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
-    private async Task TryApplyTftAutoCompTitleAsync(ClipRecord clip, TftDetectedComp? comp, CancellationToken ct)
+    private async Task TryApplyTftAutoCompTitleAsync(ClipRecord clip, TftDetectedComp? comp, IReadOnlyList<TftFinalTrait>? evidence, CancellationToken ct)
     {
         try
         {
@@ -3841,7 +3846,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             var freshClip = await _clipRepo.GetClipByIdAsync(clip.Id, ct);
             if (freshClip is null || freshClip.DeletedAtUtc.HasValue) return;
 
-            var autoTitle = TftCompMatcher.TryBuildAutoCompTitle(freshClip, comp);
+            var autoTitle = TftCompMatcher.TryBuildAutoCompTitle(freshClip, comp, evidence);
             if (string.IsNullOrWhiteSpace(autoTitle)) return;
 
             var meta = freshClip.Metadata ?? new ClipMetadata();

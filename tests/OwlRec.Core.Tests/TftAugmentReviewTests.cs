@@ -899,7 +899,7 @@ public sealed class TftAugmentReviewTests
     }
 
     [Fact]
-    public void ParseLeftBarOcrTextHandlesSpacedCjkAndActiveBreakpointFallback()
+    public void ParseLeftBarOcrTextHandlesSpacedCjkWithoutInventingBreakpointCounts()
     {
         var traits = new[]
         {
@@ -917,7 +917,7 @@ public sealed class TftAugmentReviewTests
         var parsed = TftTraitsReviewer.ParseLeftBarOcrText(ocr, traits, 1100.0);
 
         Assert.Contains(parsed, o => o.TraitName == "要不要來首安可曲" && o.Count == 2);
-        Assert.Contains(parsed, o => o.TraitName == "奧術大師" && o.Count == 2);
+        Assert.DoesNotContain(parsed, o => o.TraitName == "奧術大師");
         Assert.Equal(4, TftTraitsReviewer.DecodeRepeatedPillDigits("44 4 4", 8));
         Assert.Equal(2, TftTraitsReviewer.DecodeRepeatedPillDigits("2222", 8));
         Assert.Equal(10, TftTraitsReviewer.DecodeRepeatedPillDigits("10 10 10 10", 14));
@@ -1001,7 +1001,28 @@ public sealed class TftAugmentReviewTests
     }
 
     [Fact]
-    public void SupplementDeducedTraitsCapturesHiddenCollapsedTraits()
+    public void NoisyCountsAndAmbiguousTraitNamesRemainUnknown()
+    {
+        TftTraitCatalogItem[] traits = [new("A", "Jazz", "en_US", null), new("B", "Jaxx", "en_US", null), new("C", "Jaxz", "en_US", null)];
+        Assert.Empty(TftTraitsReviewer.ParseLeftBarOcrText("Jazz", traits, 10));
+        Assert.Empty(TftTraitsReviewer.ParseLeftBarOcrText("Jazz\n1/2\nJaxx", traits, 10));
+        Assert.Empty(TftTraitsReviewer.ParseLeftBarOcrText("Jazz 2 > 4 > 6", traits, 10));
+        Assert.Empty(TftTraitsReviewer.ParseLeftBarOcrText("3 Jax", traits, 10));
+        TftTraitCatalogItem[] aliasTraits = [new("Eight", "8位元", "zh_TW", null, null, null, ["8-Bit"])];
+        Assert.Empty(TftTraitsReviewer.ParseLeftBarOcrText("8-Bit", aliasTraits, 10));
+        Assert.Contains(TftTraitsReviewer.ParseLeftBarOcrText("3 8-Bit", aliasTraits, 10), t => t.Count == 3);
+        Assert.Null(TftTraitsReviewer.DecodeRepeatedPillDigits("2 2 4 4", 8));
+        Assert.Null(TftTraitsReviewer.DecodeRepeatedPillDigits("10 10 12 12", 14));
+        Assert.Null(TftTraitsReviewer.DecodeRepeatedPillDigits("|", 3));
+        var row = new TftTraitsReviewer.LeftBarTraitObservation("Jazz", 3, 10);
+        var counts = new[] { row, row, row with { OffsetSeconds = 16 }, row with { Count = 6, OffsetSeconds = 22 } };
+        var result = Assert.Single(TftTraitsReviewer.CombineFinalTraits(counts, [], [], [], traits, 25));
+        Assert.Equal(3, result.Count);
+        Assert.Equal(16.0, result.OffsetSeconds);
+    }
+
+    [Fact]
+    public void HostDoesNotSupplementAReadableSidebar()
     {
         var traits = new[]
         {
@@ -1031,11 +1052,12 @@ public sealed class TftAugmentReviewTests
         };
 
         var supplemented = TftCompMatcher.SupplementDeducedTraits(visibleLeftBar, [], shopRounds, champions, traits, 1200.0);
-        Assert.Contains(supplemented, t => t.ApiName == "DA_Jazz19" && t.Count == 3);
-        var hidden = Assert.Single(supplemented, t => t.ApiName == "DA_Frontman19");
-        Assert.Equal(2, hidden.Count);
-        Assert.Equal("deduced", hidden.Source);
-        Assert.Equal(1, hidden.ActiveStyle);
+        Assert.Equal(visibleLeftBar, supplemented.ToArray());
+        // A previous release mixed OCR and estimates. Do not increase its count, erase
+        // its ambiguous provenance, or retain deduced-only rows alongside readable ones.
+        var legacy = visibleLeftBar[0] with { Source = "both" };
+        var mixed = new[] { legacy, legacy with { ApiName = "DA_Frontman19", Source = "deduced" } };
+        Assert.Equal(legacy, Assert.Single(TftCompMatcher.SupplementDeducedTraits(mixed, [], shopRounds, champions, traits, 620)));
     }
 
     [Fact]
@@ -1102,14 +1124,17 @@ public sealed class TftAugmentReviewTests
     {
         var comp = new TftDetectedComp("金絲貓", "A", 0.89, "chokomkp", "s19pbe_encore_yuumi", "https://chokomkp.com/s19/");
 
+        TftFinalTrait[] verified = [new("Jazz", "Jazz", 3, 2, null, 1200, "left_bar")];
         var defaultClip = new ClipRecord
         {
             Id = "c1",
             GameId = "tft",
             Title = "聯盟戰棋 · 第 1 名 · 前四勝出"
         };
-        Assert.Equal("金絲貓 · 第 1 名", TftCompMatcher.TryBuildAutoCompTitle(defaultClip, comp));
+        Assert.Equal("金絲貓 · 第 1 名", TftCompMatcher.TryBuildAutoCompTitle(defaultClip, comp, verified));
 
+        Assert.Null(TftCompMatcher.TryBuildAutoCompTitle(defaultClip, comp, [verified[0] with { Source = "both" }]));
+        Assert.Null(TftCompMatcher.TryBuildAutoCompTitle(defaultClip, comp, [verified[0] with { Source = "deduced" }]));
         var prevAutoClip = new ClipRecord
         {
             Id = "c2",
@@ -1117,7 +1142,7 @@ public sealed class TftAugmentReviewTests
             Title = "4 古典樂 · 2 爵士樂",
             Metadata = new ClipMetadata { TftAutoCompTitle = "4 古典樂 · 2 爵士樂" }
         };
-        Assert.Equal("金絲貓", TftCompMatcher.TryBuildAutoCompTitle(prevAutoClip, comp));
+        Assert.Equal("金絲貓", TftCompMatcher.TryBuildAutoCompTitle(prevAutoClip, comp, verified));
 
         var manualClip = new ClipRecord
         {
@@ -1126,6 +1151,6 @@ public sealed class TftAugmentReviewTests
             Title = "神抽三星悠咪逆轉吃雞",
             Metadata = new ClipMetadata { TftAutoCompTitle = "4 古典樂 · 2 爵士樂" }
         };
-        Assert.Null(TftCompMatcher.TryBuildAutoCompTitle(manualClip, comp));
+        Assert.Null(TftCompMatcher.TryBuildAutoCompTitle(manualClip, comp, verified));
     }
 }

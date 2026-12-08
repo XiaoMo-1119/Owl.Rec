@@ -5,10 +5,13 @@
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);OWL_TFT_PLUGIN</DefineConstants>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Compile fallback locally: independently updated plugins must not require a new host method. -->
+    <Compile Include="..\OwlRec.Core\Games\TftTraitEvidence.cs" Link="TftTraitEvidence.cs" />
     <ProjectReference Include="..\OwlRec.Core\OwlRec.Core.csproj">
       <Private>false</Private>
       <ExcludeAssets>runtime</ExcludeAssets>

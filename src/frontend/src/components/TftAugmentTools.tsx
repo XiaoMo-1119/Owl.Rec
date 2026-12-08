@@ -114,12 +114,16 @@ function TftHotkeyCaptureButton({
 
 export function TftAugmentSettings({
   enabled,
+  compSource,
+  onCompSource,
   rerollHotkey = 'D',
   buyXpHotkey = 'F',
   onEnable,
   onUpdateHotkeys,
 }: {
   enabled: boolean;
+  compSource: 'chokomkp' | 'tftacademy';
+  onCompSource: (value: 'chokomkp' | 'tftacademy') => Promise<void>;
   rerollHotkey?: string;
   buyXpHotkey?: string;
   onEnable: (value: boolean) => Promise<void>;
@@ -213,6 +217,17 @@ export function TftAugmentSettings({
           </div>
         </div>
       )}
+      <label className="flex items-center gap-2 text-xs text-[#E8E8E8]">
+        {t('tftComp.source')}
+        <select value={compSource} className="rounded bg-[#232426] px-2 py-1" onChange={event => {
+          const source = event.currentTarget.value;
+          if (source === 'chokomkp' || source === 'tftacademy') void onCompSource(source);
+        }}>
+          <option value="chokomkp">Chokomkp.com</option>
+          <option value="tftacademy">TFTAcademy</option>
+        </select>
+      </label>
+      <p className="text-[10px] text-[#9B9C9E]">{t('tftComp.nextReview')}</p>
       {onUpdateHotkeys && (
         <div className="space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.02] p-2.5">
           <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#E8E8E8]">
@@ -934,6 +949,8 @@ function compTierBadgeStyle(tier?: string | null): string {
 }
 
 function FinalTraitsStrip({
+  catalogProvider,
+  catalogStatus,
   traits,
   detectedComp,
   mediaServerBaseUrl,
@@ -944,6 +961,8 @@ function FinalTraitsStrip({
   onQuickScan,
   scanning = false,
 }: {
+  catalogProvider?: TftAugmentReview['compCatalogProvider'];
+  catalogStatus?: TftAugmentReview['compCatalogStatus'];
   traits: TftFinalTrait[];
   detectedComp?: TftDetectedComp | null;
   mediaServerBaseUrl: string;
@@ -956,7 +975,7 @@ function FinalTraitsStrip({
 }) {
   const { t } = useI18n();
   const hasTraits = Array.isArray(traits) && traits.length > 0;
-  if (!hasTraits && !detectedComp && !showEmpty) return null;
+  if (!hasTraits && !detectedComp && !showEmpty && !catalogStatus) return null;
 
   return (
     <div className={`rounded-lg border border-white/[0.09] bg-white/[0.025] ${compact ? 'p-2 space-y-1.5' : 'p-3 space-y-2'}`}>
@@ -984,6 +1003,9 @@ function FinalTraitsStrip({
         </div>
       </div>
 
+      {catalogProvider && catalogStatus && (
+        <p className="text-[10px] text-[#CDCECF]">{catalogProvider === 'tftacademy' ? 'TFTAcademy' : 'Chokomkp.com'} · {t(`tftComp.${catalogStatus}`)}</p>
+      )}
       {detectedComp && (
         <div className={`flex items-center justify-between gap-2 rounded-md border border-[#F5D08A]/30 bg-gradient-to-r from-[#F5D08A]/[0.11] via-[#A6B0F2]/[0.08] to-transparent ${compact ? 'px-2 py-1' : 'px-2.5 py-1.5'}`}>
           <div className="flex min-w-0 items-center gap-1.5">
@@ -993,7 +1015,7 @@ function FinalTraitsStrip({
               </span>
             )}
             <span className="shrink-0 text-[10px] text-[#CDCECF]/80">
-              {t('tftTraits.detectedComp')}
+              {t(detectedComp.source === 'traits' ? 'tftComp.traitLabel' : 'tftTraits.detectedComp')}
             </span>
             <span className={`truncate font-bold text-[#FFF3D1] ${compact ? 'text-[11px]' : 'text-xs'}`}>
               {detectedComp.name}
@@ -1006,7 +1028,7 @@ function FinalTraitsStrip({
               title={detectedComp.url}
               className="inline-flex shrink-0 items-center gap-1 rounded border border-white/15 bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-[#82DBF7] hover:bg-white/12 cursor-pointer"
             >
-              <span>{detectedComp.source === 'tftacademy' ? 'TFTAcademy' : 'chokomkp'}</span>
+              <span>{detectedComp.source === 'tftacademy' ? 'TFTAcademy' : 'Chokomkp.com'}</span>
               <ExternalLink className="h-2.5 w-2.5" />
             </button>
           )}
@@ -1710,6 +1732,8 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
 
       <FinalTraitsStrip
         traits={review.finalTraits ?? []}
+        catalogProvider={review.compCatalogProvider}
+        catalogStatus={review.compCatalogStatus}
         detectedComp={review.detectedComp}
         mediaServerBaseUrl={mediaServerBaseUrl}
         onSeek={onSeek}
@@ -2075,6 +2099,8 @@ export function TftAugmentReviewStandaloneView({
         {review && (
           <FinalTraitsStrip
             traits={review.finalTraits ?? []}
+            catalogProvider={review.compCatalogProvider}
+            catalogStatus={review.compCatalogStatus}
             detectedComp={review.detectedComp}
             mediaServerBaseUrl={mediaServerBaseUrl}
             onSeek={seekClip}

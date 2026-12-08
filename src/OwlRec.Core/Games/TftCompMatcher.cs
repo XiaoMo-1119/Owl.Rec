@@ -31,11 +31,8 @@ internal static class TftCompMatcher
         @"^(?:聯盟戰棋|联盟战棋|Teamfight\s+Tactics|TFT)(?:\s*(?:對局|对局|對局精華|对局精华|完整對局|完整对局|Match|Replay|Highlight|·\s*(?:對局結束|对局结束|第\s*[1-8]\s*名(?:\s*·\s*前四勝出)?|#[1-8])))?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    /// <summary>
-    /// Supplements left-bar trait observations with mathematically deduced traits from
-    /// distinct late-game units (2★/3★ star hits + late-game shop purchases) and emblem augments,
-    /// so traits hidden past the left sidebar's fold limit are still captured even on traits-only quick scans.
-    /// </summary>
+    // Never reinterpret a counted HUD row as shop evidence. Old "both" counts may already
+    // be inflated: keep their provenance intact; only a fresh trait scan can recover them.
     internal static IReadOnlyList<TftFinalTrait> SupplementDeducedTraits(
         IReadOnlyList<TftFinalTrait>? existingTraits,
         IReadOnlyList<TftAugmentRound>? augmentRounds,
@@ -44,185 +41,13 @@ internal static class TftCompMatcher
         IReadOnlyList<TftTraitCatalogItem> traits,
         double fallbackOffsetSeconds)
     {
-        if (traits.Count == 0) return existingTraits ?? [];
-
-        var hasShop = shopRounds is { Count: > 0 };
-        var hasAugs = augmentRounds is { Count: > 0 };
-        if (!hasShop && !hasAugs) return existingTraits ?? [];
-
-        // Prefer zh_TW display entries, then any locale
-        var orderedTraits = traits
-            .OrderBy(t => string.Equals(t.Locale, "zh_TW", StringComparison.OrdinalIgnoreCase) ? 0
-                : string.Equals(t.Locale, "zh_CN", StringComparison.OrdinalIgnoreCase) ? 1 : 2)
-            .ToArray();
-
-        var traitByApi = new Dictionary<string, TftTraitCatalogItem>(StringComparer.OrdinalIgnoreCase);
-        var traitByAlias = new Dictionary<string, TftTraitCatalogItem>(StringComparer.OrdinalIgnoreCase);
-        foreach (var t in orderedTraits)
-        {
-            if (!traitByApi.ContainsKey(t.ApiName)) traitByApi[t.ApiName] = t;
-            void Reg(string? s)
-            {
-                if (string.IsNullOrWhiteSpace(s)) return;
-                var n = TftAugmentText.Normalize(s);
-                if (n.Length > 0 && !traitByAlias.ContainsKey(n)) traitByAlias[n] = t;
-            }
-            Reg(t.ApiName);
-            Reg(t.Name);
-            if (t.Aliases is not null)
-            {
-                foreach (var a in t.Aliases) Reg(a);
-            }
-        }
-
-        TftTraitCatalogItem? Resolve(string? raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return null;
-            if (traitByApi.TryGetValue(raw.Trim(), out var byApi)) return byApi;
-            var n = TftAugmentText.Normalize(raw);
-            return n.Length > 0 && traitByAlias.TryGetValue(n, out var byAlias) ? byAlias : null;
-        }
-
-        var champLookup = new Dictionary<string, TftChampionInfo>(StringComparer.OrdinalIgnoreCase);
-        foreach (var c in champions)
-        {
-            if (c.Traits is not { Count: > 0 }) continue;
-            var n = TftAugmentText.Normalize(c.Name);
-            if (n.Length > 0 && !champLookup.ContainsKey(n)) champLookup[n] = c;
-            var idN = TftAugmentText.Normalize(StripChampionPrefix(c.Id));
-            if (idN.Length > 0 && !champLookup.ContainsKey(idN)) champLookup[idN] = c;
-        }
-
-        var distinctUnits = new Dictionary<string, TftChampionInfo>(StringComparer.OrdinalIgnoreCase);
-        if (hasShop)
-        {
-            var lateStart = shopRounds!.Count > 4 ? shopRounds.Count / 2 : 0;
-            for (var i = 0; i < shopRounds.Count; i++)
-            {
-                var r = shopRounds[i];
-                foreach (var hit in r.StarHits)
-                {
-                    var key = TftAugmentText.Normalize(hit.UnitName);
-                    if (champLookup.TryGetValue(key, out var ch)) distinctUnits[ch.Id] = ch;
-                }
-                if (i >= lateStart)
-                {
-                    foreach (var snap in r.Snapshots)
-                    {
-                        foreach (var card in snap.Cards)
-                        {
-                            if (!card.Purchased) continue;
-                            var key = TftAugmentText.Normalize(card.Name);
-                            if (champLookup.TryGetValue(key, out var ch)) distinctUnits[ch.Id] = ch;
-                        }
-                    }
-                }
-            }
-        }
-
-        var deducedCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var ch in distinctUnits.Values)
-        {
-            if (ch.Traits is null) continue;
-            foreach (var rawTr in ch.Traits)
-            {
-                var resolved = Resolve(rawTr);
-                if (resolved is null) continue;
-                deducedCounts[resolved.ApiName] = deducedCounts.GetValueOrDefault(resolved.ApiName, 0) + 1;
-            }
-        }
-
-        if (hasAugs)
-        {
-            foreach (var round in augmentRounds!)
-            {
-                var sel = round.Selected;
-                if (sel is null) continue;
-                var isEmblem = string.Equals(sel.Category, "emblem", StringComparison.OrdinalIgnoreCase) ||
-                               EmblemWordRegex.IsMatch(sel.Name) ||
-                               (!string.IsNullOrWhiteSpace(sel.Description) && EmblemWordRegex.IsMatch(sel.Description));
-                if (!isEmblem) continue;
-
-                var combinedNorm = TftAugmentText.Normalize($"{sel.Name} {sel.Description}");
-                TftTraitCatalogItem? matchedTrait = null;
-                var bestLen = 0;
-                foreach (var (alias, t) in traitByAlias)
-                {
-                    if (alias.Length >= 2 && combinedNorm.Contains(alias, StringComparison.Ordinal) && alias.Length > bestLen)
-                    {
-                        bestLen = alias.Length;
-                        matchedTrait = t;
-                    }
-                }
-                if (matchedTrait is not null)
-                {
-                    deducedCounts[matchedTrait.ApiName] = deducedCounts.GetValueOrDefault(matchedTrait.ApiName, 0) + 1;
-                }
-            }
-        }
-
-        if (deducedCounts.Count == 0) return existingTraits ?? [];
-
-        var byApi = new Dictionary<string, TftFinalTrait>(StringComparer.OrdinalIgnoreCase);
-        if (existingTraits is not null)
-        {
-            foreach (var ft in existingTraits)
-            {
-                byApi[ft.ApiName] = ft;
-            }
-        }
-
-        var hadExisting = byApi.Count > 0;
-        foreach (var (api, dCount) in deducedCounts)
-        {
-            if (!traitByApi.TryGetValue(api, out var trait)) continue;
-            if (byApi.TryGetValue(api, out var cur))
-            {
-                var mergedCount = Math.Max(cur.Count, dCount);
-                var (style, nextBp) = EvaluateBreakpoint(trait, mergedCount);
-                byApi[api] = cur with
-                {
-                    Count = mergedCount,
-                    ActiveStyle = style,
-                    NextBreakpoint = nextBp,
-                    Source = cur.Source == "left_bar" ? "both" : cur.Source
-                };
-            }
-            else
-            {
-                var (style, nextBp) = EvaluateBreakpoint(trait, dCount);
-                if (hadExisting && style == 0 && dCount < 2) continue;
-                byApi[api] = new TftFinalTrait(
-                    trait.ApiName,
-                    trait.Name,
-                    dCount,
-                    style,
-                    nextBp,
-                    Math.Round(fallbackOffsetSeconds, 1),
-                    "deduced",
-                    trait.IconFile);
-            }
-        }
-
-        return byApi.Values
-            .OrderByDescending(t => t.ActiveStyle)
-            .ThenByDescending(t => t.Count)
-            .ThenBy(t => t.Name, StringComparer.Ordinal)
-            .ToArray();
-    }
-
-    private static (int ActiveStyle, int? NextBreakpoint) EvaluateBreakpoint(TftTraitCatalogItem trait, int count)
-    {
-        var bps = trait.Breakpoints;
-        if (bps is null || bps.Count == 0) return (count >= 2 ? 1 : 0, null);
-        var activeStyle = 0;
-        int? nextBp = null;
-        foreach (var bp in bps.OrderBy(b => b.MinUnits))
-        {
-            if (count >= bp.MinUnits) activeStyle = Math.Max(1, bp.Style);
-            else nextBp ??= bp.MinUnits;
-        }
-        return (activeStyle, nextBp);
+        var observed = existingTraits?.Where(t => t.Count is >= 1 and <= 15 &&
+            t.Source is "left_bar" or "both").ToArray();
+        if (observed is { Length: > 0 }) return observed;
+        // Without additional shop data there is nothing new to estimate.
+        if (existingTraits is { Count: > 0 } && shopRounds is not { Count: > 0 })
+            return existingTraits;
+        return HostTraitEvidence.Estimate(shopRounds, champions, traits, fallbackOffsetSeconds);
     }
 
     internal static TftDetectedComp? MatchBestComp(
@@ -441,9 +266,10 @@ internal static class TftCompMatcher
         return null;
     }
 
-    internal static string? TryBuildAutoCompTitle(ClipRecord clip, TftDetectedComp? comp)
+    internal static string? TryBuildAutoCompTitle(ClipRecord clip, TftDetectedComp? comp, IReadOnlyList<TftFinalTrait>? evidence)
     {
         if (comp is null || string.IsNullOrWhiteSpace(comp.Name)) return null;
+        if (evidence is not { Count: > 0 } || evidence.Any(t => t.Source != "left_bar")) return null;
         if (!string.Equals(clip.GameId, "tft", StringComparison.OrdinalIgnoreCase)) return null;
 
         var currentTitle = (clip.Title ?? string.Empty).Trim();

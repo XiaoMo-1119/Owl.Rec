@@ -460,6 +460,7 @@ public sealed class AppSettings
 
     public int SettingsSchemaVersion { get; set; } = 13;
     public string Language { get; set; } = DetectDefaultLanguage();
+    public string TftCompSource { get; set; } = "chokomkp";
     public bool TftAugmentReviewEnabled { get; set; }
     public bool TftPluginPromptDismissed { get; set; }
     public string TftRerollHotkey { get; set; } = "D";

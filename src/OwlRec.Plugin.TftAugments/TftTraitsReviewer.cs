@@ -43,10 +43,6 @@ internal static class TftTraitsReviewer
         @"(?<!\d)(\d{1,2})(?!\d)",
         RegexOptions.CultureInvariant);
 
-    private static readonly Regex EmblemKeywordRegex = new(
-        @"徽章|紋章|纹章|之徽|之冕|轉職|转职|\b(?:Emblem|Crest|Crown)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
     internal sealed record LeftBarTraitObservation(string TraitName, int Count, double OffsetSeconds);
 
     internal static async Task<(List<LeftBarTraitObservation> Observations, double EndAnchor)> ScanFinalLeftBarAsync(
@@ -55,7 +51,7 @@ internal static class TftTraitsReviewer
         IReadOnlyList<TftTraitCatalogItem> traits,
         CancellationToken ct)
     {
-        var endAnchor = ResolveFinalBoardAnchor(clip);
+        var endAnchor = PluginTraitEvidence.FinalBoardAnchor(clip);
         if (traits.Count == 0 || string.IsNullOrWhiteSpace(clip.FilePath) || !File.Exists(clip.FilePath) || endAnchor < 8.0)
         {
             return ([], endAnchor);
@@ -102,21 +98,6 @@ internal static class TftTraitsReviewer
 
         var (leftBarObs, endAnchor) = await ScanFinalLeftBarAsync(clip, ffmpegPath, traits, ct);
         return CombineFinalTraits(leftBarObs, augmentRounds, shopRounds, champions, traits, endAnchor);
-    }
-
-    private static double ResolveFinalBoardAnchor(ClipRecord clip)
-    {
-        var missionEnd = clip.Events?
-            .Where(e => e.EventType == TimelineEventType.MissionEnd && e.OffsetSeconds > 15.0)
-            .OrderByDescending(e => e.OffsetSeconds)
-            .FirstOrDefault();
-
-        if (missionEnd is not null)
-        {
-            return Math.Min(clip.DurationSeconds, missionEnd.OffsetSeconds);
-        }
-
-        return Math.Max(0, clip.DurationSeconds);
     }
 
     private static async Task<List<LeftBarTraitObservation>> ScanFinalLeftTraitBarAsync(
@@ -258,42 +239,33 @@ internal static class TftTraitsReviewer
             var matched = MatchTrait(line, traits);
             if (matched is null) continue;
 
-            var count = TryExtractExplicitCountNearLine(lines, i, matched.Name)
-                ?? InferFallbackCountFromNeighborLine(lines, i, matched);
+            var count = TryExtractExplicitCountNearLine(lines, i, matched);
             if (count is >= 1 and <= 15)
             {
-                results.Add(new LeftBarTraitObservation(matched.Name, count, Math.Round(offsetSeconds, 1)));
+                results.Add(new LeftBarTraitObservation(matched.Name, count.Value, Math.Round(offsetSeconds, 1)));
             }
         }
 
         return results;
     }
 
-    private static int? TryExtractExplicitCountNearLine(string[] lines, int index, string matchedTraitName)
+    private static int? TryExtractExplicitCountNearLine(string[] lines, int index, TftTraitCatalogItem trait)
     {
         var line = lines[index];
 
         // Remove the matched trait name from the line first so digit-prefixed traits (e.g. "8位元", "8-bit")
         // don't accidentally contribute their own name's digit as the unit count.
-        var remainder = line;
-        if (!string.IsNullOrWhiteSpace(matchedTraitName))
-        {
-            var idx = remainder.IndexOf(matchedTraitName, StringComparison.OrdinalIgnoreCase);
-            if (idx >= 0)
-            {
-                remainder = string.Concat(remainder.AsSpan(0, idx), " ", remainder.AsSpan(idx + matchedTraitName.Length)).Trim();
-            }
-            else
-            {
-                // Handle Windows zh-Hant OCR spacing between CJK characters (e.g. "2 要 不 要 來 首 安 可 曲")
-                var compactLine = Regex.Replace(line, @"(?<=[\p{IsCJKUnifiedIdeographs}])\s+(?=[\p{IsCJKUnifiedIdeographs}])", string.Empty);
-                var cIdx = compactLine.IndexOf(matchedTraitName, StringComparison.OrdinalIgnoreCase);
-                if (cIdx >= 0)
-                {
-                    remainder = string.Concat(compactLine.AsSpan(0, cIdx), " ", compactLine.AsSpan(cIdx + matchedTraitName.Length)).Trim();
-                }
-            }
-        }
+        // Keep digit-bearing aliases intact (e.g. "8-Bit" on a localized catalog entry).
+        // Spacing between CJK characters is a common OCR artifact.
+        var compact = Regex.Replace(line, @"(?<=[\p{IsCJKUnifiedIdeographs}])\s+(?=[\p{IsCJKUnifiedIdeographs}])", string.Empty);
+        var matchedTraitName = EnumerateTraitNames(trait).OrderByDescending(n => n.Length)
+            .FirstOrDefault(n => compact.Contains(n, StringComparison.OrdinalIgnoreCase)) ?? trait.Name;
+        var remainder = compact;
+        var nameAt = compact.IndexOf(matchedTraitName, StringComparison.OrdinalIgnoreCase);
+        if (nameAt >= 0)
+            remainder = string.Concat(compact.AsSpan(0, nameAt), " ", compact.AsSpan(nameAt + matchedTraitName.Length)).Trim();
+        else if (EnumerateTraitNames(trait).Any(n => n.Any(char.IsDigit)))
+            return null; // A fuzzy digit-bearing name is not itself a count.
 
         // Match inactive trait fraction format like "主唱 1/2" (excluding multi-slash breakpoint lists like "2/4/6")
         if (remainder.Count(c => c == '/') == 1)
@@ -312,6 +284,8 @@ internal static class TftTraitsReviewer
             return c1;
         }
 
+        if (remainder.Contains('>') || remainder.Contains('›') || remainder.Contains('»') || remainder.Contains('❯') || remainder.Contains('/')) return null;
+
         var m2 = NameAndCountRegex.Match(line);
         if (m2.Success && int.TryParse(m2.Groups[2].Value, out var c2) && c2 is >= 1 and <= 15)
         {
@@ -328,7 +302,9 @@ internal static class TftTraitsReviewer
             }
         }
 
-        if (index > 0)
+        // A floating digit/fraction between two name lines is not reliably attached
+        // to either one. Do not assign the very same OCR token to both traits.
+        if (index > 0 && (index < 2 || !lines[index - 2].Any(char.IsLetter)))
         {
             var prev = lines[index - 1].Trim();
             if (int.TryParse(prev, out var cp) && cp is >= 1 and <= 15)
@@ -346,7 +322,7 @@ internal static class TftTraitsReviewer
             }
         }
 
-        if (index + 1 < lines.Length)
+        if (index + 1 < lines.Length && (index + 2 >= lines.Length || !lines[index + 2].Any(char.IsLetter)))
         {
             var next = lines[index + 1].Trim();
             if (next.Count(c => c == '/') == 1)
@@ -361,25 +337,6 @@ internal static class TftTraitsReviewer
         }
 
         return null;
-    }
-
-    private static int InferFallbackCountFromNeighborLine(string[] lines, int index, TftTraitCatalogItem trait)
-    {
-        // Active traits display a breakpoint track like "2 > 4 > 6" on the line right below the name;
-        // if the pill OCR missed, floor to the first breakpoint so active traits aren't misread as inactive "1".
-        if (index + 1 < lines.Length)
-        {
-            var next = lines[index + 1];
-            if (next.Contains('>') || next.Contains('›') || next.Contains('»'))
-            {
-                var minBp = trait.Breakpoints?.OrderBy(b => b.MinUnits).FirstOrDefault()?.MinUnits;
-                if (minBp is >= 1 and <= 15)
-                {
-                    return minBp.Value;
-                }
-            }
-        }
-        return 1;
     }
 
     private static async Task<List<LeftBarTraitObservation>> ScanFrameLeftBar2TilesAsync(
@@ -397,6 +354,7 @@ internal static class TftTraitsReviewer
             (300, CropHeight - 300)
         ];
 
+        var conflictingRows = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var byTraitApi = new Dictionary<string, LeftBarTraitObservation>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var (srcY, srcH) in tiles)
@@ -439,7 +397,7 @@ internal static class TftTraitsReviewer
                 if (matched is null) continue;
 
                 // 1. Check explicit count on same/neighbor lines (e.g. "2 要不要來首安可曲" or "1 / 2")
-                var explicitCount = TryExtractExplicitCountNearLine(texts, i, matched.Name);
+                var explicitCount = TryExtractExplicitCountNearLine(texts, i, matched);
 
                 // 2. If not explicitly on the line, OCR the dark rounded count pill directly to the left of this trait
                 int? pillCount = null;
@@ -449,17 +407,17 @@ internal static class TftTraitsReviewer
                     pillCount = await TryReadCountPillAsync(frame, pillY, digitEngine, ct);
                 }
 
-                var count = explicitCount ?? pillCount ?? InferFallbackCountFromNeighborLine(texts, i, matched);
-                if (count is < 1 or > 15) continue;
+                var count = explicitCount ?? pillCount;
+                if (count is not (>= 1 and <= 15) || conflictingRows.Contains(matched.ApiName)) continue;
 
-                // Deduplicate across the 15px tile overlap, preferring higher/non-fallback count
-                if (!byTraitApi.TryGetValue(matched.ApiName, out var existing) || count > existing.Count)
+                // Two overlapping tiles are not two independent reads. Do not choose the higher count.
+                if (byTraitApi.TryGetValue(matched.ApiName, out var previous) && previous.Count != count)
                 {
-                    byTraitApi[matched.ApiName] = new LeftBarTraitObservation(
-                        matched.Name,
-                        count,
-                        Math.Round(offsetSeconds, 1));
+                    byTraitApi.Remove(matched.ApiName);
+                    conflictingRows.Add(matched.ApiName);
+                    continue;
                 }
+                byTraitApi[matched.ApiName] = new(matched.Name, count.Value, Math.Round(offsetSeconds, 1));
             }
         }
 
@@ -551,13 +509,7 @@ internal static class TftTraitsReviewer
         var buffer = CryptographicBuffer.CreateFromByteArray(canvas);
         using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(buffer, BitmapPixelFormat.Gray8, outW, outH);
         var res = await digitEngine.RecognizeAsync(bitmap).AsTask(ct);
-        var decoded = DecodeRepeatedPillDigits(res?.Text, rawGlyphW);
-        if (decoded.HasValue) return decoded.Value;
-
-        // A very narrow vertical stroke (<= 4px wide, >= 9px tall) inside the active pill is unambiguously the digit '1'
-        if (rawGlyphW <= 4 && rawGlyphH >= 9) return 1;
-
-        return null;
+        return DecodeRepeatedPillDigits(res?.Text, rawGlyphW);
     }
 
     internal static int? DecodeRepeatedPillDigits(string? rawText, int rawGlyphWidth)
@@ -573,7 +525,8 @@ internal static class TftTraitsReviewer
             .Replace("S", "5", StringComparison.Ordinal)
             .Replace("Z", "2", StringComparison.Ordinal);
 
-        var digitsOnly = new string(cleaned.Where(char.IsDigit).ToArray());
+        if (cleaned.Any(c => !char.IsAsciiDigit(c) && !char.IsWhiteSpace(c))) return null;
+        var digitsOnly = new string(cleaned.Where(char.IsAsciiDigit).ToArray());
         if (digitsOnly.Length == 0) return null;
 
         // Two-digit count (10..15) is wider than a single digit (>= 10px at 1080p)
@@ -590,7 +543,8 @@ internal static class TftTraitsReviewer
             if (twoDigitCounts.Count > 0)
             {
                 var top2 = twoDigitCounts.OrderByDescending(kv => kv.Value).First();
-                if (top2.Value >= 2) return top2.Key;
+                return digitsOnly.Length % 2 == 0 && top2.Value >= 2 && top2.Value * 2 > digitsOnly.Length / 2
+                    ? top2.Key : null;
             }
         }
 
@@ -607,16 +561,15 @@ internal static class TftTraitsReviewer
         if (singleDigitCounts.Count > 0)
         {
             var top1 = singleDigitCounts.OrderByDescending(kv => kv.Value).First();
-            if (top1.Value >= 2 || digitsOnly.Length == 1) return top1.Key;
+            if (top1.Value >= 2 && top1.Value * 2 > digitsOnly.Length) return top1.Key;
         }
 
         return null;
     }
 
     /// <summary>
-    /// Combines left-side trait bar OCR observations with deterministic CommunityDragon
-    /// mathematical deduction (distinct late-game champions + emblem augments) so collapsed
-    /// traits past the left bar's vertical height limit are still captured accurately.
+    /// Prefer explicit sidebar counts. A missing number or equally supported conflicting
+    /// readings are unknown, not the first breakpoint or the larger number.
     /// </summary>
     internal static IReadOnlyList<TftFinalTrait> CombineFinalTraits(
         IReadOnlyList<LeftBarTraitObservation> leftBarObservations,
@@ -626,242 +579,35 @@ internal static class TftTraitsReviewer
         IReadOnlyList<TftTraitCatalogItem> traits,
         double fallbackOffsetSeconds)
     {
-        if (traits.Count == 0) return [];
-
-        // Index traits by normalized Name and ApiName (preferring first locale or zh_TW if present)
-        var traitByApi = new Dictionary<string, TftTraitCatalogItem>(StringComparer.OrdinalIgnoreCase);
-        var traitByNormName = new Dictionary<string, TftTraitCatalogItem>(StringComparer.OrdinalIgnoreCase);
-
+        var byName = new Dictionary<string, TftTraitCatalogItem>(StringComparer.OrdinalIgnoreCase);
         foreach (var t in traits)
         {
-            if (!traitByApi.ContainsKey(t.ApiName))
-            {
-                traitByApi[t.ApiName] = t;
-            }
-            var norm = TftAugmentText.Normalize(t.Name);
-            if (norm.Length > 0 && !traitByNormName.ContainsKey(norm))
-            {
-                traitByNormName[norm] = t;
-            }
-            if (t.Aliases is not null)
-            {
-                foreach (var alias in t.Aliases)
-                {
-                    var an = TftAugmentText.Normalize(alias);
-                    if (an.Length > 0 && !traitByNormName.ContainsKey(an))
-                    {
-                        traitByNormName[an] = t;
-                    }
-                }
-            }
+            byName.TryAdd(TftAugmentText.Normalize(t.ApiName), t);
+            foreach (var alias in EnumerateTraitNames(t)) byName.TryAdd(TftAugmentText.Normalize(alias), t);
         }
 
-        TftTraitCatalogItem? ResolveTrait(string nameOrApi)
+        var reliable = new List<TftFinalTrait>();
+        var rows = leftBarObservations.Where(o => o.Count is >= 1 and <= 15)
+            .Select(o => (Row: o, Trait: byName.GetValueOrDefault(TftAugmentText.Normalize(o.TraitName))))
+            .Where(x => x.Trait is not null).GroupBy(x => x.Trait!.ApiName, StringComparer.OrdinalIgnoreCase);
+        foreach (var group in rows)
         {
-            if (string.IsNullOrWhiteSpace(nameOrApi)) return null;
-            if (traitByApi.TryGetValue(nameOrApi.Trim(), out var byApi)) return byApi;
-            var norm = TftAugmentText.Normalize(nameOrApi);
-            if (norm.Length > 0 && traitByNormName.TryGetValue(norm, out var byName)) return byName;
-            return MatchTrait(nameOrApi, traits);
+            // Vote once per frame; overlapping tiles or language passes must not inflate support.
+            var votes = group.GroupBy(x => x.Row.OffsetSeconds)
+                .Where(frame => frame.Select(x => x.Row.Count).Distinct().Count() == 1)
+                .Select(frame => frame.First().Row).ToArray();
+            var best = votes.GroupBy(o => o.Count).OrderByDescending(g => g.Count()).FirstOrDefault();
+            if (best is null || best.Count() * 2 <= votes.Length) continue;
+            var trait = group.First().Trait!;
+            var (style, next) = PluginTraitEvidence.Breakpoint(trait, best.Key);
+            reliable.Add(new(trait.ApiName, trait.Name, best.Key, style, next,
+                best.Max(o => o.OffsetSeconds), "left_bar", trait.IconFile));
         }
 
-        // Layer A: Aggregate Left-Bar OCR observations (mode / max count across sampled frames)
-        var leftBarByApi = new Dictionary<string, (TftTraitCatalogItem Trait, int Count, double Offset)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var group in leftBarObservations.GroupBy(o => ResolveTrait(o.TraitName)?.ApiName, StringComparer.OrdinalIgnoreCase))
-        {
-            if (string.IsNullOrWhiteSpace(group.Key) || !traitByApi.TryGetValue(group.Key, out var trait)) continue;
-            // Pick most frequent count (tie-break by higher count)
-            var bestCount = group
-                .GroupBy(x => x.Count)
-                .OrderByDescending(g => g.Count())
-                .ThenByDescending(g => g.Key)
-                .First().Key;
-            var bestOffset = group.Max(x => x.OffsetSeconds);
-            leftBarByApi[trait.ApiName] = (trait, bestCount, bestOffset);
-        }
-
-        // Layer B: Deterministic Mathematical Deduction (champion->traits + emblem augments)
-        var champLookup = new Dictionary<string, TftChampionInfo>(StringComparer.OrdinalIgnoreCase);
-        foreach (var c in champions)
-        {
-            if (c.Traits is not { Count: > 0 }) continue;
-            var key = TftAugmentText.Normalize(c.Name);
-            if (key.Length > 0 && !champLookup.ContainsKey(key))
-            {
-                champLookup[key] = c;
-            }
-            var idKey = TftAugmentText.Normalize(c.Id);
-            if (idKey.Length > 0 && !champLookup.ContainsKey(idKey))
-            {
-                champLookup[idKey] = c;
-            }
-        }
-
-        // Collect distinct late-game champions (2★/3★ hits + champions bought in the second half of the match)
-        var distinctUnits = new Dictionary<string, TftChampionInfo>(StringComparer.OrdinalIgnoreCase);
-        var lateStartIdx = shopRounds.Count > 4 ? shopRounds.Count / 2 : 0;
-        for (var i = 0; i < shopRounds.Count; i++)
-        {
-            var r = shopRounds[i];
-            foreach (var hit in r.StarHits)
-            {
-                var norm = TftAugmentText.Normalize(hit.UnitName);
-                if (champLookup.TryGetValue(norm, out var champ))
-                {
-                    distinctUnits[champ.Id] = champ;
-                }
-            }
-            if (i >= lateStartIdx)
-            {
-                foreach (var snap in r.Snapshots)
-                {
-                    foreach (var card in snap.Cards)
-                    {
-                        if (!card.Purchased) continue;
-                        var norm = TftAugmentText.Normalize(card.Name);
-                        if (champLookup.TryGetValue(norm, out var champ))
-                        {
-                            distinctUnits[champ.Id] = champ;
-                        }
-                    }
-                }
-            }
-        }
-
-        var deducedCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var champ in distinctUnits.Values)
-        {
-            if (champ.Traits is null) continue;
-            foreach (var rawTrait in champ.Traits)
-            {
-                var t = ResolveTrait(rawTrait);
-                if (t is null) continue;
-                deducedCounts[t.ApiName] = deducedCounts.GetValueOrDefault(t.ApiName, 0) + 1;
-            }
-        }
-
-        // Add +1 for any selected Emblem / Crest / Crown augment matching a trait name
-        foreach (var augRound in augmentRounds)
-        {
-            var sel = augRound.Selected;
-            if (sel is null) continue;
-            var isEmblem = string.Equals(sel.Category, "emblem", StringComparison.OrdinalIgnoreCase) ||
-                           EmblemKeywordRegex.IsMatch(sel.Name) ||
-                           (!string.IsNullOrWhiteSpace(sel.Description) && EmblemKeywordRegex.IsMatch(sel.Description));
-            if (!isEmblem) continue;
-
-            var matchedTrait = MatchTraitInAugmentText(sel.Name, traits)
-                ?? (!string.IsNullOrWhiteSpace(sel.Description) ? MatchTraitInAugmentText(sel.Description, traits) : null);
-            if (matchedTrait is not null)
-            {
-                deducedCounts[matchedTrait.ApiName] = deducedCounts.GetValueOrDefault(matchedTrait.ApiName, 0) + 1;
-            }
-        }
-
-        // Merge Layer A (Left Bar) + Layer B (Deduced)
-        var allApis = new HashSet<string>(leftBarByApi.Keys, StringComparer.OrdinalIgnoreCase);
-        foreach (var api in deducedCounts.Keys) allApis.Add(api);
-
-        var finalList = new List<TftFinalTrait>();
-        foreach (var api in allApis)
-        {
-            if (!traitByApi.TryGetValue(api, out var trait)) continue;
-
-            var inLeft = leftBarByApi.TryGetValue(api, out var leftInfo);
-            var inDeduced = deducedCounts.TryGetValue(api, out var deducedCount);
-
-            int count;
-            string source;
-            double offset;
-
-            if (inLeft && inDeduced)
-            {
-                // Left bar shows the exact active HUD count (already includes emblems/headliners/tactician crowns)
-                count = Math.Max(leftInfo.Count, deducedCount);
-                source = "both";
-                offset = leftInfo.Offset;
-            }
-            else if (inLeft)
-            {
-                count = leftInfo.Count;
-                source = "left_bar";
-                offset = leftInfo.Offset;
-            }
-            else
-            {
-                count = deducedCount;
-                source = "deduced";
-                offset = Math.Round(fallbackOffsetSeconds, 1);
-            }
-
-            var (style, nextBp) = EvaluateBreakpoint(trait, count);
-
-            // For deduced-only traits when left bar also had data, include active traits (style > 0) or count >= 2
-            if (!inLeft && leftBarByApi.Count > 0 && style == 0 && count < 2)
-            {
-                continue;
-            }
-
-            finalList.Add(new TftFinalTrait(
-                trait.ApiName,
-                trait.Name,
-                count,
-                style,
-                nextBp,
-                offset,
-                source,
-                trait.IconFile));
-        }
-
-        return finalList
-            .OrderByDescending(t => t.ActiveStyle)
-            .ThenByDescending(t => t.Count)
-            .ThenBy(t => t.Name, StringComparer.Ordinal)
-            .ToArray();
-    }
-
-    internal static (int ActiveStyle, int? NextBreakpoint) EvaluateBreakpoint(TftTraitCatalogItem trait, int count)
-    {
-        var bps = trait.Breakpoints;
-        if (bps is null || bps.Count == 0) return (count >= 2 ? 1 : 0, null);
-
-        var activeStyle = 0;
-        int? nextBp = null;
-        foreach (var bp in bps.OrderBy(b => b.MinUnits))
-        {
-            if (count >= bp.MinUnits)
-            {
-                activeStyle = Math.Max(1, bp.Style);
-            }
-            else
-            {
-                nextBp ??= bp.MinUnits;
-            }
-        }
-        return (activeStyle, nextBp);
-    }
-
-    private static TftTraitCatalogItem? MatchTraitInAugmentText(string text, IReadOnlyList<TftTraitCatalogItem> traits)
-    {
-        var norm = TftAugmentText.Normalize(text);
-        if (norm.Length < 2) return null;
-
-        TftTraitCatalogItem? best = null;
-        var bestLen = 0;
-        foreach (var t in traits)
-        {
-            foreach (var candidate in EnumerateTraitNames(t))
-            {
-                var tn = TftAugmentText.Normalize(candidate);
-                if (tn.Length < 2) continue;
-                if (norm.Contains(tn, StringComparison.Ordinal) && tn.Length > bestLen)
-                {
-                    bestLen = tn.Length;
-                    best = t;
-                }
-            }
-        }
-        return best;
+        return reliable.Count > 0
+            ? reliable.OrderByDescending(t => t.ActiveStyle).ThenByDescending(t => t.Count)
+                .ThenBy(t => t.Name, StringComparer.Ordinal).ToArray()
+            : PluginTraitEvidence.Estimate(shopRounds, champions, traits, fallbackOffsetSeconds);
     }
 
     internal static TftTraitCatalogItem? MatchTrait(string text, IReadOnlyList<TftTraitCatalogItem> traits)
@@ -879,8 +625,10 @@ internal static class TftTraitsReviewer
 
         TftTraitCatalogItem? best = null;
         var bestScore = 0.0;
+        var runnerUp = 0.0;
         foreach (var t in traits)
         {
+            var traitScore = 0.0;
             foreach (var candidate in EnumerateTraitNames(t))
             {
                 var tn = TftAugmentText.Normalize(candidate);
@@ -901,23 +649,30 @@ internal static class TftTraitsReviewer
                     score = 1.0 - (double)dist / maxLen;
                 }
 
-                if (score > bestScore)
-                {
-                    bestScore = score;
-                    best = t;
-                }
+                traitScore = Math.Max(traitScore, score);
             }
+            if (best is not null && string.Equals(best.ApiName, t.ApiName, StringComparison.OrdinalIgnoreCase))
+            {
+                bestScore = Math.Max(bestScore, traitScore);
+            }
+            else if (traitScore > bestScore)
+            {
+                runnerUp = bestScore;
+                bestScore = traitScore;
+                best = t;
+            }
+            else runnerUp = Math.Max(runnerUp, traitScore);
         }
 
-        return bestScore >= 0.68 ? best : null;
+        return bestScore >= 0.80 && bestScore - runnerUp >= 0.08 ? best : null;
     }
 
     private static IEnumerable<string> EnumerateTraitNames(TftTraitCatalogItem trait)
     {
         if (!string.IsNullOrWhiteSpace(trait.Name)) yield return trait.Name;
-        if (trait.Aliases is not null)
+        if (PluginTraitEvidence.Aliases(trait) is { } aliases)
         {
-            foreach (var alias in trait.Aliases)
+            foreach (var alias in aliases)
             {
                 if (!string.IsNullOrWhiteSpace(alias)) yield return alias;
             }

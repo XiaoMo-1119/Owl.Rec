@@ -130,6 +130,7 @@ export interface AudioSettings {
 
 export interface AppSettings {
   tftAugmentReviewEnabled?: boolean;
+  tftCompSource?: 'chokomkp' | 'tftacademy';
   tftPluginPromptDismissed?: boolean;
   tftRerollHotkey?: string;
   tftBuyXpHotkey?: string;
@@ -280,6 +281,8 @@ export interface TftAugmentReview {
   shopRounds?: TftShopRound[] | null;
   finalTraits?: TftFinalTrait[] | null;
   detectedComp?: TftDetectedComp | null;
+  compCatalogProvider?: 'chokomkp' | 'tftacademy' | null;
+  compCatalogStatus?: 'live' | 'cached' | 'stale' | 'unavailable' | null;
 }
 
 export interface StorageMigrationProgress {

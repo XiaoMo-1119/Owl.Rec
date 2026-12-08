@@ -23,10 +23,10 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
     };
     private static readonly string[] ChokoMkpDataUrls =
     [
-        "https://chokomkp.com/data/s19/site-data.json",
-        "https://chokomkp.com/data/site-data.json"
+        "https://www.chokomkp.com/data/s19/site-data.json",
+        "https://www.chokomkp.com/data/site-data.json"
     ];
-    private static readonly TimeSpan CompsCacheTtl = TimeSpan.FromHours(24);
+
     private static readonly Dictionary<string, string> KnownTraitApiAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["glitterbomb"] = "hyperpop",
@@ -87,7 +87,7 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
     private string CachePluginDirectory => Path.Combine(UserCacheRoot, "plugin");
     private string CacheChampionsPath => Path.Combine(UserCacheRoot, "champions-v3.json");
     private string CacheTraitsPath => Path.Combine(UserCacheRoot, "traits-v3.json");
-    private string CacheCompsPath => Path.Combine(UserCacheRoot, "comps-v1.json");
+
     private Dictionary<string, string>? _championIconUrlMap;
     private Dictionary<string, string>? _traitIconUrlMap;
     private ChokoSiteBundle? _chokoBundleCache;
@@ -832,57 +832,13 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
         return [];
     }
 
-    public async Task<TftCompCatalogEntry[]> LoadCompsAsync(CancellationToken ct)
-    {
-        TftCompCatalogEntry[]? staleFallback = null;
-        if (File.Exists(CacheCompsPath))
+    public Task<TftCompCatalogResult> LoadCompsAsync(string? provider, IReadOnlyList<TftChampionInfo> champions, CancellationToken ct) =>
+        TftCompSources.LoadAsync(UserCacheRoot, provider, async (source, token) =>
         {
-            try
-            {
-                var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(CacheCompsPath);
-                var loaded = JsonSerializer.Deserialize<TftCompCatalogEntry[]>(
-                    await File.ReadAllTextAsync(CacheCompsPath, ct),
-                    OwlJsonOptions.Default);
-                if (loaded is { Length: > 0 })
-                {
-                    if (age < CompsCacheTtl)
-                    {
-                        return loaded;
-                    }
-                    staleFallback = loaded;
-                }
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
-            {
-                System.Diagnostics.Debug.WriteLine(ex);
-            }
-        }
-
-        try
-        {
-            var choko = await TryGetChokoBundleAsync(ct);
-            if (choko is not null && choko.Comps.Count > 0)
-            {
-                var arr = choko.Comps.ToArray();
-                await TrySaveJsonToWritableAsync(null, CacheCompsPath, arr, ct);
-                return arr;
-            }
-
-            var academyComps = await TryDownloadTftAcademyCompsAsync(ct);
-            if (academyComps.Count > 0)
-            {
-                var arr = academyComps.ToArray();
-                await TrySaveJsonToWritableAsync(null, CacheCompsPath, arr, ct);
-                return arr;
-            }
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
-        {
-            System.Diagnostics.Debug.WriteLine($"TFT comp catalog fetch skipped: {ex.Message}");
-        }
-
-        return staleFallback ?? [];
-    }
+            if (source == TftCompSources.Academy)
+                return TftCompSources.ParseAcademy(await Http.GetStringAsync(TftCompSources.AcademyFeed, token), champions);
+            return (await TryGetChokoBundleAsync(token))?.Comps.ToArray() ?? [];
+        }, ct);
 
     private void IndexChampionIconUrls(IEnumerable<TftChampionInfo> champions)
     {
@@ -1171,8 +1127,8 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
         }
 
         var baseSiteUrl = sourceUrl is not null && sourceUrl.Contains("/s19/", StringComparison.OrdinalIgnoreCase)
-            ? "https://chokomkp.com/s19/"
-            : "https://chokomkp.com/";
+            ? "https://www.chokomkp.com/?s=19"
+            : "https://www.chokomkp.com/";
 
         var comps = new List<TftCompCatalogEntry>();
         if (root.TryGetProperty("comps", out var compsArr) && compsArr.ValueKind == JsonValueKind.Array)
@@ -1519,46 +1475,6 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
         return result.ToArray();
     }
 
-    private static async Task<List<TftCompCatalogEntry>> TryDownloadTftAcademyCompsAsync(CancellationToken ct)
-    {
-        // Lightweight fallback when chokomkp.com is unreachable: extract public tier-list comp slugs/names from tftacademy.com
-        var comps = new List<TftCompCatalogEntry>();
-        try
-        {
-            using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            reqCts.CancelAfter(TimeSpan.FromSeconds(10));
-            var html = await Http.GetStringAsync("https://tftacademy.com/tierlist/comps", reqCts.Token);
-            // Parse embedded comp JSON entries if present in SvelteKit/Next data script
-            var matches = Regex.Matches(
-                html,
-                @"""title""\s*:\s*""([^""]{3,48})""[^\}]{0,400}?""tier""\s*:\s*""([SABCD])""",
-                RegexOptions.CultureInvariant);
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (Match m in matches)
-            {
-                var title = System.Net.WebUtility.HtmlDecode(m.Groups[1].Value).Trim();
-                var tier = m.Groups[2].Value.Trim();
-                if (string.IsNullOrWhiteSpace(title) || !seen.Add(title)) continue;
-                comps.Add(new TftCompCatalogEntry(
-                    $"tftacademy_{Normalize(title)}",
-                    title,
-                    tier,
-                    0,
-                    [],
-                    [],
-                    [],
-                    false,
-                    null,
-                    "tftacademy",
-                    "https://tftacademy.com/tierlist/comps"));
-            }
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
-        {
-            System.Diagnostics.Debug.WriteLine($"tftacademy fallback skipped: {ex.Message}");
-        }
-        return comps;
-    }
 
     private static async Task<(List<TftChampionInfo> Champions, List<TftTraitCatalogItem> Traits)> TryDownloadCommunityDragonAsync(CancellationToken ct)
     {
