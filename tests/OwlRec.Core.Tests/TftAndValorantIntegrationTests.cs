@@ -94,7 +94,7 @@ public class TftAndValorantIntegrationTests
     [Theory]
     [InlineData("YOU WERE ELIMINATED · 8TH PLACE", "第 8 名")]
     [InlineData("第七名\n繼續觀戰", "第 7 名")]
-    [InlineData("你已被淘汰", "已被淘汰")]
+    [InlineData("你已被淘汰", "對局結束")]
     public void TftHud_OnlyPersonalMatchResultsEndStandaloneRecording(string hudText, string expected)
     {
         var parser = new TftEventParser();

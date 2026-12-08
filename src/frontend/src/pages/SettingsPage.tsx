@@ -90,6 +90,7 @@ const NOTIFY_SCALE_OPTIONS = [50, 75, 100, 125, 150, 175, 200, 225, 250, 275, 30
 function getRecommendedBitrateKbps(
   resolution: VideoResolutionPreset,
   fps: number,
+  codec: VideoCodec,
   monitor?: MonitorInfo
 ): number {
   const effectiveHeight =
@@ -113,7 +114,8 @@ function getRecommendedBitrateKbps(
       : 38000;
 
   const fpsMult = fps <= 30 ? 0.65 : fps <= 60 ? 1.0 : fps <= 120 ? 1.55 : 1.75;
-  const rounded = Math.round((base60 * fpsMult) / 1000) * 1000;
+  const codecMult = codec === 'H265' ? 2 / 3 : 1;
+  const rounded = Math.round((base60 * fpsMult * codecMult) / 1000) * 1000;
   return Math.min(80000, Math.max(4000, rounded));
 }
 
@@ -275,7 +277,8 @@ export function SettingsPage({
   const maxBytes = settings.maxStorageGb * 1024 * 1024 * 1024;
   const usedPct = maxBytes > 0 ? Math.min(100, (usedStorageBytes / maxBytes) * 100) : 0;
   const activeMonitor = monitors.find((m) => m.index === settings.monitorIndex) ?? monitors[0];
-  const recommendedBitrateKbps = getRecommendedBitrateKbps(settings.resolution, settings.fps, activeMonitor);
+  const videoCodec = settings.videoCodec ?? 'H264';
+  const recommendedBitrateKbps = getRecommendedBitrateKbps(settings.resolution, settings.fps, videoCodec, activeMonitor);
   const latestChangelog = changelog.length > 0 ? changelog[0] : null;
   const fullReleasesUrl = `https://github.com/${settings.gitHubRepo || 'XiaoMo-1119/Owl.Rec'}/releases`;
 
@@ -649,7 +652,7 @@ export function SettingsPage({
                 <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
                   <span className="text-[#9B9C9E] block">{t('settings.videoCodec')}</span>
                   <SelectDropdown
-                    value={settings.videoCodec ?? 'H264'}
+                    value={videoCodec}
                     options={[
                       { value: 'H264' as VideoCodec, label: t('settings.codec.h264') },
                       { value: 'H265' as VideoCodec, label: t('settings.codec.h265') },
@@ -710,7 +713,11 @@ export function SettingsPage({
                   />
                   <div className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="text-[#9B9C9E]">
-                      {t('settings.bitrateRec', { mbps: (recommendedBitrateKbps / 1000).toFixed(0), fps: settings.fps })}
+                      {t('settings.bitrateRec', {
+                        mbps: (recommendedBitrateKbps / 1000).toFixed(0),
+                        codec: videoCodec === 'H265' ? 'H.265' : 'H.264',
+                        fps: settings.fps,
+                      })}
                     </span>
                     {Math.abs(settings.videoBitrateKbps - recommendedBitrateKbps) >= 1000 && (
                       <button

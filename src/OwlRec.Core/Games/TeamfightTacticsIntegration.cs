@@ -610,7 +610,7 @@ public sealed class TftEventParser
 
         if (personalElimination && AllowHudEvent("placement", timestampUtc, 30))
         {
-            return [new DetectedGameEvent(Id, TimelineEventType.MissionEnd, "已被淘汰", timestampUtc,
+            return [new DetectedGameEvent(Id, TimelineEventType.MissionEnd, "對局結束", timestampUtc,
                 new ClipMetadata { Result = "Lose" })];
         }
 
