@@ -1,12 +1,13 @@
 {
   "name": "owlrec-frontend",
   "private": true,
-  "version": "2.9.22",
+  "version": "2.10.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:tft-boundary": "node --experimental-strip-types --test tests/tft-plugin-availability.test.mjs tests/tft-feature-intro.test.mjs tests/tft-highlight-label.test.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.475.0",

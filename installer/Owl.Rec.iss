@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "2.9.22"
+  #define MyAppVersion "2.10.0"
 #endif
 
 [Setup]
@@ -50,7 +50,9 @@ Name: "{app}\Videos"; Permissions: users-modify
 Name: "{app}\tools\ffmpeg"; Permissions: users-modify
 
 [InstallDelete]
-Type: files; Name: "{app}\tools\ffmpeg\ffprobe.exe"
+; Exact app-owned assets shipped in v2.9.22 before splitting TFT UI out of wwwroot.
+Type: files; Name: "{app}\wwwroot\assets\index-D51R49Uo.js"
+Type: files; Name: "{app}\wwwroot\assets\index-zfN-MfmH.css"
 Type: filesandordirs; Name: "{app}\cs"
 Type: filesandordirs; Name: "{app}\de"
 Type: filesandordirs; Name: "{app}\es"

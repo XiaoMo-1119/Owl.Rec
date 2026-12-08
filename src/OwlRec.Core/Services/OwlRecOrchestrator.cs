@@ -32,6 +32,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private readonly SqliteClipRepository _clipRepo;
     private readonly TftAugmentCatalog _tftAugmentCatalog;
     private readonly TftAugmentPluginLoader _tftPluginLoader = new();
+    private readonly SemaphoreSlim _tftPackageGate = new(1, 1);
+    private TftPluginLifetime? _tftPluginLifetime;
     private readonly StorageQuotaCleaner _quotaCleaner;
     private readonly FfmpegProvisioner _ffmpegProvisioner;
     private readonly EncoderProber _encoderProber;
@@ -44,7 +46,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private readonly LeagueOfLegendsIntegration _lolIntegration = new();
     private readonly DarktideIntegration _darktideIntegration;
-    private readonly TeamfightTacticsIntegration _tftIntegration = new();
+    private ITftLiveGameIntegration? _tftIntegration;
     private readonly ValorantIntegration _valorantIntegration = new();
     private readonly LegendsOfRuneterraIntegration _lorIntegration = new();
     private readonly ApexLegendsIntegration _apexIntegration = new();
@@ -75,13 +77,68 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private Task? _tftReviewTask;
     private CancellationTokenSource? _tftReviewCts;
     private DateTimeOffset _nextTftReviewCheckUtc;
+    private DateTimeOffset _lastTftPluginUpdateAttemptUtc;
     private DateTimeOffset _lastTrashPurgeUtc = DateTimeOffset.MinValue;
     private readonly ConcurrentDictionary<string, TftAugmentReviewProgress> _tftReviewProgress = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (TftReviewScope Scope, TftAugmentReview? Existing)> _pendingTftReviewScopes = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TftAugmentReview> _inProgressTftReviews = new(StringComparer.Ordinal);
     private Dictionary<string, TftAugmentCatalog.Card>? _tftCatalogLookupCache;
     private Dictionary<string, string>? _tftChampionImageLookupCache;
-    private bool _tftInstallSuggestedThisSession;
+    private TftTraitCatalogItem[]? _tftTraitPresentationCache;
+
+    private sealed class TftPluginLifetime
+    {
+        private readonly object _workGate = new();
+        private readonly TaskCompletionSource _idle = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _workCount;
+        private bool _closing;
+        public CancellationTokenSource Cancellation { get; } = new();
+        public CancellationToken Token { get; }
+        public volatile bool SupportsLive;
+        public volatile ITftPluginCompAnalysis? Composition;
+        public volatile ITftTraitDescriptionProvider? TraitDescriptions;
+
+        public TftPluginLifetime(ITftAugmentAnalyzer analyzer)
+        {
+            Token = Cancellation.Token;
+            SupportsLive = TftAugmentPluginLoader.SupportsLiveIntegration(analyzer);
+            Composition = TftAugmentPluginLoader.TryCreateCompAnalysis(analyzer);
+            TraitDescriptions = TftAugmentPluginLoader.TryCreateTraitDescriptions(analyzer);
+        }
+
+        public IDisposable? TryAcquire()
+        {
+            lock (_workGate)
+            {
+                if (_closing) return null;
+                _workCount++;
+                return new WorkLease(this);
+            }
+        }
+
+        public Task Close()
+        {
+            lock (_workGate)
+            {
+                _closing = true;
+                if (_workCount == 0) _idle.TrySetResult();
+            }
+            Cancellation.Cancel();
+            return _idle.Task;
+        }
+
+        private sealed class WorkLease(TftPluginLifetime owner) : IDisposable
+        {
+            public void Dispose()
+            {
+                lock (owner._workGate)
+                {
+                    owner._workCount--;
+                    if (owner._closing && owner._workCount == 0) owner._idle.TrySetResult();
+                }
+            }
+        }
+    }
 
     private sealed class MatchHighlightSession
     {
@@ -121,7 +178,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public event Action<string>? TftAugmentReviewUpdated;
     public event Action<TftAugmentReviewProgress>? TftAugmentReviewProgressChanged;
     public event Action<TftPluginInstallProgress>? TftPluginInstallProgressChanged;
-    public event Action? TftPluginInstallSuggested;
+    public event Action<bool>? TftPluginAvailabilityChanged;
     public event Action<string>? ClipDeleted;
     public event Action<ToastNotificationEvent>? ToastRequested;
     public event Action<string, string?>? GameExecutableSeen;
@@ -177,7 +234,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         _gameDetector.GameStarted += OnGameStarted;
         _gameDetector.GameExited += OnGameExited;
         _lolIntegration.TftModeDetected += OnTftModeDetected;
-        _tftIntegration.SetShopHotkeyProvider(() => (_settings.TftRerollHotkey, _settings.TftBuyXpHotkey));
 
         _coalescer.WindowCompleted += _completedHighlights.Enqueue;
     }
@@ -186,11 +242,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
-        try { await _tftAugmentCatalog.MigrateAsync(ct); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Debug.WriteLine(ex);
-        }
+        ActivateInstalledTftPlugin();
         var localPrograms = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Programs");
@@ -253,15 +305,21 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         };
     }
 
-    public async Task<FfmpegLocation> DownloadFfmpegAsync(IProgress<DownloadProgress> progress, CancellationToken ct = default)
+    public async Task<FfmpegCheckResult> CheckFfmpegAsync(IProgress<DownloadProgress> progress, CancellationToken ct = default)
     {
-        _ffmpegLocation = await _ffmpegProvisioner.DownloadAsync(progress, ct);
-        if (_ffmpegLocation.IsReady)
+        var checkedPath = _settings.CustomFfmpegPath;
+        var result = await _ffmpegProvisioner.CheckAsync(checkedPath, progress, ct);
+        if (result.Outcome == "probeUnverified") return result;
+        // Settings may change while a download is in progress. Do not promote a stale result.
+        if (!string.Equals(checkedPath, _settings.CustomFfmpegPath, StringComparison.OrdinalIgnoreCase)) return result;
+        var needsEncoderProbe = result.Location != _ffmpegLocation || _availableEncoders.Count == 0;
+        _ffmpegLocation = result.Location;
+        if (_ffmpegLocation.IsReady && needsEncoderProbe)
         {
             _availableEncoders = await _encoderProber.ProbeAvailableEncodersAsync(_ffmpegLocation.FfmpegPath, ct);
         }
         PublishStatus();
-        return _ffmpegLocation;
+        return result;
     }
 
     public async Task<List<string>> ReprobeEncodersAsync(CancellationToken ct = default)
@@ -310,11 +368,20 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             var currentProfile = _settings.GameProfiles.Find(current =>
                 string.Equals(current.GameId, profile.GameId, StringComparison.OrdinalIgnoreCase));
             if (currentProfile is not null) profile.LastOpenedUtc = currentProfile.LastOpenedUtc;
+            if (profile.RecordingMode == RecordingMode.FullGame && !GameProfile.SupportsFullGameRecording(profile.GameId))
+            {
+                profile.RecordingMode = GameProfile.ResolveSupportedRecordingMode(profile.GameId, profile.RecordingMode, currentProfile?.RecordingMode);
+                profile.ModeConfirmed = currentProfile?.ModeConfirmed ?? false;
+            }
         }
         var encoderChanged = _settings.EncoderPreference != updated.EncoderPreference ||
             _settings.VideoCodec != updated.VideoCodec;
         _settings = _settingsStore.Save(updated);
-        if (!_settings.TftAugmentReviewEnabled) _tftReviewCts?.Cancel();
+        if (!_settings.TftAugmentReviewEnabled)
+        {
+            _tftReviewCts?.Cancel();
+            await StopTftLiveIntegrationAsync();
+        }
         _ffmpegLocation = _ffmpegProvisioner.Resolve(_settings.CustomFfmpegPath);
         if (_ffmpegLocation.IsReady && _availableEncoders.Count == 0)
             _availableEncoders = await _encoderProber.ProbeAvailableEncodersAsync(_ffmpegLocation.FfmpegPath, ct);
@@ -322,9 +389,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         var activeGame = _currentGame;
         var refreshedProfile = activeGame is null ? null : _settings.GameProfiles.Find(profile =>
             string.Equals(profile.GameId, activeGame.Profile.GameId, StringComparison.OrdinalIgnoreCase));
+        // A legacy complete-game capture is allowed to finish; new settings do not restart it mid-game.
+        var finishLegacyTftCapture = activeGame is not null && IsTftGame(activeGame.Profile.GameId) &&
+            _recorder.IsRunning && _recorder.CurrentMode == RecordingMode.FullGame;
         var confirmedPendingGame = activeGame is not null &&
             _pendingModePromptGame?.ProcessId == activeGame.ProcessId && refreshedProfile is { ModeConfirmed: true };
-        if (activeGame is not null && refreshedProfile is { ModeConfirmed: true } &&
+        if (!finishLegacyTftCapture && activeGame is not null && refreshedProfile is { ModeConfirmed: true } &&
             (activeGame.Profile.RecordingMode != refreshedProfile.RecordingMode || confirmedPendingGame))
         {
             if (confirmedPendingGame)
@@ -334,7 +404,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
             await RestartForRecordingModeAsync(activeGame with { Profile = refreshedProfile }, ct);
         }
-        else if (_settings.CaptureSource == CaptureSourceMode.GameWindowWgc && _recorder.IsRunning && !_recorder.IsWindowCapture)
+        else if (!finishLegacyTftCapture && _settings.CaptureSource == CaptureSourceMode.GameWindowWgc && _recorder.IsRunning && !_recorder.IsWindowCapture)
         {
             // A running FFmpeg process keeps its original input, even after settings change.
             var mode = _recorder.CurrentMode;
@@ -363,7 +433,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             _lastError = null;
         }
         _recorder.UpdateLiveSettings(_settings);
-        if (activeGame is not null && refreshedProfile is not null)
+        if (!finishLegacyTftCapture && activeGame is not null && refreshedProfile is not null)
         {
             _currentGame = activeGame with { Profile = refreshedProfile };
             _coalescer.PreRollSeconds = refreshedProfile.PreRollSeconds;
@@ -2118,8 +2188,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 ModePromptRequested?.Invoke(new GameModePromptEvent(
                     profile.GameId,
                     profile.DisplayName,
-                    GameProfile.SupportsAutoEvents(profile),
-                    GameProfile.SupportsMatchBoundaries(profile)));
+                    SupportsRuntimeAutoEvents(profile),
+                    SupportsRuntimeMatchBoundaries(profile)));
                 PublishStatus();
                 return;
             }
@@ -2145,9 +2215,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             var pending = _pendingModePromptGame;
             if (pending is null) return;
 
-            var supportsEvents = GameProfile.SupportsAutoEvents(pending.Profile);
-            var supportsMatch = GameProfile.SupportsMatchBoundaries(pending.Profile);
-            if (choiceIndex == 1 && !supportsEvents)
+            var supportsEvents = SupportsRuntimeAutoEvents(pending.Profile);
+            var supportsMatch = SupportsRuntimeMatchBoundaries(pending.Profile);
+            if (choiceIndex == 1 && !supportsEvents && !IsTftGame(pending.Profile.GameId))
             {
                 return;
             }
@@ -2155,6 +2225,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             {
                 return;
             }
+            if (choiceIndex == 3 && !GameProfile.SupportsFullGameRecording(pending.Profile.GameId)) return;
 
             var chosenMode = choiceIndex switch
             {
@@ -2193,6 +2264,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 UsesBufferedFullMatch(savedProfile.GameId);
             var modeLabel = chosenMode.Value switch
             {
+                RecordingMode.ReplayBufferAndHighlights when IsTftGame(savedProfile.GameId) && !supportsEvents =>
+                    $"戰棋手動重播待機 · 按 {_settings.Hotkeys.SaveReplay} 存重播",
                 RecordingMode.ReplayBufferAndHighlights => $"精華模式 · 按 {_settings.Hotkeys.SaveReplay} 存重播 / {_settings.Hotkeys.ToggleRecording} 手動錄影",
                 RecordingMode.FullMatch => isDeferredFullMatch
                     ? $"僅限對局待機 · 按 {_settings.Hotkeys.SaveReplay} 存重播"
@@ -2273,6 +2346,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             RecordingMode.FullGame => $"完整遊戲錄影中 · 按 {_settings.Hotkeys.SaveReplay} 標記時間軸書籤",
             RecordingMode.FullMatch when launchMode == RecordingMode.FullMatch
                 => $"僅限對局錄影中 · 按 {_settings.Hotkeys.SaveReplay} 加書籤",
+            RecordingMode.FullMatch when IsTftGame(game.Profile.GameId) && _activeIntegration is not ITftLiveGameIntegration =>
+                $"戰棋無對局偵測 · 按 {_settings.Hotkeys.SaveReplay} 存重播",
             RecordingMode.FullMatch => $"僅限對局待機 · 開局自動錄影，按 {_settings.Hotkeys.SaveReplay} 存重播",
             _ => $"精華模式 · 自動偵測事件，按 {_settings.Hotkeys.SaveReplay} 存重播 / {_settings.Hotkeys.ToggleRecording} 手動錄影"
         };
@@ -2282,10 +2357,22 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             IsAutoEvent: true, Category: ToastCategory.Detection));
     }
 
-    private static RecordingMode GameLaunchMode(GameProfile profile) =>
-        profile.RecordingMode == RecordingMode.FullMatch && UsesBufferedFullMatch(profile.GameId)
-            ? RecordingMode.ReplayBufferAndHighlights
-            : profile.RecordingMode;
+    private RecordingMode GameLaunchMode(GameProfile profile) => ResolveGameLaunchMode(profile);
+
+    internal static RecordingMode ResolveGameLaunchMode(GameProfile profile)
+    {
+        var mode = GameProfile.ResolveSupportedRecordingMode(profile.GameId, profile.RecordingMode);
+        return mode == RecordingMode.FullMatch &&
+            (UsesBufferedFullMatch(profile.GameId) || !GameProfile.SupportsFullGameRecording(profile.GameId))
+            ? RecordingMode.ReplayBufferAndHighlights // Without live boundaries this is only a manually saved replay buffer.
+            : mode;
+    }
+
+    private static bool IsTftGame(string gameId) => string.Equals(gameId, "tft", StringComparison.OrdinalIgnoreCase);
+    private bool SupportsRuntimeAutoEvents(GameProfile profile) => GameProfile.SupportsAutoEvents(profile) &&
+        (!IsTftGame(profile.GameId) || TftLiveFeaturesEnabled);
+    private bool SupportsRuntimeMatchBoundaries(GameProfile profile) => GameProfile.SupportsMatchBoundaries(profile) &&
+        (!IsTftGame(profile.GameId) || TftLiveFeaturesEnabled);
 
     private Task StartGameCaptureAsync(ActiveGameProcess game, RecordingMode mode, CancellationToken ct) =>
         _recorder.StartAsync(
@@ -2294,11 +2381,17 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private async Task StartGameIntegrationAsync(ActiveGameProcess game, string gameId, CancellationToken ct)
     {
+        if (IsTftGame(gameId))
+        {
+            await StopTftLiveIntegrationAsync();
+            if (TftLiveFeaturesEnabled)
+                _tftIntegration = TftAugmentPluginLoader.TryCreateLiveIntegration(LoadVerifiedTftAnalyzer());
+        }
         _activeIntegration = gameId switch
         {
             "lol" => _lolIntegration,
             "darktide" => _darktideIntegration,
-            "tft" => _tftIntegration,
+            "tft" => (IGameIntegration?)_tftIntegration ?? new GenericGameIntegration(game.Profile.GameId),
             "riot_valorant" => _valorantIntegration,
             "riot_lor" => _lorIntegration,
             "apex_legends" => _apexIntegration,
@@ -2312,9 +2405,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         AttachIntegration(_activeIntegration);
         if (_activeIntegration == _lolIntegration)
             await _lolIntegration.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath, probeTftOnly: false, ct);
-        else if (_activeIntegration == _tftIntegration)
-            await _tftIntegration.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath,
-                standaloneClient: game.ProcessName.Equals("TFTClient-Win64-Shipping", StringComparison.OrdinalIgnoreCase), ct);
+        else if (_activeIntegration is ITftLiveGameIntegration tft)
+            await tft.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath,
+                standaloneClient: game.ProcessName.Equals("TFTClient-Win64-Shipping", StringComparison.OrdinalIgnoreCase),
+                () => (_settings.TftRerollHotkey, _settings.TftBuyXpHotkey), ct);
         else if (_activeIntegration == _cs2Integration)
             await _cs2Integration.StartMonitoringAsync(game.ProcessId, game.ExecutablePath ?? game.Profile.ExecutablePath, ct);
         else
@@ -2344,7 +2438,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 try { await integration.StopMonitoringAsync(); }
                 catch (Exception ex) { ReportRecordingError(ex); }
                 finally { integration.MatchEnded -= CaptureResult; }
-                if (integration == _tftIntegration) result ??= _tftIntegration.LastMatchResult;
+                if (integration is ITftLiveGameIntegration tft) result ??= tft.LastMatchResult;
             }
 
             CompleteGameMatchClock(result, result?.TimestampUtc ?? DateTimeOffset.UtcNow);
@@ -2369,6 +2463,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                         _isManualRecording ? "已儲存手動錄影" : "已儲存整場對局",
                         CancellationToken.None,
                         isAutoEvent: !_isManualRecording);
+                    await QueueTftAugmentReviewAsync(saved);
                 }
             }
 
@@ -2505,8 +2600,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 ModePromptRequested?.Invoke(new GameModePromptEvent(
                     tftProfile.GameId,
                     tftProfile.DisplayName,
-                    GameProfile.SupportsAutoEvents(tftProfile),
-                    GameProfile.SupportsMatchBoundaries(tftProfile)));
+                    SupportsRuntimeAutoEvents(tftProfile),
+                    SupportsRuntimeMatchBoundaries(tftProfile)));
                 PublishStatus();
                 return;
             }
@@ -2533,14 +2628,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (_currentGame is null || !IsCurrentGame(info.GameId) || !_ffmpegLocation.IsReady) return;
             if (_currentGame.Profile.RecordingMode == RecordingMode.Disabled) return;
 
-            if (info.GameId == "tft" &&
-                !TftAugmentCatalogInstalled &&
-                !_settings.TftPluginPromptDismissed &&
-                !_tftInstallSuggestedThisSession)
-            {
-                _tftInstallSuggestedThisSession = true;
-                TftPluginInstallSuggested?.Invoke();
-            }
             var matchStartUtc = info.TimestampUtc.AddSeconds(-(info.GameTimeSeconds ?? 0));
             if (info.GameId == "lol" && _recorder.GameMatchClock is { GameId: "lol", DurationSeconds: null } currentClock &&
                 Math.Abs((matchStartUtc - currentClock.StartUtc).TotalSeconds) <= 2)
@@ -2711,24 +2798,18 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 var saved = await _recorder.FinalizeMatchAsync(result.TitleHint, result.Metadata, endUtc, keepBufferRunning);
                 if (saved is not null)
                 {
-                    if (result.GameId == "tft" && saved.Metadata?.RecordedAtUtc is { } recStart)
+                    if (IsTftGame(result.GameId) && TftLiveFeaturesEnabled && _tftIntegration is { } live &&
+                        saved.Metadata?.RecordedAtUtc is { } recStart)
                     {
-                        var mapped = TftAugmentClickTracker.MapToSingleRange(
-                            _tftIntegration.GetClickHintsSnapshot(),
-                            recStart,
-                            saved.DurationSeconds,
-                            saved.Events);
+                        var mapped = live.GetClickHints(recStart, saved.DurationSeconds, null, saved.Events);
                         if (mapped.Count > 0)
                         {
-                            saved.Metadata.TftClickHints = mapped;
+                            saved.Metadata.TftClickHints = mapped.ToList();
                         }
-                        var mappedShopActions = TftAugmentClickTracker.MapShopActionsToSingleRange(
-                            _tftIntegration.GetShopActionHintsSnapshot(),
-                            recStart,
-                            saved.DurationSeconds);
+                        var mappedShopActions = live.GetShopActions(recStart, saved.DurationSeconds, null);
                         if (mappedShopActions.Count > 0)
                         {
-                            saved.Metadata.TftShopActionHints = mappedShopActions;
+                            saved.Metadata.TftShopActionHints = mappedShopActions.ToList();
                         }
                     }
                     await PersistAndNotifyClipAsync(saved, "已儲存對局錄影", CancellationToken.None, isAutoEvent: true);
@@ -3093,13 +3174,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             meta.MatchStartedAtUtc = clock.StartUtc;
         ApplyGameSessionMetadata(meta, gameId);
         meta.Chapters = session.Chapters.ToList();
-        if (gameId == "tft")
+        if (IsTftGame(gameId) && TftLiveFeaturesEnabled && _tftIntegration is { } live)
         {
-            var chapterHints = TftAugmentClickTracker.MapToChapter(
-                _tftIntegration.GetClickHintsSnapshot(),
-                actualStart,
-                partDuration,
-                offsetBase);
+            var chapterHints = live.GetClickHints(actualStart, partDuration, offsetBase, null);
             foreach (var hint in chapterHints)
             {
                 if (!session.TftClickHints.Any(existing =>
@@ -3109,11 +3186,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 }
             }
             meta.TftClickHints = session.TftClickHints.Count > 0 ? session.TftClickHints.ToList() : null;
-            var chapterShopActions = TftAugmentClickTracker.MapShopActionsToChapter(
-                _tftIntegration.GetShopActionHintsSnapshot(),
-                actualStart,
-                partDuration,
-                offsetBase);
+            var chapterShopActions = live.GetShopActions(actualStart, partDuration, offsetBase);
             foreach (var action in chapterShopActions)
             {
                 if (!session.TftShopActionHints.Any(existing =>
@@ -3307,6 +3380,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     _coalescer.Tick(DateTimeOffset.UtcNow);
                     await DrainCompletedHighlightsAsync();
                     await UpdatePendingMatchClipsAsync(ct);
+                    if (Volatile.Read(ref _tftPluginLifetime) is not null && !_tftAugmentCatalog.HasAvailablePackageFiles)
+                        await DeactivateTftPluginAsync();
                     StartQueuedTftReview(ct);
                     if (DateTimeOffset.UtcNow - _lastTrashPurgeUtc >= TimeSpan.FromMinutes(10))
                     {
@@ -3328,40 +3403,121 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
-    public bool TftAugmentCatalogInstalled => _tftAugmentCatalog.IsFullyInstalled;
+    public bool TftPluginFeaturesAvailable => GetTftPluginLifetime() is not null;
+    public bool TftAugmentCatalogInstalled => TftPluginFeaturesAvailable;
+
+    public System.Reflection.Assembly? GetInstalledTftPluginAssembly() =>
+        TftPluginFeaturesAvailable ? _tftPluginLoader.GetLoadedAnalyzerAssembly() : null;
+
+    public bool HasInstalledTftUi(string appVersion) => GetInstalledTftUi(appVersion) is not null;
+
+    public TftOptionalUiAsset? GetInstalledTftUiAsset(string path, string appVersion) =>
+        TftOptionalUiPackage.IsAssetPath(path) ? GetInstalledTftUi(appVersion)?.Find(path) : null;
+
+    private TftOptionalUiPackage? GetInstalledTftUi(string appVersion) => GetInstalledTftUi(appVersion,
+        Path.Combine(AppContext.BaseDirectory, "wwwroot", "tft-ui-manifest.json"));
+
+    internal TftOptionalUiPackage? GetInstalledTftUi(string appVersion, string trustedDescriptorPath)
+    {
+        if (GetTftPluginLifetime() is not { } plugin) return null;
+        using var work = plugin.TryAcquire();
+        if (work is null || plugin.Token.IsCancellationRequested) return null;
+        var package = _tftPluginLoader.GetLoadedUiPackage(appVersion, trustedDescriptorPath);
+        return !plugin.Token.IsCancellationRequested && ReferenceEquals(GetTftPluginLifetime(), plugin) ? package : null;
+    }
+
+    private TftPluginLifetime? GetTftPluginLifetime() => _tftAugmentCatalog.HasAvailablePackageFiles
+        ? Volatile.Read(ref _tftPluginLifetime) : null;
+    private bool TftLiveFeaturesEnabled => _settings.TftAugmentReviewEnabled && GetTftPluginLifetime()?.SupportsLive == true;
+
+    private ITftAugmentAnalyzer? LoadVerifiedTftAnalyzer(string? requiredVersion = null)
+    {
+        if (!_tftAugmentCatalog.HasAvailablePackageFiles) return null;
+        var (dll, manifest) = _tftAugmentCatalog.GetActivePluginPaths();
+        return _tftPluginLoader.TryLoad(dll, manifest, requiredVersion);
+    }
+
+    internal void ActivateInstalledTftPlugin()
+    {
+        if (Volatile.Read(ref _tftPluginLifetime) is not null) return;
+        if (LoadVerifiedTftAnalyzer() is not { } analyzer) return;
+        Volatile.Write(ref _tftPluginLifetime, new TftPluginLifetime(analyzer));
+        TftPluginAvailabilityChanged?.Invoke(true);
+    }
+
+    // Caller holds _opGate once game detection has started. Only detach the
+    // optional observer. Do not stop, restart, or discard the generic recorder.
+    private async Task StopTftLiveIntegrationAsync()
+    {
+        if (_tftIntegration is not { } live) return;
+        _tftIntegration = null;
+        if (ReferenceEquals(_activeIntegration, live))
+        {
+            DetachIntegration(live);
+            _activeIntegration = IsCurrentGame("tft") ? new GenericGameIntegration("tft") : null;
+            if (_activeIntegration is { } generic) AttachIntegration(generic);
+        }
+        try { await live.DisposeAsync(); }
+        catch (Exception ex) { Debug.WriteLine(ex); }
+    }
+
+    private async Task DeactivateTftPluginAsync()
+    {
+        var previous = Interlocked.Exchange(ref _tftPluginLifetime, null);
+        var drain = previous?.Close();
+        if (previous is not null) TftPluginAvailabilityChanged?.Invoke(false);
+        _tftReviewCts?.Cancel();
+        await StopTftLiveIntegrationAsync();
+        if (_tftReviewTask is { } reviewTask)
+        {
+            try { await reviewTask; }
+            catch (OperationCanceledException) { }
+        }
+        if (drain is not null) await drain;
+        _tftReviewProgress.Clear();
+        _pendingTftReviewScopes.Clear();
+        _inProgressTftReviews.Clear();
+        _tftCatalogLookupCache = null;
+        _tftChampionImageLookupCache = null;
+        _tftTraitPresentationCache = null;
+        _tftPluginLoader.Unload();
+        previous?.Cancellation.Dispose();
+    }
 
     public async Task InstallTftAugmentCatalogAsync()
     {
+        await _tftPackageGate.WaitAsync();
         var progress = new Progress<TftPluginInstallProgress>(p => TftPluginInstallProgressChanged?.Invoke(p));
         try
         {
-            await _tftAugmentCatalog.InstallAsync(progress, writeProgressFile: false);
+            try { await _tftAugmentCatalog.InstallAsync(progress, writeProgressFile: false); }
+            catch (UnauthorizedAccessException)
+            {
+                await RunElevatedTftPluginOperationAsync(install: true, progress, _paths.TftAugmentInstallProgressPath);
+            }
+            _tftAugmentCatalog.RemoveLegacyFiles();
+            _tftCatalogLookupCache = null;
+            _tftTraitPresentationCache = null;
+            ActivateInstalledTftPlugin();
+            if (!TftPluginFeaturesAvailable)
+                throw new InvalidDataException("The separately installed TFT plugin could not be verified or loaded.");
         }
-        catch (UnauthorizedAccessException)
-        {
-            await RunElevatedTftPluginOperationAsync(install: true, progress, _paths.TftAugmentInstallProgressPath);
-        }
-        _tftAugmentCatalog.RemoveLegacyFiles();
-        _tftCatalogLookupCache = null;
+        finally { _tftPackageGate.Release(); }
     }
 
     public async Task RemoveTftAugmentCatalogAsync()
     {
-        await _opGate.WaitAsync();
+        await _tftPackageGate.WaitAsync();
         try
         {
-            _tftReviewCts?.Cancel();
-            _tftPluginLoader.Unload();
+            await _opGate.WaitAsync();
+            try { await DeactivateTftPluginAsync(); }
+            finally { _opGate.Release(); }
             try { await _tftAugmentCatalog.RemoveAsync(); }
             catch (UnauthorizedAccessException) { await RunElevatedTftPluginOperationAsync(install: false); }
             _tftAugmentCatalog.RemoveLegacyFiles();
-            _tftCatalogLookupCache = null;
-            _tftChampionImageLookupCache = null;
         }
-        finally
-        {
-            _opGate.Release();
-        }
+        finally { _tftPackageGate.Release(); }
     }
 
     private static async Task RunElevatedTftPluginOperationAsync(
@@ -3425,19 +3581,72 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     }
 
     public TftAugmentReviewProgress? GetTftAugmentReviewProgress(string clipId) =>
-        _tftReviewProgress.TryGetValue(clipId, out var progress) ? progress : null;
+        TftPluginFeaturesAvailable && _tftReviewProgress.TryGetValue(clipId, out var progress) ? progress : null;
+
+    public string? GetTftFeatureIntroJson(string appVersion)
+    {
+        bool CanShow() => _settings.TftAugmentReviewEnabled && _currentGame is null &&
+            _pendingModePromptGame is null && !_isManualRecording && !_recorder.IsRunning &&
+            Volatile.Read(ref _replayOrBookmarkPending) == 0;
+
+        if (string.IsNullOrWhiteSpace(appVersion) || !CanShow() || GetTftPluginLifetime() is not { } plugin) return null;
+        using var work = plugin.TryAcquire();
+        if (work is null || plugin.Token.IsCancellationRequested) return null;
+        try
+        {
+            var analyzer = LoadVerifiedTftAnalyzer(appVersion);
+            var method = analyzer?.GetType().GetMethod("GetFeatureIntroJson", Type.EmptyTypes);
+            if (method is not { IsStatic: false } || method.ReturnType != typeof(string)) return null;
+            var intro = method.Invoke(analyzer, null) as string;
+            return intro is { Length: > 0 and <= 16384 } && !plugin.Token.IsCancellationRequested && CanShow() ? intro : null;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex);
+            return null;
+        }
+    }
 
     public Task<string?> EnsureTftAugmentIconAsync(string imageFile, CancellationToken ct = default) =>
-        _tftAugmentCatalog.EnsureIconAsync(imageFile, ct);
+        EnsureTftIconAsync(imageFile, _tftAugmentCatalog.EnsureIconAsync, ct);
 
     public Task<string?> EnsureTftChampionIconAsync(string imageFile, CancellationToken ct = default) =>
-        _tftAugmentCatalog.EnsureChampionIconAsync(imageFile, ct);
+        EnsureTftIconAsync(imageFile, _tftAugmentCatalog.EnsureChampionIconAsync, ct);
 
     public Task<string?> EnsureTftTraitIconAsync(string imageFile, CancellationToken ct = default) =>
-        _tftAugmentCatalog.EnsureTraitIconAsync(imageFile, ct);
+        EnsureTftIconAsync(imageFile, _tftAugmentCatalog.EnsureTraitIconAsync, ct);
+
+    private async Task<string?> EnsureTftIconAsync(string imageFile, Func<string, CancellationToken, Task<string?>> load, CancellationToken ct)
+    {
+        if (GetTftPluginLifetime() is not { } plugin) return null;
+        using var work = plugin.TryAcquire();
+        if (work is null) return null;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, plugin.Token);
+        try { return await load(imageFile, lifetime.Token); }
+        catch (OperationCanceledException) when (plugin.Token.IsCancellationRequested) { return null; }
+    }
+
+    private void PrewarmTftReview(TftAugmentReview review)
+    {
+        if (GetTftPluginLifetime() is not { } plugin || plugin.TryAcquire() is not { } work) return;
+        _ = Task.Run(async () =>
+        {
+            using (work)
+            {
+                try { await _tftAugmentCatalog.PrewarmReviewIconsAsync(review, plugin.Token); }
+                catch (OperationCanceledException) when (plugin.Token.IsCancellationRequested) { }
+                catch (Exception ex) { Debug.WriteLine(ex); }
+            }
+        });
+    }
 
     public async Task<TftAugmentReview?> GetEnrichedTftAugmentReviewAsync(string clipId, CancellationToken ct = default)
     {
+        if (GetTftPluginLifetime() is not { } plugin) return null;
+        using var work = plugin.TryAcquire();
+        if (work is null) return null;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, plugin.Token);
+        ct = lifetime.Token;
         var review = await _clipRepo.GetTftAugmentReviewAsync(clipId);
         if (_inProgressTftReviews.TryGetValue(clipId, out var partial))
         {
@@ -3454,6 +3663,18 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         if (review is null || !_tftAugmentCatalog.IsInstalled)
         {
             return review is null ? null : TftCompSources.ForDisplay(review, _settings.TftCompSource);
+        }
+
+        if (review.FinalTraits is { Count: > 0 } displayTraits)
+        {
+            var traitCatalog = _tftTraitPresentationCache ??= await _tftAugmentCatalog.LoadTraitsAsync(ct);
+            displayTraits = TftTraitPresentation.WithCatalogBreakpoints(displayTraits, traitCatalog, _settings.Language);
+            if (_settings.TftAugmentReviewEnabled && plugin.TraitDescriptions is { } descriptions && traitCatalog.Length > 0 &&
+                await _clipRepo.GetClipByIdAsync(clipId, ct) is { GameId: "tft", DeletedAtUtc: null } clip)
+            {
+                displayTraits = await descriptions.AddDescriptionsAsync(displayTraits, traitCatalog, clip.Metadata?.TftFinalBoard?.SetNumber, ct);
+            }
+            review = review with { FinalTraits = displayTraits };
         }
 
         var enrichedRounds = review.Rounds;
@@ -3536,7 +3757,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
 
         var enriched = TftCompSources.ForDisplay(review with { Rounds = enrichedRounds, ShopRounds = enrichedShopRounds }, _settings.TftCompSource);
-        _ = Task.Run(() => _tftAugmentCatalog.PrewarmReviewIconsAsync(enriched, CancellationToken.None));
+        if (ct.IsCancellationRequested) return null;
+        PrewarmTftReview(enriched);
         return enriched;
     }
 
@@ -3647,11 +3869,18 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             TraitOverflowCount = traitOverflow, DetectedComp = detectedComp };
     }
 
-    private Task<TftCompCatalogResult[]> LoadTftCompCatalogsAsync(string? selection, IReadOnlyList<TftChampionInfo> champions, CancellationToken ct) =>
-        Task.WhenAll(TftCompSources.SelectedProviders(selection).Select(provider => _tftAugmentCatalog.LoadCompsAsync(provider, champions, ct)));
+    private Task<TftCompCatalogResult[]> LoadTftCompCatalogsAsync(string? selection, IReadOnlyList<TftChampionInfo> champions, CancellationToken ct, bool forceRefresh = false) =>
+        Task.WhenAll(TftCompSources.SelectedProviders(selection).Select(provider => _tftAugmentCatalog.LoadCompsAsync(provider, champions, ct, forceRefresh)));
 
     public async Task<string> ReanalyzeTftCompsAsync(string clipId)
     {
+        if (GetTftPluginLifetime() is not { } plugin) return "noEvidence";
+        if (!_settings.TftAugmentReviewEnabled) return "featureDisabled";
+        if (IsTftReviewPausedByActiveMatch) return "duringMatch";
+        using var work = plugin.TryAcquire();
+        if (work is null) return "noEvidence";
+        if (plugin.Composition is not { } composition) return "pluginUpdateRequired";
+        var ct = plugin.Token;
         var (snapshot, version) = await _clipRepo.LoadTftReviewVersionAsync(clipId);
         if (snapshot?.State is "Queued" or "Paused") return "busy";
         if (snapshot is not { State: "Ready" } || version is null) return "noEvidence";
@@ -3663,24 +3892,25 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
         // Saved evidence only: do not reopen the video, invoke the plugin, or rename an existing clip.
         var selection = _settings.TftCompSource;
-        var champions = await _tftAugmentCatalog.LoadChampionsAsync(CancellationToken.None);
-        var traits = await _tftAugmentCatalog.LoadTraitsAsync(CancellationToken.None);
-        var evidence = TftCompMatcher.SupplementDeducedTraits(snapshot.FinalTraits, snapshot.Rounds, snapshot.ShopRounds,
-            champions, traits, HostTraitEvidence.FinalBoardAnchor(clip), snapshot.TraitOverflowCount, finalBoard);
-        if (!evidence.Any(t => t.Count > 0) && finalBoard?.Units is not { Count: > 0 }) return "noEvidence";
-        var catalogs = await LoadTftCompCatalogsAsync(selection, champions, CancellationToken.None);
-        var updated = TftCompSources.KeepInactiveResults(snapshot,
-            TftCompSources.MatchReview(snapshot with { FinalTraits = evidence }, catalogs, traits, champions, finalBoard))
+        var champions = await _tftAugmentCatalog.LoadChampionsAsync(ct);
+        var traits = await _tftAugmentCatalog.LoadTraitsAsync(ct);
+        if (IsTftReviewPausedByActiveMatch) return "duringMatch";
+        var catalogs = await LoadTftCompCatalogsAsync(selection, champions, ct, forceRefresh: true);
+        if (IsTftReviewPausedByActiveMatch) return "duringMatch";
+        var updated = TftCompSources.KeepInactiveResults(snapshot, TftCompSources.WithCatalogRefresh(
+            composition.Analyze(snapshot, catalogs, traits, champions, HostTraitEvidence.FinalBoardAnchor(clip), finalBoard), catalogs))
             with { FinalTraits = snapshot.FinalTraits };
         // A full re-scan or another window can replace the same review while the catalogs are loading.
-        if (!await _clipRepo.TrySaveRefreshedTftCompsAsync(clipId, updated, version)) return "busy";
+        if (ct.IsCancellationRequested || !await _clipRepo.TrySaveRefreshedTftCompsAsync(clipId, updated, version, ct)) return "busy";
         TftAugmentReviewUpdated?.Invoke(clipId);
         return "ready";
     }
 
     public async Task<bool> ReanalyzeTftAugmentReviewAsync(string clipId, TftReviewScope? scope = null)
     {
-        if (!TftAugmentReviewActive || !_ffmpegLocation.IsReady) return false;
+        if (!_settings.TftAugmentReviewEnabled || !_ffmpegLocation.IsReady || GetTftPluginLifetime() is not { } plugin) return false;
+        using var work = plugin.TryAcquire();
+        if (work is null) return false;
         var effectiveScope = scope is { HasAny: true } ? scope : TftReviewScope.All;
 
         TftAugmentReview? existing = null;
@@ -3698,7 +3928,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
 
         _pendingTftReviewScopes[clipId] = (effectiveScope, existing);
-        await _clipRepo.RequeueTftAugmentReviewAsync(clipId);
+        await _clipRepo.RequeueTftAugmentReviewAsync(clipId, plugin.Token);
         _nextTftReviewCheckUtc = DateTimeOffset.MinValue;
         TftAugmentReviewUpdated?.Invoke(clipId);
         return true;
@@ -3706,12 +3936,13 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private void StartQueuedTftReview(CancellationToken shutdown)
     {
-        if (!TftAugmentReviewActive || !_ffmpegLocation.IsReady || _tftReviewTask is { IsCompleted: false } ||
+        if (!_settings.TftAugmentReviewEnabled || GetTftPluginLifetime() is not { } plugin ||
+            !_ffmpegLocation.IsReady || _tftReviewTask is { IsCompleted: false } ||
             IsTftReviewPausedByActiveMatch ||
             DateTimeOffset.UtcNow < _nextTftReviewCheckUtc) return;
         _nextTftReviewCheckUtc = DateTimeOffset.UtcNow.AddSeconds(15);
         _tftReviewCts?.Dispose();
-        _tftReviewCts = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+        _tftReviewCts = CancellationTokenSource.CreateLinkedTokenSource(shutdown, plugin.Token);
         var ct = _tftReviewCts.Token;
         var ffmpeg = _ffmpegLocation.FfmpegPath;
         _tftReviewTask = Task.Run(() => AnalyzeQueuedTftReviewAsync(ffmpeg, ct), CancellationToken.None);
@@ -3722,6 +3953,18 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         string? activeClipId = null;
         try
         {
+            if (GetTftPluginLifetime() is not { } plugin) return;
+            if (DateTimeOffset.UtcNow - _lastTftPluginUpdateAttemptUtc >= TimeSpan.FromHours(6))
+            {
+                _lastTftPluginUpdateAttemptUtc = DateTimeOffset.UtcNow;
+                if (await _tftAugmentCatalog.EnsureLatestPluginModuleAsync(ct) && LoadVerifiedTftAnalyzer() is { } updated)
+                {
+                    plugin.SupportsLive = TftAugmentPluginLoader.SupportsLiveIntegration(updated);
+                    plugin.Composition = TftAugmentPluginLoader.TryCreateCompAnalysis(updated);
+                    plugin.TraitDescriptions = TftAugmentPluginLoader.TryCreateTraitDescriptions(updated);
+                    TftPluginAvailabilityChanged?.Invoke(true);
+                }
+            }
             var id = await _clipRepo.NextTftAugmentReviewAsync(ct);
             if (id is null) return;
             activeClipId = id;
@@ -3734,13 +3977,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 _tftReviewProgress[id] = initialProgress;
                 TftAugmentReviewProgressChanged?.Invoke(initialProgress);
 
-                if (await _tftAugmentCatalog.EnsureLatestPluginModuleAsync(ct))
-                {
-                    _tftPluginLoader.Unload();
-                }
-
                 var (pluginDllPath, pluginManifestPath) = _tftAugmentCatalog.GetActivePluginPaths();
-                var analyzer = _tftPluginLoader.TryLoad(pluginDllPath, pluginManifestPath);
+                var analyzer = LoadVerifiedTftAnalyzer();
                 if (analyzer is null)
                 {
                     LogTftReviewDiagnostic($"clip={id} Failed to load TFT plugin from '{pluginDllPath}' (exists={File.Exists(pluginDllPath)}, manifestExists={File.Exists(pluginManifestPath)})");
@@ -3751,7 +3989,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     var cards = await _tftAugmentCatalog.LoadAsync(ct);
                     var champions = await _tftAugmentCatalog.LoadChampionsAsync(ct);
                     var traits = await _tftAugmentCatalog.LoadTraitsAsync(ct);
-                    var catalogs = await LoadTftCompCatalogsAsync(_settings.TftCompSource, champions, ct);
+                    _tftTraitPresentationCache = traits;
+                    var composition = plugin.Composition;
+                    var catalogs = composition is null ? [] : await LoadTftCompCatalogsAsync(_settings.TftCompSource, champions, ct);
                     _tftCatalogLookupCache = null;
                     _tftChampionImageLookupCache = null;
                     var cardInfos = cards
@@ -3772,26 +4012,17 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                         scope,
                         partial =>
                         {
+                            if (ct.IsCancellationRequested) return;
                             var finalBoard = clip.Metadata?.TftFinalBoard;
                             var partialScope = new TftReviewScope(
                                 IncludeAugments: scope.IncludeAugments && partial.Rounds.Count > 0,
                                 IncludeShop: scope.IncludeShop && partial.ShopRounds is not null,
                                 IncludeTraits: scope.IncludeTraits && partial.FinalTraits is not null);
                             var mergedPartial = MergeTftReviewWithScope(existingReview, partial with { State = "Queued" }, partialScope) with { DetectedComp = null };
-                            if (mergedPartial.FinalTraits is { Count: > 0 } || (mergedPartial.ShopRounds is { Count: > 0 } && scope.IncludeTraits))
-                            {
-                                var supTraits = TftCompMatcher.SupplementDeducedTraits(
-                                    mergedPartial.FinalTraits,
-                                    mergedPartial.Rounds,
-                                    mergedPartial.ShopRounds,
-                                    champions,
-                                    traits,
-                                    HostTraitEvidence.FinalBoardAnchor(clip), mergedPartial.TraitOverflowCount, finalBoard);
-                                mergedPartial = mergedPartial with { FinalTraits = supTraits };
-                            }
-                            mergedPartial = TftCompSources.MatchReview(mergedPartial, catalogs, traits, champions, finalBoard);
+                            mergedPartial = composition is null ? HostTraitEvidence.RemoveLegacyEstimates(mergedPartial)
+                                : TftCompSources.WithCatalogRefresh(composition.Analyze(mergedPartial, catalogs, traits, champions, HostTraitEvidence.FinalBoardAnchor(clip), finalBoard), catalogs);
                             _inProgressTftReviews[id] = mergedPartial;
-                            _ = Task.Run(() => _tftAugmentCatalog.PrewarmReviewIconsAsync(mergedPartial, CancellationToken.None));
+                            PrewarmTftReview(mergedPartial);
                             TftAugmentReviewUpdated?.Invoke(id);
                         },
                         ct,
@@ -3803,18 +4034,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
                     result = MergeTftReviewWithScope(existingReview, result, scope);
 
-                    if (scope.IncludeTraits || result.FinalTraits is { Count: > 0 } || result.ShopRounds is { Count: > 0 })
-                    {
-                        var supplementedTraits = TftCompMatcher.SupplementDeducedTraits(
-                            result.FinalTraits,
-                            result.Rounds,
-                            result.ShopRounds,
-                            champions,
-                            traits,
-                            HostTraitEvidence.FinalBoardAnchor(clip), result.TraitOverflowCount, clip.Metadata?.TftFinalBoard);
-                        result = result with { FinalTraits = supplementedTraits };
-                    }
-                    result = TftCompSources.MatchReview(result, catalogs, traits, champions, clip.Metadata?.TftFinalBoard);
+                    result = composition is null ? HostTraitEvidence.RemoveLegacyEstimates(result)
+                        : TftCompSources.WithCatalogRefresh(composition.Analyze(result, catalogs, traits, champions,
+                            HostTraitEvidence.FinalBoardAnchor(clip), clip.Metadata?.TftFinalBoard), catalogs);
                 }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -3828,7 +4050,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             await TryApplyTftAutoCompTitleAsync(clip, result.DetectedComp, result.FinalTraits, ct);
             _pendingTftReviewScopes.TryRemove(id, out _);
             _inProgressTftReviews.TryRemove(id, out _);
-            _ = Task.Run(() => _tftAugmentCatalog.PrewarmReviewIconsAsync(result, CancellationToken.None));
+            PrewarmTftReview(result);
             _nextTftReviewCheckUtc = DateTimeOffset.MinValue;
             TftAugmentReviewUpdated?.Invoke(id);
         }
@@ -3857,7 +4079,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             var freshClip = await _clipRepo.GetClipByIdAsync(clip.Id, ct);
             if (freshClip is null || freshClip.DeletedAtUtc.HasValue) return;
 
-            var autoTitle = TftCompMatcher.TryBuildAutoCompTitle(freshClip, comp, evidence);
+            var autoTitle = GetTftPluginLifetime()?.Composition?.TryBuildAutoTitle(freshClip, comp, evidence);
             if (string.IsNullOrWhiteSpace(autoTitle)) return;
 
             var meta = freshClip.Metadata ?? new ClipMetadata();
@@ -3931,18 +4153,15 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
             _tickCts.Dispose();
         }
-        _tftReviewCts?.Cancel();
-        if (_tftReviewTask is not null) await _tftReviewTask;
-        _tftReviewCts?.Dispose();
-
         _gameDetector.GameStarted -= OnGameStarted;
         _gameDetector.GameExited -= OnGameExited;
         _lolIntegration.TftModeDetected -= OnTftModeDetected;
         await _gameDetector.DisposeAsync();
+        await DeactivateTftPluginAsync();
+        _tftReviewCts?.Dispose();
         if (_activeIntegration is not null) DetachIntegration(_activeIntegration);
         await _lolIntegration.DisposeAsync();
         await _darktideIntegration.DisposeAsync();
-        await _tftIntegration.DisposeAsync();
         await _valorantIntegration.DisposeAsync();
         await _lorIntegration.DisposeAsync();
         await _apexIntegration.DisposeAsync();
@@ -3951,6 +4170,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         await _pubgIntegration.DisposeAsync();
         await _r6Integration.DisposeAsync();
         await _recorder.DisposeAsync();
+        _tftPackageGate.Dispose();
         _opGate.Dispose();
     }
 }

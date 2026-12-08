@@ -86,6 +86,12 @@ public sealed class LocalMediaServer : IAsyncDisposable
             }
 
             var path = req.Url?.AbsolutePath ?? "/";
+            if (TftBridgePolicy.RequiresPluginAsset(path) && !_orchestrator.TftPluginFeaturesAvailable)
+            {
+                res.StatusCode = 404;
+                res.Close();
+                return;
+            }
 
             if (req.HttpMethod == "GET" && path.StartsWith("/microphone/", StringComparison.OrdinalIgnoreCase))
             {
@@ -188,7 +194,7 @@ public sealed class LocalMediaServer : IAsyncDisposable
                 }
 
                 var iconPath = await _orchestrator.EnsureTftAugmentIconAsync(fileName, ct);
-                if (string.IsNullOrEmpty(iconPath) || !File.Exists(iconPath))
+                if (!_orchestrator.TftPluginFeaturesAvailable || string.IsNullOrEmpty(iconPath) || !File.Exists(iconPath))
                 {
                     res.StatusCode = 404;
                     res.Close();
@@ -220,7 +226,7 @@ public sealed class LocalMediaServer : IAsyncDisposable
                 }
 
                 var iconPath = await _orchestrator.EnsureTftChampionIconAsync(fileName, ct);
-                if (string.IsNullOrEmpty(iconPath) || !File.Exists(iconPath))
+                if (!_orchestrator.TftPluginFeaturesAvailable || string.IsNullOrEmpty(iconPath) || !File.Exists(iconPath))
                 {
                     res.StatusCode = 404;
                     res.Close();
@@ -252,7 +258,7 @@ public sealed class LocalMediaServer : IAsyncDisposable
                 }
 
                 var iconPath = await _orchestrator.EnsureTftTraitIconAsync(fileName, ct);
-                if (string.IsNullOrEmpty(iconPath) || !File.Exists(iconPath))
+                if (!_orchestrator.TftPluginFeaturesAvailable || string.IsNullOrEmpty(iconPath) || !File.Exists(iconPath))
                 {
                     res.StatusCode = 404;
                     res.Close();

@@ -9,7 +9,7 @@ using Windows.Security.Cryptography;
 
 namespace OwlRec.Core.Games;
 
-internal static class TftShopReviewer
+internal static partial class TftShopReviewer
 {
     private const int SampleRate = 2;
     private const int CropX = 320;
@@ -17,6 +17,11 @@ internal static class TftShopReviewer
     private const int CropWidth = 1260;
     private const int CropHeight = 208;
     private const int FrameBytes = CropWidth * CropHeight;
+    private static readonly string ShopCropFilter =
+        "scale=w='trunc(iw*1080/ih/2)*2':h=1080:flags=lanczos," +
+        "crop=w='min(iw,1920)':h=1080:x='(iw-ow)/2':y=0," +
+        "pad=w=1920:h=1080:x='(ow-iw)/2':y=0," +
+        $"crop={CropWidth}:{CropHeight}:{CropX}:{CropY},format=gray";
 
     // Relative to (CropX=320, CropY=872) at 1920x1080:
     private const int LevelX = 10;
@@ -90,7 +95,8 @@ internal static class TftShopReviewer
         int? XpMax = null,
         bool IsXpOnlyUpdate = false,
         bool GoldIsFresh = true,
-        bool XpIsFresh = true);
+        bool XpIsFresh = true,
+        IReadOnlyList<ObservedSlot>? RecoveredDisplaySlots = null);
 
     private sealed class MutableShopFrame
     {
@@ -102,6 +108,9 @@ internal static class TftShopReviewer
         public bool IsXpOnlyUpdate { get; set; }
         public bool GoldIsFresh { get; set; }
         public bool XpIsFresh { get; set; }
+        public string? ShopLocale { get; init; }
+        public bool[]? InitialOccupancy { get; init; }
+        public IReadOnlyList<ObservedSlot>? RecoveredDisplaySlots { get; set; }
         public ObservedSlot?[] Slots { get; } = new ObservedSlot?[5];
         public bool[] Occupied { get; } = new bool[5];
         public byte[][] Signatures { get; } = new byte[5][];
@@ -141,7 +150,7 @@ internal static class TftShopReviewer
             .GroupBy(c => c.Locale, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.OrdinalIgnoreCase);
 
-        var observed = await ScanVideoShopAsync(
+        var baseline = await ScanVideoShopAsync(
             clip.FilePath,
             clip.DurationSeconds,
             ffmpegPath,
@@ -150,10 +159,12 @@ internal static class TftShopReviewer
             champions,
             onPercent,
             ct);
+        ct.ThrowIfCancellationRequested();
+        await RecoverShopSlotsAsync(clip, ffmpegPath, baseline, engines, championsByLocale, ct);
 
         var costLookup = BuildCostLookup(champions);
         var imageLookup = BuildImageLookup(champions);
-        return BuildShopRounds(observed, clip.Events ?? [], costLookup, imageLookup, clip.Metadata?.TftShopActionHints);
+        return BuildShopRounds(FinalizeFrames(baseline), clip.Events ?? [], costLookup, imageLookup, clip.Metadata?.TftShopActionHints);
     }
 
     private static Dictionary<string, int> BuildCostLookup(IReadOnlyList<TftChampionInfo> champions)
@@ -184,7 +195,7 @@ internal static class TftShopReviewer
         return map;
     }
 
-    private static async Task<List<ObservedShopFrame>> ScanVideoShopAsync(
+    private static async Task<List<MutableShopFrame>> ScanVideoShopAsync(
         string filePath,
         double durationSeconds,
         string ffmpegPath,
@@ -194,11 +205,7 @@ internal static class TftShopReviewer
         Action<int>? onPercent,
         CancellationToken ct)
     {
-        var vf =
-            $"fps={SampleRate},scale=w='trunc(iw*1080/ih/2)*2':h=1080:flags=lanczos," +
-            "crop=w='min(iw,1920)':h=1080:x='(iw-ow)/2':y=0," +
-            "pad=w=1920:h=1080:x='(ow-iw)/2':y=0," +
-            $"crop={CropWidth}:{CropHeight}:{CropX}:{CropY},format=gray";
+        var vf = $"fps={SampleRate},{ShopCropFilter}";
 
         var args = string.Join(" ",
             "-nostdin",
@@ -262,7 +269,7 @@ internal static class TftShopReviewer
                 var read = await ReadExactAsync(stdout, buffer, ct);
                 if (!read)
                 {
-                    return FinalizeFrames(frames);
+                    return frames;
                 }
 
                 var offsetSeconds = frameIndex / (double)SampleRate;
@@ -424,6 +431,7 @@ internal static class TftShopReviewer
 
                 var parsedSlots = new ObservedSlot?[5];
                 var matchedCount = 0;
+                string? shopLocale = null;
 
                 var candidateEngines = preferredLocale is not null
                     ? new[] { ocrEngine }.Concat(engines.Where(e => e.Locale != preferredLocale)).ToArray()
@@ -459,6 +467,7 @@ internal static class TftShopReviewer
                     {
                         parsedSlots = attemptSlots;
                         matchedCount = attemptMatched;
+                        shopLocale = locale;
                         if (attemptMatched >= 2)
                         {
                             preferredLocale = locale;
@@ -536,7 +545,9 @@ internal static class TftShopReviewer
                     XpMax = xp?.Max,
                     IsXpOnlyUpdate = false,
                     GoldIsFresh = gold.HasValue,
-                    XpIsFresh = xp.HasValue
+                    XpIsFresh = xp.HasValue,
+                    ShopLocale = shopLocale,
+                    InitialOccupancy = occupied
                 };
                 for (var s = 0; s < 5; s++)
                 {
@@ -559,7 +570,7 @@ internal static class TftShopReviewer
                 lastHudPollOffset = offsetSeconds;
             }
 
-            return FinalizeFrames(frames);
+            return frames;
         }
         finally
         {
@@ -625,7 +636,8 @@ internal static class TftShopReviewer
                 f.XpMax,
                 f.IsXpOnlyUpdate,
                 f.GoldIsFresh,
-                f.XpIsFresh))
+                f.XpIsFresh,
+                f.RecoveredDisplaySlots))
             .ToList();
 
     private static bool IsDuplicateShop(MutableShopFrame prev, ObservedSlot?[] nextSlots, bool[] nextOccupied)
@@ -1119,7 +1131,7 @@ internal static class TftShopReviewer
                         frame.Gold,
                         shopSnapshotIdx,
                         freeRollFrames.Contains(frameIndex),
-                        frame.Slots.Select(s =>
+                        GetDisplayedSlots(frame).Select(s =>
                         {
                             var img = s.ImageFile;
                             if (string.IsNullOrWhiteSpace(img) && championImages is not null)
@@ -1410,13 +1422,19 @@ internal static class TftShopReviewer
         return result.OrderBy(h => h.OffsetSeconds).ToList();
     }
 
-    private static async Task<bool> ReadExactAsync(Stream stream, byte[] buffer, CancellationToken ct)
+    private static async Task<bool> ReadExactAsync(
+        Stream stream, byte[] buffer, CancellationToken ct, bool requireCompleteFrame = false)
     {
         var offset = 0;
         while (offset < buffer.Length)
         {
             var read = await stream.ReadAsync(buffer.AsMemory(offset, buffer.Length - offset), ct);
-            if (read <= 0) return false;
+            if (read <= 0)
+            {
+                if (offset > 0 && requireCompleteFrame)
+                    throw new EndOfStreamException("Incomplete shop crop.");
+                return false;
+            }
             offset += read;
         }
         return true;

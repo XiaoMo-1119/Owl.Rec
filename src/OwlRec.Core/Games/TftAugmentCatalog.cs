@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -11,8 +12,22 @@ namespace OwlRec.Core.Games;
 internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, string? userCacheDir = null)
 {
     private const string FallbackDataDragonBuild = "16.23.1";
-    private const string DefaultPluginManifestUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments/manifest.json";
-    private const string DefaultPluginBaseUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments/";
+    private const string DefaultPluginBaseUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments-v2/";
+    private const string DefaultPluginManifestUrl = DefaultPluginBaseUrl + "manifest.json";
+    private const string DefaultPluginFileName = "OwlRec.Plugin.TftAugments.dll";
+
+    // The v2 UI is built against a particular base app's hashed module graph.
+    // Leave an already installed compatible package in place on feed changes.
+    private static string? GetRequiredDistributionVersion()
+    {
+        var app = Assembly.GetEntryAssembly();
+        if (app?.GetName().Name != "OwlRec") return null;
+        var info = app.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        return info is { Length: > 0 } ? info.Split('+', 2)[0] : app.GetName().Version?.ToString(3);
+    }
+
+    private static bool MatchesDistributionVersion(TftPluginManifest manifest, string? version) => version is null ||
+        string.Equals(manifest.Version?.TrimStart('v', 'V'), version, StringComparison.Ordinal);
     private const RegexOptions CatOpts = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private static readonly HttpClient Http = new(new HttpClientHandler
     {
@@ -21,6 +36,7 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
     {
         Timeout = TimeSpan.FromSeconds(20)
     };
+    private readonly TftCompRefreshCache _compRefresh = new(Http);
     private static readonly string[] ChokoMkpDataUrls =
     [
         "https://www.chokomkp.com/data/s19/site-data.json",
@@ -112,10 +128,13 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
     public bool IsInstalled => File.Exists(path);
     public bool IsPluginModuleInstalled => File.Exists(PluginDllPath) || File.Exists(CachePluginDllPath);
     public bool IsFullyInstalled => IsInstalled && IsPluginModuleInstalled;
+    internal bool HasAvailablePackageFiles => IsInstalled &&
+        ((File.Exists(PluginDllPath) && File.Exists(PluginManifestPath)) ||
+         (File.Exists(CachePluginDllPath) && File.Exists(CachePluginManifestPath)));
 
     public (string DllPath, string ManifestPath) GetActivePluginPaths()
     {
-        var hasInstallDll = File.Exists(PluginDllPath);
+        var hasInstallDll = IsVerifiedPluginFile(PluginDllPath, PluginManifestPath, out var installManifest);
         var hasCacheDll = IsVerifiedPluginFile(CachePluginDllPath, CachePluginManifestPath, out var cacheManifest);
 
         if (hasCacheDll)
@@ -125,7 +144,6 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
                 return (CachePluginDllPath, CachePluginManifestPath);
             }
 
-            var installManifest = TryReadManifest(PluginManifestPath);
             if (IsCachePluginPreferred(cacheManifest, installManifest, CachePluginDllPath, PluginDllPath))
             {
                 return (CachePluginDllPath, CachePluginManifestPath);
@@ -267,14 +285,16 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
         {
             RejectLinkedPackageFolders();
             MigrateLegacyCatalog();
-            if (IsFullyInstalled)
+            var (selectedDll, selectedManifest) = GetActivePluginPaths();
+            var verifiedModule = IsVerifiedPluginFile(selectedDll, selectedManifest, out _);
+            if (IsInstalled && verifiedModule)
             {
                 Report("Done", 100);
                 return;
             }
             Directory.CreateDirectory(PluginDirectory);
 
-            if (!IsPluginModuleInstalled)
+            if (!verifiedModule)
             {
                 Report("DownloadingModule", 3);
                 await InstallPluginModuleAsync(Report, ct, allowUserCacheFallback: false);
@@ -331,16 +351,15 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
             var manifestJson = await Http.GetStringAsync(DefaultPluginManifestUrl, ct);
             var manifest = JsonSerializer.Deserialize<TftPluginManifest>(manifestJson, OwlJsonOptions.Default)
                 ?? throw new InvalidDataException("Invalid TFT plugin manifest.");
-            var fileName = string.IsNullOrWhiteSpace(manifest.FileName)
-                ? "OwlRec.Plugin.TftAugments.dll"
-                : manifest.FileName.Trim();
-            var downloadUrl = !string.IsNullOrWhiteSpace(manifest.DownloadUrl) &&
-                              manifest.DownloadUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-                ? manifest.DownloadUrl
-                : $"{DefaultPluginBaseUrl}{Uri.EscapeDataString(fileName)}";
+            if (!MatchesDistributionVersion(manifest, GetRequiredDistributionVersion()))
+                throw new InvalidDataException("The available TFT plugin was built for a different version of Owl.Rec.");
+            if (!string.Equals(manifest.FileName, DefaultPluginFileName, StringComparison.Ordinal))
+                throw new InvalidDataException("The TFT plugin manifest names an unrecognized module.");
 
-            var dllBytes = await DownloadBytesWithProgressAsync(downloadUrl, 3, 15, "DownloadingModule", report, ct);
-            if (dllBytes.Length == 0) throw new InvalidDataException("Downloaded TFT plugin module is empty.");
+            var dllBytes = await DownloadBytesWithProgressAsync(DefaultPluginBaseUrl + DefaultPluginFileName,
+                3, 15, "DownloadingModule", report, ct);
+            if (dllBytes.Length == 0 || dllBytes.LongLength != manifest.Size)
+                throw new InvalidDataException("The TFT plugin module size does not match its manifest.");
 
             report("VerifyingModule", 16, 0, 0);
             if (string.IsNullOrWhiteSpace(manifest.Sha256))
@@ -362,7 +381,7 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
             System.Diagnostics.Debug.WriteLine($"GitHub plugin download unavailable in dev repo, using local build: {ex.Message}");
             var dllBytes = await File.ReadAllBytesAsync(localDll, ct);
             var sha = Convert.ToHexString(SHA256.HashData(dllBytes));
-            var localManifest = new TftPluginManifest("dev", "OwlRec.Plugin.TftAugments.dll", dllBytes.Length, sha, null);
+            var localManifest = new TftPluginManifest(GetRequiredDistributionVersion() ?? "dev", DefaultPluginFileName, dllBytes.Length, sha, null);
             report("VerifyingModule", 16, 0, 0);
             await WritePluginModuleFilesAsync(
                 dllBytes,
@@ -832,13 +851,10 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
         return [];
     }
 
-    public Task<TftCompCatalogResult> LoadCompsAsync(string? provider, IReadOnlyList<TftChampionInfo> champions, CancellationToken ct) =>
-        TftCompSources.LoadAsync(UserCacheRoot, provider, async (source, token) =>
-        {
-            if (source == TftCompSources.Academy)
-                return TftCompSources.ParseAcademy(await Http.GetStringAsync(TftCompSources.AcademyFeed, token), champions);
-            return (await TryGetChokoBundleAsync(token))?.Comps.ToArray() ?? [];
-        }, ct);
+    public Task<TftCompCatalogResult> LoadCompsAsync(string? provider, IReadOnlyList<TftChampionInfo> champions, CancellationToken ct, bool forceRefresh = false) =>
+        _compRefresh.LoadAsync(UserCacheRoot, provider, json => TftCompSources.Select(provider) == TftCompSources.Academy
+            ? TftCompSources.ParseAcademy(json, champions)
+            : ParseChokoMkpSiteDataJson(json, ChokoMkpDataUrls[0])?.Comps.ToArray() ?? [], forceRefresh, ct);
 
     private void IndexChampionIconUrls(IEnumerable<TftChampionInfo> champions)
     {
@@ -1652,7 +1668,7 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
                     await _installGate.WaitAsync(checkCts.Token);
                     try
                     {
-                        var localManifest = new TftPluginManifest("dev", "OwlRec.Plugin.TftAugments.dll", localBytes.Length, localSha, null);
+                        var localManifest = new TftPluginManifest(GetRequiredDistributionVersion() ?? "dev", DefaultPluginFileName, localBytes.Length, localSha, null);
                         await WritePluginModuleFilesAsync(
                             localBytes,
                             JsonSerializer.Serialize(localManifest, OwlJsonOptions.Default),
@@ -1670,7 +1686,7 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
 
             var manifestJson = await Http.GetStringAsync(DefaultPluginManifestUrl, checkCts.Token);
             var remote = JsonSerializer.Deserialize<TftPluginManifest>(manifestJson, OwlJsonOptions.Default);
-            if (remote is null || string.IsNullOrWhiteSpace(remote.Sha256) ||
+            if (remote is null || !MatchesDistributionVersion(remote, GetRequiredDistributionVersion()) || string.IsNullOrWhiteSpace(remote.Sha256) ||
                 string.Equals(remote.Sha256.Trim(), currentSha, StringComparison.OrdinalIgnoreCase))
             {
                 return false;

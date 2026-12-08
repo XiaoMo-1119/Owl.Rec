@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowDown,
   ArrowLeft,
   Check,
   ChevronDown,
   Copy,
   Edit3,
   FolderOpen,
+  Maximize2,
+  Minimize2,
   Play,
   Scissors,
   Send,
@@ -16,7 +19,6 @@ import {
 import { api, bridge, formatBytes, formatDuration } from '../api/bridge';
 import { EventIcon, getEventVisual } from '../components/EventIcon';
 import { EventTimeline } from '../components/EventTimeline';
-import { TftAugmentReviewPanel } from '../components/TftAugmentTools';
 import type { useSelectionExports } from '../utils/useSelectionExports';
 import { FavoriteDeleteConfirmModal } from '../components/FavoriteDeleteConfirmModal';
 import { GameIcon } from '../components/GameIcon';
@@ -29,7 +31,12 @@ import { formatEventLabel, selectionNames, withoutDuplicateTftStages } from '../
 import { useGameSessionPlayback } from '../utils/useGameSessionPlayback';
 import { buildHighlightReel, selectionRanges, buildMatchTimeline, gameTimeAt, matchEventTime, segmentAt, videoTimeAt, type MatchSegment } from '../utils/matchTimeline';
 
+const TftAugmentReviewPanel = lazy(() => import('../components/TftAugmentTools').then(m => ({ default: m.TftAugmentReviewPanel })));
+
+const tftReviewNavClass = 'inline-flex min-h-8 items-center gap-1.5 rounded-md border border-white/10 px-2.5 text-xs font-medium text-[#CDCECF] hover:bg-white/[0.08] hover:text-white focus-visible:outline focus-visible:outline-[#82DBF7]';
+
 interface ClipDetailPageProps {
+  tftFeaturesAvailable: boolean;
   clip: ClipRecord;
   sessionClips?: ClipRecord[];
   selectionExports: ReturnType<typeof useSelectionExports>;
@@ -47,6 +54,7 @@ interface ClipDetailPageProps {
 
 export function ClipDetailPage({
   clip,
+  tftFeaturesAvailable,
   sessionClips,
   selectionExports,
   recentExports,
@@ -62,6 +70,9 @@ export function ClipDetailPage({
 }: ClipDetailPageProps) {
   const { t, language } = useI18n();
   const videoRef = useRef<HTMLVideoElement>(null);
+  const reviewSectionRef = useRef<HTMLElement>(null);
+  const clipInspectorRef = useRef<HTMLElement>(null);
+  const [videoExpanded, setVideoExpanded] = useState(false);
   const mountedRef = useRef(true);
   const activeClipIdRef = useRef(clip.id);
   const retrySeqRef = useRef(0);
@@ -85,6 +96,11 @@ export function ClipDetailPage({
   const [retryTick, setRetryTick] = useState(0);
   const session = useGameSessionPlayback(sessionClips, videoRef, mediaServerBaseUrl, retryTick);
   const mediaClip = session?.clip ?? clip;
+  const tftReviewLayout = tftFeaturesAvailable && clip.gameId === 'tft' && !session;
+  const jumpTo = (target: HTMLElement | null) => {
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'start' });
+  };
   activeClipIdRef.current = mediaClip.id;
   const favorited = sessionClips ? sessionClips.every(item => item.isFavorite) : clip.isFavorite;
 
@@ -224,12 +240,13 @@ export function ClipDetailPage({
   seekVideoOffsetRef.current = seekToVideoOffset;
 
   useEffect(() => {
+    if (!tftFeaturesAvailable || clip.gameId !== 'tft') return;
     return bridge.on<{ clipId: string; offsetSeconds: number }>('tft-augments:seek', (event) => {
       if (event?.clipId === clip.id && typeof event.offsetSeconds === 'number') {
         seekVideoOffsetRef.current(event.offsetSeconds);
       }
     });
-  }, [clip.id]);
+  }, [clip.id, clip.gameId, tftFeaturesAvailable]);
 
   const togglePlayback = () => {
     if (session) {
@@ -466,7 +483,7 @@ export function ClipDetailPage({
   return (
     <div className="h-full flex flex-col overflow-hidden">
       {/* Top Bar */}
-      <div className="shrink-0 px-6 py-3 border-b border-white/[0.09] bg-[#0B0E17]/58 backdrop-blur-xl flex items-center justify-between gap-4">
+      <div className={`shrink-0 px-6 py-3 border-b border-white/[0.09] bg-[#0B0E17]/58 backdrop-blur-xl flex items-center justify-between gap-4 ${tftReviewLayout ? 'max-sm:flex-wrap max-sm:px-3 max-sm:gap-2' : ''}`}>
         <div className="flex items-center gap-3 min-w-0">
           <button
             onClick={onBack}
@@ -508,7 +525,7 @@ export function ClipDetailPage({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className={`flex items-center gap-2 shrink-0 ${tftReviewLayout ? 'max-sm:flex-wrap max-sm:shrink' : ''}`}>
           <button
             onClick={handleToggleFavorite}
             className={`btn-press flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-semibold cursor-pointer ${
@@ -541,10 +558,32 @@ export function ClipDetailPage({
       </div>
 
       {/* Main Split Content */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      <div data-testid="clip-playback-layout" data-layout={tftReviewLayout ? 'tft-review' : 'standard'}
+        className={tftReviewLayout ? 'flex-1 min-h-0 flex flex-col overflow-y-auto overflow-x-hidden' : 'flex-1 min-h-0 flex overflow-hidden'}>
         {/* Left Player + Timeline */}
-        <div className="flex-1 min-w-0 p-5 flex flex-col gap-3.5 overflow-y-auto">
+        <div className={tftReviewLayout
+          ? 'shrink-0 min-w-0 px-3 py-4 sm:px-5 flex flex-col gap-3'
+          : 'flex-1 min-w-0 p-5 flex flex-col gap-3.5 overflow-y-auto'}>
+          {tftReviewLayout && (
+            <nav aria-label={t('tftAugment.title')} className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => jumpTo(reviewSectionRef.current)} className={tftReviewNavClass}>
+                  <ArrowDown className="size-3.5" aria-hidden="true" />
+                  {t('tftAugment.title')}
+                </button>
+                <button type="button" onClick={() => jumpTo(clipInspectorRef.current)} className={tftReviewNavClass}>
+                  {t('clip.tftMoreTools')}
+                </button>
+              </div>
+              <button type="button" aria-pressed={videoExpanded} onClick={() => setVideoExpanded(v => !v)}
+                className={tftReviewNavClass}>
+                {videoExpanded ? <Minimize2 className="size-3.5" aria-hidden="true" /> : <Maximize2 className="size-3.5" aria-hidden="true" />}
+                {t(videoExpanded ? 'clip.tftCompactVideo' : 'clip.tftExpandVideo')}
+              </button>
+            </nav>
+          )}
           <VideoPlayer
+            reviewLayout={tftReviewLayout ? (videoExpanded ? 'expanded' : 'compact') : undefined}
             src={videoSrc}
             microphoneSrc={(mediaClip.metadata?.audioTrackCount ?? 0) >= 2
               ? videoSrc.replace('/media/', '/microphone/') : undefined}
@@ -629,8 +668,28 @@ export function ClipDetailPage({
           </div>
         </div>
 
-        {/* Right Inspector & Export Panel */}
-        <aside className="w-[316px] shrink-0 border-l border-white/[0.09] bg-[#0B0E17]/58 backdrop-blur-xl p-4 overflow-y-auto space-y-5">
+        {tftReviewLayout && (
+          <section ref={reviewSectionRef} tabIndex={-1} aria-label={t('tftAugment.title')}
+            data-testid="tft-review-workspace"
+            className="min-w-0 scroll-mt-4 outline-none px-3 sm:px-5 pb-6">
+            <Suspense fallback={<p role="status" className="text-xs text-[#9B9C9E]">{t('clip.tftLoadingReview')}</p>}>
+              <TftAugmentReviewPanel
+                clipId={clip.id}
+                mediaServerBaseUrl={mediaServerBaseUrl}
+                canSeek={!clip.fileMissing}
+                onSeek={seekToVideoOffset}
+                spacious
+              />
+            </Suspense>
+          </section>
+        )}
+
+        {/* Standard clip inspector, below the review workspace only in TFT mode. */}
+        <aside ref={clipInspectorRef} tabIndex={tftReviewLayout ? -1 : undefined}
+          data-testid="clip-inspector"
+          className={tftReviewLayout
+            ? 'min-w-0 shrink-0 scroll-mt-4 grid grid-cols-1 sm:grid-cols-2 items-start gap-5 border-t border-white/[0.09] bg-[#0B0E17]/58 p-4 sm:px-5 outline-none'
+            : 'w-[316px] shrink-0 border-l border-white/[0.09] bg-[#0B0E17]/58 backdrop-blur-xl p-4 overflow-y-auto space-y-5'}>
           {/* Export */}
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs font-semibold">
@@ -791,14 +850,6 @@ export function ClipDetailPage({
             </div>
           )}
 
-          {clip.gameId === 'tft' && !session && (
-            <TftAugmentReviewPanel
-              clipId={clip.id}
-              mediaServerBaseUrl={mediaServerBaseUrl}
-              canSeek={!clip.fileMissing}
-              onSeek={seekToVideoOffset}
-            />
-          )}
 
           {/* Events Jump List */}
           <div className="border-t border-white/[0.08] pt-4 space-y-2">

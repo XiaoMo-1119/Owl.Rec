@@ -9,6 +9,7 @@ using Microsoft.Web.WebView2.Wpf;
 using OwlRec.App.Overlay;
 using OwlRec.App.Services;
 using OwlRec.Core.Models;
+using OwlRec.Core.Plugins;
 using OwlRec.Core.Services;
 using OwlRec.Core.Storage;
 
@@ -44,6 +45,16 @@ public partial class MainWindow : Window
     private WebView2? _webView;
     private TftAugmentReviewWindow? _tftAugmentReviewWindow;
     private GlobalHotkeyService? _hotkeys;
+    private Type? _desktopPlannerType;
+    private Action<Func<string?>?, Func<bool>, string?, bool>? _openDesktopPlanner;
+    private Action? _clearDesktopPlanner;
+    private Func<string?, string[]>? _describeDesktopPlanner;
+    private bool _desktopPlannerShortcutRegistered;
+    private int _desktopPlannerPluginOperations;
+    private DesktopForegroundScope? _desktopPlannerFocus;
+    private bool _desktopPlannerScopeListening;
+    private bool _desktopPlannerShortcutConflict;
+    private string? _desktopPlannerLastGameId;
     private HwndSource? _hwndSource;
     private bool _isExiting;
     private bool _isHiddenToTray;
@@ -113,9 +124,13 @@ public partial class MainWindow : Window
                 ShowOverlayToast(_toastWindow, title, subtitle, "info", scale);
             }),
             OpenTftAugmentReviewWindow,
-            HideToTray);
+            HideToTray,
+            () => _tftAugmentReviewWindow?.Close());
 
         _orchestrator.StatusChanged += OnStatusChanged;
+        _orchestrator.TftPluginAvailabilityChanged += available => _ = Dispatcher.BeginInvoke(RefreshDesktopPlannerRegistration);
+        Activated += (_, _) => RefreshDesktopPlannerRegistration();
+        Deactivated += (_, _) => RefreshDesktopPlannerRegistration();
         _orchestrator.ToastRequested += OnToastRequested;
         _orchestrator.GameExecutableSeen += OnGameExecutableSeen;
         _orchestrator.ModePromptRequested += OnModePromptRequested;
@@ -233,6 +248,7 @@ public partial class MainWindow : Window
         _hotkeys = new GlobalHotkeyService(hwnd, WriteHotkeyDiagnostic);
         _hotkeys.SaveReplayPressed += () => Dispatcher.BeginInvoke(() => _ = RunRecordingHotkeyAsync(saveReplay: true));
         _hotkeys.ToggleRecordingPressed += () => Dispatcher.BeginInvoke(() => _ = RunRecordingHotkeyAsync(saveReplay: false));
+        _hotkeys.DesktopPlannerPressed += () => Dispatcher.BeginInvoke(() => OpenDesktopPlanner(toggle: true));
         _hotkeys.ModePickerChoicePressed += choice =>
         {
             Dispatcher.BeginInvoke(() =>
@@ -245,6 +261,7 @@ public partial class MainWindow : Window
         };
         _hotkeys.ModePickerConfirmPressed += () => Dispatcher.BeginInvoke(ConfirmModePickerSelection);
         _hotkeys.ApplySettings(_orchestrator.CurrentSettings.Hotkeys);
+        RefreshDesktopPlannerRegistration();
         ApplyDwmWindowStyle();
     }
 
@@ -296,9 +313,135 @@ public partial class MainWindow : Window
         catch (UnauthorizedAccessException) { }
     }
 
+    // Desktop companions are optional local capabilities and use runtime-only ABI types.
+    private bool BindDesktopPlanner()
+    {
+        if (_desktopPlannerPluginOperations != 0) return false;
+        var type = _orchestrator.GetInstalledTftPluginAssembly()?.GetType("OwlRec.Plugin.TftAugments.TftSmitchPlannerExtension");
+        if (type == _desktopPlannerType) return _openDesktopPlanner is not null;
+        ClearDesktopPlanner();
+        if (type is null) return false;
+        try
+        {
+            var open = type.GetMethod("Open")?.CreateDelegate<Action<Func<string?>?, Func<bool>, string?, bool>>();
+            var clear = type.GetMethod("Clear")?.CreateDelegate<Action>();
+            var describe = type.GetMethod("Describe")?.CreateDelegate<Func<string?, string[]>>();
+            if (open is null || clear is null || describe is null) return false;
+            _desktopPlannerType = type;
+            _openDesktopPlanner = open;
+            _clearDesktopPlanner = clear;
+            _describeDesktopPlanner = describe;
+            return true;
+        }
+        catch (ArgumentException) { return false; }
+    }
+
+    internal object? GetDesktopPlannerStatus()
+    {
+        if (_isExiting || !BindDesktopPlanner()) return null;
+        var description = _describeDesktopPlanner?.Invoke(_orchestrator.CurrentSettings.Language);
+        return description is { Length: 2 } ? new { label = description[0], hint = description[1], shortcutConflict = _desktopPlannerShortcutConflict } : null;
+    }
+
+    private bool DesktopPlannerHasFocus() => DesktopForegroundScope.IsEligible(
+        _orchestrator.GetStatusSnapshot().ActiveGameId, _desktopPlannerScopeListening);
+
+    private void DesktopPlannerFocusChanged()
+    {
+        if (_isExiting || _desktopPlannerPluginOperations != 0) return;
+        if (Dispatcher.CheckAccess()) RefreshDesktopPlannerRegistration();
+        else _ = Dispatcher.BeginInvoke(RefreshDesktopPlannerRegistration);
+    }
+
+    internal void RefreshDesktopPlannerRegistration()
+    {
+        if (_isExiting) return;
+        var settings = _orchestrator.CurrentSettings;
+        var shortcut = settings.TftDesktopPlannerShortcut;
+        _desktopPlannerShortcutConflict = false;
+        if (!GlobalHotkeyService.IsDesktopPlannerShortcut(shortcut) || !BindDesktopPlanner())
+        {
+            StopDesktopPlannerShortcut();
+            if (!_orchestrator.TftPluginFeaturesAvailable) ClearDesktopPlanner();
+            return;
+        }
+        if (GlobalHotkeyService.ConflictsWithDesktopPlanner(shortcut, settings.Hotkeys, settings.TftRerollHotkey, settings.TftBuyXpHotkey))
+        {
+            _desktopPlannerShortcutConflict = true;
+            StopDesktopPlannerShortcut();
+            return;
+        }
+        _desktopPlannerFocus ??= new DesktopForegroundScope(DesktopPlannerFocusChanged);
+        _desktopPlannerScopeListening = _desktopPlannerFocus.TryStart();
+        var focused = DesktopPlannerHasFocus();
+        _desktopPlannerShortcutRegistered = _hotkeys?.SetDesktopPlannerShortcut(focused ? shortcut : null) == true;
+        _desktopPlannerShortcutConflict = focused && _hotkeys is not null && !_desktopPlannerShortcutRegistered;
+    }
+
+    private void StopDesktopPlannerShortcut()
+    {
+        _hotkeys?.SetDesktopPlannerShortcut(null);
+        _desktopPlannerShortcutRegistered = false;
+        _desktopPlannerScopeListening = false;
+        _desktopPlannerFocus?.Dispose();
+        _desktopPlannerFocus = null;
+    }
+
+    internal void BeginDesktopPluginOperation()
+    {
+        _desktopPlannerPluginOperations++;
+        StopDesktopPlannerShortcut();
+        ClearDesktopPlanner();
+    }
+
+    internal void EndDesktopPluginOperation()
+    {
+        _desktopPlannerPluginOperations--;
+        RefreshDesktopPlannerRegistration();
+    }
+
+    private void ClearDesktopPlanner()
+    {
+        _clearDesktopPlanner?.Invoke();
+        _clearDesktopPlanner = null;
+        _describeDesktopPlanner = null;
+        _openDesktopPlanner = null;
+        _desktopPlannerType = null;
+    }
+
+    internal bool OpenDesktopPlanner(bool toggle = false)
+    {
+        if (_isExiting || (toggle && (!_desktopPlannerShortcutRegistered || !DesktopPlannerHasFocus())) || !BindDesktopPlanner()) return false;
+        try
+        {
+            var read = DesktopCompanionPermission.CreateClipboardReader(CanPrepareDesktopPlan,
+                () => System.Windows.Clipboard.GetText(TextDataFormat.UnicodeText));
+            _openDesktopPlanner?.Invoke(read, CanPrepareDesktopPlan, _orchestrator.CurrentSettings.Language, toggle);
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private bool CanPrepareDesktopPlan()
+    {
+        if (_isExiting || _orchestrator.GetStatusSnapshot().ActiveGameId is "tft" or "lol") return false;
+        try
+        {
+            // Existence only. This also blocks loading and sessions with disabled recording, including legacy TFT in League.
+            foreach (var name in new[] { "TFTClient-Win64-Shipping", "League of Legends" })
+            {
+                var instances = Process.GetProcessesByName(name);
+                foreach (var process in instances) process.Dispose();
+                if (instances.Length > 0) return false;
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
     private void OpenTftAugmentReviewWindow(string clipId)
     {
-        if (string.IsNullOrWhiteSpace(clipId)) return;
+        if (!_orchestrator.TftPluginFeaturesAvailable || string.IsNullOrWhiteSpace(clipId)) return;
         if (_tftAugmentReviewWindow is { } existing)
         {
             existing.SelectClip(clipId);
@@ -364,6 +507,7 @@ public partial class MainWindow : Window
     {
         _mediaServer.Start();
         await _orchestrator.InitializeAsync();
+        _bridge.CapturePreviousInstalledVersion(_orchestrator.CurrentSettings.LastAutoScannedVersion);
         ApplySettingsSideEffects();
         _ = AutoScanGameLibrariesIfNeededAsync();
         _ = AutoCheckForUpdatesAsync();
@@ -545,7 +689,7 @@ public partial class MainWindow : Window
                 WindowState = WindowState.Maximized;
             }
             _windowBoundsReady = true;
-            _bridge.Attach(webView.CoreWebView2);
+            var servesLocalUi = _bridge.Attach(webView.CoreWebView2);
 
             var devUrl = Environment.GetEnvironmentVariable("OWLREC_DEV_URL");
             if (!string.IsNullOrWhiteSpace(devUrl))
@@ -557,10 +701,10 @@ public partial class MainWindow : Window
                 var wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
                 if (Directory.Exists(wwwroot))
                 {
-                    webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                        "app.owlrec.local",
-                        wwwroot,
-                        CoreWebView2HostResourceAccessKind.Allow);
+                    // An older runtime without the request-source filter can still
+                    // show the base bundle; the optional assets are not on disk here.
+                    if (!servesLocalUi)
+                        webView.CoreWebView2.SetVirtualHostNameToFolderMapping("app.owlrec.local", wwwroot, CoreWebView2HostResourceAccessKind.Deny);
                     webView.CoreWebView2.Navigate("https://app.owlrec.local/index.html");
                 }
                 else
@@ -844,7 +988,10 @@ public partial class MainWindow : Window
     private void ApplySettingsSideEffects()
     {
         var settings = _orchestrator.CurrentSettings;
+        // Release a now-colliding planner chord before registering changed recording shortcuts.
+        _hotkeys?.SetDesktopPlannerShortcut(null);
         _hotkeys?.ApplySettings(settings.Hotkeys);
+        RefreshDesktopPlannerRegistration();
         StartupManager.MigrateLegacyStartupKeyIfPresent(_orchestrator.CurrentSettings.StartMinimizedToTray);
         StartupManager.SetStartWithWindows(settings.StartWithWindows, settings.StartMinimizedToTray);
         _trayService.SetLanguage(settings.Language);
@@ -856,6 +1003,11 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             _trayService.UpdateStatus(status, _orchestrator.CurrentSettings.ReplayBufferSeconds);
+            if (_desktopPlannerLastGameId != status.ActiveGameId)
+            {
+                _desktopPlannerLastGameId = status.ActiveGameId;
+                if (_desktopPlannerFocus is not null) RefreshDesktopPlannerRegistration();
+            }
         });
     }
 
@@ -913,12 +1065,15 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             EnsureHotkeysInitialized();
-            _hotkeys?.RegisterModePickerHotkeys();
+            var supportsFullGame = GameProfile.SupportsFullGameRecording(prompt.GameId);
+            _hotkeys?.RegisterModePickerHotkeys(supportsFullGame);
             _modePickerWindow.ShowPrompt(
                 prompt.GameName,
                 prompt.SupportsAutoEvents,
                 prompt.SupportsMatchBoundaries,
-                _orchestrator.CurrentSettings.Language);
+                _orchestrator.CurrentSettings.Language,
+                supportsFullGame,
+                allowManualReplayBuffer: !supportsFullGame);
         });
     }
 
@@ -1117,7 +1272,9 @@ public partial class MainWindow : Window
         PersistWindowBoundsNow();
         _isExiting = true;
         _hwndSource?.RemoveHook(WindowProcHook);
+        StopDesktopPlannerShortcut();
         _hotkeys?.Dispose();
+        ClearDesktopPlanner();
         _trayService.Dispose();
         _toastWindow.Close();
         _automaticToastWindow.Close();

@@ -225,6 +225,9 @@
                                 <Border x:Name="Opt3SelectedBadge" Grid.Column="2" CornerRadius="4" Background="#324AC97E" BorderBrush="#FF4AC97E" BorderThickness="1" Padding="7,2" Visibility="Collapsed">
                                     <TextBlock x:Name="Opt3SelectedText" Text="✓ 已選擇" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="10.5" FontWeight="Bold" Foreground="#DCFCE7" />
                                 </Border>
+                                <Border x:Name="Opt3UnsupportedBadge" Grid.Column="2" CornerRadius="4" Background="#24F03A38" BorderBrush="#5CF03A38" BorderThickness="1" Padding="7,2" Visibility="Collapsed">
+                                    <TextBlock x:Name="Opt3UnsupportedText" Text="戰棋不支援" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="10.5" FontWeight="Bold" Foreground="#FECACA" />
+                                </Border>
                             </Grid>
                         </Border>
 

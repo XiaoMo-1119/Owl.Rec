@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Download,
   FolderOpen,
   FolderInput,
   RefreshCw,
@@ -28,7 +27,8 @@ import { api, bridge, formatBytes } from '../api/bridge';
 import { EditableNumberValue } from '../components/EditableNumberValue';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import { SelectDropdown } from '../components/SelectDropdown';
-import { TftAugmentSettings } from '../components/TftAugmentTools';
+import { TftPluginManager } from '../components/TftPluginInstaller';
+import { canUseTftFeatures } from '../utils/tftPluginAvailability';
 import { useI18n } from '../i18n';
 import type {
   AppLanguage,
@@ -49,6 +49,10 @@ import type {
   VideoCodec,
   VideoResolutionPreset,
 } from '../types/models';
+
+const TftDesktopCompanionSettings = lazy(() => import('../components/TftDesktopCompanionSettings').then(m => ({ default: m.TftDesktopCompanionSettings })));
+const TftAugmentSettings = lazy(() => import('../components/TftAugmentTools').then(m => ({ default: m.TftAugmentSettings })));
+const TftAssistanceCredits = lazy(() => import('../components/TftAugmentTools').then(m => ({ default: m.TftAssistanceCredits })));
 
 export type SettingsSection = 'general' | 'recording' | 'storage' | 'tft' | 'system' | 'about';
 type RecordingSubTab = 'video' | 'audio' | 'hotkeys';
@@ -78,7 +82,7 @@ interface SettingsPageProps {
   onNotify: (msg: string) => void;
   onStorageMigrated?: () => Promise<void>;
   onReprobeEncoders: () => Promise<void>;
-  onDownloadFfmpeg: () => Promise<void>;
+  onCheckFfmpeg: () => Promise<void>;
   onCheckUpdates: () => Promise<void>;
   onInstallUpdate: (update: UpdateCheckResult) => Promise<void>;
   onApplyPendingRestart: () => Promise<void>;
@@ -158,7 +162,7 @@ export function SettingsPage({
   onNotify,
   onStorageMigrated,
   onReprobeEncoders,
-  onDownloadFfmpeg,
+  onCheckFfmpeg,
   onCheckUpdates,
   onInstallUpdate,
   onApplyPendingRestart,
@@ -1402,19 +1406,29 @@ export function SettingsPage({
 
       {/* SECTION 4: SYSTEM, FFMPEG, UPDATES & CHANGELOG */}
       {section === 'tft' && (
-        <TftAugmentSettings
-          pluginStatus={tftPluginStatus}
-          onRefreshPluginStatus={onRefreshTftPluginStatus}
-          enabled={settings.tftAugmentReviewEnabled === true}
-          compSource={settings.tftCompSource === 'both' || settings.tftCompSource === 'tftacademy' ? settings.tftCompSource : 'chokomkp'}
-          onCompSource={(tftCompSource) => onSaveSettings((prev) => ({ ...prev, tftCompSource }))}
-          rerollHotkey={settings.tftRerollHotkey ?? 'D'}
-          buyXpHotkey={settings.tftBuyXpHotkey ?? 'F'}
-          onEnable={(tftAugmentReviewEnabled) => onSaveSettings((prev) => ({ ...prev, tftAugmentReviewEnabled }))}
-          onUpdateHotkeys={(tftRerollHotkey, tftBuyXpHotkey) =>
-            onSaveSettings((prev) => ({ ...prev, tftRerollHotkey, tftBuyXpHotkey }))
-          }
-        />
+        <div className="space-y-4">
+          <TftPluginManager pluginStatus={tftPluginStatus} onRefreshPluginStatus={onRefreshTftPluginStatus} />
+          {canUseTftFeatures(tftPluginStatus) && (
+            <Suspense fallback={null}>
+              <TftAugmentSettings
+                  enabled={settings.tftAugmentReviewEnabled === true}
+                  compSource={settings.tftCompSource === 'both' || settings.tftCompSource === 'tftacademy' ? settings.tftCompSource : 'chokomkp'}
+                  onCompSource={(tftCompSource) => onSaveSettings((prev) => ({ ...prev, tftCompSource }))}
+                  rerollHotkey={settings.tftRerollHotkey ?? 'D'}
+                  buyXpHotkey={settings.tftBuyXpHotkey ?? 'F'}
+                  onEnable={(tftAugmentReviewEnabled) => onSaveSettings((prev) => ({ ...prev, tftAugmentReviewEnabled }))}
+                  onUpdateHotkeys={(tftRerollHotkey, tftBuyXpHotkey) =>
+                    onSaveSettings((prev) => ({ ...prev, tftRerollHotkey, tftBuyXpHotkey }))
+                    }
+              />
+              <TftDesktopCompanionSettings
+                shortcut={settings.tftDesktopPlannerShortcut ?? 'F10'}
+                onShortcut={(tftDesktopPlannerShortcut) => onSaveSettings((prev) => ({ ...prev, tftDesktopPlannerShortcut }))}
+              />
+              <TftAssistanceCredits />
+            </Suspense>
+          )}
+        </div>
       )}
 
       {section === 'system' && (
@@ -1440,19 +1454,19 @@ export function SettingsPage({
                   {t('settings.pickPath')}
                 </button>
                 <button
-                  onClick={() => void onDownloadFfmpeg()}
+                  onClick={() => void onCheckFfmpeg()}
                   disabled={Boolean(ffmpegDownloading)}
                   className="btn-press dpm-gold-cta flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold disabled:opacity-45 cursor-pointer"
                 >
                   {ffmpegDownloading ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      {Math.round(ffmpegDownloading.percent)}%
+                      {ffmpegDownloading.percent === 0 ? t('settings.ffmpegChecking') : t('settings.ffmpegCheckingProgress', { n: Math.round(ffmpegDownloading.percent) })}
                     </>
                   ) : (
                     <>
-                      <Download className="w-3.5 h-3.5" />
-                      {t('settings.downloadFfmpeg')}
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      {t('settings.checkFfmpeg')}
                     </>
                   )}
                 </button>

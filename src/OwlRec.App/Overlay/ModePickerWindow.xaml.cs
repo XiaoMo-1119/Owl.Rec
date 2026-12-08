@@ -21,6 +21,7 @@ public partial class ModePickerWindow : Window
 
     private bool _supportsAutoEvents;
     private bool _supportsMatchBoundaries;
+    private bool _supportsFullGame;
     private string _language = "zh-TW";
     private int? _selectedChoice;
     private int? _hoveredChoice;
@@ -73,10 +74,11 @@ public partial class ModePickerWindow : Window
             13);
     }
 
-    public void ShowPrompt(string gameName, bool supportsAutoEvents, bool supportsMatchBoundaries, string language)
+    public void ShowPrompt(string gameName, bool supportsAutoEvents, bool supportsMatchBoundaries, string language, bool supportsFullGame = true, bool allowManualReplayBuffer = false)
     {
-        _supportsAutoEvents = supportsAutoEvents;
+        _supportsAutoEvents = supportsAutoEvents || allowManualReplayBuffer;
         _supportsMatchBoundaries = supportsMatchBoundaries || supportsAutoEvents;
+        _supportsFullGame = supportsFullGame;
         _language = language;
         _selectedChoice = null;
 
@@ -119,6 +121,12 @@ public partial class ModePickerWindow : Window
             "en" => "Full Game",
             _ => "完整遊戲"
         };
+        Opt3UnsupportedText.Text = language switch
+        {
+            "zh-CN" => "云顶之弈不支持",
+            "en" => "Not supported in TFT",
+            _ => "戰棋不支援"
+        };
         Opt4Text.Text = language switch
         {
             "zh-CN" => "仅手动录制",
@@ -154,6 +162,10 @@ public partial class ModePickerWindow : Window
         Opt2Border.Cursor = _supportsMatchBoundaries ? Cursors.Hand : Cursors.Arrow;
         Opt2UnsupportedBadge.Visibility = _supportsMatchBoundaries ? Visibility.Collapsed : Visibility.Visible;
 
+        Opt3Border.Opacity = _supportsFullGame ? 1.0 : 0.58;
+        Opt3Border.Cursor = _supportsFullGame ? Cursors.Hand : Cursors.Arrow;
+        Opt3UnsupportedBadge.Visibility = _supportsFullGame ? Visibility.Collapsed : Visibility.Visible;
+
         RefreshSelectionVisuals();
 
         var workArea = SystemParameters.WorkArea;
@@ -176,6 +188,7 @@ public partial class ModePickerWindow : Window
         if (choice is < 1 or > 5) return false;
         if (choice == 1 && !_supportsAutoEvents) return false;
         if (choice == 2 && !_supportsMatchBoundaries) return false;
+        if (choice == 3 && !_supportsFullGame) return false;
 
         _selectedChoice = choice;
         RefreshSelectionVisuals();
@@ -217,6 +230,7 @@ public partial class ModePickerWindow : Window
         {
             if (choice == 1 && !_supportsAutoEvents) return;
             if (choice == 2 && !_supportsMatchBoundaries) return;
+            if (choice == 3 && !_supportsFullGame) return;
             _hoveredChoice = choice;
             RefreshSelectionVisuals();
         }
@@ -299,7 +313,7 @@ public partial class ModePickerWindow : Window
             Opt3Border,
             Opt3SelectedBadge,
             _selectedChoice == 3,
-            _hoveredChoice == 3,
+            _hoveredChoice == 3 && _supportsFullGame,
             activeBg: CreateBrush(0x2E, 0x4A, 0xC9, 0x7E),
             activeBorder: CreateBrush(0xFF, 0x4A, 0xC9, 0x7E),
             hoverBg: CreateBrush(0x1E, 0x4A, 0xC9, 0x7E),

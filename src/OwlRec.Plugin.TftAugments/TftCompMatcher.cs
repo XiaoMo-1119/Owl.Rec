@@ -4,25 +4,8 @@ using OwlRec.Core.Plugins;
 
 namespace OwlRec.Core.Games;
 
-internal sealed record TftCompCatalogEntry(
-    string Id,
-    string Name,
-    string? Tier,
-    int SetNumber,
-    IReadOnlyList<string> CoreUnits,
-    IReadOnlyList<Dictionary<string, int>> BoardTraitMaps,
-    IReadOnlyList<IReadOnlyList<string>> BoardUnits,
-    bool RequiresEmblem,
-    string? RequiredEmblemTrait,
-    string Source,
-    string? Url = null);
-
 internal static class TftCompMatcher
 {
-    private static readonly Regex EmblemWordRegex = new(
-        @"徽章|紋章|纹章|之徽|之冕|轉職|转职|\b(?:Emblem|Crest|Crown)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
     private static readonly Regex PlacementRankRegex = new(
         @"(?:第\s*([1-8])\s*名|#([1-8])\b|Top\s*([1-8])\b|Place\s*([1-8])\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -44,7 +27,7 @@ internal static class TftCompMatcher
         TftFinalBoard? finalBoard = null)
     {
         var observed = HostTraitEvidence.VisibleTraits(existingTraits);
-        var hidden = HostTraitEvidence.EstimateHidden(shopRounds, champions, traits, fallbackOffsetSeconds,
+        var hidden = TftHiddenTraitEstimator.EstimateHidden(shopRounds, champions, traits, fallbackOffsetSeconds,
             finalBoard, observed, traitOverflowCount);
         return hidden.Count > 0 ? [.. observed, .. hidden] : observed;
     }
@@ -68,7 +51,7 @@ internal static class TftCompMatcher
         var observedVector = new Dictionary<string, (int Count, int ActiveStyle)>(StringComparer.OrdinalIgnoreCase);
         foreach (var ft in finalTraits ?? [])
         {
-            if (hasFinalBoard && ft.Source != "left_bar") continue;
+            if (ft.Source != "left_bar") continue;
             if (ft.Count <= 0) continue;
             var key = CanonicalizeTrait(ft.ApiName, aliases)
                 ?? CanonicalizeTrait(ft.Name, aliases)
@@ -81,10 +64,9 @@ internal static class TftCompMatcher
             }
         }
 
-        // In the absence of Riot's recorded final roster, unit names from purchases,
-        // chat or upgrade pop-ups are not proof that a champion was fielded at the end.
+        // Without Riot's final roster, traits, purchases and upgrades do not prove
+        // which units were fielded. Keep the OCR trait summary, not a named guide.
         var playerEmblems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var hasAnyEmblem = false;
         var equipmentKnown = hasFinalBoard && finalBoard!.Units.All(u => u.ItemIds is not null);
         if (hasFinalBoard)
         {
@@ -93,40 +75,20 @@ internal static class TftCompMatcher
                 if (TftCompBoardEvidence.ReadEmblemTrait(item) is not { } trait) continue;
                 playerEmblems.Add(CanonicalizeTrait(trait, aliases) ?? TftAugmentText.Normalize(trait));
             }
-            hasAnyEmblem = playerEmblems.Count > 0;
-        }
-        else if (augmentRounds is { Count: > 0 })
-        {
-            foreach (var round in augmentRounds)
-            {
-                var sel = round.Selected;
-                if (sel is null) continue;
-                var isEmblem = string.Equals(sel.Category, "emblem", StringComparison.OrdinalIgnoreCase) ||
-                               EmblemWordRegex.IsMatch(sel.Name) ||
-                               (!string.IsNullOrWhiteSpace(sel.Description) && EmblemWordRegex.IsMatch(sel.Description));
-                if (!isEmblem) continue;
-                hasAnyEmblem = true;
-
-                var combined = TftAugmentText.Normalize($"{sel.Name} {sel.Description}");
-                foreach (var (alias, canon) in aliases)
-                {
-                    if (alias.Length >= 2 && combined.Contains(alias, StringComparison.OrdinalIgnoreCase))
-                        playerEmblems.Add(canon);
-                }
-            }
         }
 
         TftCompCatalogEntry? bestComp = null;
         var bestScore = 0.0;
 
-        if (comps.Count > 0)
+        if (hasFinalBoard && played.Count >= 2 && comps.Count > 0)
         {
             foreach (var comp in comps)
             {
                 if (comp.BoardTraitMaps.Count == 0 || boardSet is not null && boardSet != comp.SetNumber) continue;
-                if (hasFinalBoard && played.Count < 2) continue;
-                var coreUnits = hasFinalBoard ? TftCompBoardEvidence.UnitSet(comp.CoreUnits, championAliases) : [];
-                var coreFraction = coreUnits.Count == 0 ? 0d : coreUnits.Count(played.Contains) / (double)coreUnits.Count;
+                var coreUnits = TftCompBoardEvidence.UnitSet(comp.CoreUnits, championAliases);
+                var playedCoreCount = coreUnits.Count(played.Contains);
+                if (comp.CoreUnits.Count > 0 && playedCoreCount == 0) continue;
+                var coreFraction = coreUnits.Count == 0 ? 0d : playedCoreCount / (double)coreUnits.Count;
 
                 var compBestBoardScore = 0.0;
                 for (var b = 0; b < comp.BoardTraitMaps.Count; b++)
@@ -144,26 +106,18 @@ internal static class TftCompMatcher
                     }
 
                     var traitSim = ComputeWeightedTraitSimilarity(observedVector, boardTraits);
-                    double score;
-                    if (hasFinalBoard)
-                    {
-                        if (b >= comp.BoardUnits.Count) continue;
-                        var guideUnits = TftCompBoardEvidence.UnitSet(comp.BoardUnits[b], championAliases);
-                        var overlap = guideUnits.Count(played.Contains);
-                        if (overlap < 2) continue;
-                        // Bidirectional overlap: avoid a partial or unrelated board winning just
-                        // because all two of its guide units happen to be on a much larger board.
-                        var unitSim = 2d * overlap / (played.Count + guideUnits.Count);
-                        if (unitSim < 0.35) continue;
-                        score = observedVector.Count > 0
-                            ? 0.74 * unitSim + 0.22 * traitSim + 0.04 * coreFraction
-                            : 0.94 * unitSim + 0.06 * coreFraction;
-                    }
-                    else
-                    {
-                        if (traitSim <= 0.25) continue;
-                        score = traitSim;
-                    }
+                    if (b >= comp.BoardUnits.Count) continue;
+                    var guideUnits = TftCompBoardEvidence.UnitSet(comp.BoardUnits[b], championAliases);
+                    var overlap = guideUnits.Count(played.Contains);
+                    // A named guide must explain most of each roster. A shared
+                    // flex unit plus generic frontline is not enough, even when
+                    // its traits and declared carry happen to match.
+                    if (overlap < 2 || 2 * overlap <= played.Count || 2 * overlap <= guideUnits.Count)
+                        continue;
+                    var unitSim = 2d * overlap / (played.Count + guideUnits.Count);
+                    var score = observedVector.Count > 0
+                        ? 0.74 * unitSim + 0.22 * traitSim + 0.04 * coreFraction
+                        : 0.94 * unitSim + 0.06 * coreFraction;
 
                     // Emblem variant adjustment: penalize emblem variants when player lacks a matching emblem
                     if (comp.RequiresEmblem)
@@ -172,14 +126,10 @@ internal static class TftCompMatcher
                             ? CanonicalizeTrait(comp.RequiredEmblemTrait, aliases) ?? TftAugmentText.Normalize(comp.RequiredEmblemTrait)
                             : null;
                         var hasMatchingEmblem = (reqCanon is not null && playerEmblems.Contains(reqCanon)) ||
-                                                (reqCanon is null && hasAnyEmblem);
-                        if (hasFinalBoard)
-                        {
-                            // Only an actually equipped emblem is positive board evidence.
-                            if (hasMatchingEmblem) score += 0.025;
-                            else if (equipmentKnown) score -= 0.08;
-                        }
-                        else score += hasMatchingEmblem ? 0.06 : -0.14;
+                                                (reqCanon is null && playerEmblems.Count > 0);
+                        // Only an actually equipped emblem is positive board evidence.
+                        if (hasMatchingEmblem) score += 0.025;
+                        else if (equipmentKnown) score -= 0.08;
                     }
 
                     // Slight meta tier tie-breaker
@@ -218,7 +168,7 @@ internal static class TftCompMatcher
 
         // Fallback: synthesize a readable comp label from top 2 active traits
         var topActive = (finalTraits ?? [])
-            .Where(t => t.ActiveStyle > 0)
+            .Where(t => t.Source == "left_bar" && t.Count > 0 && t.ActiveStyle > 0)
             .OrderByDescending(t => t.ActiveStyle)
             .ThenByDescending(t => t.Count)
             .Take(2)
@@ -235,7 +185,9 @@ internal static class TftCompMatcher
 
     internal static string? TryBuildAutoCompTitle(ClipRecord clip, TftDetectedComp? comp, IReadOnlyList<TftFinalTrait>? evidence)
     {
-        if (comp is null || string.IsNullOrWhiteSpace(comp.Name)) return null;
+        if (comp is null || comp.Source is not (TftCompSources.Academy or TftCompSources.Choko) ||
+            string.IsNullOrWhiteSpace(comp.Name) || string.IsNullOrWhiteSpace(comp.CompId) ||
+            clip.Metadata?.TftFinalBoard?.Units is not { Count: >= 2 }) return null;
         if (evidence is not { Count: > 0 } || evidence.Any(t => t.Source != "left_bar")) return null;
         if (!string.Equals(clip.GameId, "tft", StringComparison.OrdinalIgnoreCase)) return null;
 

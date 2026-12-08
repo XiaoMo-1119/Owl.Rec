@@ -159,7 +159,16 @@ public sealed record TftFinalTrait(
     int? NextBreakpoint,
     double OffsetSeconds,
     string Source,
-    string? IconFile = null);
+    string? IconFile = null)
+{
+    // Published catalog thresholds, not inferred from this recording. Keep the
+    // positional constructor unchanged for independently updated analyzer DLLs.
+    public IReadOnlyList<int>? Breakpoints { get; init; }
+    public string? Description { get; init; }
+    public string? DescriptionSource { get; init; }
+    public string? DescriptionVersion { get; init; }
+    public string? DescriptionLocale { get; init; }
+}
 
 public sealed record TftDetectedComp(
     string Name,
@@ -169,7 +178,11 @@ public sealed record TftDetectedComp(
     string? CompId = null,
     string? Url = null);
 
-public sealed record TftCompProviderReview(string Provider, string Status, TftDetectedComp? Match = null);
+public sealed record TftCompProviderReview(string Provider, string Status, TftDetectedComp? Match = null)
+{
+    public DateTimeOffset? CheckedAtUtc { get; init; }
+    public DateTimeOffset? VerifiedAtUtc { get; init; }
+}
 
 public sealed record TftAugmentReview
 {

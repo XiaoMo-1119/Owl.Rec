@@ -412,7 +412,8 @@ public sealed class SqliteClipRepository
         };
     }
 
-    internal async Task<bool> TrySaveRefreshedTftCompsAsync(string clipId, TftAugmentReview result, string expectedVersion)
+    internal async Task<bool> TrySaveRefreshedTftCompsAsync(string clipId, TftAugmentReview result, string expectedVersion,
+        CancellationToken ct = default)
     {
         await using var conn = OpenConnection();
         await using var cmd = conn.CreateCommand();
@@ -423,7 +424,57 @@ public sealed class SqliteClipRepository
         cmd.Parameters.AddWithValue("$id", clipId);
         cmd.Parameters.AddWithValue("$expected", expectedVersion);
         cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(result, OwlJsonOptions.Default));
-        return await cmd.ExecuteNonQueryAsync() == 1;
+        return await cmd.ExecuteNonQueryAsync(ct) == 1;
+    }
+
+    public const int TftLibraryTraitsBatchLimit = 100;
+
+    public async Task<IReadOnlyDictionary<string, TftFinalTrait[]>> GetCachedTftLibraryTraitsAsync(
+        IReadOnlyList<string> clipIds, CancellationToken ct = default)
+    {
+        var result = new Dictionary<string, TftFinalTrait[]>(StringComparer.Ordinal);
+        if (clipIds.Count is 0 or > TftLibraryTraitsBatchLimit) return result;
+        var ids = clipIds.Where(id => id is { Length: <= 128 } && !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal).ToArray();
+        if (ids.Length == 0) return result;
+
+        // Project only saved final-trait JSON, not full reviews, media, metadata, or events.
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT c.id,
+                CASE WHEN length(r.result_json) <= 8388608 AND json_valid(r.result_json)
+                     THEN CASE WHEN json_extract(r.result_json, '$.state') = 'Ready'
+                               THEN json_extract(r.result_json, '$.finalTraits') END
+                END
+            FROM clips c JOIN tft_augment_reviews r ON r.clip_id = c.id
+            WHERE c.game_id = 'tft' AND c.deleted_at_utc IS NULL AND c.id IN (SELECT value FROM json_each($ids));
+            """;
+        cmd.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(ids));
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            if (reader.IsDBNull(1)) continue;
+            var json = reader.GetString(1);
+            if (json.Length > 65_536) continue;
+            try
+            {
+                var items = JsonSerializer.Deserialize<TftFinalTrait[]>(json, OwlJsonOptions.Default) ?? [];
+                // A prior derived or mixed count must never appear as observed library evidence.
+                var visible = items.Where(t => t is { Source: "left_bar", Count: >= 1 and <= 15, ActiveStyle: >= 0 and <= 4 } &&
+                        t.ApiName is { Length: > 0 and <= 160 } && t.Name is { Length: > 0 and <= 160 } &&
+                        double.IsFinite(t.OffsetSeconds) && t.OffsetSeconds >= 0)
+                    .DistinctBy(t => t.ApiName, StringComparer.OrdinalIgnoreCase).Take(32)
+                    .Select(t => new TftFinalTrait(t.ApiName, t.Name, t.Count, t.ActiveStyle, null, t.OffsetSeconds, "left_bar"))
+                    .ToArray();
+                if (visible.Length > 0) result.Add(reader.GetString(0), visible);
+            }
+            catch (JsonException)
+            {
+                // A malformed cached row must not hide the other visible rows or trigger an analysis.
+            }
+        }
+        return result;
     }
 
     public async Task<TftAugmentReview?> GetTftAugmentReviewAsync(string clipId) =>

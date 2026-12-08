@@ -22,6 +22,7 @@ interface GamesPageProps {
   darktideDiagnostics: DarktideDiagnosticEntry[];
   darktideLogsDir: string;
   darktideActiveLog?: string | null;
+  tftFeaturesAvailable: boolean;
   onOpenTftSettings?: () => void;
   onSaveSettings: (next: AppSettings | ((prev: AppSettings) => AppSettings)) => Promise<void>;
 }
@@ -148,6 +149,7 @@ export function GamesPage({
   darktideDiagnostics,
   darktideLogsDir,
   darktideActiveLog,
+  tftFeaturesAvailable,
   onOpenTftSettings,
   onSaveSettings,
 }: GamesPageProps) {
@@ -232,7 +234,7 @@ export function GamesPage({
       lowerBase === 'league of legends'
         ? { id: 'lol', name: '英雄聯盟', procs: [baseName], supportsAuto: true }
         : lowerBase === 'tftclient-win64-shipping'
-        ? { id: 'tft', name: '聯盟戰棋', procs: [baseName], supportsAuto: true }
+        ? { id: 'tft', name: '聯盟戰棋', procs: [baseName], supportsAuto: tftFeaturesAvailable }
         : lowerBase === 'valorant-win64-shipping'
         ? { id: 'riot_valorant', name: '特戰英豪 (VALORANT)', procs: [baseName], supportsAuto: true }
         : lowerBase === 'lor'
@@ -397,7 +399,7 @@ export function GamesPage({
       const isPubg = g.gameId === 'pubg';
       const isR6 = g.gameId === 'r6_siege';
       const isDarktide = g.gameId === 'darktide';
-      const supportsAuto = isLol || isTft || isVal || isLor || isApex || isOw2 || isCs2 || isPubg || isR6;
+      const supportsAuto = isLol || (isTft && tftFeaturesAvailable) || isVal || isLor || isApex || isOw2 || isCs2 || isPubg || isR6;
       return {
         gameId: g.gameId,
         displayName: isLol
@@ -660,7 +662,7 @@ export function GamesPage({
         ) : (
         filteredProfiles.map((profile) => {
           const gid = profile.gameId.toLowerCase();
-          const eventItems = Object.hasOwn(EVENT_RULES, gid) ? EVENT_RULES[gid] ?? [] : [];
+          const eventItems = (gid !== 'tft' || tftFeaturesAvailable) && Object.hasOwn(EVENT_RULES, gid) ? EVENT_RULES[gid] ?? [] : [];
           const hasRichEvents = eventItems.length > 0;
           const isHighlighted = highlightedGameId === profile.gameId;
           const neonEdge =
@@ -692,7 +694,7 @@ export function GamesPage({
                       Live Client API :2999
                     </span>
                   )}
-                  {gid === 'tft' && (
+                  {tftFeaturesAvailable && gid === 'tft' && (
                     <span className="px-1.5 py-0.5 rounded bg-[#FFD47D]/15 text-[#FFD47D] border border-[#FFD47D]/30 text-[10px] font-mono-stats font-semibold">
                       Live Client :2999 + HUD OCR
                     </span>
@@ -755,13 +757,14 @@ export function GamesPage({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
                 {modeOptions.map((opt) => {
                   const hasMatchBoundaries = hasRichEvents || gid === 'darktide';
-                  const unsupported =
-                    (opt.value === 'ReplayBufferAndHighlights' && !hasRichEvents) ||
+                  const tftFullGameUnsupported = gid === 'tft' && opt.value === 'FullGame';
+                  const unsupported = tftFullGameUnsupported ||
+                    (opt.value === 'ReplayBufferAndHighlights' && !hasRichEvents && gid !== 'tft') ||
                     (opt.value === 'FullMatch' && !hasMatchBoundaries);
                   const active = profile.recordingMode === opt.value && !unsupported;
                   const visual = MODE_VISUALS[opt.value];
                   const ModeIcon = unsupported ? Lock : visual.icon;
-                  const unsupportedTip =
+                  const unsupportedTip = tftFullGameUnsupported ? t('games.tft.fullGameUnsupported') :
                     opt.value === 'ReplayBufferAndHighlights'
                       ? t('games.mode.highlightsUnsupported')
                       : t('games.mode.fullMatchUnsupported');
@@ -805,13 +808,14 @@ export function GamesPage({
                       <p
                         className={`text-[11px] leading-snug text-pretty ${
                           unsupported
-                            ? 'text-[#464954]'
+                            ? tftFullGameUnsupported ? 'text-[#9B9C9E]' : 'text-[#464954]'
                             : active
                             ? visual.activeDesc
                             : 'text-[#686B6E] group-hover:text-[#9B9C9E]'
                         }`}
                       >
-                        {unsupported ? unsupportedTip : opt.desc}
+                        {unsupported ? unsupportedTip : gid === 'tft' && opt.value === 'ReplayBufferAndHighlights' && !hasRichEvents
+                          ? t('games.tft.manualReplayOnly') : opt.desc}
                       </p>
                     </button>
                   );
@@ -910,7 +914,7 @@ export function GamesPage({
                 </div>
               )}
 
-              {(gid === 'tft' || gid === 'riot_lor' || gid === 'apex_legends' || gid === 'overwatch2' || gid === 'cs2' || gid === 'pubg' || gid === 'r6_siege') &&
+              {((tftFeaturesAvailable && gid === 'tft') || gid === 'riot_lor' || gid === 'apex_legends' || gid === 'overwatch2' || gid === 'cs2' || gid === 'pubg' || gid === 'r6_siege') &&
                 profile.recordingMode !== 'Disabled' && (
                   <p className="text-[11px] text-[#9B9C9E] flex items-center gap-1.5 pt-1 border-t border-white/[0.06]">
                     <Terminal className="w-3.5 h-3.5 text-[#82DBF7] shrink-0" />
@@ -932,7 +936,7 @@ export function GamesPage({
                   </p>
                 )}
 
-              {gid === 'tft' && onOpenTftSettings && (
+              {tftFeaturesAvailable && gid === 'tft' && onOpenTftSettings && (
                 <button type="button" onClick={onOpenTftSettings}
                   className="btn-press inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-semibold text-[#CDCECF] hover:bg-white/[0.09] hover:text-white cursor-pointer">
                   {t('settings.tft.openSettings')}

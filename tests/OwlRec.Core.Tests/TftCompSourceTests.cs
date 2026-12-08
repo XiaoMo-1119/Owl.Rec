@@ -33,11 +33,13 @@ public class TftCompSourceTests
     }
 
     [Fact]
-    public void AcademyBoardCanActuallyMatchObservedHudTraits()
+    public void AcademyBoardRequiresAFinalRosterEvenWhenHudTraitsMatchExactly()
     {
         var comp = Assert.Single(Parse(PublicGuide));
         var observed = comp.BoardTraitMaps[0].Select(p => new TftFinalTrait(p.Key, p.Key, p.Value, 1, null, 5, "left_bar")).ToArray();
-        var match = TftCompMatcher.MatchBestComp(observed, [], [], [comp], [], Champions);
+        var board = new TftFinalBoard([new("DA_19_Ahri", 2, ["DA_Jazz19_Emblem"]), new("DA_Alune19", 2, [])], 19);
+        Assert.Equal("traits", TftCompMatcher.MatchBestComp(observed, [], [], [comp], [], Champions)?.Source);
+        var match = TftCompMatcher.MatchBestComp(observed, [], [], [comp], [], Champions, board);
         Assert.NotNull(match);
         Assert.Equal("tftacademy", match.Source);
         Assert.Equal(comp.Id, match.CompId);
@@ -115,8 +117,9 @@ public class TftCompSourceTests
         var choko = academy with { Source = "chokomkp", Id = "choko-guide", Name = "Different guide" };
         var observed = academy.BoardTraitMaps[0].Select(p => new TftFinalTrait(p.Key, p.Key, p.Value, 1, null, 5, "left_bar")).ToArray();
         var input = new TftAugmentReview("Ready", [], null, observed);
-        var matched = TftCompSources.MatchReview(input,
-            [new("tftacademy", "live", [academy]), new("chokomkp", "cached", [choko])], [], Champions);
+        var board = new TftFinalBoard([new("DA_19_Ahri", 2, ["DA_Jazz19_Emblem"]), new("DA_Alune19", 2, [])], 19);
+        var matched = TftPluginCompAnalysis.MatchReview(input,
+            [new("tftacademy", "live", [academy]), new("chokomkp", "cached", [choko])], [], Champions, board);
         var all = TftCompSources.ForDisplay(matched, "both").CompProviderReviews!;
         Assert.Equal(["tftacademy", "chokomkp"], all.Select(c => c.Provider));
         Assert.Equal([academy.Name, choko.Name], all.Select(c => c.Match!.Name));
@@ -127,7 +130,7 @@ public class TftCompSourceTests
         Assert.Equal(academy.Name, missing.CompProviderReviews![0].Match!.Name);
         Assert.Equal("notAnalyzed", missing.CompProviderReviews[1].Status);
         Assert.Null(missing.CompProviderReviews[1].Match);
-        var none = TftCompSources.MatchReview(input, [new("tftacademy", "unavailable", [])], [], Champions);
+        var none = TftPluginCompAnalysis.MatchReview(input, [new("tftacademy", "unavailable", [])], [], Champions);
         var unavailable = Assert.Single(none.CompProviderReviews!);
         Assert.Equal("unavailable", unavailable.Status);
         Assert.Null(unavailable.Match);

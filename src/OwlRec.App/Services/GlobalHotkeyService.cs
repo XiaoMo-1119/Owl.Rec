@@ -17,6 +17,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
     private const int IdSaveReplay = 9001;
     private const int IdToggleRec = 9002;
+    private const int IdDesktopPlanner = 9003;
     private const int IdModeChoice1 = 9101;
     private const int IdModeChoice2 = 9102;
     private const int IdModeChoice3 = 9103;
@@ -58,6 +59,8 @@ public sealed class GlobalHotkeyService : IDisposable
     private bool _prevConfirmDown;
     private long _lastConfirmTick;
     private bool _modePickerActive;
+    private bool _modePickerSupportsFullGame = true;
+    private string? _registeredDesktopPlanner;
 
     private sealed class Shortcut(uint modifiers, int key, bool down)
     {
@@ -70,6 +73,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
     public event Action? SaveReplayPressed;
     public event Action? ToggleRecordingPressed;
+    public event Action? DesktopPlannerPressed;
     public event Action<int>? ModePickerChoicePressed;
     public event Action? ModePickerConfirmPressed;
 
@@ -109,9 +113,39 @@ public sealed class GlobalHotkeyService : IDisposable
         }
     }
 
-    public void RegisterModePickerHotkeys()
+    internal static bool IsDesktopPlannerShortcut(string? combo) => combo is
+        "F7" or "F8" or "F9" or "F10" or "F11" or "Ctrl+Shift+F9" or "Ctrl+Shift+F10" or "Ctrl+Shift+F11";
+
+    internal static bool ConflictsWithDesktopPlanner(string combo, HotkeySettings settings, string? tftReroll, string? tftBuyXp) =>
+        TryParseHotkey(combo, out var mods, out var vk) &&
+        new[] { settings.SaveReplay, settings.ToggleRecording, settings.AddBookmark, tftReroll, tftBuyXp }.Any(other =>
+            !string.IsNullOrWhiteSpace(other) && TryParseHotkey(other, out var m, out var k) && (m, k) == (mods, vk));
+
+    // No polling fallback: a reserved shortcut must fail closed when Windows cannot register it.
+    public bool SetDesktopPlannerShortcut(string? combo)
+    {
+        if (!IsDesktopPlannerShortcut(combo) || !TryParseHotkey(combo!, out var mods, out var vk))
+        {
+            UnregisterDesktopPlanner();
+            return false;
+        }
+        if (_registeredDesktopPlanner == combo) return true;
+        UnregisterDesktopPlanner();
+        if (!RegisterHotKey(_hwnd, IdDesktopPlanner, mods | MOD_NOREPEAT, vk)) return false;
+        _registeredDesktopPlanner = combo;
+        return true;
+    }
+
+    private void UnregisterDesktopPlanner()
+    {
+        if (_registeredDesktopPlanner is not null) UnregisterHotKey(_hwnd, IdDesktopPlanner);
+        _registeredDesktopPlanner = null;
+    }
+
+    public void RegisterModePickerHotkeys(bool supportsFullGame = true)
     {
         UnregisterModePickerHotkeys();
+        _modePickerSupportsFullGame = supportsFullGame;
         _modePickerActive = true;
         Array.Clear(_lastChoiceTick);
         _lastConfirmTick = 0;
@@ -120,6 +154,7 @@ public sealed class GlobalHotkeyService : IDisposable
         var comboMod = IsVkDown(VK_CONTROL) && !IsVkDown(VK_MENU) && !IsVkDown(VK_SHIFT);
         for (int choice = 1; choice <= 5; choice++)
         {
+            if (choice == 3 && !_modePickerSupportsFullGame) continue;
             var topState = GetAsyncKeyState(VK_1 + (choice - 1));
             var numState = GetAsyncKeyState(VK_NUMPAD1 + (choice - 1));
             _prevChoiceDown[choice] = comboMod && (((topState & 0x8000) != 0) || ((numState & 0x8000) != 0));
@@ -144,6 +179,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
         foreach (var (id, vk) in items)
         {
+            if (!_modePickerSupportsFullGame && (id is IdModeChoice3 or IdModeNum3)) continue;
             RegisterHotKey(_hwnd, id, MOD_CONTROL | MOD_NOREPEAT, vk);
         }
 
@@ -183,6 +219,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
         for (int choice = 1; choice <= 5; choice++)
         {
+            if (choice == 3 && !_modePickerSupportsFullGame) continue;
             var isDown = comboMod && (IsVkDown(VK_1 + (choice - 1)) || IsVkDown(VK_NUMPAD1 + (choice - 1)));
             var rising = isDown && !_prevChoiceDown[choice];
             _prevChoiceDown[choice] = isDown;
@@ -204,7 +241,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
     private void EmitModeChoiceDebounced(int choice)
     {
-        if (!_modePickerActive || choice is < 1 or > 5) return;
+        if (!_modePickerActive || choice is < 1 or > 5 || (choice == 3 && !_modePickerSupportsFullGame)) return;
         var now = Environment.TickCount64;
         if (now - _lastChoiceTick[choice] < 160) return;
         _lastChoiceTick[choice] = now;
@@ -309,6 +346,7 @@ public sealed class GlobalHotkeyService : IDisposable
     {
         UnregisterPrimaryHotkeys();
         UnregisterModePickerHotkeys();
+        UnregisterDesktopPlanner();
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -320,6 +358,14 @@ public sealed class GlobalHotkeyService : IDisposable
                 case IdSaveReplay:
                 case IdToggleRec:
                     ReceivePrimaryHotkey(wParam.ToInt32(), lParam);
+                    handled = true;
+                    break;
+                case IdDesktopPlanner:
+                    if (_registeredDesktopPlanner is { } combo && TryParseHotkey(combo, out var mods, out var vk))
+                    {
+                        var keys = (uint)lParam.ToInt64();
+                        if ((keys >> 16) == vk && (keys & 0xF) == mods && !_modePickerActive) DesktopPlannerPressed?.Invoke();
+                    }
                     handled = true;
                     break;
                 case IdModeChoice1:

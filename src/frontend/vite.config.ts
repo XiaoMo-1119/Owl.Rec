@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { optionalTftSources, optionalTftOutput, optionalTftBundle } from './tft-ui-packaging';
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [optionalTftSources(), react(), tailwindcss(), optionalTftBundle()],
   base: './',
   server: {
     port: 5173,
@@ -12,5 +13,6 @@ export default defineConfig({
   build: {
     outDir: '../OwlRec.App/wwwroot',
     emptyOutDir: true,
+    rollupOptions: { output: optionalTftOutput },
   },
 });

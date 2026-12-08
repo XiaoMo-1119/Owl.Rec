@@ -99,7 +99,7 @@ public class TftCompFinalBoardTests
         var mismatched = Guide("bought", ["NotPlayed", "Another"]);
         var matching = Guide("actually-played", ["Alune", "Ahri", "Seraphine", "Elise"]);
         var academy = matching with { Source = "tftacademy", Id = "academy" };
-        var result = TftCompSources.MatchReview(review,
+        var result = TftPluginCompAnalysis.MatchReview(review,
             [new("chokomkp", "live", [mismatched, matching]), new("tftacademy", "cached", [academy])],
             Traits, Champions, ActualBoard());
         Assert.Equal(["actually-played", "academy"], result.CompProviderReviews!.Select(r => r.Match?.CompId));

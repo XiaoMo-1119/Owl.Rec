@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { version as buildVersion } from '../package.json';
 import { useSelectionExports } from './utils/useSelectionExports';
@@ -10,7 +10,10 @@ import { DisclaimerModal } from './components/DisclaimerModal';
 import { bumpGameIconVersion, configureGameIconServer } from './components/GameIcon';
 import { Sidebar, type NavTab } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
-import { TftAugmentReviewStandaloneView, TftPluginInstallPromptModal } from './components/TftAugmentTools';
+import { canUseTftFeatures } from './utils/tftPluginAvailability';
+import { useTftPluginStatus } from './utils/useTftPluginStatus';
+import { useTftFeatureIntro } from './utils/useTftFeatureIntro';
+import { OptionalFeatureIntroModal } from './components/OptionalFeatureIntroModal';
 import { UpdateReadyModal } from './components/UpdateReadyModal';
 import { I18nProvider, labelsFor, useI18n } from './i18n';
 import { ClipDetailPage } from './pages/ClipDetailPage';
@@ -29,9 +32,10 @@ import type {
   MonitorInfo,
   RecorderStatusSnapshot,
   ReleaseChangelogEntry,
-  TftPluginStatus,
   UpdateCheckResult,
 } from './types/models';
+
+const TftAugmentReviewStandaloneView = lazy(() => import('./components/TftAugmentTools').then(m => ({ default: m.TftAugmentReviewStandaloneView })));
 
 function SidebarDivider({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const { t } = useI18n();
@@ -62,6 +66,7 @@ export function App() {
 }
 
 function StandaloneTftAugmentApp({ initialClipId }: { initialClipId: string }) {
+  const { status: tftPluginStatus } = useTftPluginStatus();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [mediaBaseUrl, setMediaBaseUrl] = useState('');
 
@@ -81,7 +86,13 @@ function StandaloneTftAugmentApp({ initialClipId }: { initialClipId: string }) {
     };
   }, []);
 
-  if (!settings) {
+  if (tftPluginStatus !== 'checking' && !canUseTftFeatures(tftPluginStatus)) {
+    return settings ? <I18nProvider language={settings.language}>
+      <TftStandaloneUnavailable updateRequired={tftPluginStatus === 'updateRequired'} statusUnknown={tftPluginStatus !== 'missing' && tftPluginStatus !== 'updateRequired'} />
+    </I18nProvider> : null;
+  }
+
+  if (!settings || !canUseTftFeatures(tftPluginStatus)) {
     return (
       <div className="h-full dpm-ambient-bg flex items-center justify-center text-xs text-[#9B9C9E]">
         正在載入 Owl.Rec...
@@ -91,12 +102,18 @@ function StandaloneTftAugmentApp({ initialClipId }: { initialClipId: string }) {
 
   return (
     <I18nProvider language={settings.language}>
-      <TftAugmentReviewStandaloneView
-        initialClipId={initialClipId}
-        mediaServerBaseUrl={mediaBaseUrl}
-      />
+      <Suspense fallback={null}>
+        <TftAugmentReviewStandaloneView initialClipId={initialClipId} mediaServerBaseUrl={mediaBaseUrl} />
+      </Suspense>
     </I18nProvider>
   );
+}
+
+function TftStandaloneUnavailable({ updateRequired, statusUnknown }: { updateRequired: boolean; statusUnknown: boolean }) {
+  const { t } = useI18n();
+  return <p className="h-full dpm-ambient-bg flex items-center justify-center text-xs text-[#9B9C9E]" role="status">
+    {t(updateRequired ? 'settings.tft.updateRequired' : statusUnknown ? 'settings.tft.statusError' : 'settings.tft.installRequired')}
+  </p>;
 }
 
 function MainApp() {
@@ -125,6 +142,7 @@ function MainApp() {
   const [darktideActiveLog, setDarktideActiveLog] = useState<string | null>(null);
 
   const [ffmpegDownloading, setFfmpegDownloading] = useState<DownloadProgress | null>(null);
+  const ffmpegCheckPending = useRef(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [updateDownloading, setUpdateDownloading] = useState<DownloadProgress | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
@@ -135,27 +153,18 @@ function MainApp() {
 
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
   const [closeModalOpen, setCloseModalOpen] = useState(false);
-  const [tftPromptOpen, setTftPromptOpen] = useState(false);
-  const [tftPluginStatus, setTftPluginStatus] = useState<TftPluginStatus>('checking');
-  const tftStatusRequest = useRef(0);
-  const refreshTftPluginStatus = useCallback(() => {
-    const request = ++tftStatusRequest.current;
-    setTftPluginStatus('checking');
-    void api.getTftAugmentStatus().then(installed => {
-      if (request === tftStatusRequest.current) setTftPluginStatus(installed === true ? 'ready' : installed === false ? 'missing' : 'unknown');
-    }).catch(() => {
-      if (request === tftStatusRequest.current) setTftPluginStatus('unknown');
-    });
-  }, []);
-  useEffect(() => {
-    const off = bridge.on<{ installed: boolean }>('tft-augments:statusChanged', ({ installed }) => {
-      ++tftStatusRequest.current;
-      setTftPluginStatus(installed ? 'ready' : 'missing');
-    });
-    refreshTftPluginStatus();
-    return () => { ++tftStatusRequest.current; off(); };
-  }, [refreshTftPluginStatus]);
+  const { status: tftPluginStatus, refresh: refreshTftPluginStatus } = useTftPluginStatus();
+  const tftFeaturesAvailable = canUseTftFeatures(tftPluginStatus);
   const [disclaimerViewOpen, setDisclaimerViewOpen] = useState(false);
+  const tftIntro = useTftFeatureIntro({
+    pluginStatus: tftPluginStatus,
+    enabled: settings?.tftAugmentReviewEnabled === true,
+    recorder: status,
+    unobstructed: settings?.disclaimerAccepted === true &&
+      !closeModalOpen && !disclaimerViewOpen && !updateReadyModalOpen && !selectedClip && !selectedSessionKey,
+    language: settings?.language,
+  });
+  const observeTftIntroBoot = tftIntro.observeBoot;
   const [montageExportProgress, setMontageExportProgress] = useState<number | null>(null);
   const [focusSearchTick, setFocusSearchTick] = useState(0);
   const [recordingSubTabResetTick, setRecordingSubTabResetTick] = useState(0);
@@ -293,6 +302,7 @@ function MainApp() {
       const boot = await api.getBootstrap();
       if (!active) return;
       setAppVersion(boot.appVersion || buildVersion);
+      if (bridge.isHostAvailable) observeTftIntroBoot(boot.appVersion, boot.previousInstalledVersion, boot.settings.tftAugmentReviewEnabled === true);
       setIsLocalTestBuild(boot.isLocalTestBuild === true);
       settingsRef.current = boot.settings;
       acknowledgedSettingsRef.current = boot.settings;
@@ -323,7 +333,7 @@ function MainApp() {
     });
     const offDeleted = bridge.on('clip:deleted', () => void reloadAllClips());
     const offDl = bridge.on<DownloadProgress>('ffmpeg:downloadProgress', (dp) => {
-      setFfmpegDownloading(dp.percent >= 100 ? null : dp);
+      if (ffmpegCheckPending.current) setFfmpegDownloading(dp);
     });
     const offExportProg = bridge.on<{ percent: number; mode: string }>('export:progress', (ep) => {
       if (ep?.mode === 'montage') {
@@ -365,11 +375,6 @@ function MainApp() {
     const offCloseReq = bridge.on('window:closeRequested', () => {
       setCloseModalOpen(true);
     });
-    const offTftSuggest = bridge.on('tft-plugin:suggestInstall', () => {
-      if (!settingsRef.current?.tftPluginPromptDismissed) {
-        setTftPromptOpen(true);
-      }
-    });
     const offWindowHidden = bridge.on('window:hidden', pauseAllMedia);
     const offWindowResumed = bridge.on<{ refreshClips?: boolean }>('window:resumed', (p) => {
       if (p?.refreshClips) {
@@ -398,12 +403,11 @@ function MainApp() {
       offNavOpenTab();
       offSettingsUpdated();
       offCloseReq();
-      offTftSuggest();
       offWindowHidden();
       offWindowResumed();
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [loadChangelog, notify, pauseAllMedia, reloadAllClips]);
+  }, [loadChangelog, notify, observeTftIntroBoot, pauseAllMedia, reloadAllClips]);
 
   // Synchronous zero-latency filtering for instant search & tab switching
   const selectedSessionClips = useMemo(() => selectedSessionKey
@@ -555,16 +559,29 @@ function MainApp() {
     }
   };
 
-  const handleDownloadFfmpeg = async () => {
-    setFfmpegDownloading({ percent: 1, bytesReceived: 0, statusText: '準備下載 FFmpeg...' });
+  const handleCheckFfmpeg = async () => {
+    if (ffmpegCheckPending.current) return;
+    ffmpegCheckPending.current = true;
+    const labels = labelsFor(settings?.language ?? 'zh-TW');
+    setFfmpegDownloading({ percent: 0, bytesReceived: 0, statusText: labels['settings.ffmpegChecking'] });
     try {
-      await api.downloadFfmpeg();
+      const result = await api.checkFfmpeg();
       const boot = await api.getBootstrap();
       setStatus(boot.status);
-      notify('FFmpeg 已就緒');
+      const messages = {
+        current: 'settings.ffmpegCurrent',
+        updated: 'settings.ffmpegUpdated',
+        versionUnknown: 'settings.ffmpegVersionUnknown',
+        probeUnverified: 'settings.ffmpegProbeUnverified',
+        customKept: 'settings.ffmpegCustomKept',
+        customUnavailable: 'settings.ffmpegCustomUnavailable',
+      } as const;
+      notify(labels[messages[result.outcome]].replace('{version}', result.ffmpegVersion ?? ''));
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'FFmpeg 下載失敗');
+      console.warn('FFmpeg check failed', err);
+      notify(labels['settings.ffmpegCheckFailed']);
     } finally {
+      ffmpegCheckPending.current = false;
       setFfmpegDownloading(null);
     }
   };
@@ -801,6 +818,7 @@ function MainApp() {
                 {tab === 'library' && detailClip ? (
                 <ClipDetailPage
                   clip={detailClip}
+                  tftFeaturesAvailable={tftFeaturesAvailable}
                   sessionClips={!selectedClip && selectedSessionClips.length > 1 ? selectedSessionClips : undefined}
                   selectionExports={selectionExports}
                   recentExports={allKnownClips.filter((item) =>
@@ -822,6 +840,7 @@ function MainApp() {
               ) : tab === 'library' ? (
                 <LibraryPage
                   clips={clips}
+                  tftSummariesEnabled={tftFeaturesAvailable && settings.tftAugmentReviewEnabled === true}
                   allKnownClips={allKnownClips}
                   trashedClipsCount={trashedClips.length}
                   trashRetentionDays={settings.trashRetentionDays ?? 7}
@@ -847,7 +866,7 @@ function MainApp() {
                   onPermanentDeleteClip={(clip) => void handlePermanentDeleteClip(clip)}
                   onPermanentDeleteClipsBatch={handlePermanentDeleteClipsBatch}
                   onEmptyTrash={handleEmptyTrash}
-                  onDownloadFfmpeg={handleDownloadFfmpeg}
+                  onCheckFfmpeg={handleCheckFfmpeg}
                 />
               ) : tab === 'editor' ? (
                 <EditorPage
@@ -864,7 +883,8 @@ function MainApp() {
                 />
               ) : tab === 'games' ? (
                 <GamesPage
-                  onOpenTftSettings={() => { refreshTftPluginStatus(); setTab('settings-tft'); }}
+                  tftFeaturesAvailable={tftFeaturesAvailable}
+                  onOpenTftSettings={tftFeaturesAvailable ? () => { refreshTftPluginStatus(); setTab('settings-tft'); } : undefined}
                   settings={settings}
                   status={status}
                   darktideDiagnostics={darktideDiagnostics}
@@ -907,7 +927,7 @@ function MainApp() {
                     const boot = await api.getBootstrap();
                     setStatus(boot.status);
                   }}
-                  onDownloadFfmpeg={handleDownloadFfmpeg}
+                  onCheckFfmpeg={handleCheckFfmpeg}
                   onCheckUpdates={handleCheckUpdates}
                   onInstallUpdate={handleInstallUpdate}
                   onApplyPendingRestart={handleApplyPendingRestart}
@@ -931,24 +951,9 @@ function MainApp() {
           onConfirm={(action, remember) => void handleConfirmClose(action, remember)}
         />
 
-        <TftPluginInstallPromptModal
-          open={tftPromptOpen}
-          initialRerollHotkey={settings?.tftRerollHotkey ?? 'D'}
-          initialBuyXpHotkey={settings?.tftBuyXpHotkey ?? 'F'}
-          onClose={() => setTftPromptOpen(false)}
-          onDismissForever={async () => {
-            await handleSaveSettings((prev) => ({ ...prev, tftPluginPromptDismissed: true }));
-          }}
-          onInstalledAndEnabled={async (rerollHotkey, buyXpHotkey) => {
-            await handleSaveSettings((prev) => ({
-              ...prev,
-              tftAugmentReviewEnabled: true,
-              tftPluginPromptDismissed: true,
-              tftRerollHotkey: rerollHotkey,
-              tftBuyXpHotkey: buyXpHotkey,
-            }));
-          }}
-        />
+        {tftIntro.localized && (
+          <OptionalFeatureIntroModal copy={tftIntro.localized} version={tftIntro.displayVersion.replace(/^v/i, '')} onDismiss={tftIntro.dismiss} />
+        )}
 
         <UpdateReadyModal
           open={updateReadyModalOpen && Boolean(pendingUpdateVersion)}

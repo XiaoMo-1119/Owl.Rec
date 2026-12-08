@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -7,7 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
-  Download,
+  RefreshCw,
   Ellipsis,
   Film,
   Loader2,
@@ -25,17 +25,20 @@ import { EventIcon, getEventVisual } from '../components/EventIcon';
 import { ClipPortrait } from '../components/ClipPortrait';
 import { FavoriteDeleteConfirmModal } from '../components/FavoriteDeleteConfirmModal';
 import { GameIcon } from '../components/GameIcon';
-import { TftFinalBoardStrip } from '../components/TftFinalBoardStrip';
 import { useI18n } from '../i18n';
-import type { ClipRecord, DownloadProgress, GameProfile, RecorderStatusSnapshot, TimelineEvent } from '../types/models';
+import { useTftLibraryTraits } from '../utils/useTftLibraryTraits';
+import type { ClipRecord, DownloadProgress, GameProfile, RecorderStatusSnapshot, TftFinalTrait, TimelineEvent } from '../types/models';
 import { getCharacterDisplayName } from '../utils/characterPortraits';
 import { getClipTypeLabel } from '../utils/clipTypeLabel';
 import { groupGameSessionClips, type LibraryEntry } from '../utils/gameSessions';
 import { formatEventLabel } from '../utils/eventLabels';
 
+const TftLibrarySummary = lazy(() => import('../components/TftLibrarySummary').then(m => ({ default: m.TftLibrarySummary })));
+
 export type LibraryFilterTab = 'ALL' | 'RECORDINGS' | 'TrimmedExport' | 'FAVORITES' | 'TRASH';
 
 interface LibraryPageProps {
+  tftSummariesEnabled: boolean;
   clips: ClipRecord[];
   allKnownClips: ClipRecord[];
   trashedClipsCount: number;
@@ -62,7 +65,7 @@ interface LibraryPageProps {
   onPermanentDeleteClip: (clip: ClipRecord) => void;
   onPermanentDeleteClipsBatch: (clipIds: string[]) => Promise<void>;
   onEmptyTrash: () => Promise<void>;
-  onDownloadFfmpeg: () => void;
+  onCheckFfmpeg: () => void;
 }
 
 function formatDateHeading(
@@ -113,6 +116,8 @@ function groupClipEvents(events: TimelineEvent[]) {
 
 function MatchRow({
   clip,
+  tftSummariesEnabled,
+  tftTraitsByClip,
   mediaServerBaseUrl,
   selectionMode,
   isSelected,
@@ -128,6 +133,8 @@ function MatchRow({
   onPermanentDeleteClip,
 }: {
   clip: ClipRecord;
+  tftSummariesEnabled: boolean;
+  tftTraitsByClip: Record<string, TftFinalTrait[]>;
   mediaServerBaseUrl: string;
   selectionMode: boolean;
   isSelected: boolean;
@@ -153,13 +160,23 @@ function MatchRow({
   const result = getMatchResult(clip);
   const isWin = result === 'Win';
   const hasKda = clip.metadata?.kills !== undefined && clip.metadata?.kills !== null;
-  const groupedEvents = groupClipEvents(clip.events);
-  const thumbUrl = clip.thumbnailPath ? `${mediaServerBaseUrl}/thumb/${clip.id}` : '';
+  const isTft = clip.gameId.toLowerCase() === 'tft';
+  const showTft = isTft && tftSummariesEnabled;
+  const groupedEvents = isTft ? [] : groupClipEvents(clip.events);
+  const thumbUrl = clip.thumbnailPath ? mediaServerBaseUrl + '/thumb/' + clip.id : '';
   const eventLabels = groupedEvents.map(({ sample, count }) =>
-    formatEventLabel(sample.label, language, clip.gameId) + (count > 1 ? ` x${count}` : ''));
+    formatEventLabel(sample.label, language, clip.gameId) + (count > 1 ? ' x' + count : ''));
   const eventSummary = eventLabels.join('\n');
-  const finalBoard = clip.gameId === 'tft' && clip.metadata?.tftFinalBoard?.units?.length
-    ? clip.metadata.tftFinalBoard : null;
+  // Grouped TFT entries represent one recorded match. Use one saved trait
+  // observation and one actual final report from that same recorded match.
+  const tftTraits = showTft
+    ? (tftTraitsByClip[clip.id]?.length ? tftTraitsByClip[clip.id]
+      : members.map(member => tftTraitsByClip[member.id]).find(list => list?.length)) ?? []
+    : [];
+  const finalBoard = showTft
+    ? (clip.metadata?.tftFinalBoard?.units?.length ? clip.metadata.tftFinalBoard
+      : members.find(member => member.metadata?.tftFinalBoard?.units?.length)?.metadata?.tftFinalBoard)
+    : null;
 
   const typeText = getClipTypeLabel(clip, t, members);
 
@@ -178,7 +195,7 @@ function MatchRow({
       onClick={() => (selectionMode ? onToggleSelect() : onOpenClip(clip))}
       data-clip-type={clip.clipType}
       data-result={result}
-      className={`clip-card match-row neon-edge-left group h-[80px] ${finalBoard ? "rounded-t-md" : "rounded-md"} border flex items-stretch cursor-pointer ${
+      className={`clip-card match-row neon-edge-left group h-[80px] rounded-md border flex items-stretch cursor-pointer ${
         isSelected ? 'ring-2 ring-[#A6B0F2] border-[#A6B0F2]/60' : 'border-white/[0.09]'
       }`}
     >
@@ -280,8 +297,11 @@ function MatchRow({
           )}
         </div>
 
-        {/* Event Icons Cluster */}
-        <div className="match-events" title={eventSummary}>
+        {isTft ? (
+          showTft ? <Suspense fallback={<div className="match-tft-summary-slot" aria-hidden="true" />}>
+            <TftLibrarySummary units={finalBoard?.units ?? []} traits={tftTraits} setNumber={finalBoard?.setNumber} />
+          </Suspense> : <div className="match-tft-summary-slot" aria-hidden="true" />
+        ) : <div className="match-events" title={eventSummary}>
           {groupedEvents.slice(0, 8).map(({ sample, count }, index) => {
             const visual = getEventVisual(sample.eventType, sample.label, clip.gameId);
             return (
@@ -299,7 +319,7 @@ function MatchRow({
             role="img" aria-label={eventSummary || t('clip.timelineEvents')} title={eventSummary}>
             <Ellipsis size={15} />
           </span>
-        </div>
+        </div>}
 
         {/* Size + Quick Actions */}
         <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
@@ -401,11 +421,12 @@ function MatchRow({
     </div>
   );
 
-  return finalBoard ? <div>{row}<TftFinalBoardStrip board={finalBoard} /></div> : row;
+  return row;
 }
 
 export function LibraryPage({
   clips,
+  tftSummariesEnabled,
   allKnownClips,
   trashedClipsCount,
   trashRetentionDays,
@@ -431,7 +452,7 @@ export function LibraryPage({
   onPermanentDeleteClip,
   onPermanentDeleteClipsBatch,
   onEmptyTrash,
-  onDownloadFfmpeg,
+  onCheckFfmpeg,
 }: LibraryPageProps) {
   const { t, language } = useI18n();
   const [selectionMode, setSelectionMode] = useState(false);
@@ -553,6 +574,11 @@ export function LibraryPage({
     return recordingEntries.filter(entry => entry.members.some(clip => matchedIds.has(clip.id)));
   }, [clips, isTrashMode, recordingEntries]);
   const visibleClips = useMemo(() => libraryEntries.flatMap(entry => entry.members), [libraryEntries]);
+  const tftClipIds = useMemo(
+    () => Array.from(new Set(visibleClips.filter(clip => clip.gameId.toLowerCase() === 'tft').map(clip => clip.id))),
+    [visibleClips],
+  );
+  const tftTraitsByClip = useTftLibraryTraits(tftClipIds, tftSummariesEnabled);
   const visibleIdSet = useMemo(() => new Set(visibleClips.map(c => c.id)), [visibleClips]);
   const activeSelectedIds = useMemo(
     () => Array.from(selectedIds).filter((id) => visibleIdSet.has(id)),
@@ -729,21 +755,21 @@ export function LibraryPage({
             <div>
               <p className="text-xs font-bold text-white">{t('library.ffmpegMissingTitle')}</p>
               <p className="text-[11px] text-[#9B9C9E]">
-                {ffmpegDownloading ? ffmpegDownloading.statusText : t('library.ffmpegMissingDesc')}
+                {t('library.ffmpegMissingDesc')}
               </p>
             </div>
             {ffmpegDownloading ? (
               <div className="flex items-center gap-2 text-xs font-mono-stats text-[#FFD47D] shrink-0">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                {Math.round(ffmpegDownloading.percent)}%
+                {ffmpegDownloading.percent === 0 ? t('settings.ffmpegChecking') : t('settings.ffmpegCheckingProgress', { n: Math.round(ffmpegDownloading.percent) })}
               </div>
             ) : (
               <button
-                onClick={onDownloadFfmpeg}
+                onClick={onCheckFfmpeg}
                 className="btn-press dpm-gold-cta flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold shrink-0 cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5" />
-                {t('library.ffmpegDownloadAuto')}
+                <RefreshCw className="w-3.5 h-3.5" />
+                {t('settings.checkFfmpeg')}
               </button>
             )}
           </div>
@@ -1119,6 +1145,8 @@ export function LibraryPage({
                 <div className="space-y-1.5">
                   {group.entries.map(({ key, clip, members }) => (
                     <MatchRow
+                      tftSummariesEnabled={tftSummariesEnabled}
+                      tftTraitsByClip={tftTraitsByClip}
                       key={key}
                       clip={clip}
                       members={members}

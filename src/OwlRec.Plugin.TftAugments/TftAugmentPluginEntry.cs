@@ -4,8 +4,18 @@ using OwlRec.Core.Plugins;
 
 namespace OwlRec.Plugin.TftAugments;
 
-public sealed class TftAugmentPluginEntry : ITftAugmentAnalyzer
+public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
 {
+    // Older hosts still load this class as an analysis-only plugin. Only hosts
+    // that understand the optional live integration factory will invoke it.
+    public IGameIntegration CreateLiveGameIntegration() => new TeamfightTacticsIntegration();
+
+    // Object keeps the optional method discoverable on legacy hosts without
+    // imposing a new type reference on their existing analyzer entry point.
+    public object CreateCompositionAnalysis() => new TftPluginCompAnalysis();
+
+    public object CreateTraitDescriptionProvider() => new TftTraitDescriptionProvider();
+
     // Plugin DLLs update independently. A host without the optional property can
     // still run the plugin and receive OCR-visible traits, with no new ABI reference.
     private static readonly System.Reflection.PropertyInfo? TraitOverflowProperty =

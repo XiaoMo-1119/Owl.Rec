@@ -1,0 +1,66 @@
+import { createRoot } from 'react-dom/client';
+import { I18nProvider } from '../src/i18n';
+import { LibraryPage } from '../src/pages/LibraryPage';
+import type { ClipRecord, RecorderStatusSnapshot, TftFinalTrait } from '../src/types/models';
+import '../src/styles/theme.css';
+
+const params = new URLSearchParams(window.location.search);
+const enabled = params.get('plugin') === 'ready' && params.get('enabled') !== 'false';
+const base: ClipRecord = {
+  id: 'tft-one', gameId: 'tft', gameName: '聯盟戰棋', title: '戰棋精華（測試資料）',
+  filePath: 'fixture.webm', thumbnailPath: '', createdAtUtc: '2026-12-01T00:00:00Z',
+  durationSeconds: 72.5, fileSizeBytes: 63800000, clipType: 'AutoHighlight', isFavorite: false,
+  events: [{
+    id: 'one', eventType: 'Objective', label: 'Stage 4-1', timestampUtc: '2026-12-01T00:00:10Z', offsetSeconds: 10,
+  }],
+  metadata: { result: 'Win', tftFinalBoard: { setNumber: 19, units: [
+    { championId: 'DA_Nunu19', stars: 2, itemIds: ['TFT_Item_WarmogsArmor'] },
+    { championId: 'DA_Jinx19', stars: 3, itemIds: [] },
+    { championId: 'DA_Ekko19', stars: 2, itemIds: ['TFT_Item_InfinityEdge'] },
+    { championId: 'DA_Ziggs19', stars: 1, itemIds: null },
+    { championId: 'DA_Rell19', stars: 2, itemIds: [] },
+  ] } },
+};
+const clips: ClipRecord[] = [
+  base,
+  { ...base, id: 'tft-empty', title: '尚無覆盤的戰棋影片', metadata: { result: 'Defeat' } },
+  { ...base, id: 'tft-trait-only', title: '只有羈絆的戰棋影片', metadata: { result: 'Win' } },
+  { ...base, id: 'lol-one', gameId: 'lol', gameName: '英雄聯盟', title: '一般遊戲的事件列', metadata: { result: 'Win' }, events: [
+    { id: 'lol-event', eventType: 'Kill', label: 'Kill', timestampUtc: '2026-12-01T00:00:10Z', offsetSeconds: 10 },
+  ] },
+];
+const traits: TftFinalTrait[] = [
+  { apiName: 'disco', name: '迪斯可', count: 1, offsetSeconds: 58, activeStyle: 3, source: 'left_bar' },
+  { apiName: 'pop', name: '海灘流行樂', count: 6, offsetSeconds: 58, activeStyle: 2, source: 'left_bar' },
+  { apiName: 'front', name: '前線支援', count: 3, offsetSeconds: 58, activeStyle: 1, source: 'left_bar' },
+  { apiName: 'prismatic', name: '耀光之隊', count: 8, offsetSeconds: 58, activeStyle: 4, source: 'left_bar' },
+];
+let fromHost: ((event: { data: unknown }) => void) | undefined;
+window.chrome ??= {};
+window.chrome.webview = {
+  addEventListener(_name, listener) { fromHost = listener; },
+  postMessage(payload) {
+    const { id, method, params: args } = payload as { id: string; method: string; params?: unknown };
+    if (method !== 'tft-augments:libraryTraits') return;
+    document.documentElement.dataset.tftRequests = String(Number(document.documentElement.dataset.tftRequests ?? 0) + 1);
+    document.documentElement.dataset.tftRequestArgs = JSON.stringify(args);
+    queueMicrotask(() => fromHost?.({ data: { id, result: { traitsByClip: { 'tft-one': traits, 'tft-trait-only': [traits[0]] } } } }));
+  },
+};
+
+const nothing = () => {};
+const noopAsync = async () => {};
+createRoot(document.getElementById('root')!).render(
+<I18nProvider language="zh-TW">
+  <div className="dpm-ambient-bg h-screen">
+    <LibraryPage clips={clips} allKnownClips={clips} tftSummariesEnabled={enabled} trashedClipsCount={0}
+      trashRetentionDays={7} gameProfiles={[]} status={{ state: 'Idle', ffmpegReady: true } as RecorderStatusSnapshot}
+      mediaServerBaseUrl={window.location.origin} selectedGame="all" selectedType="ALL" searchQuery="" ffmpegDownloading={null}
+      onSelectGame={nothing} onSelectType={nothing} onSearchChange={nothing}
+      onOpenClip={() => { document.documentElement.dataset.rowOpened = 'true'; }}
+      onToggleFavorite={noopAsync} onSetFavoriteBatch={noopAsync} onCopyFile={noopAsync}
+      onDeleteClip={nothing} onDeleteClipsBatch={noopAsync} onRestoreClip={nothing}
+      onRestoreClipsBatch={noopAsync} onPermanentDeleteClip={nothing} onPermanentDeleteClipsBatch={noopAsync}
+      onEmptyTrash={noopAsync} onCheckFfmpeg={nothing} />
+  </div>
+</I18nProvider>);

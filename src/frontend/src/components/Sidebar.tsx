@@ -187,19 +187,6 @@ export function Sidebar({
               {!collapsed && <span className="truncate">{t('nav.storage')}</span>}
             </button>
             <button
-              type="button"
-              onClick={() => onSelectTab('settings-tft')}
-              aria-current={activeTab === 'settings-tft' ? 'page' : undefined}
-              aria-label={t('nav.tft')}
-              title={tftPluginStatus === 'missing' ? t('settings.tft.installRequired') : collapsed ? t('nav.tft') : undefined}
-              className={navBtnClass(activeTab === 'settings-tft') + (tftPluginStatus !== 'ready' ? ' opacity-65 hover:opacity-100 focus-visible:opacity-100' : '')}
-            >
-              {tftPluginStatus === 'ready'
-                ? <Puzzle aria-hidden="true" className={`w-4 h-4 shrink-0 ${activeTab === 'settings-tft' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`} />
-                : <Lock aria-hidden="true" className="w-4 h-4 shrink-0 text-[#9B9C9E]" />}
-              {!collapsed && <span className="truncate">{t('nav.tft')}</span>}
-            </button>
-            <button
               onClick={() => onSelectTab('settings-system')}
               title={collapsed ? t('nav.system') : undefined}
               className={
@@ -238,6 +225,19 @@ export function Sidebar({
                 className={`w-4 h-4 shrink-0 ${activeTab === 'settings-about' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`}
               />
               {!collapsed && <span className="truncate">{t('nav.about')}</span>}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectTab('settings-tft')}
+              aria-current={activeTab === 'settings-tft' ? 'page' : undefined}
+              aria-label={t('nav.tft')}
+              title={tftPluginStatus === 'updateRequired' ? t('settings.tft.updateRequired') : tftPluginStatus === 'missing' ? t('settings.tft.installRequired') : collapsed ? t('nav.tft') : undefined}
+              className={navBtnClass(activeTab === 'settings-tft') + (tftPluginStatus !== 'ready' ? ' opacity-65 hover:opacity-100 focus-visible:opacity-100' : '')}
+            >
+              {tftPluginStatus === 'ready'
+                ? <Puzzle aria-hidden="true" className={`w-4 h-4 shrink-0 ${activeTab === 'settings-tft' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`} />
+                : <Lock aria-hidden="true" className="w-4 h-4 shrink-0 text-[#9B9C9E]" />}
+              {!collapsed && <span className="truncate">{t('nav.tft')}</span>}
             </button>
           </div>
         </div>

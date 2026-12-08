@@ -18,6 +18,8 @@ $distDir = Join-Path $repoRoot "dist\Owl.Rec"
 $releasesDir = Join-Path $repoRoot "dist\releases"
 $toolsDir = Join-Path $repoRoot "tools\ffmpeg"
 $issPath = Join-Path $repoRoot "installer\Owl.Rec.iss"
+. (Join-Path $PSScriptRoot 'tft-ui-package.ps1')
+$tftUiStage = Join-Path $repoRoot 'dist/tft-ui-package'
 
 if ($Bump -ne "none") {
     & (Join-Path $PSScriptRoot "bump-version.ps1") -Type $Bump | Out-Null
@@ -42,13 +44,16 @@ if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$appVersion")
 
 Write-Host "[Owl.Rec] 目標版本：v$appVersion" -ForegroundColor Cyan
 
-if ((-not $SkipFfmpegDownload) -and (-not (Test-Path (Join-Path $toolsDir "ffmpeg.exe")))) {
+$ffmpegBundle = @("ffmpeg.exe", "ffprobe.exe", "LICENSE.txt")
+if ((-not $SkipFfmpegDownload) -and ($ffmpegBundle | Where-Object { -not (Test-Path (Join-Path $toolsDir $_)) }).Count -gt 0) {
     Write-Host "[Owl.Rec] 準備 FFmpeg..." -ForegroundColor Cyan
     & (Join-Path $PSScriptRoot "setup-ffmpeg.ps1")
 }
 
 Write-Host "[Owl.Rec] 建置 React 前端..." -ForegroundColor Cyan
 Push-Location $frontendDir
+$previousTftStage = $env:OWLREC_TFT_UI_OUT_DIR
+$env:OWLREC_TFT_UI_OUT_DIR = $tftUiStage
 try {
     if (-not (Test-Path "node_modules")) {
         npm install
@@ -59,6 +64,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "前端建置失敗" }
 }
 finally {
+    $env:OWLREC_TFT_UI_OUT_DIR = $previousTftStage
     Pop-Location
 }
 
@@ -96,15 +102,20 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失敗" }
 if (Test-Path (Join-Path $toolsDir "ffmpeg.exe")) {
     $distTools = Join-Path $distDir "tools\ffmpeg"
     New-Item -ItemType Directory -Force -Path $distTools | Out-Null
-    Copy-Item -Path (Join-Path $toolsDir "ffmpeg.exe") -Destination (Join-Path $distTools "ffmpeg.exe") -Force
+    foreach ($name in $ffmpegBundle) {
+        $source = Join-Path $toolsDir $name
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Incomplete bundled FFmpeg pair: $name" }
+        Copy-Item -LiteralPath $source -Destination (Join-Path $distTools $name) -Force
+    }
 }
 
 # Build optional TFT augment plugin separately for the `updates` branch (never bundled in Setup/patch)
+$tftUi = Get-VerifiedTftUiPackage (Join-Path $distDir 'wwwroot') $tftUiStage $appVersion
 $pluginProj = Join-Path $repoRoot "src\OwlRec.Plugin.TftAugments\OwlRec.Plugin.TftAugments.csproj"
 $pluginStageDir = Join-Path $repoRoot "dist\_plugin_tft_stage"
 if (Test-Path $pluginStageDir) { Remove-Item -Recurse -Force $pluginStageDir }
 Write-Host "[Owl.Rec] 編譯選用插件 OwlRec.Plugin.TftAugments..." -ForegroundColor Cyan
-dotnet build $pluginProj -c Release -m:1 -p:UseSharedCompilation=false -p:DebugType=none -p:DebugSymbols=false -o $pluginStageDir
+dotnet build $pluginProj -c Release -m:1 -p:UseSharedCompilation=false -p:DebugType=none -p:DebugSymbols=false "-p:TftUiPackageDir=$($tftUi.Directory)" -p:RequireTftUiPackage=true -o $pluginStageDir
 if ($LASTEXITCODE -ne 0) { throw "OwlRec.Plugin.TftAugments 編譯失敗" }
 
 $builtPluginDll = Join-Path $pluginStageDir "OwlRec.Plugin.TftAugments.dll"
@@ -121,7 +132,7 @@ $updatesFilesDir = Join-Path $updatesPayloadRoot "payload"
 if (Test-Path $updatesPayloadRoot) { Remove-Item -Recurse -Force $updatesPayloadRoot }
 New-Item -ItemType Directory -Force -Path $updatesFilesDir | Out-Null
 
-$pluginUpdatesDir = Join-Path $updatesPayloadRoot "plugins\tft-augments"
+$pluginUpdatesDir = Join-Path $updatesPayloadRoot "plugins\tft-augments-v2"
 New-Item -ItemType Directory -Force -Path $pluginUpdatesDir | Out-Null
 $stagedPluginDll = Join-Path $pluginUpdatesDir "OwlRec.Plugin.TftAugments.dll"
 Copy-Item -Path $builtPluginDll -Destination $stagedPluginDll -Force
@@ -134,9 +145,12 @@ $pluginManifest = [ordered]@{
     fileName = "OwlRec.Plugin.TftAugments.dll"
     size = $pluginLen
     sha256 = $pluginSha
-    downloadUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments/OwlRec.Plugin.TftAugments.dll"
+    downloadUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments-v2/OwlRec.Plugin.TftAugments.dll"
+    uiManifestSha256 = $tftUi.Hash
+    compatibleHostVersion = $appVersion
 }
 [System.IO.File]::WriteAllText((Join-Path $pluginUpdatesDir "manifest.json"), ($pluginManifest | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
+Write-TftLegacyPackage (Join-Path $updatesPayloadRoot 'plugins/tft-augments')
 Write-Host "[Owl.Rec] 已封裝選用插件：$stagedPluginDll ($pluginLen bytes)" -ForegroundColor Cyan
 
 Get-ChildItem -Path $distDir -Force | Where-Object {

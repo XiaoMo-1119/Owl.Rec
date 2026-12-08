@@ -12,20 +12,21 @@ namespace OwlRec.Core.Games;
 internal static class TftTraitsReviewer
 {
     private const int SampleRate = 1;
-    // Left-side trait text column at 1920x1080, starting past the hex icons (x=76..301, y=215..835).
+    // Left-side trait text at 1920x1080, starting past the hex icons (x=76..301).
     // Skipping the hex icon strip + splitting into 2 horizontal tiles with 3x upscale & dark padding
     // prevents Windows zh-Hant OCR from switching to vertical column reading mode.
     private const int CropX = 76;
     private const int CropY = 215;
     private const int CropWidth = 225;
-    private const int CropHeight = 620;
+    internal const int CropHeight = 740;
     private const int FrameBytes = CropWidth * CropHeight;
+    private const int SidebarWidth = CropX + CropWidth;
     private const int TileScale = 3;
     private const int TilePad = 36;
     // Count pill digits sit at 1080p x=111..132 -> relative to CropX=76: x=35..56
     private const int PillRelX = 35;
     private const int PillWidth = 22;
-    private const int PillHeight = 40;
+    private const int PillLeftAllowance = 6;
 
     private static readonly Regex CountAndNameRegex = new(
         @"(?<!\d)(\d{1,2})\s+([\p{L}\p{N}''\-\s]{2,24})",
@@ -44,7 +45,13 @@ internal static class TftTraitsReviewer
         RegexOptions.CultureInvariant);
 
     internal sealed record LeftBarTraitObservation(string TraitName, int? Count, double OffsetSeconds,
-        string? ApiName = null, bool ExactNameConfirmed = false, bool CountConflicted = false);
+        string? ApiName = null, bool ExactNameConfirmed = false, bool CountConflicted = false,
+        bool NeedsTemporalConfirmation = false);
+
+    internal readonly record struct PillRead(int? Count, bool Conflicted = false);
+    internal readonly record struct PillGlyph(int Left, int Top, int Width, int Height,
+        int Background, int Threshold, int DigitCount);
+    internal readonly record struct BadgeGlyph(TftTraitOverflowReader.Bounds Box, PillGlyph Digits);
 
     private sealed record SidebarPass(List<LeftBarTraitObservation> Observations,
         List<TftTraitOverflowReader.Trait> Rows, List<TftTraitOverflowReader.Marker> Markers);
@@ -100,7 +107,7 @@ internal static class TftTraitsReviewer
             $"fps={SampleRate},scale=w='trunc(iw*1080/ih/2)*2':h=1080:flags=lanczos," +
             "crop=w='min(iw,1920)':h=1080:x='(iw-ow)/2':y=0," +
             "pad=w=1920:h=1080:x='(ow-iw)/2':y=0," +
-            $"crop={CropWidth}:{CropHeight}:{CropX}:{CropY},format=gray";
+            $"crop={SidebarWidth}:{CropHeight}:0:{CropY},format=gray";
 
         var args = string.Join(" ",
             "-nostdin",
@@ -141,25 +148,31 @@ internal static class TftTraitsReviewer
         try
         {
             var stdout = process.StandardOutput.BaseStream;
+            var fullSidebar = new byte[SidebarWidth * CropHeight];
             var buffer = new byte[FrameBytes];
             var frameIndex = 0;
             var ocrRuns = 0;
 
             while (!ct.IsCancellationRequested)
             {
-                var read = await ReadExactAsync(stdout, buffer, ct);
+                var read = await ReadExactAsync(stdout, fullSidebar, ct);
                 if (!read) break;
 
                 var offset = startSeconds + frameIndex / (double)SampleRate;
                 frameIndex++;
 
-                // Sample every 6 seconds across the final 75s (~12 frames max) so lingering on victory/defeat overlays still finds the final board
-                if (frameIndex % 6 != 1) continue;
-                if (++ocrRuns > 12) break;
+                // Spend most reads near the match ending so a faint number can be
+                // corroborated without borrowing a count from much earlier rounds.
+                var cadence = offset >= endSeconds - 24 ? 3 : 12;
+                if (frameIndex % cadence != 1) continue;
+                if (++ocrRuns > 13) break;
+                for (var y = 0; y < CropHeight; y++)
+                    Buffer.BlockCopy(fullSidebar, y * SidebarWidth + CropX, buffer, y * CropWidth, CropWidth);
 
                 await Task.Delay(15, ct);
 
                 var candidates = new List<LeftBarTraitObservation>();
+                var digitReads = new Dictionary<(string ApiName, int RowBand), PillRead>();
                 var markerCandidates = new List<TftTraitOverflowReader.Marker>();
                 var sidebarRows = new List<TftTraitOverflowReader.Trait>();
                 void AddPass(SidebarPass pass)
@@ -174,11 +187,11 @@ internal static class TftTraitsReviewer
                     var localeTraits = traits.Where(t => string.Equals(t.Locale, locale, StringComparison.OrdinalIgnoreCase)).ToArray();
                     var pool = localeTraits.Length > 0 ? localeTraits : traits;
 
-                    var parsed = await ScanFrameLeftBar2TilesAsync(buffer, engine, digitEngine, pool, offset, enhanceContrast: false, ct);
+                    var parsed = await ScanFrameLeftBar2TilesAsync(buffer, engine, digitEngine, pool, offset, enhanceContrast: false, digitReads, ct);
                     AddPass(parsed);
                     if (parsed.Observations.Count(o => o.Count.HasValue) < 3 || parsed.Observations.Any(o => !o.Count.HasValue))
                     {
-                        var boostedParsed = await ScanFrameLeftBar2TilesAsync(buffer, engine, digitEngine, pool, offset, enhanceContrast: true, ct);
+                        var boostedParsed = await ScanFrameLeftBar2TilesAsync(buffer, engine, digitEngine, pool, offset, enhanceContrast: true, digitReads, ct);
                         AddPass(boostedParsed);
                     }
                 }
@@ -191,18 +204,14 @@ internal static class TftTraitsReviewer
                             string.Equals(o.ApiName, row.ApiName, StringComparison.OrdinalIgnoreCase)))
                         .Select(row => row with { HasCount = frameObservations.Any(o => o.Count.HasValue &&
                             string.Equals(o.ApiName, row.ApiName, StringComparison.OrdinalIgnoreCase)) }).ToArray();
+                    if (confirmedRows.Select(r => r.ApiName).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).Count() == 2)
+                        markerCandidates.AddRange(await ScanIconLaneOverflowAsync(fullSidebar,
+                            (int)Math.Floor(confirmedRows.Max(row => row.Box.Bottom)), digitEngine, ct));
                     markerFrames.Add(new(offset, TftTraitOverflowReader.ReadFrame(markerCandidates, confirmedRows)));
                 }
             }
 
-            // Keep only the latest up to 3 frames that actually contained trait detections so earlier rounds don't mix into the final board
-            var tailStart = Math.Max(0, frameBuckets.Count - 3);
-            var observations = new List<LeftBarTraitObservation>();
-            for (var b = tailStart; b < frameBuckets.Count; b++)
-            {
-                observations.AddRange(frameBuckets[b]);
-            }
-            return (observations, TftTraitOverflowReader.ConfirmFinalMarker(markerFrames, endSeconds));
+            return (SelectFinalFrames(frameBuckets, endSeconds), TftTraitOverflowReader.ConfirmFinalMarker(markerFrames, endSeconds));
         }
         finally
         {
@@ -215,6 +224,158 @@ internal static class TftTraitsReviewer
             }
             catch { }
         }
+    }
+
+    private static async Task<List<TftTraitOverflowReader.Marker>> ScanIconLaneOverflowAsync(byte[] sidebar,
+        int bottomRow, OcrEngine engine, CancellationToken ct)
+    {
+        var top = Math.Clamp(bottomRow + 7, 0, CropHeight);
+        var height = Math.Min(445, CropHeight - top);
+        if (height < 16) return [];
+        const int iconWidth = 116;
+        var result = await OcrTile3xPaddedAsync(sidebar, 0, top, iconWidth, height,
+            TileScale, TilePad, engine, enhanceContrast: true, ct, sourceStride: SidebarWidth);
+        var markers = new List<TftTraitOverflowReader.Marker>();
+        foreach (var line in result?.Lines ?? [])
+        {
+            if (line.Words.Count == 0) continue;
+            var bounds = new TftTraitOverflowReader.Bounds(
+                (line.Words.Min(w => w.BoundingRect.X) - TilePad) / TileScale - CropX,
+                top + (line.Words.Min(w => w.BoundingRect.Y) - TilePad) / TileScale,
+                (line.Words.Max(w => w.BoundingRect.X + w.BoundingRect.Width) - TilePad) / TileScale - CropX,
+                top + (line.Words.Max(w => w.BoundingRect.Y + w.BoundingRect.Height) - TilePad) / TileScale);
+            if (TftTraitOverflowReader.ParseMarker(line.Text, bounds, iconLane: true) is { } badge) markers.Add(badge);
+        }
+        // Windows OCR can return nothing for a single isolated +9, even after a
+        // tight crop. Require independent pixel evidence of a literal plus, then
+        // repeat its immediately adjacent digits for the existing numeric recognizer.
+        if (markers.Count == 0)
+        {
+            var candidates = FindIconBadgeGlyphs(sidebar, top, height);
+            foreach (var glyph in candidates)
+            {
+                var soft = await ReadPillContrastAsync(sidebar, glyph.Digits, engine, hardThreshold: false, ct, SidebarWidth);
+                var hard = await ReadPillContrastAsync(sidebar, glyph.Digits, engine, hardThreshold: true, ct, SidebarWidth);
+                if (soft is int count && hard == count &&
+                    TftTraitOverflowReader.ParseMarker($"+{count}", glyph.Box, iconLane: true) is { } badge) markers.Add(badge);
+            }
+        }
+        return markers;
+    }
+
+    internal static IReadOnlyList<BadgeGlyph> FindIconBadgeGlyphs(byte[] sidebar, int top, int height)
+    {
+        if (sidebar.Length != SidebarWidth * CropHeight || top < 0 || height <= 0 || top > CropHeight - height) return [];
+        const int lit = 155;
+        var candidates = new List<BadgeGlyph>();
+        bool Bright(int x, int y) => sidebar[y * SidebarWidth + x] >= lit;
+        for (var cy = Math.Max(top + 15, 15); cy + 15 < top + height; cy++)
+        for (var cx = 15; cx < 96; cx++)
+        {
+            if (!Bright(cx, cy) || candidates.Any(g => Math.Abs((g.Box.Top + g.Box.Bottom) / 2 - cy) <= 6 &&
+                    Math.Abs(g.Box.Left + CropX - cx) <= 15)) continue;
+            var left = cx;
+            var right = cx;
+            var upper = cy;
+            var lower = cy;
+            while (cx - left < 10 && Bright(left - 1, cy)) left--;
+            while (right - cx < 10 && Bright(right + 1, cy)) right++;
+            while (cy - upper < 10 && Bright(cx, upper - 1)) upper--;
+            while (lower - cy < 10 && Bright(cx, lower + 1)) lower++;
+            var w = right - left + 1;
+            var h = lower - upper + 1;
+            if (w is < 7 or > 18 || h is < 7 or > 18 || Math.Abs(w - h) > 5 ||
+                Math.Abs(left + right - 2 * cx) > 3 || Math.Abs(upper + lower - 2 * cy) > 3) continue;
+            var xProbe = Math.Max(2, w / 3);
+            var yProbe = Math.Max(2, h / 3);
+            if (Bright(cx - xProbe, cy - yProbe) || Bright(cx + xProbe, cy - yProbe) ||
+                Bright(cx - xProbe, cy + yProbe) || Bright(cx + xProbe, cy + yProbe)) continue;
+            if (FindAdjacentBadgeDigits(right, cy, sidebar) is not { } digits) continue;
+            var box = new TftTraitOverflowReader.Bounds(left - CropX, Math.Min(upper, digits.Top),
+                digits.Left + digits.Width - CropX, Math.Max(lower + 1, digits.Top + digits.Height));
+            candidates.Add(new(box, digits));
+            if (candidates.Count > 3) return []; // noisy HUD region, never pick an arbitrary plus
+        }
+        return candidates;
+    }
+
+    private static PillGlyph? FindAdjacentBadgeDigits(int plusRight, int cy, byte[] frame)
+    {
+        const int threshold = 155;
+        var start = plusRight + 1;
+        var limit = Math.Min(115, plusRight + 35);
+        var minX = limit;
+        var maxX = -1;
+        var minY = cy + 15;
+        var maxY = -1;
+        var runs = 0;
+        var occupied = false;
+        Span<int> histogram = stackalloc int[256];
+        histogram.Clear();
+        for (var x = start; x <= limit; x++)
+        {
+            var containsInk = false;
+            for (var y = cy - 14; y <= cy + 14; y++)
+            {
+                var lum = frame[y * SidebarWidth + x];
+                histogram[lum]++;
+                if (lum < threshold) continue;
+                containsInk = true;
+                minX = Math.Min(minX, x);
+                maxX = x;
+                minY = Math.Min(minY, y);
+                maxY = Math.Max(maxY, y);
+            }
+            if (containsInk && !occupied) runs++;
+            occupied = containsInk;
+        }
+        var width = maxX - minX + 1;
+        var height = maxY - minY + 1;
+        if (runs is < 1 or > 2 || minX <= start || minX > plusRight + 11 || maxX == limit ||
+            width is < 3 or > 28 || height is < 8 or > 26 || minY <= cy - 14 || maxY >= cy + 14 ||
+            Math.Abs((minY + maxY) / 2.0 - cy) > 6) return null;
+        var background = 0;
+        var halfway = (limit - start + 1) * 29 / 2;
+        for (var pixels = 0; background < 255; background++)
+        {
+            pixels += histogram[background];
+            if (pixels >= halfway) break;
+        }
+        return background <= 120 ? new(minX, minY, width, height, background, threshold, runs) : null;
+    }
+
+    internal static List<LeftBarTraitObservation> SelectFinalFrames(IReadOnlyList<List<LeftBarTraitObservation>> frameBuckets,
+        double scanEnd)
+    {
+        var readable = frameBuckets.Where(frame => frame.Count != 0).ToArray();
+        if (readable.Length == 0 || scanEnd - readable[^1][0].OffsetSeconds is < 0 or > 24) return [];
+        var anchor = readable[^1];
+        var anchorOffset = anchor[0].OffsetSeconds;
+        var final = readable.Where(f => anchorOffset - f[0].OffsetSeconds is >= 0 and <= 9).TakeLast(3).SelectMany(f => f).ToList();
+        // Older samples can confirm a weak value actually re-read in the final HUD,
+        // but do not supply an earlier-only count, absent row, or wholly hidden board.
+        if (!final.Any(r => r.NeedsTemporalConfirmation && r.Count.HasValue)) return final;
+        static Dictionary<string, int> Counted(IEnumerable<LeftBarTraitObservation> rows) => rows
+            .Where(r => r.ExactNameConfirmed && !r.CountConflicted && r.ApiName is not null && r.Count.HasValue)
+            .GroupBy(r => r.ApiName!, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Select(r => r.Count).Distinct().Count() == 1)
+            .ToDictionary(g => g.Key, g => g.First().Count!.Value, StringComparer.OrdinalIgnoreCase);
+        var anchorCounts = Counted(anchor);
+        if (anchorCounts.Count < 2) return final;
+        var materialMatches = readable.Where(f => anchorOffset - f[0].OffsetSeconds is > 9 and <= 36)
+            .TakeLast(3).Select(Counted).Where(earlier =>
+            {
+                var shared = anchorCounts.Where(kv => earlier.ContainsKey(kv.Key)).ToArray();
+                return shared.Length >= 2 && shared.All(kv => earlier[kv.Key] == kv.Value);
+            }).ToArray();
+        for (var i = 0; i < final.Count; i++)
+        {
+            var row = final[i];
+            if (row is { NeedsTemporalConfirmation: true, Count: int number, ApiName: { } id } &&
+                anchorCounts.GetValueOrDefault(id) == number && materialMatches.Any(f => f.GetValueOrDefault(id) == number))
+                final[i] = row with { NeedsTemporalConfirmation = false };
+        }
+        return final;
     }
 
     internal static List<LeftBarTraitObservation> ParseLeftBarOcrText(
@@ -243,9 +404,10 @@ internal static class TftTraitsReviewer
         return results;
     }
 
-    private static int? TryExtractExplicitCountNearLine(string[] lines, int index, TftTraitCatalogItem trait)
+    private static int? TryExtractExplicitCountNearLine(string[] lines, int index, TftTraitCatalogItem trait,
+        bool allowUnpositionedNeighbors = true)
     {
-        var line = lines[index];
+        var line = lines[index].Normalize(System.Text.NormalizationForm.FormKC);
 
         // Remove the matched trait name from the line first so digit-prefixed traits (e.g. "8位元", "8-bit")
         // don't accidentally contribute their own name's digit as the unit count.
@@ -261,15 +423,11 @@ internal static class TftTraitsReviewer
         else if (EnumerateTraitNames(trait).Any(n => n.Any(char.IsDigit)))
             return null; // A fuzzy digit-bearing name is not itself a count.
 
+        // An overflow glyph is evidence about hidden rows, never a row count.
+        if (remainder.Contains('+') || remainder.Contains('＋')) return null;
+
         // Match inactive trait fraction format like "主唱 1/2" (excluding multi-slash breakpoint lists like "2/4/6")
-        if (remainder.Count(c => c == '/') == 1)
-        {
-            var mf = FractionCountRegex.Match(remainder);
-            if (mf.Success && int.TryParse(mf.Groups[1].Value, out var cf) && cf is >= 1 and <= 15)
-            {
-                return cf;
-            }
-        }
+        if (remainder.Contains('/')) return nameAt >= 0 ? ParseCurrentThreshold(remainder, trait) : null;
 
         var m1 = CountAndNameRegex.Match(line);
         if (m1.Success && int.TryParse(m1.Groups[1].Value, out var c1) && c1 is >= 1 and <= 15 &&
@@ -298,7 +456,7 @@ internal static class TftTraitsReviewer
 
         // A single-unit name is useful by itself. Never color it active based on an
         // adjacent line that can be the count or breakpoint of a different trait.
-        if (IsSingleUnitTrait(trait)) return null;
+        if (!allowUnpositionedNeighbors || IsSingleUnitTrait(trait)) return null;
 
         // A floating digit/fraction between two name lines is not reliably attached
         // to either one. Do not assign the very same OCR token to both traits.
@@ -309,29 +467,13 @@ internal static class TftTraitsReviewer
             {
                 return cp;
             }
-            if (prev.Count(c => c == '/') == 1)
-            {
-                var prevFrac = FractionCountRegex.Match(prev);
-                if (prevFrac.Success && prevFrac.Value.Trim().Length == prev.Length &&
-                    int.TryParse(prevFrac.Groups[1].Value, out var cpf) && cpf is >= 1 and <= 15)
-                {
-                    return cpf;
-                }
-            }
+            if (ParseCurrentThreshold(prev, trait) is { } previousCount) return previousCount;
         }
 
         if (index + 1 < lines.Length && (index + 2 >= lines.Length || !lines[index + 2].Any(char.IsLetter)))
         {
             var next = lines[index + 1].Trim();
-            if (next.Count(c => c == '/') == 1)
-            {
-                var nextFrac = FractionCountRegex.Match(next);
-                if (nextFrac.Success && nextFrac.Value.Trim().Length == next.Length &&
-                    int.TryParse(nextFrac.Groups[1].Value, out var cnf) && cnf is >= 1 and <= 15)
-                {
-                    return cnf;
-                }
-            }
+            if (ParseCurrentThreshold(next, trait) is { } nextCount) return nextCount;
         }
 
         return null;
@@ -344,12 +486,13 @@ internal static class TftTraitsReviewer
         IReadOnlyList<TftTraitCatalogItem> traits,
         double offsetSeconds,
         bool enhanceContrast,
+        Dictionary<(string ApiName, int RowBand), PillRead> digitReads,
         CancellationToken ct)
     {
         (int SrcY, int SrcH)[] tiles =
         [
-            (0, 315),
-            (300, CropHeight - 300)
+            (0, 385),
+            (330, CropHeight - 330)
         ];
 
         var candidates = new List<LeftBarTraitObservation>();
@@ -361,7 +504,8 @@ internal static class TftTraitsReviewer
             var ocrResult = await OcrTile3xPaddedAsync(frame, 0, srcY, CropWidth, srcH, TileScale, TilePad, textEngine, enhanceContrast, ct);
             if (ocrResult?.Lines is not { Count: > 0 }) continue;
 
-            var lineInfos = new List<(string Text, double RawTopY, TftTraitOverflowReader.Bounds? Box)>(ocrResult.Lines.Count);
+            var lineInfos = new List<(string Text, double RawTopY, TftTraitOverflowReader.Bounds? Box,
+                TftTraitOverflowReader.Bounds? Label)>(ocrResult.Lines.Count);
             foreach (var l in ocrResult.Lines)
             {
                 var text = l.Text?.Trim();
@@ -371,6 +515,7 @@ internal static class TftTraitsReviewer
                 double maxY = 0;
                 double minX = double.MaxValue;
                 double maxX = 0;
+                double labelLeft = double.MaxValue, labelTop = double.MaxValue, labelRight = 0, labelBottom = 0;
                 foreach (var w in l.Words)
                 {
                     var rect = w.BoundingRect;
@@ -378,10 +523,17 @@ internal static class TftTraitsReviewer
                     maxX = Math.Max(maxX, rect.X + rect.Width);
                     minY = Math.Min(minY, rect.Y);
                     maxY = Math.Max(maxY, rect.Y + rect.Height);
+                    if (w.Text.Any(char.IsLetter))
+                    {
+                        labelLeft = Math.Min(labelLeft, rect.X);
+                        labelTop = Math.Min(labelTop, rect.Y);
+                        labelRight = Math.Max(labelRight, rect.X + rect.Width);
+                        labelBottom = Math.Max(labelBottom, rect.Y + rect.Height);
+                    }
                 }
                 if (minY == double.MaxValue)
                 {
-                    lineInfos.Add((text, srcY, null));
+                    lineInfos.Add((text, srcY, null, null));
                     continue;
                 }
 
@@ -389,37 +541,53 @@ internal static class TftTraitsReviewer
                 var rawBottom = srcY + (maxY - TilePad) / TileScale;
                 var box = new TftTraitOverflowReader.Bounds((minX - TilePad) / TileScale, rawTop,
                     (maxX - TilePad) / TileScale, rawBottom);
-                lineInfos.Add((text, rawTop, box));
+                TftTraitOverflowReader.Bounds? label = labelLeft == double.MaxValue ? null : new(
+                    (labelLeft - TilePad) / TileScale, srcY + (labelTop - TilePad) / TileScale,
+                    (labelRight - TilePad) / TileScale, srcY + (labelBottom - TilePad) / TileScale);
+                lineInfos.Add((text, rawTop, box, label));
                 if (TftTraitOverflowReader.ParseMarker(text, box) is { } marker) markers.Add(marker);
             }
 
             // Sort top-to-bottom so neighbor-line checks (fraction / breakpoint track) are accurate
             lineInfos.Sort((a, b) => a.RawTopY.CompareTo(b.RawTopY));
             var texts = lineInfos.Select(x => x.Text).ToArray();
+            var labelRows = lineInfos.Select(x => x.Label).ToArray();
+            var boxes = lineInfos.Where(x => x.Box.HasValue).Select(x => (x.Text, x.Box!.Value)).ToArray();
+            var foldBoxes = markers.Select(m => m.Box).ToArray();
 
             for (var i = 0; i < lineInfos.Count; i++)
             {
                 var matched = MatchTrait(texts[i], traits);
                 if (matched is null) continue;
 
-                // 1. Check explicit count on same/neighbor lines (e.g. "2 要不要來首安可曲" or "1 / 2")
-                var explicitCount = TryExtractExplicitCountNearLine(texts, i, matched);
-
-                // 2. If not explicitly on the line, OCR the dark rounded count pill directly to the left of this trait
-                int? pillCount = null;
-                if (!explicitCount.HasValue)
+                // Never borrow an unpositioned neighboring OCR token in production.
+                var explicitCount = TryExtractExplicitCountNearLine(texts, i, matched, allowUnpositionedNeighbors: false);
+                var exactBeforePill = IsExactTraitName(texts[i], matched, traits, explicitCount.HasValue);
+                PillRead recovered = default;
+                if (!explicitCount.HasValue && exactBeforePill && lineInfos[i].Label is { } label)
                 {
-                    var pillY = (int)Math.Round(lineInfos[i].RawTopY - 4);
-                    pillCount = await TryReadCountPillAsync(frame, pillY, digitEngine, ct);
+                    var previous = labelRows.Take(i).LastOrDefault(x => x.HasValue);
+                    var following = labelRows.Skip(i + 1).FirstOrDefault(x => x.HasValue);
+                    recovered = ReadAnchoredRowToken(label, previous, following, boxes, matched);
+                    if (!recovered.Count.HasValue && !recovered.Conflicted)
+                    {
+                        var key = (matched.ApiName, (int)Math.Round(RowCenter(label) / 4));
+                        if (!digitReads.TryGetValue(key, out recovered))
+                        {
+                            recovered = await TryReadCountPillAsync(frame, label, previous, following, foldBoxes, digitEngine, ct);
+                            digitReads[key] = recovered;
+                        }
+                    }
                 }
 
-                var count = explicitCount ?? pillCount;
+                var count = explicitCount ?? recovered.Count;
                 var exactName = IsExactTraitName(texts[i], matched, traits, count.HasValue);
                 if (count is not (>= 1 and <= 15) && !exactName) continue;
                 // Delay reconciliation until all tiles, contrast passes and languages have
                 // contributed. Otherwise a later pass can silently overwrite a disagreement.
                 candidates.Add(new(matched.Name, count is >= 1 and <= 15 ? count : null,
-                    Math.Round(offsetSeconds, 1), matched.ApiName, exactName));
+                    Math.Round(offsetSeconds, 1), matched.ApiName, exactName, recovered.Conflicted,
+                    NeedsTemporalConfirmation: !explicitCount.HasValue && recovered.Count.HasValue));
                 if (exactName && lineInfos[i].Box is { } box) rows.Add(new(matched.ApiName, box, count.HasValue));
             }
         }
@@ -434,61 +602,157 @@ internal static class TftTraitsReviewer
                      StringComparer.OrdinalIgnoreCase))
         {
             var exact = group.FirstOrDefault(o => o.ExactNameConfirmed);
-            var measured = group.Where(o => o.Count is >= 1 and <= 15).DistinctBy(o => o.Count).Take(2).ToArray();
-            if (measured.Length == 1)
-                merged.Add(measured[0] with { ExactNameConfirmed = exact is not null });
+            var counts = group.Where(o => o.Count is >= 1 and <= 15).ToArray();
+            var measured = counts.DistinctBy(o => o.Count).Take(2).ToArray();
+            var weakOnly = counts.All(o => o.NeedsTemporalConfirmation);
+            var conflict = measured.Length > 1 || group.Any(o => o.CountConflicted);
+            if (measured.Length == 1 && (!conflict || !weakOnly))
+                merged.Add(measured[0] with { ExactNameConfirmed = exact is not null, NeedsTemporalConfirmation = weakOnly });
             else if (exact is not null)
-                merged.Add(exact with { Count = null, CountConflicted = measured.Length > 1 });
+                merged.Add(exact with { Count = null, CountConflicted = conflict });
         }
         return merged;
     }
 
-    private static async Task<int?> TryReadCountPillAsync(
+    private static double RowCenter(TftTraitOverflowReader.Bounds box) => (box.Top + box.Bottom) / 2.0;
+
+    private static (int Left, int Top, int Right, int Bottom)? PillRegion(TftTraitOverflowReader.Bounds label,
+        TftTraitOverflowReader.Bounds? previous, TftTraitOverflowReader.Bounds? following)
+    {
+        if (!double.IsFinite(label.Left) || !double.IsFinite(label.Top) || !double.IsFinite(label.Bottom) ||
+            label.Bottom <= label.Top || label.Left < PillRelX + 2) return null;
+        var center = RowCenter(label);
+        var left = PillRelX - PillLeftAllowance;
+        var right = Math.Min(PillRelX + PillWidth - 1 + PillLeftAllowance, (int)Math.Floor(label.Left) - 3);
+        var top = Math.Max(0, (int)Math.Floor(Math.Max(label.Top - 5, center - 13)));
+        var bottom = Math.Min(CropHeight - 1, (int)Math.Ceiling(Math.Min(label.Bottom + 5, center + 13)));
+        if (previous is { } p && RowCenter(p) < center - 3)
+            top = Math.Max(top, (int)Math.Ceiling((RowCenter(p) + center) / 2.0) + 1);
+        if (following is { } n && RowCenter(n) > center + 3)
+            bottom = Math.Min(bottom, (int)Math.Floor((RowCenter(n) + center) / 2.0) - 1);
+        return right - left >= 5 && bottom - top >= 7 ? (left, top, right, bottom) : null;
+    }
+
+    internal static PillRead ReadAnchoredRowToken(TftTraitOverflowReader.Bounds label,
+        TftTraitOverflowReader.Bounds? previous, TftTraitOverflowReader.Bounds? following,
+        IReadOnlyList<(string Text, TftTraitOverflowReader.Bounds Box)> lines, TftTraitCatalogItem trait)
+    {
+        var roi = PillRegion(label, previous, following);
+        var counts = new HashSet<int>();
+        foreach (var (raw, box) in lines)
+        {
+            var text = raw.Trim().Normalize(System.Text.NormalizationForm.FormKC);
+            var onRow = roi is { } bounds && box.Left >= bounds.Left - 1 && box.Right <= bounds.Right + 1 &&
+                box.Top >= bounds.Top - 1 && box.Bottom <= bounds.Bottom + 1 && Math.Abs(RowCenter(label) - RowCenter(box)) <= 7;
+            var underLabel = box.Top - label.Bottom is >= -2 and <= 24 && box.Bottom <= label.Bottom + 39 &&
+                box.Left - label.Left is >= -18 and <= 36 && box.Right <= label.Left + 90 &&
+                box.Right - box.Left is >= 12 and <= 76 && box.Bottom - box.Top is >= 5 and <= 25 &&
+                (following is null || box.Bottom <= following.Value.Top - 2);
+            if (onRow && int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count is >= 1 and <= 15)
+                counts.Add(count);
+            else if ((onRow || underLabel) && ParseCurrentThreshold(text, trait) is { } numerator)
+                counts.Add(numerator);
+        }
+        return counts.Count switch { 0 => default, 1 => new(counts.Single()), _ => new(null, true) };
+    }
+
+    private static int? ParseCurrentThreshold(string value, TftTraitCatalogItem trait)
+    {
+        var text = value.Trim().Normalize(System.Text.NormalizationForm.FormKC);
+        var fraction = FractionCountRegex.Match(text);
+        return fraction.Success && fraction.Length == text.Length &&
+            int.TryParse(fraction.Groups[1].Value, out var current) && current is >= 1 and <= 15 &&
+            int.TryParse(fraction.Groups[2].Value, out var threshold) && threshold >= current &&
+            trait.Breakpoints?.Any(bp => bp.MinUnits == threshold) == true ? current : null;
+    }
+
+    internal static PillGlyph? LocateCountPillGlyph(byte[] frame, TftTraitOverflowReader.Bounds label,
+        TftTraitOverflowReader.Bounds? previous, TftTraitOverflowReader.Bounds? following,
+        IReadOnlyList<TftTraitOverflowReader.Bounds> foldMarkers)
+    {
+        if (frame.Length != FrameBytes || PillRegion(label, previous, following) is not { } roi) return null;
+        Span<int> histogram = stackalloc int[256];
+        histogram.Clear();
+        for (var y = roi.Top; y <= roi.Bottom; y++)
+            for (var x = roi.Left; x <= roi.Right; x++) histogram[frame[y * CropWidth + x]]++;
+        var halfway = ((roi.Bottom - roi.Top + 1) * (roi.Right - roi.Left + 1)) / 2;
+        var background = 0;
+        for (var pixels = 0; background < 255; background++)
+        {
+            pixels += histogram[background];
+            if (pixels >= halfway) break;
+        }
+        if (background > 180) return null;
+        // A real numeral is brighter than its own pill/background. Fixed 145
+        // missed muted digits; exact row/pill geometry and repeated OCR still required.
+        var threshold = Math.Max(82, background + 26);
+        Span<bool> columns = stackalloc bool[PillWidth + 2 * PillLeftAllowance];
+        columns.Clear();
+        var minX = roi.Right + 1;
+        var maxX = -1;
+        var minY = roi.Bottom + 1;
+        var maxY = -1;
+        var brightPixels = 0;
+        for (var y = roi.Top; y <= roi.Bottom; y++)
+        {
+            for (var x = roi.Left; x <= roi.Right; x++)
+            {
+                if (frame[y * CropWidth + x] < threshold) continue;
+                brightPixels++;
+                columns[x - roi.Left] = true;
+                minX = Math.Min(minX, x);
+                maxX = Math.Max(maxX, x);
+                minY = Math.Min(minY, y);
+                maxY = Math.Max(maxY, y);
+            }
+        }
+        if (brightPixels < 6 || maxX < minX || maxY < minY) return null;
+        var width = maxX - minX + 1;
+        var height = maxY - minY + 1;
+        if (height is < 7 or > 24 || width is < 2 or > 24 ||
+            minX <= roi.Left || maxX >= roi.Right || minY <= roi.Top || maxY >= roi.Bottom ||
+            Math.Abs((minY + maxY) / 2.0 - RowCenter(label)) > 7 ||
+            foldMarkers.Any(m => m.Left <= maxX && m.Right >= minX && m.Top <= maxY && m.Bottom >= minY)) return null;
+
+        var digitRuns = 0;
+        var occupied = false;
+        foreach (var col in columns)
+        {
+            if (col && !occupied) digitRuns++;
+            occupied = col;
+        }
+        if (digitRuns is < 1 or > 2) return null;
+        return new(minX, minY, width, height, background, threshold, digitRuns);
+    }
+
+    private static async Task<PillRead> TryReadCountPillAsync(
         byte[] frame,
-        int rawTopY,
+        TftTraitOverflowReader.Bounds label,
+        TftTraitOverflowReader.Bounds? previous,
+        TftTraitOverflowReader.Bounds? following,
+        IReadOnlyList<TftTraitOverflowReader.Bounds> foldMarkers,
         OcrEngine digitEngine,
         CancellationToken ct)
     {
-        var y0 = Math.Clamp(rawTopY, 0, Math.Max(0, CropHeight - PillHeight));
-        var y1 = Math.Min(CropHeight - 1, y0 + PillHeight - 1);
-        var x0 = Math.Clamp(PillRelX, 0, Math.Max(0, CropWidth - PillWidth));
-        var x1 = Math.Min(CropWidth - 1, x0 + PillWidth - 1);
+        if (LocateCountPillGlyph(frame, label, previous, following, foldMarkers) is not { } glyph) return default;
+        var soft = await ReadPillContrastAsync(frame, glyph, digitEngine, hardThreshold: false, ct);
+        var hard = await ReadPillContrastAsync(frame, glyph, digitEngine, hardThreshold: true, ct);
+        return MergePillReads(soft, hard);
+    }
 
-        // Locate tight bounding box of bright white digit pixels inside the count pill
-        var minX = int.MaxValue;
-        var maxX = -1;
-        var minY = int.MaxValue;
-        var maxY = -1;
-        var brightPixels = 0;
+    internal static PillRead MergePillReads(int? soft, int? hard) =>
+        soft.HasValue && hard.HasValue && soft != hard ? new(null, true) : new(soft ?? hard);
 
-        for (var ry = y0; ry <= y1; ry++)
-        {
-            var row = ry * CropWidth;
-            for (var rx = x0; rx <= x1; rx++)
-            {
-                if (frame[row + rx] >= 145)
-                {
-                    brightPixels++;
-                    if (rx < minX) minX = rx;
-                    if (rx > maxX) maxX = rx;
-                    if (ry < minY) minY = ry;
-                    if (ry > maxY) maxY = ry;
-                }
-            }
-        }
+    private static async Task<int?> ReadPillContrastAsync(byte[] frame, PillGlyph glyph,
+        OcrEngine digitEngine, bool hardThreshold, CancellationToken ct, int sourceStride = CropWidth)
+    {
 
-        if (brightPixels < 6 || maxX < minX || maxY < minY) return null;
-
-        var rawGlyphW = maxX - minX + 1;
-        var rawGlyphH = maxY - minY + 1;
-        if (rawGlyphH < 7 || rawGlyphH > 24 || rawGlyphW > 20) return null;
-
-        // Crop tight bbox + 2px margin, invert to black-on-white, and repeat 4x horizontally.
+        // Crop the tight glyph bound, invert to black-on-white, and repeat 4x horizontally with padding.
         // Windows OcrEngine refuses single isolated digits (""), but recognizes "4444" / "2222" / "10 10 10 10" reliably.
-        var bx = Math.Max(0, minX - 2);
-        var by = Math.Max(0, minY - 2);
-        var bw = Math.Min(CropWidth - bx, rawGlyphW + 4);
-        var bh = Math.Min(CropHeight - by, rawGlyphH + 4);
+        var bx = glyph.Left;
+        var by = glyph.Top;
+        var bw = glyph.Width;
+        var bh = glyph.Height;
 
         const int scale = 3;
         const int pad = 24;
@@ -503,12 +767,13 @@ internal static class TftTraitsReviewer
 
         for (var ry = 0; ry < bh; ry++)
         {
-            var srcRow = (by + ry) * CropWidth + bx;
+            var srcRow = (by + ry) * sourceStride + bx;
             var dstY0 = pad + ry * scale;
             for (var rx = 0; rx < bw; rx++)
             {
                 var lum = frame[srcRow + rx];
-                var v = lum <= 115 ? (byte)0 : (byte)Math.Min(255, (lum - 115) * 255 / 110);
+                var v = hardThreshold ? (lum >= glyph.Threshold ? 255 : 0) :
+                    Math.Clamp((lum - glyph.Background - 10) * 255 / 45, 0, 255);
                 var inv = (byte)(255 - v);
                 for (var r = 0; r < reps; r++)
                 {
@@ -528,10 +793,10 @@ internal static class TftTraitsReviewer
         var buffer = CryptographicBuffer.CreateFromByteArray(canvas);
         using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(buffer, BitmapPixelFormat.Gray8, outW, outH);
         var res = await digitEngine.RecognizeAsync(bitmap).AsTask(ct);
-        return DecodeRepeatedPillDigits(res?.Text, rawGlyphW);
+        return DecodeRepeatedPillDigits(res?.Text, glyph.Width, glyph.DigitCount);
     }
 
-    internal static int? DecodeRepeatedPillDigits(string? rawText, int rawGlyphWidth)
+    internal static int? DecodeRepeatedPillDigits(string? rawText, int rawGlyphWidth, int? digitCount = null)
     {
         if (string.IsNullOrWhiteSpace(rawText)) return null;
 
@@ -549,7 +814,7 @@ internal static class TftTraitsReviewer
         if (digitsOnly.Length == 0) return null;
 
         // Two-digit count (10..15) is wider than a single digit (>= 10px at 1080p)
-        if (rawGlyphWidth >= 10 && digitsOnly.Length >= 4)
+        if ((digitCount == 2 || digitCount is null && rawGlyphWidth >= 10) && digitsOnly.Length >= 4)
         {
             var twoDigitCounts = new Dictionary<int, int>();
             for (var i = 0; i + 1 < digitsOnly.Length; i += 2)
@@ -566,6 +831,7 @@ internal static class TftTraitsReviewer
                     ? top2.Key : null;
             }
         }
+        if (digitCount == 2) return null;
 
         // Single-digit count (1..9): majority vote across the 4 repeated glyphs (e.g. "44 4 4" -> 4, "2222" -> 2)
         var singleDigitCounts = new Dictionary<int, int>();
@@ -612,10 +878,11 @@ internal static class TftTraitsReviewer
                 .GroupBy(o => o.OffsetSeconds).ToArray();
             var votes = decisiveFrames.Where(frame => !frame.Any(o => o.CountConflicted) &&
                     frame.Select(o => o.Count).Distinct().Count() == 1)
-                .Select(frame => frame.First()).ToArray();
+                .Select(frame => frame.First() with { NeedsTemporalConfirmation = frame.All(o => o.NeedsTemporalConfirmation) }).ToArray();
             var best = votes.GroupBy(o => o.Count).OrderByDescending(g => g.Count()).FirstOrDefault();
             var trait = group.First().Trait!;
-            if (best is not null && best.Count() * 2 > decisiveFrames.Length && best.Key is int count)
+            if (best is not null && best.Count() * 2 > decisiveFrames.Length && best.Key is int count &&
+                (best.Count() >= 2 || best.Any(o => !o.NeedsTemporalConfirmation)))
             {
                 var (style, next) = PluginTraitEvidence.Breakpoint(trait, count);
                 reliable.Add(new(trait.ApiName, trait.Name, count, style, next,
@@ -640,11 +907,15 @@ internal static class TftTraitsReviewer
         IReadOnlyList<TftTraitCatalogItem> traits, bool numberRead)
     {
         var normalized = TftAugmentText.Normalize(text);
+        var normalizedWidth = text.Normalize(System.Text.NormalizationForm.FormKC);
+        var fraction = FractionCountRegex.Match(normalizedWidth);
+        var withoutFraction = fraction.Success && normalizedWidth.Count(c => c == '/') == 1
+            ? TftAugmentText.Normalize(normalizedWidth.Remove(fraction.Index, fraction.Length)) : null;
         var withoutDigits = numberRead ? TftAugmentText.Normalize(Regex.Replace(text, @"\d+", string.Empty)) : normalized;
         bool NameMatches(string name)
         {
             var candidate = TftAugmentText.Normalize(name);
-            return candidate == normalized || (!name.Any(char.IsDigit) && candidate == withoutDigits);
+            return candidate == normalized || candidate == withoutFraction || (!name.Any(char.IsDigit) && candidate == withoutDigits);
         }
         return normalized.Length >= 2 &&
             (EnumerateTraitNames(matched).Any(NameMatches) ||
@@ -734,7 +1005,8 @@ internal static class TftTraitsReviewer
         int pad,
         OcrEngine engine,
         bool enhanceContrast,
-        CancellationToken ct)
+        CancellationToken ct,
+        int sourceStride = CropWidth)
     {
         var outW = srcW * scale + pad * 2;
         var outH = srcH * scale + pad * 2;
@@ -742,7 +1014,7 @@ internal static class TftTraitsReviewer
 
         for (var y = 0; y < srcH; y++)
         {
-            var srcRow = (srcY + y) * CropWidth + srcX;
+            var srcRow = (srcY + y) * sourceStride + srcX;
             var dstY0 = pad + y * scale;
             for (var x = 0; x < srcW; x++)
             {

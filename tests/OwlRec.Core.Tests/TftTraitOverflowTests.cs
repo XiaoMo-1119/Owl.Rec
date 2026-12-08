@@ -32,6 +32,8 @@ public sealed class TftTraitOverflowTests
     [Theory]
     [InlineData("1+", 1)]
     [InlineData("2 +", 2)]
+    [InlineData("+9", 9)]
+    [InlineData("＋ １２", 12)]
     public void MarkerNeedsStandaloneTextInSidebarAndAgreementAcrossFrames(string text, int count)
     {
         var rect = new TftTraitOverflowReader.Bounds(34, 338, 59, 354);
@@ -56,6 +58,22 @@ public sealed class TftTraitOverflowTests
         Assert.Null(TftTraitOverflowReader.ConfirmFinalMarker([new(60, count), new(66, count), new(72, null)], 75));
         Assert.Null(TftTraitOverflowReader.ConfirmFinalMarker([new(30, count), new(36, count)], 75));
         Assert.Equal(count, TftTraitOverflowReader.ConfirmFinalMarker([new(60, null), new(66, count), new(72, count)], 75));
+    }
+
+    [Fact]
+    public void RealPrefixBadgeCanBeFarBelowTwoNameOnlyRowsInTheIconColumn()
+    {
+        TftTraitOverflowReader.Trait[] rows =
+        [new("Traitor", new(43, 48, 93, 62), false), new("Slayer", new(43, 102, 101, 118), false)];
+        var rect = new TftTraitOverflowReader.Bounds(-47, 369, -24, 384);
+        var badge = Assert.IsType<TftTraitOverflowReader.Marker>(TftTraitOverflowReader.ParseMarker("+9", rect, iconLane: true));
+        Assert.Equal(9, TftTraitOverflowReader.ReadFrame([badge], rows));
+        Assert.Null(TftTraitOverflowReader.ParseMarker("Trait +9", rect, iconLane: true));
+        Assert.Null(TftTraitOverflowReader.ParseMarker("+9", rect with { Left = 80, Right = 106 }, iconLane: true));
+        Assert.Null(TftTraitOverflowReader.ReadFrame([badge], [rows[0]]));
+        Assert.Null(TftTraitOverflowReader.ReadFrame([badge with { Box = rect with { Top = 96, Bottom = 109 } }], rows));
+        Assert.Null(TftTraitOverflowReader.ConfirmFinalMarker([new(68, 9), new(71, 8)], 75));
+        Assert.Equal(9, TftTraitOverflowReader.ConfirmFinalMarker([new(65, 9), new(71, 9)], 75));
     }
 
     [Fact]

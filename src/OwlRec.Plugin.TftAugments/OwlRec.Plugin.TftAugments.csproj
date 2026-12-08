@@ -4,10 +4,16 @@
     <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <DefineConstants>$(DefineConstants);OWL_TFT_PLUGIN</DefineConstants>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- Compile fallback locally: independently updated plugins must not require a new host method. -->
@@ -22,6 +28,14 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
       <_Parameter1>OwlRec.Core.Tests</_Parameter1>
     </AssemblyAttribute>
+  </ItemGroup>
+
+  <Target Name="RequireVerifiedTftUiInputs" BeforeTargets="PrepareForBuild" Condition="'$(RequireTftUiPackage)' == 'true'">
+    <Error Condition="'$(TftUiPackageDir)' == '' or !Exists('$(TftUiPackageDir)/manifest.json')" Text="A same-build TFT UI package is required for publishing." />
+  </Target>
+  <ItemGroup Condition="'$(TftUiPackageDir)' != ''">
+    <EmbeddedResource Include="$(TftUiPackageDir)/manifest.json" LogicalName="OwlRec.TftUi.Manifest.json" />
+    <EmbeddedResource Include="$(TftUiPackageDir)/owl-tft-ui-*.js;$(TftUiPackageDir)/owl-tft-ui-*.css" LogicalName="OwlRec.TftUi.Asset.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

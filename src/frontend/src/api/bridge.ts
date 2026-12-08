@@ -13,6 +13,7 @@ import type {
   ReleaseChangelogEntry,
   TftAugmentReview,
   TftAugmentReviewProgress,
+  TftLibraryTraits,
   StorageMigrationResult,
   UpdateCheckResult,
 } from '../types/models';
@@ -250,12 +251,17 @@ export const api = {
   listClips: (filter?: ClipQueryFilter) =>
     bridge.invoke<{ clips: ClipRecord[]; usedStorageBytes: number }>('clips:list', filter ?? {}),
   getClip: (clipId: string) => bridge.invoke<ClipRecord | null>('clips:get', { clipId }),
+  getTftDesktopPlannerStatus: () => bridge.invoke<{ label: string; hint: string; shortcutConflict: boolean } | null>('tft-augments:desktopPlannerStatus'),
+  openTftDesktopPlanner: () => bridge.invoke<boolean>('tft-augments:openDesktopPlanner'),
   getTftAugmentStatus: () => bridge.invoke<boolean>('tft-augments:status'),
+  getTftOptionalUiStatus: () => bridge.invoke<boolean>('tft-augments:uiStatus'),
+  getTftFeatureIntro: () => bridge.invoke<string | null>('tft-augments:featureIntro'),
   installTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:install'),
   removeTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:remove'),
   getTftAugmentReview: (clipId: string) => bridge.invoke<TftAugmentReview | null>('tft-augments:review', { clipId }),
+  getTftLibraryTraits: (clipIds: string[]) => bridge.invoke<TftLibraryTraits | null>('tft-augments:libraryTraits', { clipIds }),
   reanalyzeTftComps: (clipId: string) =>
-    bridge.invoke<'ready' | 'noEvidence' | 'busy'>('tft-augments:reanalyzeComps', { clipId }),
+    bridge.invoke<'ready' | 'noEvidence' | 'busy' | 'pluginUpdateRequired' | 'featureDisabled' | 'duringMatch'>('tft-augments:reanalyzeComps', { clipId }),
   reanalyzeTftAugmentReview: (
     clipId: string,
     scope?: { includeAugments: boolean; includeShop: boolean; includeTraits: boolean },
@@ -314,7 +320,11 @@ export const api = {
   reprobeEncoders: () => bridge.invoke<string[]>('settings:reprobeEncoders'),
   previewSound: (volume: number) => bridge.invoke('settings:previewSound', { volume }),
   previewToast: (scalePercent: number) => bridge.invoke('settings:previewToast', { scalePercent }),
-  downloadFfmpeg: () => bridge.invoke<{ isReady: boolean; ffmpegPath: string }>('settings:downloadFfmpeg'),
+  checkFfmpeg: () => bridge.invoke<{
+    outcome: 'current' | 'updated' | 'versionUnknown' | 'probeUnverified' | 'customKept' | 'customUnavailable';
+    ffmpegVersion: string | null;
+    ffprobeVersion: string | null;
+  }>('settings:checkFfmpeg'),
   pickFolder: () => bridge.invoke<string | null>('settings:pickFolder'),
   migrateOutputFolder: (targetDirectory: string, deleteOldFolder: boolean) =>
     bridge.invoke<StorageMigrationResult>('storage:migrateFolder', { targetDirectory, deleteOldFolder }),

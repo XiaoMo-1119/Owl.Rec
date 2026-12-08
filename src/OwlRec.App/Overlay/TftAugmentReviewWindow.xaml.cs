@@ -105,7 +105,7 @@ public partial class TftAugmentReviewWindow : Window
             WebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
 #endif
             ApplyZoom(ZoomPercent);
-            _bridge.AttachSecondary(this, WebView.CoreWebView2);
+            var servesLocalUi = _bridge.AttachSecondary(this, WebView.CoreWebView2);
             _attached = true;
 
             var query = $"?view=tft-augment-review&clipId={Uri.EscapeDataString(_clipId)}";
@@ -120,10 +120,8 @@ public partial class TftAugmentReviewWindow : Window
                 var wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
                 if (Directory.Exists(wwwroot))
                 {
-                    WebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                        "app.owlrec.local",
-                        wwwroot,
-                        CoreWebView2HostResourceAccessKind.Allow);
+                    if (!servesLocalUi)
+                        WebView.CoreWebView2.SetVirtualHostNameToFolderMapping("app.owlrec.local", wwwroot, CoreWebView2HostResourceAccessKind.Deny);
                     WebView.CoreWebView2.Navigate($"https://app.owlrec.local/index.html{query}");
                 }
             }

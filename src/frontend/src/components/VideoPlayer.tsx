@@ -17,6 +17,7 @@ import { EditableNumberValue } from '../components/EditableNumberValue';
 import { useI18n } from '../i18n';
 
 interface VideoPlayerProps {
+  reviewLayout?: 'compact' | 'expanded';
   src: string;
   microphoneSrc?: string;
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -38,6 +39,7 @@ const SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4];
 
 export function VideoPlayer({
   src,
+  reviewLayout,
   microphoneSrc,
   videoRef,
   duration,
@@ -211,9 +213,12 @@ export function VideoPlayer({
   return (
     <div
       ref={containerRef}
+      data-testid="clip-video-player"
       onMouseMove={bumpActivity}
       onMouseLeave={() => playing && setControlsVisible(false)}
-      className={`group/player relative flex-1 min-h-[320px] rounded-md bg-[#05070D] border border-white/[0.1] overflow-hidden flex items-center justify-center shadow-2xl select-none ${
+      className={`group/player relative ${reviewLayout
+        ? `@container/player aspect-video w-full min-h-0 shrink-0 mx-auto ${reviewLayout === 'compact' ? 'max-w-[44rem]' : ''}`
+        : 'flex-1 min-h-[320px]'} rounded-md bg-[#05070D] border border-white/[0.1] overflow-hidden flex items-center justify-center shadow-2xl select-none ${
         isFullscreen ? 'rounded-none border-none' : ''
       }`}
     >
@@ -243,7 +248,7 @@ export function VideoPlayer({
           if (Number.isFinite(d) && d > 0) onLoadedMetadata(d);
         }}
         onTimeUpdate={(e) => onTimeUpdate(e.currentTarget.currentTime)}
-        className={`w-full h-full object-contain cursor-pointer ${isFullscreen ? 'max-h-screen' : 'max-h-[calc(100vh-240px)]'}`}
+        className={`w-full h-full object-contain cursor-pointer ${isFullscreen ? 'max-h-screen' : reviewLayout ? '' : 'max-h-[calc(100vh-240px)]'}`}
       />
       {!fileMissing && microphoneSrc && (
         <audio ref={microphoneRef} src={microphoneSrc} preload="metadata" />
@@ -334,8 +339,8 @@ export function VideoPlayer({
         </div>
 
         {/* Bottom Buttons Row */}
-        <div className="flex items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-1.5">
+        <div className={`flex items-center justify-between gap-3 text-xs ${reviewLayout ? '@max-[25rem]/player:gap-1.5' : ''}`}>
+          <div className={`flex items-center gap-1.5 ${reviewLayout ? 'min-w-0 @max-[25rem]/player:gap-0.5' : ''}`}>
             <button
               onClick={onTogglePlayback}
               className="btn-press w-7 h-7 rounded-md bg-white/[0.08] hover:bg-white/[0.15] text-white flex items-center justify-center cursor-pointer"
@@ -375,20 +380,20 @@ export function VideoPlayer({
                 step={0.05}
                 value={muted ? 0 : volume}
                 onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                className="w-16 accent-[#A6B0F2] cursor-pointer"
+                className={`w-16 accent-[#A6B0F2] cursor-pointer ${reviewLayout ? '@max-[28rem]/player:w-10 @max-[23rem]/player:hidden' : ''}`}
               />
               <EditableNumberValue
                 value={Math.round((muted ? 0 : volume) * 100)}
                 min={0}
                 max={100}
                 suffix="%"
-                className="text-[11px] text-[#82DBF7] w-10 text-right"
+                className={`text-[11px] text-[#82DBF7] w-10 text-right ${reviewLayout ? '@max-[29rem]/player:hidden' : ''}`}
                 inputClassName="w-10"
                 onCommit={(pct) => handleVolumeChange(pct / 100)}
               />
             </div>
 
-            <span className="ml-2 font-mono-stats text-[11px] text-[#E8E8E8]">
+            <span className={`ml-2 font-mono-stats text-[11px] text-[#E8E8E8] ${reviewLayout ? 'whitespace-nowrap @max-[25rem]/player:ml-0.5' : ''}`}>
               {formatDuration(currentTime)} <span className="text-[#686B6E]">/</span>{' '}
               <span className="text-[#9B9C9E]">{formatDuration(safeDuration)}</span>
             </span>

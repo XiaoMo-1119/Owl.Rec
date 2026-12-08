@@ -24,6 +24,7 @@ export function getClipTypeLabel(clip: ClipRecord, t: ReturnType<typeof useI18n>
       return t('games.mode.fullMatch');
     case 'AutoHighlight': {
       const mode = t('games.mode.highlights');
+      if (clip.gameId.toLowerCase() === 'tft') return mode;
       const n = clip.metadata?.chapters?.length ?? 0;
       return n > 1 ? t('clip.chapterParts', { mode, n }) : mode;
     }

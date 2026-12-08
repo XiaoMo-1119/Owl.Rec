@@ -5,7 +5,11 @@ using OwlRec.Core.Plugins;
 
 namespace OwlRec.Core.Games;
 
-internal sealed record TftCompCatalogResult(string Provider, string Status, TftCompCatalogEntry[] Entries);
+internal sealed record TftCompCatalogResult(string Provider, string Status, TftCompCatalogEntry[] Entries)
+{
+    public DateTimeOffset? CheckedAtUtc { get; init; }
+    public DateTimeOffset? VerifiedAtUtc { get; init; }
+}
 
 internal static class TftCompSources
 {
@@ -20,35 +24,24 @@ internal static class TftCompSources
     internal static bool HasCompEvidence(TftAugmentReview? review, TftFinalBoard? finalBoard = null) =>
         review?.FinalTraits?.Any(t => t.Count > 0) == true || finalBoard?.Units is { Count: > 1 };
 
-    internal static TftAugmentReview MatchReview(
-        TftAugmentReview review,
-        IReadOnlyList<TftCompCatalogResult> catalogs,
-        IReadOnlyList<TftTraitCatalogItem> traits,
-        IReadOnlyList<TftChampionInfo> champions,
-        TftFinalBoard? finalBoard = null)
-    {
-        var providerResults = catalogs.Select(c =>
-        {
-            var matched = TftCompMatcher.MatchBestComp(review.FinalTraits, review.ShopRounds, review.Rounds, c.Entries, traits, champions, finalBoard);
-            return new TftCompProviderReview(c.Provider, c.Status, matched?.Source == c.Provider ? matched : null);
-        }).ToArray();
-        // Unambiguous deterministic primary for backward compatibility and a single title update.
-        var primary = providerResults.Where(r => r.Match is not null).OrderByDescending(r => r.Match!.Confidence).FirstOrDefault();
-        return review with
-        {
-            CompProviderReviews = providerResults,
-            DetectedComp = primary?.Match ?? TftCompMatcher.MatchBestComp(review.FinalTraits, review.ShopRounds, review.Rounds, [], traits, champions, finalBoard),
-            CompCatalogProvider = primary?.Provider ?? providerResults.FirstOrDefault()?.Provider,
-            CompCatalogStatus = primary?.Status ?? providerResults.FirstOrDefault()?.Status
-        };
-    }
-
     internal static TftAugmentReview KeepInactiveResults(TftAugmentReview original, TftAugmentReview refreshed)
     {
         var current = refreshed.CompProviderReviews ?? [];
         var inactive = ForDisplay(original, "both").CompProviderReviews!.Where(p => p.Status != "notAnalyzed" &&
             current.All(c => c.Provider != p.Provider));
         return refreshed with { CompProviderReviews = [.. current, .. inactive] };
+    }
+
+    internal static TftAugmentReview WithCatalogRefresh(TftAugmentReview review, IReadOnlyList<TftCompCatalogResult> catalogs)
+    {
+        if (catalogs.Count == 0) return review;
+        var existing = review.CompProviderReviews ?? [];
+        return review with
+        {
+            CompProviderReviews = catalogs.Select(catalog =>
+                (existing.FirstOrDefault(x => x.Provider == catalog.Provider) ?? new TftCompProviderReview(catalog.Provider, catalog.Status))
+                with { Status = catalog.Status, CheckedAtUtc = catalog.CheckedAtUtc, VerifiedAtUtc = catalog.VerifiedAtUtc }).ToArray()
+        };
     }
 
     internal static TftAugmentReview ForDisplay(TftAugmentReview review, string? setting)
@@ -121,7 +114,7 @@ internal static class TftCompSources
         return new(provider, stale.Length > 0 ? "stale" : "unavailable", stale);
     }
 
-    private static TftCompCatalogEntry[] Valid(TftCompCatalogEntry[]? entries, string provider) =>
+    internal static TftCompCatalogEntry[] Valid(TftCompCatalogEntry[]? entries, string provider) =>
         (entries ?? []).Where(e => e is not null && e.Source == provider && e.SetNumber == Set &&
             !string.IsNullOrWhiteSpace(e.Id) && !string.IsNullOrWhiteSpace(e.Name) && e.CoreUnits is not null &&
             e.BoardTraitMaps is { Count: > 0 } && e.BoardUnits?.Count == e.BoardTraitMaps.Count &&

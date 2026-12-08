@@ -7,6 +7,7 @@ using System.Windows;
 using Microsoft.Web.WebView2.Core;
 using OwlRec.Core.Capture;
 using OwlRec.Core.Models;
+using OwlRec.Core.Plugins;
 using OwlRec.Core.Services;
 
 namespace OwlRec.App.Services;
@@ -23,7 +24,9 @@ public sealed class WebBridgeService
     private readonly Action<double>? _previewSound;
     private readonly Action<int>? _previewToast;
     private readonly Action<string>? _openTftAugmentWindow;
+    private readonly Action? _closeTftAugmentWindow;
     private readonly Action? _requestHideToTray;
+    private readonly TftOptionalUiRequests _tftOptionalUi;
     private readonly object _viewsLock = new();
     private readonly List<(Window Window, CoreWebView2 WebView)> _secondaryViews = [];
     private volatile bool _primaryWindowActive = true;
@@ -31,6 +34,7 @@ public sealed class WebBridgeService
     private volatile bool _missedUpdatesWhileSuspended;
     private (string DownloadedPath, bool IsInstaller, bool IsPatch, string Version)? _pendingUpdate;
     private CoreWebView2? _webView;
+    private string? _previousInstalledVersion;
 
     public WebBridgeService(
         OwlRecOrchestrator orchestrator,
@@ -43,9 +47,12 @@ public sealed class WebBridgeService
         Action<double>? previewSound = null,
         Action<int>? previewToast = null,
         Action<string>? openTftAugmentWindow = null,
-        Action? requestHideToTray = null)
+        Action? requestHideToTray = null,
+        Action? closeTftAugmentWindow = null)
     {
         _orchestrator = orchestrator;
+        _tftOptionalUi = new(Path.Combine(AppContext.BaseDirectory, "wwwroot"),
+            path => orchestrator.GetInstalledTftUiAsset(path, GetAppVersion()));
         _mediaServer = mediaServer;
         _iconExtractor = iconExtractor;
         _updateService = updateService;
@@ -56,6 +63,7 @@ public sealed class WebBridgeService
         _previewToast = previewToast;
         _openTftAugmentWindow = openTftAugmentWindow;
         _requestHideToTray = requestHideToTray;
+        _closeTftAugmentWindow = closeTftAugmentWindow;
 
         _orchestrator.StatusChanged += status =>
         {
@@ -68,13 +76,34 @@ public sealed class WebBridgeService
         };
         _orchestrator.ClipCreated += clip => PushEvent("clip:created", clip);
         _orchestrator.ClipUpdated += clip => PushEvent("clip:updated", clip);
-        _orchestrator.TftAugmentReviewUpdated += clipId => PushEvent("tft-augments:updated", new { clipId });
-        _orchestrator.TftAugmentReviewProgressChanged += progress => PushEvent("tft-augments:progress", progress);
+        _orchestrator.TftAugmentReviewUpdated += clipId =>
+        {
+            if (_orchestrator.TftPluginFeaturesAvailable) PushEvent("tft-augments:updated", new { clipId });
+        };
+        _orchestrator.TftAugmentReviewProgressChanged += progress =>
+        {
+            if (_orchestrator.TftPluginFeaturesAvailable) PushEvent("tft-augments:progress", progress);
+        };
         _orchestrator.TftPluginInstallProgressChanged += progress => PushEvent("tft-augments:installProgress", progress);
-        _orchestrator.TftPluginInstallSuggested += () => PushEvent("tft-plugin:suggestInstall", new { suggested = true });
+        _orchestrator.TftPluginAvailabilityChanged += PublishTftPluginStatus;
         _orchestrator.ClipDeleted += id => PushEvent("clip:deleted", new { clipId = id });
         _orchestrator.ToastRequested += toast => PushEvent("toast:event", toast);
         _orchestrator.SettingsUpdated += settings => PushEvent("settings:updated", settings);
+    }
+
+    private void PublishTftPluginStatus(bool installed)
+    {
+        var servesUi = _webView is { } primary && _tftOptionalUi.CanServe(primary);
+        if (!servesUi)
+        {
+            lock (_viewsLock) servesUi = _secondaryViews.Any(entry => _tftOptionalUi.CanServe(entry.WebView));
+        }
+        PushEvent("tft-augments:statusChanged", new { installed, uiAvailable = installed && servesUi && _orchestrator.HasInstalledTftUi(GetAppVersion()) });
+        if (!installed && _closeTftAugmentWindow is not null)
+            _ = _window.Dispatcher.BeginInvoke(() =>
+            {
+                if (!_orchestrator.TftPluginFeaturesAvailable) _closeTftAugmentWindow();
+            });
     }
 
     private static ClipRecord PopulateFileMissing(ClipRecord clip)
@@ -82,6 +111,9 @@ public sealed class WebBridgeService
         clip.FileMissing = string.IsNullOrWhiteSpace(clip.FilePath) || !File.Exists(clip.FilePath);
         return clip;
     }
+
+    internal void CapturePreviousInstalledVersion(string version) =>
+        _previousInstalledVersion ??= version;
 
     public static string GetAppVersion()
     {
@@ -94,14 +126,15 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.22";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.10.0";
     }
 
-    public void Attach(CoreWebView2 webView)
+    public bool Attach(CoreWebView2 webView)
     {
         DetachPrimary();
         _webView = webView;
         _webView.WebMessageReceived += OnWebMessageReceived;
+        return _tftOptionalUi.Attach(webView);
     }
 
     public void DetachPrimary()
@@ -109,22 +142,25 @@ public sealed class WebBridgeService
         if (_webView is { } current)
         {
             try { current.WebMessageReceived -= OnWebMessageReceived; } catch { }
+            try { _tftOptionalUi.Detach(current); } catch { }
             _webView = null;
         }
     }
 
-    public void AttachSecondary(Window window, CoreWebView2 webView)
+    public bool AttachSecondary(Window window, CoreWebView2 webView)
     {
         lock (_viewsLock)
         {
             _secondaryViews.Add((window, webView));
         }
         webView.WebMessageReceived += OnWebMessageReceived;
+        return _tftOptionalUi.Attach(webView);
     }
 
     public void DetachSecondary(CoreWebView2 webView)
     {
         webView.WebMessageReceived -= OnWebMessageReceived;
+        _tftOptionalUi.Detach(webView);
         lock (_viewsLock)
         {
             _secondaryViews.RemoveAll(entry => ReferenceEquals(entry.WebView, webView));
@@ -216,6 +252,18 @@ public sealed class WebBridgeService
                 return;
             }
 
+            if ((method is "tft-augments:openDesktopPlanner" or "tft-augments:desktopPlannerStatus" or "tft-augments:libraryTraits") &&
+                (sender is not CoreWebView2 primary || !ReferenceEquals(primary, _webView) || !IsTrustedDesktopPlannerPage(e.Source)))
+            {
+                SendResponse(senderWindow, targetWebView, requestId, null, "Desktop companion request denied.");
+                return;
+            }
+            if (method == "tft-augments:uiStatus" &&
+                (sender is not CoreWebView2 requestingView || !_tftOptionalUi.CanServe(requestingView) || !DesktopCompanionPermission.IsTrustedPage(e.Source)))
+            {
+                SendResponse(senderWindow, targetWebView, requestId, false, null);
+                return;
+            }
             var result = await DispatchAsync(method, hasParams ? paramsEl : default, senderWindow);
             SendResponse(senderWindow, targetWebView, requestId, result, null);
         }
@@ -227,6 +275,13 @@ public sealed class WebBridgeService
             }
         }
     }
+
+    private static bool IsTrustedDesktopPlannerPage(string? source) =>
+#if DEBUG
+        DesktopCompanionPermission.IsTrustedPage(source, Environment.GetEnvironmentVariable("OWLREC_DEV_URL"));
+#else
+        DesktopCompanionPermission.IsTrustedPage(source);
+#endif
 
     private Window ResolveWindowForWebView(CoreWebView2? webView)
     {
@@ -253,6 +308,9 @@ public sealed class WebBridgeService
 
     private async Task<object?> DispatchAsync(string method, JsonElement p, Window senderWindow)
     {
+        if (TftBridgePolicy.RequiresPlugin(method) && !_orchestrator.TftPluginFeaturesAvailable)
+            return TftBridgePolicy.UnavailableResult(method);
+
         switch (method)
         {
             case "app:getBootstrap":
@@ -263,6 +321,7 @@ public sealed class WebBridgeService
                 return new
                 {
                     appVersion = GetAppVersion(),
+                    previousInstalledVersion = _previousInstalledVersion,
 #if DEBUG
                     isLocalTestBuild = true,
 #endif
@@ -483,26 +542,60 @@ public sealed class WebBridgeService
                 return _orchestrator.CurrentSettings;
 
             case "tft-augments:status":
-                return _orchestrator.TftAugmentCatalogInstalled;
+                return _orchestrator.TftPluginFeaturesAvailable;
+
+            case "tft-augments:uiStatus":
+                return _orchestrator.HasInstalledTftUi(GetAppVersion());
+
+            case "tft-augments:featureIntro":
+                return _orchestrator.GetTftFeatureIntroJson(GetAppVersion());
 
             case "tft-augments:install":
             case "tft-augments:remove":
+            {
+                var main = _window as MainWindow;
+                main?.BeginDesktopPluginOperation();
                 try
                 {
                     if (method == "tft-augments:install") await _orchestrator.InstallTftAugmentCatalogAsync();
-                    else await _orchestrator.RemoveTftAugmentCatalogAsync();
-                    return _orchestrator.TftAugmentCatalogInstalled;
+                    else
+                    {
+                        PushEvent("tft-augments:statusChanged", new { checking = true });
+                        await _orchestrator.RemoveTftAugmentCatalogAsync();
+                    }
+                    return _orchestrator.TftPluginFeaturesAvailable;
                 }
                 finally
                 {
-                    PushEvent("tft-augments:statusChanged", new { installed = _orchestrator.TftAugmentCatalogInstalled });
+                    main?.EndDesktopPluginOperation();
+                    PublishTftPluginStatus(_orchestrator.TftPluginFeaturesAvailable);
                 }
+            }
+
+            case "tft-augments:desktopPlannerStatus":
+                return (_window as MainWindow)?.GetDesktopPlannerStatus();
+
+            case "tft-augments:openDesktopPlanner":
+                return _window is MainWindow plannerHost && plannerHost.OpenDesktopPlanner();
+
+            case "tft-augments:libraryTraits":
+            {
+                if (!TftBridgePolicy.TryReadTftLibraryClipIds(p, out var clipIds)) return null;
+                var traitsByClip = await _orchestrator.Repository.GetCachedTftLibraryTraitsAsync(clipIds);
+                return _orchestrator.TftPluginFeaturesAvailable ? new { traitsByClip } : null;
+            }
 
             case "tft-augments:review":
-                return await _orchestrator.GetEnrichedTftAugmentReviewAsync(GetString(p, "clipId"));
+            {
+                var review = await _orchestrator.GetEnrichedTftAugmentReviewAsync(GetString(p, "clipId"));
+                return _orchestrator.TftPluginFeaturesAvailable ? review : null;
+            }
 
             case "tft-augments:reanalyzeComps":
-                return await _orchestrator.ReanalyzeTftCompsAsync(GetString(p, "clipId"));
+            {
+                var outcome = await _orchestrator.ReanalyzeTftCompsAsync(GetString(p, "clipId"));
+                return _orchestrator.TftPluginFeaturesAvailable ? outcome : "noEvidence";
+            }
 
             case "tft-augments:reanalyze":
             {
@@ -601,11 +694,12 @@ public sealed class WebBridgeService
                 return new { ok = true };
             }
 
-            case "settings:downloadFfmpeg":
+            case "settings:downloadFfmpeg": // Legacy clients must go through the same check.
+            case "settings:checkFfmpeg":
             {
                 var progress = new Progress<DownloadProgress>(dp => PushEvent("ffmpeg:downloadProgress", dp));
-                var loc = await _orchestrator.DownloadFfmpegAsync(progress);
-                return loc;
+                var result = await _orchestrator.CheckFfmpegAsync(progress);
+                return method == "settings:downloadFfmpeg" ? result.Location : result;
             }
 
             case "settings:pickFolder":
@@ -748,15 +842,7 @@ public sealed class WebBridgeService
             {
                 var url = GetString(p, "url");
                 if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
-                    uri.Scheme == Uri.UriSchemeHttps &&
-                    (uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
-                     uri.Host.Equals("www.github.com", StringComparison.OrdinalIgnoreCase) ||
-                     uri.Host.Equals("ko-fi.com", StringComparison.OrdinalIgnoreCase) ||
-                     uri.Host.Equals("www.ko-fi.com", StringComparison.OrdinalIgnoreCase) ||
-                     uri.Host.Equals("chokomkp.com", StringComparison.OrdinalIgnoreCase) ||
-                     uri.Host.Equals("www.chokomkp.com", StringComparison.OrdinalIgnoreCase) ||
-                     uri.Host.Equals("tftacademy.com", StringComparison.OrdinalIgnoreCase) ||
-                     uri.Host.Equals("www.tftacademy.com", StringComparison.OrdinalIgnoreCase)))
+                    TftBridgePolicy.CanOpenPage(uri, _orchestrator.TftPluginFeaturesAvailable))
                 {
                     Process.Start(new ProcessStartInfo { FileName = uri.ToString(), UseShellExecute = true });
                 }

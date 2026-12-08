@@ -10,11 +10,8 @@ import {
   Coins,
   Cpu,
   Dices,
-  Download,
   ExternalLink,
   Keyboard,
-  Lock,
-  Puzzle,
   Minus,
   Pause,
   Play,
@@ -26,6 +23,7 @@ import {
 } from 'lucide-react';
 import { api, bridge, formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
+import { TftTraitInfoBadge } from './TftTraitInfoBadge';
 import type {
   ClipRecord,
   TftAugmentChoice,
@@ -35,14 +33,10 @@ import type {
   TftCompProvider,
   TftCompProviderReview,
   TftFinalTrait,
-  TftPluginInstallProgress,
-  TftPluginStatus,
   TftReviewScope,
   TftShopCard,
   TftShopRound,
 } from '../types/models';
-
-const buttonClass = 'rounded-md border border-white/15 px-2.5 py-1.5 text-xs text-white hover:bg-white/10 disabled:opacity-45';
 
 function normalizeCapturedTftKey(event: KeyboardEvent): string | null {
   const code = event.code;
@@ -119,8 +113,6 @@ function TftHotkeyCaptureButton({
 }
 
 export function TftAugmentSettings({
-  pluginStatus,
-  onRefreshPluginStatus,
   enabled,
   compSource,
   onCompSource,
@@ -129,8 +121,6 @@ export function TftAugmentSettings({
   onEnable,
   onUpdateHotkeys,
 }: {
-  pluginStatus: TftPluginStatus;
-  onRefreshPluginStatus: () => void;
   enabled: boolean;
   compSource: TftCompSource;
   onCompSource: (value: TftCompSource) => Promise<void>;
@@ -141,152 +131,80 @@ export function TftAugmentSettings({
 }) {
   const { t } = useI18n();
   const sourceGroupId = useId();
-  const installed = pluginStatus === 'ready';
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [installProgress, setInstallProgress] = useState<TftPluginInstallProgress | null>(null);
-  useEffect(() => {
-    let disposed = false;
-    const offProg = bridge.on<TftPluginInstallProgress>('tft-augments:installProgress', (prog) => {
-      if (!disposed && prog) {
-        setInstallProgress(prog);
-      }
-    });
-    return () => {
-      disposed = true;
-      offProg();
-    };
-  }, []);
-
-  const manage = async () => {
-    if (busy || (pluginStatus !== 'ready' && pluginStatus !== 'missing')) return;
-    const removing = installed;
-    setBusy(true);
-    setFailed(false);
-    setInstallProgress(removing ? null : { phase: 'DownloadingModule', percent: 2, completedItems: 0, totalItems: 0 });
-    try {
-      const next = await (removing ? api.removeTftAugmentCatalog() : api.installTftAugmentCatalog());
-      if (next === removing) setFailed(true);
-    } catch {
-      setFailed(true);
-    } finally {
-      setBusy(false);
-      setInstallProgress(null);
-      onRefreshPluginStatus();
-    }
-  };
-
-  const progressText = installProgress
-    ? installProgress.phase === 'DownloadingModule'
-      ? t('tftAugment.phaseModule')
-      : installProgress.phase === 'VerifyingModule'
-        ? t('tftAugment.phaseVerify')
-        : installProgress.phase === 'DownloadingCatalog'
-          ? t('tftAugment.phaseCatalog')
-          : installProgress.phase === 'DownloadingIcons'
-            ? t('tftAugment.phaseIcons')
-                .replace('{done}', String(installProgress.completedItems))
-                .replace('{total}', String(installProgress.totalItems))
-            : t('tftAugment.phaseDone')
-    : null;
 
   return (
-    <div className="space-y-4">
-      <section className="dpm-glass neon-edge-bottom neon-edge-bottom--indigo rounded-md p-5 space-y-3 text-xs">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0 space-y-1">
-            <h2 className="flex items-center gap-1.5 text-[11px] font-bold tracking-[0.08em] text-[#A6B0F2]">
-              {installed ? <Puzzle aria-hidden="true" className="h-4 w-4" /> : <Lock aria-hidden="true" className="h-4 w-4" />}
-              {t('settings.tft.plugin')}
-            </h2>
-            <p className="text-[11px] leading-relaxed text-[#CDCECF]" role="status">
-              {t(pluginStatus === 'checking' ? 'settings.tft.checking' : pluginStatus === 'unknown' ? 'settings.tft.statusError' :
-                installed ? 'settings.tft.installed' : 'settings.tft.installRequired')}
-            </p>
-          </div>
-          {(installed || pluginStatus === 'missing') && (
-            <button type="button" className={`btn-press ${buttonClass} cursor-pointer ${installed ? 'bg-white/[0.04] text-[#CDCECF]' : 'border-[#82DBF7]/35 bg-[#82DBF7]/[0.1] text-[#82DBF7]'}`}
-              disabled={busy} onClick={() => void manage()}>
-              {busy && installProgress && !installed
-                ? `${t('tftAugment.installing')} ${Math.round(installProgress.percent)}%`
-                : t(busy ? 'tftAugment.working' : installed ? 'settings.tft.remove' : 'settings.tft.install')}
-            </button>
-          )}
-          {pluginStatus === 'unknown' && (
-            <button type="button" className={`btn-press ${buttonClass} cursor-pointer`} onClick={onRefreshPluginStatus}>
-              {t('settings.tft.retryStatus')}
-            </button>
-          )}
+    <fieldset className="dpm-glass min-w-0 space-y-3 rounded-md border border-white/[0.08] px-5 py-4">
+      <legend className="px-1 text-[11px] font-bold text-[#A6B0F2]">{t('tftAugment.title')}</legend>
+      <p className="text-[11px] text-[#9B9C9E]">{t('tftAugment.detail')}</p>
+      <label className="flex items-center gap-2 text-xs text-[#E8E8E8]">
+        <input type="checkbox" checked={enabled} className="accent-[#A6B0F2]" onChange={(event) => {
+          const checked = event.currentTarget.checked;
+          void onEnable(checked);
+        }} />
+        {t('tftAugment.enable')}
+      </label>
+      <fieldset className="min-w-0 space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.02] px-2.5 pb-2.5">
+        <legend className="px-1 text-[11px] font-semibold text-[#E8E8E8]">{t('tftComp.source')}</legend>
+        <div className="grid grid-cols-1 gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] p-0.5 sm:grid-cols-3">
+          {(['both', 'tftacademy', 'chokomkp'] as const).map(source => (
+            <label key={source} className="cursor-pointer text-center">
+              <input type="radio" className="peer sr-only" name={sourceGroupId} value={source}
+                checked={compSource === source} onChange={() => void onCompSource(source)} />
+              <span className="block rounded px-2 py-1.5 text-[11px] font-semibold text-[#CDCECF] transition-colors hover:bg-white/[0.06] peer-checked:bg-[#A6B0F2]/20 peer-checked:text-white peer-focus-visible:outline peer-focus-visible:outline-[#82DBF7]">
+                {source === 'both' ? t('tftComp.both') : compSourceName(source, t)}
+              </span>
+            </label>
+          ))}
         </div>
-        <p className="text-[11px] text-[#9B9C9E]">{t('tftAugment.location')}</p>
-        {busy && installProgress && installed !== true && (
-          <div className="space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-3 py-2">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-[#CDCECF]">
-              <span>{progressText}</span>
-              <span className="font-mono-stats text-[#A6B0F2]">{Math.round(installProgress.percent)}%</span>
-            </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-[#82DBF7] to-[#A6B0F2] transition-all duration-200"
-                style={{ width: `${Math.max(3, Math.min(100, installProgress.percent))}%` }}
-              />
-            </div>
+        <p className="text-[10px] leading-relaxed text-[#9B9C9E]">{t('tftComp.nextReview')}</p>
+      </fieldset>
+      {onUpdateHotkeys && (
+        <div className="space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.02] p-2.5">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#E8E8E8]">
+            <Keyboard className="h-3.5 w-3.5 text-[#82DBF7]" />
+            <span>{t('tftAugment.hotkeysTitle')}</span>
           </div>
-        )}
-        {failed && <p role="alert" className="text-[11px] text-[#FF727C]">{t('tftAugment.installError')}</p>}
-      </section>
-      {installed && (
-        <fieldset disabled={busy} className="dpm-glass min-w-0 space-y-3 rounded-md border border-white/[0.08] px-5 py-4">
-          <legend className="px-1 text-[11px] font-bold text-[#A6B0F2]">{t('tftAugment.title')}</legend>
-          <p className="text-[11px] text-[#9B9C9E]">{t('tftAugment.detail')}</p>
-          <label className="flex items-center gap-2 text-xs text-[#E8E8E8]">
-            <input type="checkbox" checked={enabled} className="accent-[#A6B0F2]" onChange={(event) => {
-              const checked = event.currentTarget.checked;
-              void onEnable(checked);
-            }} />
-            {t('tftAugment.enable')}
-          </label>
-          <fieldset className="min-w-0 space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.02] px-2.5 pb-2.5">
-            <legend className="px-1 text-[11px] font-semibold text-[#E8E8E8]">{t('tftComp.source')}</legend>
-            <div className="grid grid-cols-1 gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] p-0.5 sm:grid-cols-3">
-              {(['both', 'tftacademy', 'chokomkp'] as const).map(source => (
-                <label key={source} className="cursor-pointer text-center">
-                  <input type="radio" className="peer sr-only" name={sourceGroupId} value={source}
-                    checked={compSource === source} onChange={() => void onCompSource(source)} />
-                  <span className="block rounded px-2 py-1.5 text-[11px] font-semibold text-[#CDCECF] transition-colors hover:bg-white/[0.06] peer-checked:bg-[#A6B0F2]/20 peer-checked:text-white peer-focus-visible:outline peer-focus-visible:outline-[#82DBF7]">
-                    {source === 'both' ? t('tftComp.both') : compSourceName(source, t)}
-                  </span>
-                </label>
-              ))}
-            </div>
-            <p className="text-[10px] leading-relaxed text-[#9B9C9E]">{t('tftComp.nextReview')}</p>
-          </fieldset>
-          {onUpdateHotkeys && (
-            <div className="space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.02] p-2.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#E8E8E8]">
-                <Keyboard className="h-3.5 w-3.5 text-[#82DBF7]" />
-                <span>{t('tftAugment.hotkeysTitle')}</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <TftHotkeyCaptureButton
-                  label={t('tftAugment.hotkeyReroll')}
-                  value={rerollHotkey}
-                  disabled={busy}
-                  onChange={(next) => void onUpdateHotkeys(next, buyXpHotkey)}
-                />
-                <TftHotkeyCaptureButton
-                  label={t('tftAugment.hotkeyBuyXp')}
-                  value={buyXpHotkey}
-                  disabled={busy}
-                  onChange={(next) => void onUpdateHotkeys(rerollHotkey, next)}
-                />
-              </div>
-              <p className="text-[10px] leading-relaxed text-[#9B9C9E]">{t('tftAugment.hotkeyChatGuardHint')}</p>
-            </div>
-          )}
-        </fieldset>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <TftHotkeyCaptureButton
+              label={t('tftAugment.hotkeyReroll')}
+              value={rerollHotkey}
+              onChange={(next) => void onUpdateHotkeys(next, buyXpHotkey)}
+            />
+            <TftHotkeyCaptureButton
+              label={t('tftAugment.hotkeyBuyXp')}
+              value={buyXpHotkey}
+              onChange={(next) => void onUpdateHotkeys(rerollHotkey, next)}
+            />
+          </div>
+          <p className="text-[10px] leading-relaxed text-[#9B9C9E]">{t('tftAugment.hotkeyChatGuardHint')}</p>
+        </div>
       )}
-    </div>
+    </fieldset>
+  );
+}
+
+export function TftAssistanceCredits() {
+  const { t } = useI18n();
+  const profileUrl = 'https://github.com/stevennnccc';
+
+  return (
+    <footer className="px-1 pb-1 text-[11px] text-[#9B9C9E]">
+      {t('tftAugment.creditRole')}
+      <a
+        href={profileUrl}
+        onClick={(event) => {
+          event.preventDefault();
+          void api.openReleasePage(profileUrl);
+        }}
+        onAuxClick={(event) => {
+          event.preventDefault();
+          if (event.button === 1) void api.openReleasePage(profileUrl);
+        }}
+        className="ml-1 rounded-sm text-[#A6B0F2] underline decoration-[#A6B0F2]/50 underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#82DBF7]"
+      >
+        @stevennnccc
+      </a>
+    </footer>
   );
 }
 
@@ -962,7 +880,7 @@ function TraitIcon({
   return (
     <img
       src={src}
-      alt={trait.name}
+      alt=""
       style={{ width: size, height: size }}
       decoding="async"
       onError={() => setFailedSrc(src)}
@@ -988,11 +906,14 @@ const compSourceName = (provider: TftCompProvider, t: ReturnType<typeof useI18n>
   provider === 'tftacademy' ? 'TFTAcademy' : t('tftComp.choko');
 
 export function TftCompositionPanel({ clipId, review, busy }: { clipId: string; review: TftAugmentReview; busy: boolean }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [working, setWorking] = useState(false);
-  const [feedback, setFeedback] = useState<'ready' | 'noEvidence' | 'busy' | 'error' | null>(null);
+  const [feedback, setFeedback] = useState<'ready' | 'noEvidence' | 'busy' | 'pluginUpdateRequired' | 'featureDisabled' | 'duringMatch' | 'error' | null>(null);
   const sources: TftCompProviderReview[] = review.compProviderReviews ?? [];
   const traitSummary = review.detectedComp?.source === 'traits' ? review.detectedComp : null;
+  const shortDate = (iso?: string | null) => iso && !Number.isNaN(Date.parse(iso))
+    ? new Intl.DateTimeFormat(language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
+    : null;
   const reanalyze = async () => {
     setWorking(true);
     setFeedback(null);
@@ -1002,7 +923,7 @@ export function TftCompositionPanel({ clipId, review, busy }: { clipId: string; 
   };
   if (busy && sources.length === 0) return null;
   return (
-    <section className="space-y-2 rounded-lg border border-white/[0.09] bg-white/[0.025] p-2.5">
+    <section className="@container space-y-3 rounded-lg border border-white/[0.09] bg-white/[0.025] p-3 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h5 className="text-[10px] font-bold tracking-[0.06em] text-[#CDCECF]">{t('tftComp.title')}</h5>
         <button type="button" disabled={busy || working || review.state !== 'Ready'} onClick={() => void reanalyze()}
@@ -1012,22 +933,28 @@ export function TftCompositionPanel({ clipId, review, busy }: { clipId: string; 
         </button>
       </div>
       {sources.length > 0 && (
-        <div className={"grid gap-2" + (sources.length > 1 ? " md:grid-cols-2" : "")}>
-          {sources.map(({ provider, status, match }) => (
-            <div key={provider} className="min-w-0 space-y-1 rounded-md border border-white/[0.10] bg-white/[0.035] px-2.5 py-2">
+        <div data-testid="tft-comp-providers" className={"grid grid-cols-1 gap-3" + (sources.length > 1 ? " @[36rem]:grid-cols-2" : "")}>
+          {sources.map(({ provider, status, match, checkedAtUtc, verifiedAtUtc }) => (
+            <div key={provider} className="min-w-0 space-y-1.5 rounded-md border border-white/[0.10] bg-white/[0.035] px-3 py-3">
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <span className="font-semibold text-[11px] text-[#E8E8E8]">{compSourceName(provider, t)}</span>
                 <span className="text-[10px] text-[#9B9C9E]">{t(`tftComp.${status}`)}</span>
               </div>
+              {(shortDate(checkedAtUtc) || shortDate(verifiedAtUtc)) && (
+                <div className="flex flex-wrap gap-x-3 text-[10px] text-[#9B9C9E]">
+                  {shortDate(checkedAtUtc) && <time dateTime={checkedAtUtc!}>{t('tftComp.checkedAt', { time: shortDate(checkedAtUtc)! })}</time>}
+                  {verifiedAtUtc !== checkedAtUtc && shortDate(verifiedAtUtc) && <time dateTime={verifiedAtUtc!}>{t('tftComp.verifiedAt', { time: shortDate(verifiedAtUtc)! })}</time>}
+                </div>
+              )}
               {match ? (
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-start gap-2">
                   {match.tier && <span className={"shrink-0 rounded border px-1.5 font-mono-stats text-[10px] font-extrabold " + compTierBadgeStyle(match.tier)}>{match.tier}</span>}
-                  <span className="min-w-0 flex-1 truncate text-xs font-bold text-[#FFF3D1]" title={match.name}>{match.name}</span>
+                  <span className="min-w-0 flex-1 text-xs font-bold leading-relaxed text-[#FFF3D1] [overflow-wrap:anywhere]" title={match.name}>{match.name}</span>
                   {match.url && (
                     <button type="button" onClick={() => void api.openReleasePage(match.url!)}
                       aria-label={`${t('tftComp.openGuide')}: ${compSourceName(provider, t)}`}
                       title={t('tftComp.openGuide')}
-                      className="shrink-0 rounded border border-white/15 bg-white/[0.06] p-1 text-[#82DBF7] hover:bg-white/12">
+                      className="grid size-7 shrink-0 place-items-center rounded border border-white/15 bg-white/[0.06] text-[#82DBF7] hover:bg-white/12 focus-visible:outline focus-visible:outline-[#82DBF7]">
                       <ExternalLink aria-hidden="true" className="h-3 w-3" />
                     </button>
                   )}
@@ -1067,6 +994,7 @@ function FinalTraitsStrip({
   scanning?: boolean;
 }) {
   const { t } = useI18n();
+  const [activeTrait, setActiveTrait] = useState<string | null>(null);
   const hasTraits = Array.isArray(traits) && traits.length > 0;
   const measuredTraits = hasTraits ? traits.filter((trait) => trait.count > 0) : [];
   if (!hasTraits && !showEmpty) return null;
@@ -1099,31 +1027,32 @@ function FinalTraitsStrip({
 
       {hasTraits ? (
         <div className="flex flex-wrap gap-1.5">
-          {traits.map((tr) => (
-            <button
-              key={`${tr.apiName}-${tr.name}`}
-              type="button"
-              disabled={!canSeek}
-              onClick={() => onSeek(tr.offsetSeconds)}
-              title={tr.count > 0
-                ? `${tr.name} (${tr.count}${tr.nextBreakpoint ? `/${tr.nextBreakpoint}` : ''})`
-                : `${tr.name} (${t('tftTraits.countUnknown')})`}
-              className={`inline-flex items-center gap-1.5 rounded-md border font-medium transition-colors cursor-pointer disabled:cursor-default ${
-                compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-1 text-[11px]'
-              } ${traitTierStyle(tr.activeStyle)}`}
-            >
-              <TraitIcon trait={tr} mediaServerBaseUrl={mediaServerBaseUrl} size={compact ? 13 : 16} />
-              <span className="font-mono-stats font-bold" aria-label={tr.count > 0 ? undefined : t('tftTraits.countUnknown')}>
-                {tr.count > 0 ? tr.count : '?'}
-              </span>
-              <span className="truncate max-w-[110px]">{tr.name}</span>
-              {tr.source === 'deduced' && (
-                <span className="rounded bg-white/10 px-1 text-[8px] opacity-80">
-                  {t('tftTraits.sourceDeduced')}
-                </span>
-              )}
-            </button>
-          ))}
+          {traits.map((tr) => {
+            const key = tr.apiName + ':' + tr.name;
+            return (
+              <TftTraitInfoBadge
+                key={key}
+                trait={tr}
+                open={activeTrait === key}
+                onOpen={() => setActiveTrait(key)}
+                onClose={() => setActiveTrait(active => active === key ? null : active)}
+                canSeek={canSeek}
+                onSeek={onSeek}
+                className={`inline-flex min-w-0 items-center gap-1.5 rounded-md border font-medium transition-colors cursor-pointer aria-disabled:cursor-default focus-visible:outline focus-visible:outline-[#82DBF7] ${
+                  compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-1 text-[11px]'
+                } ${traitTierStyle(tr.activeStyle)}`}
+              >
+                <TraitIcon trait={tr} mediaServerBaseUrl={mediaServerBaseUrl} size={compact ? 13 : 16} />
+                <span className="font-mono-stats font-bold">{tr.count > 0 ? tr.count : '?'}</span>
+                <span className="truncate max-w-[110px]">{tr.name}</span>
+                {tr.source === 'deduced' && (
+                  <span className="rounded bg-white/10 px-1 text-[8px] opacity-80">
+                    {t('tftTraits.sourceDeduced')}
+                  </span>
+                )}
+              </TftTraitInfoBadge>
+            );
+          })}
         </div>
       ) : (
         <p className="text-[10px] leading-relaxed text-[#9B9C9E]">{t('tftTraits.empty')}</p>
@@ -1477,158 +1406,8 @@ function TftShopReviewView({
   );
 }
 
-export function TftPluginInstallPromptModal({
-  open,
-  initialRerollHotkey = 'D',
-  initialBuyXpHotkey = 'F',
-  onClose,
-  onDismissForever,
-  onInstalledAndEnabled,
-}: {
-  open: boolean;
-  initialRerollHotkey?: string;
-  initialBuyXpHotkey?: string;
-  onClose: () => void;
-  onDismissForever: () => Promise<void>;
-  onInstalledAndEnabled: (rerollHotkey: string, buyXpHotkey: string) => Promise<void>;
-}) {
-  const { t } = useI18n();
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [progress, setProgress] = useState<TftPluginInstallProgress | null>(null);
-  const [rerollKey, setRerollKey] = useState(initialRerollHotkey);
-  const [buyXpKey, setBuyXpKey] = useState(initialBuyXpHotkey);
-
-  useEffect(() => {
-    if (open) {
-      setRerollKey(initialRerollHotkey);
-      setBuyXpKey(initialBuyXpHotkey);
-    }
-  }, [open, initialRerollHotkey, initialBuyXpHotkey]);
-
-  useEffect(() => {
-    if (!open) return;
-    const off = bridge.on<TftPluginInstallProgress>('tft-augments:installProgress', (prog) => {
-      if (prog) setProgress(prog);
-    });
-    return off;
-  }, [open]);
-
-  if (!open) return null;
-
-  const handleInstall = async () => {
-    setBusy(true);
-    setFailed(false);
-    setProgress({ phase: 'DownloadingModule', percent: 3, completedItems: 0, totalItems: 0 });
-    try {
-      const ok = await api.installTftAugmentCatalog();
-      if (ok) {
-        await onInstalledAndEnabled(rerollKey, buyXpKey);
-        onClose();
-      } else {
-        setFailed(true);
-      }
-    } catch {
-      setFailed(true);
-    } finally {
-      setBusy(false);
-      setProgress(null);
-    }
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md rounded-xl border border-[#82DBF7]/30 bg-[#0D111C] p-5 shadow-2xl space-y-4 text-xs">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-[#82DBF7]" />
-            <h3 className="text-sm font-bold text-white">{t('tftPrompt.title')}</h3>
-          </div>
-          {!busy && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded p-1 text-[#9B9C9E] hover:bg-white/10 hover:text-white cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-
-        <p className="text-xs leading-relaxed text-[#CDCECF]">{t('tftPrompt.body')}</p>
-
-        <div className="space-y-2 rounded-lg border border-white/[0.08] bg-white/[0.03] p-3">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white">
-            <Keyboard className="h-3.5 w-3.5 text-[#82DBF7]" />
-            <span>{t('tftAugment.hotkeysTitle')}</span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <TftHotkeyCaptureButton
-              label={t('tftAugment.hotkeyReroll')}
-              value={rerollKey}
-              disabled={busy}
-              onChange={setRerollKey}
-            />
-            <TftHotkeyCaptureButton
-              label={t('tftAugment.hotkeyBuyXp')}
-              value={buyXpKey}
-              disabled={busy}
-              onChange={setBuyXpKey}
-            />
-          </div>
-          <p className="text-[10px] leading-relaxed text-[#9B9C9E]">{t('tftAugment.hotkeyChatGuardHint')}</p>
-        </div>
-
-        {busy && progress && (
-          <div className="space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-3 py-2">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-[#CDCECF]">
-              <span>{t('tftAugment.installing')}</span>
-              <span className="font-mono-stats text-[#82DBF7]">{Math.round(progress.percent)}%</span>
-            </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-[#82DBF7] to-[#A6B0F2] transition-all duration-200"
-                style={{ width: `${Math.max(4, Math.min(100, progress.percent))}%` }}
-              />
-            </div>
-          </div>
-        )}
-
-        {failed && <p className="text-[11px] text-[#FF727C]">{t('tftAugment.installError')}</p>}
-
-        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void onDismissForever().then(onClose)}
-            className="rounded-md border border-white/10 px-2.5 py-1.5 text-[11px] text-[#9B9C9E] hover:bg-white/[0.06] hover:text-white cursor-pointer disabled:opacity-45"
-          >
-            {t('tftPrompt.dismiss')}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onClose}
-            className="rounded-md border border-white/15 px-3 py-1.5 text-[11px] text-[#E8E8E8] hover:bg-white/10 cursor-pointer disabled:opacity-45"
-          >
-            {t('tftPrompt.later')}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleInstall()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#82DBF7]/45 bg-[#82DBF7]/20 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#82DBF7]/30 cursor-pointer disabled:opacity-45"
-          >
-            <Download className="h-3.5 w-3.5" />
-            {busy ? t('tftAugment.installing') : t('tftPrompt.installNow')}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canSeek }: {
+export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canSeek, spacious = false }: {
+  spacious?: boolean;
   clipId: string;
   mediaServerBaseUrl: string;
   onSeek: (seconds: number) => void;
@@ -1636,9 +1415,6 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
 }) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<'augments' | 'shop'>('augments');
-  const [pluginInstalled, setPluginInstalled] = useState<boolean | null>(null);
-  const [installingInline, setInstallingInline] = useState(false);
-  const [inlineProgress, setInlineProgress] = useState<TftPluginInstallProgress | null>(null);
   const {
     review,
     progress,
@@ -1648,74 +1424,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
     confirmReanalyze,
   } = useTftAugmentReviewData(clipId);
 
-  useEffect(() => {
-    let disposed = false;
-    void api.getTftAugmentStatus().then((ok) => {
-      if (!disposed) setPluginInstalled(ok);
-    }).catch(() => {});
-    const offProg = bridge.on<TftPluginInstallProgress>('tft-augments:installProgress', (prog) => {
-      if (!disposed && prog) setInlineProgress(prog);
-    });
-    return () => {
-      disposed = true;
-      offProg();
-    };
-  }, [clipId]);
-
-  if (pluginInstalled === false && !review) {
-    return (
-      <section className="space-y-2 border-t border-white/[0.08] pt-4">
-        <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#82DBF7]">{t('tftAugment.title')}</h4>
-        <div className="rounded-md border border-[#82DBF7]/25 bg-[#82DBF7]/[0.05] p-2.5 space-y-2 text-[11px]">
-          <p className="text-[#CDCECF] leading-relaxed">{t('tftPrompt.inlineHint')}</p>
-          {installingInline && inlineProgress && (
-            <div className="space-y-1">
-              <div className="flex justify-between text-[10px] text-[#82DBF7]">
-                <span>{t('tftAugment.installing')}</span>
-                <span className="font-mono-stats">{Math.round(inlineProgress.percent)}%</span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#82DBF7] to-[#A6B0F2] transition-all duration-200"
-                  style={{ width: `${Math.max(4, Math.min(100, inlineProgress.percent))}%` }}
-                />
-              </div>
-            </div>
-          )}
-          <button
-            type="button"
-            disabled={installingInline}
-            onClick={async () => {
-              setInstallingInline(true);
-              setInlineProgress({ phase: 'DownloadingModule', percent: 3, completedItems: 0, totalItems: 0 });
-              try {
-                const ok = await api.installTftAugmentCatalog();
-                if (ok) {
-                  setPluginInstalled(true);
-                  const boot = await api.getBootstrap();
-                  await api.saveSettings({
-                    ...boot.settings,
-                    tftAugmentReviewEnabled: true,
-                    tftPluginPromptDismissed: true,
-                  });
-                  await api.reanalyzeTftAugmentReview(clipId);
-                }
-              } finally {
-                setInstallingInline(false);
-                setInlineProgress(null);
-              }
-            }}
-            className="inline-flex items-center gap-1.5 rounded border border-[#82DBF7]/45 bg-[#82DBF7]/20 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#82DBF7]/30 cursor-pointer disabled:opacity-45"
-          >
-            <Download className="h-3 w-3" />
-            {installingInline ? t('tftAugment.installing') : t('tftPrompt.installNow')}
-          </button>
-        </div>
-      </section>
-    );
-  }
-
-  if (!review) return null;
+  if (!review) return spacious ? <p role="status" className="text-xs text-[#9B9C9E]">{t('clip.tftNoReview')}</p> : null;
 
   const shopRounds = review.shopRounds ?? [];
   const rollDownCount = shopRounds.filter((r) => r.isRollDown).length;
@@ -1759,10 +1468,10 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
     : t('tftAugment.noRounds');
 
   return (
-    <section className="space-y-2 border-t border-white/[0.08] pt-4">
-      <div className="flex items-center justify-between gap-1.5">
-        <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E] truncate">{t('tftAugment.title')}</h4>
-        <div className="flex shrink-0 items-center gap-1">
+    <section className={spacious ? '@container min-w-0 space-y-4 border-t border-white/[0.10] pt-4' : 'space-y-2 border-t border-white/[0.08] pt-4'}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className={spacious ? 'text-sm font-semibold text-[#E8E8E8]' : 'text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E] truncate'}>{t('tftAugment.title')}</h4>
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => void api.openTftAugmentWindow(clipId)}
@@ -1801,7 +1510,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
         mediaServerBaseUrl={mediaServerBaseUrl}
         onSeek={onSeek}
         canSeek={canSeek}
-        compact
+        compact={!spacious}
         showEmpty={!isAnalyzing}
         scanning={reanalyzing}
         onQuickScan={
@@ -1818,7 +1527,8 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
           <button
             type="button"
             onClick={() => setActiveTab('augments')}
-            className={`rounded px-2 py-1 font-semibold transition-colors cursor-pointer ${
+            aria-pressed={activeTab === 'augments'}
+            className={`rounded px-2 py-1.5 font-semibold transition-colors cursor-pointer ${
               activeTab === 'augments'
                 ? 'bg-[#A6B0F2]/22 text-white'
                 : 'text-[#9B9C9E] hover:text-white'
@@ -1829,7 +1539,8 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
           <button
             type="button"
             onClick={() => setActiveTab('shop')}
-            className={`rounded px-2 py-1 font-semibold transition-colors cursor-pointer ${
+            aria-pressed={activeTab === 'shop'}
+            className={`rounded px-2 py-1.5 font-semibold transition-colors cursor-pointer ${
               activeTab === 'shop'
                 ? 'bg-[#82DBF7]/20 text-white'
                 : 'text-[#9B9C9E] hover:text-white'

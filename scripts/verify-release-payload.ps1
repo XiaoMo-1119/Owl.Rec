@@ -4,6 +4,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot 'tft-ui-package.ps1')
 if ($Tag -notmatch '^v\d+\.\d+\.\d+$') { throw "Expected a version tag, got '$Tag'." }
 $version = $Tag.Substring(1)
 $releaseDir = Join-Path $DistDirectory "releases"
@@ -30,6 +31,20 @@ foreach ($entry in $delta.files) {
 $required = @("OwlRec.dll", "OwlRec.Core.dll", "OwlRec.exe", "wwwroot/index.html")
 foreach ($path in $required) {
     if (-not $files.ContainsKey($path)) { throw "Delta payload missing $path." }
+}
+
+$tftUi = Get-VerifiedTftUiPackage (Join-Path $DistDirectory 'Owl.Rec/wwwroot') (Join-Path $DistDirectory 'tft-ui-package') $version
+Assert-TftLegacyUiMigration (Join-Path $DistDirectory 'Owl.Rec/wwwroot') (Join-Path (Split-Path -Parent $PSScriptRoot) 'installer/Owl.Rec.iss')
+Assert-TftUiBaseInventory (Join-Path $deltaRoot 'payload/wwwroot')
+$tftDescriptorPath = 'wwwroot/tft-ui-manifest.json'
+if (-not $files.ContainsKey($tftDescriptorPath) -or $files[$tftDescriptorPath].sha256 -ne $tftUi.Hash) {
+    throw 'App and delta do not agree on the same-build TFT UI descriptor.'
+}
+if (@($files.Keys | Where-Object { $_ -match '(^|/)assets/tft-optional/|(^|/)OwlRec\.Plugin\.TftAugments\.dll$' }).Count -gt 0) {
+    throw 'Optional TFT files must not be included in the base delta.'
+}
+if (@(Get-ChildItem -LiteralPath (Join-Path $DistDirectory 'Owl.Rec') -Recurse -File -Filter 'OwlRec.Plugin.TftAugments.dll').Count -gt 0) {
+    throw 'Optional TFT DLL must not be included in the Setup source tree.'
 }
 
 $zip = [IO.Compression.ZipFile]::OpenRead($patch.FullName)
@@ -62,15 +77,31 @@ try {
     foreach ($path in $required) {
         if (-not $patchPaths.ContainsKey($path)) { throw "Patch missing $path." }
     }
+    if (-not $patchPaths.ContainsKey($tftDescriptorPath)) { throw 'Patch is missing the TFT UI compatibility descriptor.' }
+    foreach ($path in $files.Keys | Where-Object { $_ -cmatch '^wwwroot/' }) {
+        if (-not $patchPaths.ContainsKey($path)) { throw "Patch missing base web asset $path." }
+    }
 }
 finally { $zip.Dispose() }
 
-$pluginDir = Join-Path $deltaRoot "plugins/tft-augments"
+$pluginDir = Join-Path $deltaRoot "plugins/tft-augments-v2"
 $plugin = Get-Content -Raw -LiteralPath (Join-Path $pluginDir "manifest.json") | ConvertFrom-Json
-if ($plugin.version -ne $version -or $plugin.fileName -ne "OwlRec.Plugin.TftAugments.dll") {
+if ($plugin.version -cne $version -or $plugin.fileName -cne 'OwlRec.Plugin.TftAugments.dll' -or
+    $plugin.compatibleHostVersion -cne $version -or $plugin.uiManifestSha256 -ne $tftUi.Hash -or
+    $plugin.downloadUrl -cne 'https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments-v2/OwlRec.Plugin.TftAugments.dll') {
     throw "TFT plugin manifest does not match $Tag."
 }
 $pluginDll = Get-Item -LiteralPath (Join-Path $pluginDir $plugin.fileName)
 Assert-Bytes "TFT plugin" $pluginDll.Length (Get-FileHash -LiteralPath $pluginDll.FullName).Hash $plugin
+Assert-TftUiEmbeddedPackage $pluginDll.FullName $tftUi
 
-Write-Output "Verified ${Tag}: Setup is present, all $($patchPaths.Count) patch files match the delta build, and the independent TFT plugin matches its manifest."
+$legacyDir = Join-Path $deltaRoot 'plugins/tft-augments'
+$legacySpec = Get-TftLegacyPackageSpec
+$legacyManifest = Get-Content -LiteralPath (Join-Path $legacyDir 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+foreach ($key in $legacySpec.Keys) {
+    if ($legacyManifest.$key -cne $legacySpec[$key]) { throw "Legacy TFT plugin must preserve the pinned v2.9.22 package ($key)." }
+}
+$legacyDll = Get-Item -LiteralPath (Join-Path $legacyDir $legacySpec.fileName)
+Assert-Bytes 'Legacy TFT plugin' $legacyDll.Length (Get-FileHash -LiteralPath $legacyDll.FullName).Hash $legacySpec
+
+Write-Output "Verified ${Tag}: Setup source is base-only, all $($patchPaths.Count) patch files match delta, optional TFT UI resources match the base descriptor, and legacy TFT clients retain the pinned v2.9.22 DLL."

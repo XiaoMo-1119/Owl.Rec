@@ -318,6 +318,17 @@ public sealed class GameProfile
         return profile.ProcessNames.Any(p => TryResolveCanonicalGame(p, null) is not null);
     }
 
+    public static bool SupportsFullGameRecording(string? gameId) =>
+        !string.Equals(gameId, "tft", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(gameId, "auto_tft", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(gameId, "riot_teamfight_tactics", StringComparison.OrdinalIgnoreCase) &&
+        gameId?.StartsWith("auto_tft_", StringComparison.OrdinalIgnoreCase) != true &&
+        gameId?.StartsWith("riot_teamfight_tactics_", StringComparison.OrdinalIgnoreCase) != true;
+
+    internal static RecordingMode ResolveSupportedRecordingMode(string? gameId, RecordingMode proposed, RecordingMode? previous = null) =>
+        proposed != RecordingMode.FullGame || SupportsFullGameRecording(gameId) ? proposed :
+            previous is { } retained && retained != RecordingMode.FullGame ? retained : RecordingMode.ReplayBufferAndHighlights;
+
     public static bool SupportsMatchBoundaries(string? gameId)
     {
         if (string.IsNullOrWhiteSpace(gameId)) return false;
@@ -462,6 +473,7 @@ public sealed class AppSettings
     public int SettingsSchemaVersion { get; set; } = 13;
     public string Language { get; set; } = DetectDefaultLanguage();
     public string TftCompSource { get; set; } = "chokomkp";
+    public string TftDesktopPlannerShortcut { get; set; } = "F10";
     public bool TftAugmentReviewEnabled { get; set; }
     public bool TftPluginPromptDismissed { get; set; }
     public string TftRerollHotkey { get; set; } = "D";
@@ -792,6 +804,7 @@ public sealed class AppSettings
         }
         foreach (var profile in GameProfiles)
         {
+            profile.RecordingMode = GameProfile.ResolveSupportedRecordingMode(profile.GameId, profile.RecordingMode);
             profile.PreRollSeconds = Math.Clamp(profile.PreRollSeconds, 5, 180);
             profile.PostRollSeconds = Math.Clamp(profile.PostRollSeconds, 3, 180);
             if (string.Equals(profile.GameId, "generic", StringComparison.OrdinalIgnoreCase))

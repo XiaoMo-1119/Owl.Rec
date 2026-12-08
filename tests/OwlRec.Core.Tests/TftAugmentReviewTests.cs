@@ -868,8 +868,8 @@ public sealed class TftAugmentReviewTests
         var traits = new[]
         {
             new TftTraitCatalogItem("Set10_Jazz", "爵士樂", "zh_TW", "jazz.png"),
-            new TftTraitCatalogItem("Set10_Dazzler", "主唱", "zh_TW", "dazzler.png"),
-            new TftTraitCatalogItem("Set10_Guardian", "保鏢", "zh_TW", "guardian.png")
+            new TftTraitCatalogItem("Set10_Dazzler", "主唱", "zh_TW", "dazzler.png", Breakpoints: [new(2, 1)]),
+            new TftTraitCatalogItem("Set10_Guardian", "保鏢", "zh_TW", "guardian.png", Breakpoints: [new(4, 1)])
         };
 
         var ocr = "3 爵士樂\n主唱 1/2\n保鏢\n2/4";
@@ -1064,7 +1064,7 @@ public sealed class TftAugmentReviewTests
     }
 
     [Fact]
-    public void MatchBestCompPrefersBaseCompOverEmblemVariantUnlessPlayerHasEmblem()
+    public void MatchBestCompPrefersBaseCompOverEmblemVariantUnlessPlayerEquippedEmblem()
     {
         var traits = new[]
         {
@@ -1107,17 +1107,20 @@ public sealed class TftAugmentReviewTests
             new TftFinalTrait("DA_Juggernaut19", "重裝戰士", 2, 1, 4, 1200, "left_bar")
         };
 
-        // Without emblem augment -> base comp wins over S-tier emblem variant
-        var baseMatch = TftCompMatcher.MatchBestComp(observed, [], [], comps, traits, champs);
+        var board = new TftFinalBoard([new("DA_Yuumi19", 2, []), new("DA_Annie19", 2, [])], 19);
+        // Without evidence of an equipped emblem, base wins over S-tier variant.
+        var baseMatch = TftCompMatcher.MatchBestComp(observed, [], [], comps, traits, champs, board);
         Assert.NotNull(baseMatch);
         Assert.Equal("金絲貓", baseMatch!.Name);
 
-        // With Juggernaut emblem augment -> emblem variant wins
+        // An augment does not prove it was equipped.
         var emblemAugs = new[]
         {
             new TftAugmentRound("2-1", 100, [], new TftAugmentChoice("重裝戰士之徽", "獲得1個重裝戰士徽章", 110, null, "emblem"))
         };
-        var emblemMatch = TftCompMatcher.MatchBestComp(observed, [], emblemAugs, comps, traits, champs);
+        Assert.Equal(baseMatch, TftCompMatcher.MatchBestComp(observed, [], emblemAugs, comps, traits, champs, board));
+        var equipped = board with { Units = [board.Units[0] with { ItemIds = ["DA_Juggernaut19_Emblem"] }, board.Units[1]] };
+        var emblemMatch = TftCompMatcher.MatchBestComp(observed, [], [], comps, traits, champs, equipped);
         Assert.NotNull(emblemMatch);
         Assert.Equal("金絲貓 · 重裝轉", emblemMatch!.Name);
     }
@@ -1134,6 +1137,9 @@ public sealed class TftAugmentReviewTests
             GameId = "tft",
             Title = "聯盟戰棋 · 第 1 名 · 前四勝出"
         };
+        Assert.Null(TftCompMatcher.TryBuildAutoCompTitle(defaultClip, comp, verified));
+        var board = new TftFinalBoard([new("DA_Yuumi19", 2, []), new("DA_Annie19", 2, [])], 19);
+        defaultClip.Metadata = new ClipMetadata { TftFinalBoard = board };
         Assert.Equal("金絲貓 · 第 1 名", TftCompMatcher.TryBuildAutoCompTitle(defaultClip, comp, verified));
 
         Assert.Null(TftCompMatcher.TryBuildAutoCompTitle(defaultClip, comp, [verified[0] with { Source = "both" }]));
@@ -1143,7 +1149,7 @@ public sealed class TftAugmentReviewTests
             Id = "c2",
             GameId = "tft",
             Title = "4 古典樂 · 2 爵士樂",
-            Metadata = new ClipMetadata { TftAutoCompTitle = "4 古典樂 · 2 爵士樂" }
+            Metadata = new ClipMetadata { TftAutoCompTitle = "4 古典樂 · 2 爵士樂", TftFinalBoard = board }
         };
         Assert.Equal("金絲貓", TftCompMatcher.TryBuildAutoCompTitle(prevAutoClip, comp, verified));
 
@@ -1152,7 +1158,7 @@ public sealed class TftAugmentReviewTests
             Id = "c3",
             GameId = "tft",
             Title = "神抽三星悠咪逆轉吃雞",
-            Metadata = new ClipMetadata { TftAutoCompTitle = "4 古典樂 · 2 爵士樂" }
+            Metadata = new ClipMetadata { TftAutoCompTitle = "4 古典樂 · 2 爵士樂", TftFinalBoard = board }
         };
         Assert.Null(TftCompMatcher.TryBuildAutoCompTitle(manualClip, comp, verified));
     }

@@ -40,8 +40,15 @@ export interface HighlightChapter {
   recordedAtUtc?: string | null;
 }
 
+export interface TftBoardUnit {
+  championId: string;
+  stars: number;
+  itemIds?: string[] | null;
+}
+
 export interface TftFinalBoard {
-  units: { championId: string; stars: number; itemIds?: string[] | null }[];
+  units: TftBoardUnit[];
+  setNumber?: number | null;
 }
 
 export interface ClipMetadata {
@@ -136,6 +143,7 @@ export interface AudioSettings {
 export interface AppSettings {
   tftAugmentReviewEnabled?: boolean;
   tftCompSource?: TftCompSource;
+  tftDesktopPlannerShortcut?: string;
   tftPluginPromptDismissed?: boolean;
   tftRerollHotkey?: string;
   tftBuyXpHotkey?: string;
@@ -261,12 +269,21 @@ export interface TftFinalTrait {
   count: number;
   activeStyle: number;
   nextBreakpoint?: number | null;
+  description?: string | null;
+  descriptionLocale?: string | null;
+  descriptionSource?: string | null;
+  descriptionVersion?: string | null;
+  breakpoints?: number[] | null;
   offsetSeconds: number;
   source: 'left_bar' | 'deduced' | 'both' | string;
   iconFile?: string | null;
 }
 
-export type TftPluginStatus = 'checking' | 'ready' | 'missing' | 'unknown';
+export interface TftLibraryTraits {
+  traitsByClip: Record<string, TftFinalTrait[]>;
+}
+
+export type TftPluginStatus = 'checking' | 'ready' | 'missing' | 'unknown' | 'updateRequired' | 'uiUnknown';
 
 export type TftCompProvider = 'chokomkp' | 'tftacademy';
 export type TftCompSource = TftCompProvider | 'both';
@@ -274,6 +291,8 @@ export type TftCompCatalogStatus = 'live' | 'cached' | 'stale' | 'unavailable' |
 export interface TftCompProviderReview {
   provider: TftCompProvider;
   status: TftCompCatalogStatus;
+  checkedAtUtc?: string | null;
+  verifiedAtUtc?: string | null;
   match?: TftDetectedComp | null;
 }
 
@@ -422,6 +441,7 @@ export interface UpdateCheckResult {
 
 export interface BootstrapPayload {
   appVersion: string;
+  previousInstalledVersion?: string;
   isLocalTestBuild?: boolean;
   settings: AppSettings;
   status: RecorderStatusSnapshot;

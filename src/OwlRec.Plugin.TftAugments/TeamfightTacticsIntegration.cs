@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using OwlRec.Core.Models;
+using OwlRec.Core.Plugins;
 
 namespace OwlRec.Core.Games;
 
@@ -743,7 +744,7 @@ public sealed class TftEventParser
     }
 }
 
-public sealed class TeamfightTacticsIntegration : IGameIntegration
+internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
 {
     private const string Endpoint = "https://127.0.0.1:2999/liveclientdata/allgamedata";
     private const string StandaloneTeamBuilderResource = "for resource 'teambuilder/v1/tbdGameDtoV1/tft' service 'teambuilder' payload '";
@@ -782,16 +783,28 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
     private Func<(string RerollKey, string BuyXpKey)>? _shopHotkeyProvider;
 
     public string GameId => TftEventParser.Id;
-    internal MatchResultInfo? LastMatchResult { get; private set; }
-    internal IReadOnlyList<TftAugmentClickHint> GetClickHintsSnapshot() => _clickTracker.GetSnapshot();
-    internal IReadOnlyList<TftShopActionHint> GetShopActionHintsSnapshot() => _clickTracker.GetShopActionHintsSnapshot();
-    internal void SetShopHotkeyProvider(Func<(string RerollKey, string BuyXpKey)> provider) => _shopHotkeyProvider = provider;
+    public MatchResultInfo? LastMatchResult { get; private set; }
+    public IReadOnlyList<TftAugmentClickHint> GetClickHints(DateTimeOffset start, double duration,
+        double? chapterOffset, IReadOnlyList<TimelineEvent>? clipEvents) => chapterOffset is { } offset
+        ? TftAugmentClickTracker.MapToChapter(_clickTracker.GetSnapshot(), start, duration, offset)
+        : TftAugmentClickTracker.MapToSingleRange(_clickTracker.GetSnapshot(), start, duration, clipEvents);
+    public IReadOnlyList<TftShopActionHint> GetShopActions(DateTimeOffset start, double duration, double? chapterOffset) =>
+        chapterOffset is { } offset
+            ? TftAugmentClickTracker.MapShopActionsToChapter(_clickTracker.GetShopActionHintsSnapshot(), start, duration, offset)
+            : TftAugmentClickTracker.MapShopActionsToSingleRange(_clickTracker.GetShopActionHintsSnapshot(), start, duration);
     public event Action<MatchInfo>? MatchStarted;
     public event Action<MatchResultInfo>? MatchEnded;
     public event Action<DetectedGameEvent>? GameEventDetected;
 
     public Task StartMonitoringAsync(int processId, CancellationToken ct = default) =>
         StartMonitoringAsync(processId, executablePath: null, standaloneClient: false, ct);
+
+    public Task StartMonitoringAsync(int processId, string? executablePath, bool standaloneClient,
+        Func<(string RerollKey, string BuyXpKey)> hotkeys, CancellationToken cancellationToken)
+    {
+        _shopHotkeyProvider = hotkeys;
+        return StartMonitoringAsync(processId, executablePath, standaloneClient, cancellationToken);
+    }
 
     internal async Task StartMonitoringAsync(int processId, string? executablePath, bool standaloneClient, CancellationToken ct = default)
     {
@@ -1349,136 +1362,5 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
             _lifecycleGate.Release();
             _lifecycleGate.Dispose();
         }
-    }
-}
-
-internal static class RiotLocalClient
-{
-    public static HttpClient CreateHttpClient() => new(new HttpClientHandler
-    {
-        AllowAutoRedirect = false,
-        UseProxy = false,
-        ServerCertificateCustomValidationCallback = (request, _, _, _) =>
-            request.RequestUri is { Scheme: "https", Host: "127.0.0.1" }
-    }) { Timeout = TimeSpan.FromSeconds(2) };
-
-    public static JsonElement Property(JsonElement value, string name) =>
-        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var property) ? property : default;
-
-    public static string? Text(JsonElement value, string name) =>
-        Property(value, name) is { ValueKind: JsonValueKind.String } property ? property.GetString() : null;
-
-    public static int? Integer(JsonElement value, string name) =>
-        Property(value, name) is { ValueKind: JsonValueKind.Number } property && property.TryGetInt32(out var number)
-            ? number : null;
-
-    public static double? Number(JsonElement value, string name) =>
-        Property(value, name) is { ValueKind: JsonValueKind.Number } property && property.TryGetDouble(out var number) &&
-        double.IsFinite(number) ? number : null;
-}
-
-internal sealed class RiotMonitoringTask
-{
-    private CancellationTokenSource? _cts;
-    private Task? _task;
-
-    public void Start(Func<CancellationToken, Task> monitor, CancellationToken ct)
-    {
-        _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var token = _cts.Token;
-        _task = Task.Run(() => monitor(token), CancellationToken.None);
-    }
-
-    public async Task StopAsync()
-    {
-        if (_cts is null) return;
-        var cts = _cts;
-        var task = _task!;
-        _cts = null;
-        _task = null;
-        using (cts)
-        {
-            cts.Cancel();
-            try { await task; }
-            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
-        }
-    }
-}
-
-internal sealed class RiotLogTail
-{
-    private readonly DateTime _processStartUtc;
-    private readonly byte[] _buffer = new byte[16384];
-    private readonly byte[] _line = new byte[65536];
-    private string? _path;
-    private DateTime _creationTimeUtc;
-    private long _offset;
-    private int _lineLength;
-    private bool _skipLine;
-
-    internal DateTimeOffset ProcessStartUtc => new(_processStartUtc, TimeSpan.Zero);
-
-    public RiotLogTail(int processId)
-    {
-        _processStartUtc = DateTime.UtcNow;
-        try
-        {
-            using var process = System.Diagnostics.Process.GetProcessById(processId);
-            _processStartUtc = process.StartTime.ToUniversalTime();
-        }
-        catch (ArgumentException) { }
-        catch (InvalidOperationException) { }
-        catch (System.ComponentModel.Win32Exception) { }
-    }
-
-    public async Task ReadNewLinesAsync(FileInfo? file, Action<string> onLine, CancellationToken ct, bool readExistingFile = false)
-    {
-        if (file is null) return;
-        try
-        {
-            using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete, bufferSize: 4096, useAsync: true);
-            if (!file.FullName.Equals(_path, StringComparison.OrdinalIgnoreCase) || file.CreationTimeUtc != _creationTimeUtc)
-            {
-                _path = file.FullName;
-                _creationTimeUtc = file.CreationTimeUtc;
-                _offset = readExistingFile || _creationTimeUtc >= _processStartUtc.AddSeconds(-2) ? 0 : stream.Length;
-                _lineLength = 0;
-                _skipLine = false;
-            }
-            if (stream.Length < _offset)
-            {
-                _offset = 0;
-                _lineLength = 0;
-                _skipLine = false;
-            }
-
-            stream.Position = _offset;
-            var remaining = stream.Length - _offset;
-            while (remaining > 0)
-            {
-                var count = await stream.ReadAsync(_buffer.AsMemory(0, (int)Math.Min(_buffer.Length, remaining)), ct);
-                if (count == 0) break;
-                _offset += count;
-                remaining -= count;
-                for (var index = 0; index < count; index++)
-                {
-                    if (_buffer[index] == '\n')
-                    {
-                        if (!_skipLine && _lineLength > 0)
-                            onLine(Encoding.UTF8.GetString(_line, 0, _lineLength).TrimEnd('\r'));
-                        _lineLength = 0;
-                        _skipLine = false;
-                    }
-                    else if (!_skipLine)
-                    {
-                        if (_lineLength < _line.Length) _line[_lineLength++] = _buffer[index];
-                        else _skipLine = true;
-                    }
-                }
-            }
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
     }
 }
