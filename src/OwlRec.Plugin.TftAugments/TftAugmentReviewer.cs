@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.RegularExpressions;
 using OwlRec.Core.Models;
+using OwlRec.Core.Plugins;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
 using Windows.Security.Cryptography;
@@ -10,11 +12,16 @@ namespace OwlRec.Core.Games;
 
 internal static class TftAugmentReviewer
 {
-    internal const int PreRollSeconds = 25;
-    internal const int PostRollSeconds = 70;
+    internal const int PreRollSeconds = TftAugmentEvents.PreRollSeconds;
+    internal const int PostRollSeconds = TftAugmentEvents.PostRollSeconds;
     private const int ScanPostRollSeconds = 180;
     private const int SampleRate = 6;
     private const int SelectionSampleRate = 20;
+    private const int LeftBarSampleRate = 2;
+    private const int LeftBarCropX = 360;
+    private const int LeftBarCropY = 170;
+    private const int LeftBarCropWidth = 320;
+    private const int LeftBarCropHeight = 160;
     internal const double ReopenGraceSeconds = 55.0;
     private const int CropX = 300;
     private const int CropY = 132;
@@ -24,7 +31,6 @@ internal static class TftAugmentReviewer
     private const int SelCropY = 220;
     private const int SelCropWidth = 1320;
     private const int SelCropHeight = 580;
-    private static readonly string[] Stages = ["2-1", "3-2", "4-2"];
     private static readonly (int Stage, int Round)[] StandardStageTuples = [(2, 1), (3, 2), (4, 2)];
     private static readonly Regex StageMarkerRegex = new(@"\bStage\s+([1-8])-([1-7])\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
@@ -84,17 +90,9 @@ internal static class TftAugmentReviewer
         }
     }
 
-    internal static string? StageOf(string label)
-    {
-        foreach (var stage in Stages)
-        {
-            if (label == $"增幅裝置 (Stage {stage})" || label == $"Stage {stage}")
-                return stage;
-        }
-        return null;
-    }
+    internal static string? StageOf(string label) => TftAugmentEvents.StageOf(label);
 
-    internal static bool IsAugmentEvent(string label) => StageOf(label) is not null || label == "增幅裝置";
+    internal static bool IsAugmentEvent(string label) => TftAugmentEvents.IsAugmentEvent(label);
 
     internal static bool AreSameAugmentFamily(string nameA, string nameB)
     {
@@ -139,7 +137,8 @@ internal static class TftAugmentReviewer
         string ffmpeg,
         TftAugmentCatalog.Card[] cards,
         CancellationToken ct,
-        Action<TftAugmentReviewProgress>? onProgress = null)
+        Action<TftAugmentReviewProgress>? onProgress = null,
+        string? iconsDirectory = null)
     {
         var anchors = BuildAnchors(clip);
         if (anchors.Count == 0)
@@ -193,7 +192,7 @@ internal static class TftAugmentReviewer
                     clip.Metadata?.TftClickHints,
                     offset =>
                     {
-                        var pct = basePct + (int)Math.Round(spanPct * 0.85 * Math.Clamp((offset - anchor.ScanStart) / frameSpan, 0, 1));
+                        var pct = basePct + (int)Math.Round(spanPct * 0.80 * Math.Clamp((offset - anchor.ScanStart) / frameSpan, 0, 1));
                         if (pct >= lastReportedPct + 2)
                         {
                             lastReportedPct = pct;
@@ -202,44 +201,75 @@ internal static class TftAugmentReviewer
                     },
                     () =>
                     {
-                        var refinePct = Math.Min(98, basePct + (int)Math.Round(spanPct * 0.9));
+                        var refinePct = Math.Min(98, basePct + (int)Math.Round(spanPct * 0.85));
                         onProgress?.Invoke(new(clip.Id, "RefiningSelection", refinePct, anchor.Stage, i, anchors.Count));
                     },
                     ct);
 
-                tracker.FinalizeSelection();
-
-                if (tracker.GetResult().Selected is null &&
-                    tracker.HasAnyObservedOffers &&
-                    tracker.LastOfferTime is { } lastOffer &&
-                    session.LastRefinedOfferTime != lastOffer &&
-                    session.ActiveEngine is { } activeEngine &&
-                    session.ActiveCatalog is { } activeCatalog)
+                if (tracker.HasAnyObservedOffers && tracker.LastOfferTime is { } lastOffer)
                 {
-                    var microStart = Math.Max(anchor.ScanStart, lastOffer - 3.0);
-                    var microEnd = Math.Min(anchor.ScanEnd, lastOffer + 4.0);
-                    if (microEnd > microStart + 0.15)
+                    var refinePct = Math.Min(98, basePct + (int)Math.Round(spanPct * 0.88));
+                    onProgress?.Invoke(new(clip.Id, "RefiningSelection", refinePct, anchor.Stage, i, anchors.Count));
+
+                    // Layer 1: Direct verification from the left-side augment totem bar after picking.
+                    var totemSlot = await AnalyzeLeftTotemBarAsync(
+                        clip.FilePath,
+                        ffmpeg,
+                        lastOffer,
+                        anchor.ScanEnd,
+                        session.IconTemplates,
+                        tracker,
+                        iconsDirectory,
+                        ct);
+                    if (totemSlot is int winnerSlot)
                     {
-                        var refinePct = Math.Min(98, basePct + (int)Math.Round(spanPct * 0.9));
-                        onProgress?.Invoke(new(clip.Id, "RefiningSelection", refinePct, anchor.Stage, i, anchors.Count));
-                        await AnalyzeSelectionWindowAsync(
-                            clip.FilePath,
-                            ffmpeg,
-                            microStart,
-                            microEnd,
-                            activeEngine,
-                            activeCatalog,
-                            session.IconTemplates,
-                            session.PanelTemplates,
-                            tracker,
-                            clip.Metadata?.TftClickHints,
-                            ct);
+                        tracker.ForceSelectSlot(winnerSlot, lastOffer + 2.0);
+                    }
+                    else
+                    {
+                        // Layer 2: External Win32 click hint near close time.
+                        TryMatchClickHint(clip.Metadata?.TftClickHints, lastOffer, tracker);
+                    }
+
+                    if (tracker.GetResult().Selected is null)
+                    {
+                        // Layer 3: Vote aggregation from post-close confirming frames.
+                        tracker.FinalizeSelection();
+                    }
+
+                    if (tracker.GetResult().Selected is null &&
+                        session.LastRefinedOfferTime != lastOffer &&
+                        session.ActiveEngine is { } activeEngine &&
+                        session.ActiveCatalog is { } activeCatalog)
+                    {
+                        // Layer 4: 20fps selection window + hover/cursor/flash analysis.
+                        var microStart = Math.Max(anchor.ScanStart, lastOffer - 3.0);
+                        var microEnd = Math.Min(anchor.ScanEnd, lastOffer + 4.0);
+                        if (microEnd > microStart + 0.15)
+                        {
+                            await AnalyzeSelectionWindowAsync(
+                                clip.FilePath,
+                                ffmpeg,
+                                microStart,
+                                microEnd,
+                                activeEngine,
+                                activeCatalog,
+                                session.IconTemplates,
+                                session.PanelTemplates,
+                                tracker,
+                                clip.Metadata?.TftClickHints,
+                                ct);
+                        }
+                    }
+
+                    if (tracker.GetResult().Selected is null)
+                    {
+                        TryMatchClickHint(clip.Metadata?.TftClickHints, lastOffer, tracker);
                     }
                 }
-
-                if (tracker.GetResult().Selected is null && tracker.LastOfferTime is { } finalOffer)
+                else
                 {
-                    TryMatchClickHint(clip.Metadata?.TftClickHints, finalOffer, tracker);
+                    tracker.FinalizeSelection();
                 }
             }
             else
@@ -1865,7 +1895,7 @@ internal static class TftAugmentReviewer
         return sum;
     }
 
-    private static float[] ReadIcon(
+    internal static float[] ReadIcon(
         byte[] frame,
         int centerX,
         int centerY,
@@ -1939,6 +1969,307 @@ internal static class TftAugmentReviewer
         for (var i = 0; i < pixels.Length; i++) pixels[i] /= norm;
         return pixels;
     }
+
+    internal static async Task<int?> AnalyzeLeftTotemBarAsync(
+        string file,
+        string ffmpeg,
+        double lastOfferTime,
+        double scanEnd,
+        float[]?[] preClickIcons,
+        TftAugmentRoundTracker tracker,
+        string? iconsDirectory,
+        CancellationToken ct)
+    {
+        var validSlots = new bool[3];
+        var catalogIcons = new float[]?[3];
+        for (var slot = 0; slot < 3; slot++)
+        {
+            validSlots[slot] = tracker.CurrentSlotCardId(slot) is not null;
+            if (validSlots[slot] && tracker.CurrentSlotImageFile(slot) is { } imgFile)
+            {
+                catalogIcons[slot] = await TryLoadCatalogIconTemplateAsync(iconsDirectory, imgFile, ct);
+            }
+        }
+
+        var availableTemplates = Enumerable.Range(0, 3)
+            .Count(i => validSlots[i] && (preClickIcons[i] is not null || catalogIcons[i] is not null));
+        if (availableTemplates < 2) return null;
+
+        var start = Math.Max(0, lastOfferTime + 1.8);
+        var end = Math.Min(scanEnd, lastOfferTime + 11.8);
+        if (end - start < 1.0) return null;
+
+        using var process = StartCropFfmpeg(
+            file,
+            ffmpeg,
+            start,
+            end,
+            LeftBarSampleRate,
+            LeftBarCropX,
+            LeftBarCropY,
+            LeftBarCropWidth,
+            LeftBarCropHeight);
+        var stderr = process.StandardError.ReadToEndAsync();
+        var frameScores = new List<double[]>(24);
+
+        try
+        {
+            var frame = new byte[LeftBarCropWidth * LeftBarCropHeight];
+            while (await ReadFrameAsync(process.StandardOutput.BaseStream, frame, ct))
+            {
+                var scores = MatchLeftTotemFrame(
+                    frame,
+                    LeftBarCropWidth,
+                    LeftBarCropHeight,
+                    preClickIcons,
+                    catalogIcons);
+                frameScores.Add(scores);
+            }
+            await process.WaitForExitAsync(ct);
+            if (process.ExitCode != 0) return null;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is IOException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                await process.WaitForExitAsync();
+            }
+            await stderr;
+        }
+
+        return EvaluateLeftTotemVotes(frameScores, validSlots);
+    }
+
+    internal static double[] MatchLeftTotemFrame(
+        byte[] frame,
+        int cropWidth,
+        int cropHeight,
+        float[]?[] primaryTemplates,
+        float[]?[]? secondaryTemplates = null)
+    {
+        var bestScores = new double[3];
+        var bestCoords = new (int Cx, int Cy, int Size)[3];
+
+        // Coarse search across candidate left-bar icon scales (calibrated to 1920x1080 where icon size is ~35px)
+        foreach (var sz in new[] { 28, 32, 36, 40 })
+        {
+            var half = sz / 2;
+            var minCx = half + 2;
+            var maxCx = cropWidth - half - 3;
+            var minCy = half + 2;
+            var maxCy = cropHeight - half - 3;
+
+            for (var cy = minCy; cy <= maxCy; cy += 2)
+            {
+                for (var cx = minCx; cx <= maxCx; cx += 2)
+                {
+                    if (!PassesLeftTotemDarkBarGate(frame, cropWidth, cx, cy, sz)) continue;
+
+                    var patch = ReadNormalizedGrid(frame, cx, cy, sz, sz, 18, 18, 0, 0, cropWidth, cropHeight);
+                    for (var slot = 0; slot < 3; slot++)
+                    {
+                        var score = BestTemplateDot(patch, primaryTemplates[slot], secondaryTemplates?[slot]);
+                        if (score > bestScores[slot])
+                        {
+                            bestScores[slot] = score;
+                            bestCoords[slot] = (cx, cy, sz);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Local 1px refinement around each slot's coarse best hit
+        for (var slot = 0; slot < 3; slot++)
+        {
+            if (bestScores[slot] <= 0.20) continue;
+            var (bcx, bcy, bsz) = bestCoords[slot];
+            var half = bsz / 2;
+            for (var dy = -2; dy <= 2; dy++)
+            {
+                var cy = bcy + dy;
+                if (cy < half + 1 || cy > cropHeight - half - 2) continue;
+                for (var dx = -2; dx <= 2; dx++)
+                {
+                    var cx = bcx + dx;
+                    if (cx < half + 1 || cx > cropWidth - half - 2) continue;
+                    var patch = ReadNormalizedGrid(frame, cx, cy, bsz, bsz, 18, 18, 0, 0, cropWidth, cropHeight);
+                    var score = BestTemplateDot(patch, primaryTemplates[slot], secondaryTemplates?[slot]);
+                    if (score > bestScores[slot]) bestScores[slot] = score;
+                }
+            }
+        }
+
+        return bestScores;
+    }
+
+    private static bool PassesLeftTotemDarkBarGate(byte[] frame, int cropWidth, int cx, int cy, int sz)
+    {
+        var half = sz / 2;
+        var left = cx - half;
+        var right = cx + half - 1;
+        var top = cy - half;
+        var bottom = cy + half - 1;
+
+        var darkCorners = 0;
+        if (frame[top * cropWidth + left] <= 105) darkCorners++;
+        if (frame[top * cropWidth + right] <= 105) darkCorners++;
+        if (frame[bottom * cropWidth + left] <= 105) darkCorners++;
+        if (frame[bottom * cropWidth + right] <= 105) darkCorners++;
+        if (darkCorners < 3) return false;
+
+        var min = 255;
+        var max = 0;
+        for (var y = top + 4; y < bottom - 3; y += 5)
+        {
+            var row = y * cropWidth;
+            for (var x = left + 4; x < right - 3; x += 5)
+            {
+                var v = frame[row + x];
+                if (v < min) min = v;
+                if (v > max) max = v;
+            }
+        }
+        return max - min >= 22;
+    }
+
+    private static double BestTemplateDot(float[] patch, float[]? primary, float[]? secondary)
+    {
+        var best = 0.0;
+        if (primary is not null) best = DotProduct(patch, primary);
+        if (secondary is not null) best = Math.Max(best, DotProduct(patch, secondary));
+        return best;
+    }
+
+    internal static int? EvaluateLeftTotemVotes(IReadOnlyList<double[]> frameScores, bool[] validSlots)
+    {
+        if (frameScores.Count == 0) return null;
+
+        var validCount = validSlots.Count(v => v);
+        if (validCount < 2) return null;
+
+        var votes = new int[3];
+        var marginSum = new double[3];
+        var peakScore = new double[3];
+        var peakMargin = new double[3];
+
+        foreach (var scores in frameScores)
+        {
+            if (scores.Length < 3) continue;
+            var best = -1;
+            var bestScore = double.NegativeInfinity;
+            var secondScore = double.NegativeInfinity;
+            for (var s = 0; s < 3; s++)
+            {
+                if (!validSlots[s]) continue;
+                var val = scores[s];
+                if (val > bestScore)
+                {
+                    secondScore = bestScore;
+                    bestScore = val;
+                    best = s;
+                }
+                else if (val > secondScore)
+                {
+                    secondScore = val;
+                }
+            }
+
+            if (best < 0 || !double.IsFinite(secondScore)) continue;
+            var margin = bestScore - secondScore;
+            if (bestScore >= 0.48 && margin >= 0.08)
+            {
+                votes[best]++;
+                marginSum[best] += margin;
+                peakScore[best] = Math.Max(peakScore[best], bestScore);
+                peakMargin[best] = Math.Max(peakMargin[best], margin);
+            }
+        }
+
+        var rank = Enumerable.Range(0, 3)
+            .Where(s => validSlots[s])
+            .OrderByDescending(s => votes[s])
+            .ThenByDescending(s => marginSum[s])
+            .ThenByDescending(s => peakScore[s])
+            .ToArray();
+        if (rank.Length == 0) return null;
+
+        var winner = rank[0];
+        var runnerUp = rank.Length > 1 ? rank[1] : -1;
+        var runnerVotes = runnerUp >= 0 ? votes[runnerUp] : 0;
+        var runnerMargin = runnerUp >= 0 ? marginSum[runnerUp] : 0.0;
+
+        if (votes[winner] >= 2 &&
+            (votes[winner] >= runnerVotes + 2 ||
+             (votes[winner] > runnerVotes && marginSum[winner] >= runnerMargin * 1.5 && peakScore[winner] >= 0.56)))
+        {
+            return winner;
+        }
+
+        if (votes[winner] == 1 && runnerVotes == 0 && peakScore[winner] >= 0.68 && peakMargin[winner] >= 0.16)
+        {
+            return winner;
+        }
+
+        return null;
+    }
+
+    private static async Task<float[]?> TryLoadCatalogIconTemplateAsync(
+        string? iconsDirectory,
+        string imageFile,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(iconsDirectory) || string.IsNullOrWhiteSpace(imageFile))
+        {
+            return null;
+        }
+        var fullPath = Path.Combine(iconsDirectory, imageFile);
+        if (!File.Exists(fullPath)) return null;
+
+        try
+        {
+            var bytes = await File.ReadAllBytesAsync(fullPath, ct);
+            using var ras = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            await ras.WriteAsync(bytes.AsBuffer());
+            ras.Seek(0);
+            var decoder = await BitmapDecoder.CreateAsync(ras).AsTask(ct);
+            using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied).AsTask(ct);
+
+            var w = bitmap.PixelWidth;
+            var h = bitmap.PixelHeight;
+            if (w <= 0 || h <= 0) return null;
+            var raw = new byte[w * h * 4];
+            bitmap.CopyToBuffer(raw.AsBuffer());
+
+            var luma = new byte[w * h];
+            for (var i = 0; i < luma.Length; i++)
+            {
+                var bi = i * 4;
+                var b = raw[bi];
+                var g = raw[bi + 1];
+                var r = raw[bi + 2];
+                var a = raw[bi + 3] / 255.0;
+                // Blend over dark HUD container background (~18 luma) to match in-game left totem appearance.
+                var y = 0.114 * b + 0.587 * g + 0.299 * r + (1.0 - a) * 18.0;
+                luma[i] = (byte)Math.Clamp(Math.Round(y), 0, 255);
+            }
+
+            // Inner 82% matches the core glyph inside Data Dragon's 64x64 frame.
+            var innerW = Math.Max(8, (int)Math.Round(w * 0.82));
+            var innerH = Math.Max(8, (int)Math.Round(h * 0.82));
+            return ReadNormalizedGrid(luma, w / 2, h / 2, innerW, innerH, 18, 18, 0, 0, w, h);
+        }
+        catch
+        {
+            return null;
+        }
+    }
 }
 
 internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
@@ -1954,6 +2285,15 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
     internal double? LastOfferTime => _lastOfferFrame;
     internal bool HasAnyObservedOffers => _slots.Any(slot => slot.Count > 0);
     internal string? CurrentSlotCardId(int slot) => _slots[slot].Count > 0 ? _slots[slot][^1].Id : null;
+    internal string? CurrentSlotImageFile(int slot) => _slots[slot].Count > 0 ? _slots[slot][^1].Choice.ImageFile : null;
+
+    internal bool ForceSelectSlot(int slotIndex, double time)
+    {
+        if (slotIndex is < 0 or >= 3 || _slots[slotIndex].Count == 0) return false;
+        var choice = _slots[slotIndex][^1].Choice;
+        _selected = choice with { OffsetSeconds = time };
+        return true;
+    }
 
     internal void ObserveOptions(
         IReadOnlyList<TftAugmentCatalog.Card?> slots,

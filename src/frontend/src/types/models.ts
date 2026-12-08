@@ -190,6 +190,13 @@ export interface TftAugmentReviewProgress {
   totalRounds: number;
 }
 
+export interface TftPluginInstallProgress {
+  phase: 'DownloadingModule' | 'VerifyingModule' | 'DownloadingCatalog' | 'DownloadingIcons' | 'Done' | string;
+  percent: number;
+  completedItems: number;
+  totalItems: number;
+}
+
 export interface TftAugmentReview {
   state: 'Queued' | 'Ready' | 'Failed' | 'OcrUnavailable';
   rounds: {

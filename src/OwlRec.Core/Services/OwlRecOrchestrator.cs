@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.Json;
 using OwlRec.Core.Capture;
 using OwlRec.Core.Games;
 using OwlRec.Core.Models;
+using OwlRec.Core.Plugins;
 using OwlRec.Core.Storage;
 
 namespace OwlRec.Core.Services;
@@ -29,6 +31,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private readonly EditorProjectStore _editorProjectStore;
     private readonly SqliteClipRepository _clipRepo;
     private readonly TftAugmentCatalog _tftAugmentCatalog;
+    private readonly TftAugmentPluginLoader _tftPluginLoader = new();
     private readonly StorageQuotaCleaner _quotaCleaner;
     private readonly FfmpegProvisioner _ffmpegProvisioner;
     private readonly EncoderProber _encoderProber;
@@ -112,6 +115,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public event Action<ClipRecord>? ClipUpdated;
     public event Action<string>? TftAugmentReviewUpdated;
     public event Action<TftAugmentReviewProgress>? TftAugmentReviewProgressChanged;
+    public event Action<TftPluginInstallProgress>? TftPluginInstallProgressChanged;
     public event Action<string>? ClipDeleted;
     public event Action<ToastNotificationEvent>? ToastRequested;
     public event Action<string, string?>? GameExecutableSeen;
@@ -2352,12 +2356,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights)
             {
                 var reviewAugment = ev.GameId == "tft" && ev.EventType == TimelineEventType.Objective &&
-                    TftAugmentReviewActive && TftAugmentReviewer.IsAugmentEvent(ev.Label);
+                    TftAugmentReviewActive && TftAugmentEvents.IsAugmentEvent(ev.Label);
                 if (reviewAugment)
-                    _recorder.MinimumHighlightRoll = (TftAugmentReviewer.PreRollSeconds, TftAugmentReviewer.PostRollSeconds);
+                    _recorder.MinimumHighlightRoll = (TftAugmentEvents.PreRollSeconds, TftAugmentEvents.PostRollSeconds);
                 _coalescer.PushEvent(ev with { GameTimeSeconds = effectiveGameTime },
-                    reviewAugment ? TftAugmentReviewer.PostRollSeconds : 0,
-                    reviewAugment ? TftAugmentReviewer.PreRollSeconds : 0);
+                    reviewAugment ? TftAugmentEvents.PostRollSeconds : 0,
+                    reviewAugment ? TftAugmentEvents.PreRollSeconds : 0);
                 await DrainCompletedHighlightsAsync();
             }
 
@@ -2808,12 +2812,19 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
-    public bool TftAugmentCatalogInstalled => _tftAugmentCatalog.IsInstalled;
+    public bool TftAugmentCatalogInstalled => _tftAugmentCatalog.IsFullyInstalled;
 
     public async Task InstallTftAugmentCatalogAsync()
     {
-        try { await _tftAugmentCatalog.InstallAsync(); }
-        catch (UnauthorizedAccessException) { await RunElevatedTftPluginOperationAsync(install: true); }
+        var progress = new Progress<TftPluginInstallProgress>(p => TftPluginInstallProgressChanged?.Invoke(p));
+        try
+        {
+            await _tftAugmentCatalog.InstallAsync(progress, writeProgressFile: false);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            await RunElevatedTftPluginOperationAsync(install: true, progress, _paths.TftAugmentInstallProgressPath);
+        }
         _tftAugmentCatalog.RemoveLegacyFiles();
         _tftCatalogLookupCache = null;
     }
@@ -2824,6 +2835,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         try
         {
             _tftReviewCts?.Cancel();
+            _tftPluginLoader.Unload();
             try { await _tftAugmentCatalog.RemoveAsync(); }
             catch (UnauthorizedAccessException) { await RunElevatedTftPluginOperationAsync(install: false); }
             _tftAugmentCatalog.RemoveLegacyFiles();
@@ -2835,7 +2847,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
-    private static async Task RunElevatedTftPluginOperationAsync(bool install)
+    private static async Task RunElevatedTftPluginOperationAsync(
+        bool install,
+        IProgress<TftPluginInstallProgress>? progress = null,
+        string? progressFilePath = null)
     {
         var executable = Path.Combine(AppContext.BaseDirectory, "OwlRec.exe");
         if (!string.Equals(Environment.ProcessPath, executable, StringComparison.OrdinalIgnoreCase))
@@ -2848,7 +2863,39 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             Verb = "runas",
             WindowStyle = ProcessWindowStyle.Hidden,
         }) ?? throw new InvalidOperationException("Could not start the TFT plugin installer.");
-        await process.WaitForExitAsync();
+
+        if (install && progress is not null && !string.IsNullOrWhiteSpace(progressFilePath))
+        {
+            TftPluginInstallProgress? last = null;
+            var waitTask = process.WaitForExitAsync();
+            while (!waitTask.IsCompleted)
+            {
+                try
+                {
+                    if (File.Exists(progressFilePath))
+                    {
+                        var snap = JsonSerializer.Deserialize<TftPluginInstallProgress>(
+                            File.ReadAllText(progressFilePath),
+                            OwlJsonOptions.Default);
+                        if (snap is not null && snap != last)
+                        {
+                            last = snap;
+                            progress.Report(snap);
+                        }
+                    }
+                }
+                catch { }
+
+                await Task.WhenAny(waitTask, Task.Delay(200));
+            }
+            await waitTask;
+            progress.Report(new("Done", 100, last?.TotalItems ?? 0, last?.TotalItems ?? 0));
+        }
+        else
+        {
+            await process.WaitForExitAsync();
+        }
+
         if (process.ExitCode != 0) throw new IOException("Could not change the TFT plugin files.");
     }
 
@@ -2857,7 +2904,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         // This process uses only the fixed installation path and CDN. It never reads the
         // caller's settings, command-line paths or user-writable legacy cache while elevated.
         var catalog = new TftAugmentCatalog(new AppPaths().TftAugmentCatalogPath);
-        return install ? catalog.InstallAsync() : catalog.RemoveAsync();
+        return install ? catalog.InstallAsync(progress: null, writeProgressFile: true) : catalog.RemoveAsync();
     }
 
     public TftAugmentReviewProgress? GetTftAugmentReviewProgress(string clipId) =>
@@ -2880,24 +2927,26 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         TftAugmentChoice? EnrichChoice(TftAugmentChoice? choice)
         {
             if (choice is null) return null;
-            if (!string.IsNullOrWhiteSpace(choice.ImageFile) &&
-                !string.IsNullOrWhiteSpace(choice.Description) &&
-                !string.IsNullOrWhiteSpace(choice.Category))
-            {
-                return choice;
-            }
             var key = TftAugmentCatalog.Normalize(choice.Name);
             if (key.Length == 0 || !lookup.TryGetValue(key, out var card))
             {
-                return string.IsNullOrWhiteSpace(choice.Category)
-                    ? choice with { Category = TftAugmentCatalog.ClassifyCategory("", choice.Name, choice.Description) }
-                    : choice;
+                var refreshedCat = TftAugmentCatalog.ClassifyCategory("", choice.Name, choice.Description);
+                return choice.Category == refreshedCat
+                    ? choice
+                    : choice with { Category = refreshedCat };
+            }
+            var cardCat = card.Category ?? TftAugmentCatalog.ClassifyCategory(card.Id, card.Name, card.Description);
+            if (!string.IsNullOrWhiteSpace(choice.ImageFile) &&
+                !string.IsNullOrWhiteSpace(choice.Description) &&
+                choice.Category == cardCat)
+            {
+                return choice;
             }
             return choice with
             {
                 Description = choice.Description ?? card.Description,
                 ImageFile = choice.ImageFile ?? card.ImageFile,
-                Category = choice.Category ?? card.Category ?? TftAugmentCatalog.ClassifyCategory(card.Id, card.Name, card.Description)
+                Category = cardCat
             };
         }
 
@@ -2998,13 +3047,30 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 _tftReviewProgress[id] = initialProgress;
                 TftAugmentReviewProgressChanged?.Invoke(initialProgress);
 
-                var cards = await _tftAugmentCatalog.LoadAsync(ct);
-                _tftCatalogLookupCache = null;
-                result = await TftAugmentReviewer.AnalyzeAsync(clip, ffmpeg, cards, ct, progress =>
+                var analyzer = _tftPluginLoader.TryLoad(_paths.TftAugmentPluginDllPath, _paths.TftAugmentPluginManifestPath);
+                if (analyzer is null)
                 {
-                    _tftReviewProgress[id] = progress;
-                    TftAugmentReviewProgressChanged?.Invoke(progress);
-                });
+                    result = new("Failed", []);
+                }
+                else
+                {
+                    var cards = await _tftAugmentCatalog.LoadAsync(ct);
+                    _tftCatalogLookupCache = null;
+                    var cardInfos = cards
+                        .Select(c => new TftAugmentCardInfo(c.Id, c.Name, c.Description, c.Locale, c.ImageFile, c.Category))
+                        .ToArray();
+                    result = await analyzer.AnalyzeAsync(
+                        clip,
+                        ffmpeg,
+                        cardInfos,
+                        _tftAugmentCatalog.IconsDirectoryPath,
+                        ct,
+                        progress =>
+                        {
+                            _tftReviewProgress[id] = progress;
+                            TftAugmentReviewProgressChanged?.Invoke(progress);
+                        });
+                }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {

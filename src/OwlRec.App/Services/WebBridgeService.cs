@@ -70,6 +70,7 @@ public sealed class WebBridgeService
         _orchestrator.ClipUpdated += clip => PushEvent("clip:updated", clip);
         _orchestrator.TftAugmentReviewUpdated += clipId => PushEvent("tft-augments:updated", new { clipId });
         _orchestrator.TftAugmentReviewProgressChanged += progress => PushEvent("tft-augments:progress", progress);
+        _orchestrator.TftPluginInstallProgressChanged += progress => PushEvent("tft-augments:installProgress", progress);
         _orchestrator.ClipDeleted += id => PushEvent("clip:deleted", new { clipId = id });
         _orchestrator.ToastRequested += toast => PushEvent("toast:event", toast);
         _orchestrator.SettingsUpdated += settings => PushEvent("settings:updated", settings);
@@ -92,7 +93,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.10";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.11";
     }
 
     public void Attach(CoreWebView2 webView)

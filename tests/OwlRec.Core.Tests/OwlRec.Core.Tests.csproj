@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\OwlRec.Core\OwlRec.Core.csproj" />
+    <ProjectReference Include="..\..\src\OwlRec.Plugin.TftAugments\OwlRec.Plugin.TftAugments.csproj" />
   </ItemGroup>
 
 </Project>

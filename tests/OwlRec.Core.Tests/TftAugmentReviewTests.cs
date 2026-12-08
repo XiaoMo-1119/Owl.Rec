@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using OwlRec.Core.Games;
 using OwlRec.Core.Models;
+using OwlRec.Core.Plugins;
 using Xunit;
 
 namespace OwlRec.Core.Tests;
@@ -308,6 +311,11 @@ public sealed class TftAugmentReviewTests
             "DA_BeltSmith2", "皮帶匠II", "立即獲得1件由巨人腰帶合成的隨機完整道具，且1回合後再獲得1件。"));
         Assert.Equal("combat", TftAugmentCatalog.ClassifyCategory(
             "DA_HealingOrbsII", "治癒靈球II", "敵軍陣亡後，1名鄰近友軍回復575生命。"));
+        // Exclusions mentioning emblems ("徽章除外" / "excluding Emblems") must not misclassify item augments as emblem.
+        Assert.Equal("item", TftAugmentCatalog.ClassifyCategory(
+            "TFT_Augment_SalvageBin", "回收再利用", "立即獲得1個隨機基礎道具。販售英雄將拆解身上任何已合成的道具（戰術家道具與徽章除外）。"));
+        Assert.Equal("item", TftAugmentCatalog.ClassifyCategory(
+            "TFT_Augment_SalvageBin", "Salvage Bin", "Gain 1 random component. Selling champions breaks apart full items into components (excluding Tactician's items and Emblems)."));
     }
 
     [Fact]
@@ -490,5 +498,126 @@ public sealed class TftAugmentReviewTests
         };
         Assert.True(TftAugmentReviewer.TryMatchClickHint(validPickNearClose, 12.0, tracker));
         Assert.Equal("Card C", tracker.GetResult().Selected?.Name);
+    }
+
+    [Fact]
+    public void MatchesPickedAugmentFromLeftTotemBarAcrossMultipleFrames()
+    {
+        const int w = 320;
+        const int h = 160;
+        const int iconSize = 35; // 1920x1080 calibrated left bar icon size
+
+        // Create 3 distinct 18x18 synthetic candidate templates
+        var templates = new float[3][];
+        void DrawCandidateGlyph(byte[] buf, int stride, int cx, int cy, int sz, int variant)
+        {
+            var left = cx - sz / 2;
+            var top = cy - sz / 2;
+            // Draw dark HUD box border
+            for (var py = Math.Max(0, top - 3); py <= Math.Min(h - 1, top + sz + 2); py++)
+            {
+                for (var px = Math.Max(0, left - 3); px <= Math.Min(w - 1, left + sz + 2); px++)
+                {
+                    buf[py * stride + px] = 22;
+                }
+            }
+            // Draw variant-specific bright pattern inside [left..left+sz, top..top+sz]
+            for (var py = 0; py < sz; py++)
+            {
+                for (var px = 0; px < sz; px++)
+                {
+                    var nx = (double)px / sz;
+                    var ny = (double)py / sz;
+                    var val = variant switch
+                    {
+                        0 => ny < 0.45 && nx is > 0.2 and < 0.8 ? 225 : 24, // top horizontal bar
+                        1 => nx > 0.55 && ny is > 0.15 and < 0.85 ? 225 : 24, // right vertical bar
+                        _ => Math.Abs(nx - ny) < 0.16 && nx is > 0.18 and < 0.82 ? 225 : 24 // diagonal slash
+                    };
+                    buf[(top + py) * stride + (left + px)] = (byte)val;
+                }
+            }
+        }
+
+        // Extract primary 18x18 normalized templates from isolated glyphs
+        for (var s = 0; s < 3; s++)
+        {
+            var tmp = new byte[w * h];
+            Array.Fill(tmp, (byte)18);
+            DrawCandidateGlyph(tmp, w, 120, 80, iconSize, s);
+            templates[s] = TftAugmentReviewer.ReadIcon(tmp, 120, 80, iconSize, 0, 0, w, h);
+        }
+
+        // Frame A & B: real board with dark bar at x~116, y~77 (calibrated left-bar area) showing earlier round (cx=98) + picked candidate #1 (cx=134)
+        byte[] BuildTotemFrame()
+        {
+            var f = new byte[w * h];
+            Array.Fill(f, (byte)135); // bright arena background
+            // Earlier unrelated round icon (checkerboard) at cx=98
+            for (var py = 59; py <= 95; py++)
+            {
+                for (var px = 80; px <= 154; px++) f[py * w + px] = 22;
+            }
+            for (var py = 62; py < 94; py++)
+            {
+                for (var px = 82; px < 114; px++)
+                {
+                    f[py * w + px] = ((px / 5 + py / 5) % 2 == 0) ? (byte)190 : (byte)28;
+                }
+            }
+            // Chosen augment = slot 1 at cx=135, cy=77
+            DrawCandidateGlyph(f, w, 135, 77, iconSize, 1);
+            return f;
+        }
+
+        // Frame C: player temporarily panning camera to a bright board without augment bar
+        var scoutFrame = new byte[w * h];
+        Array.Fill(scoutFrame, (byte)140);
+
+        var scores = new[]
+        {
+            TftAugmentReviewer.MatchLeftTotemFrame(BuildTotemFrame(), w, h, templates),
+            TftAugmentReviewer.MatchLeftTotemFrame(scoutFrame, w, h, templates),
+            TftAugmentReviewer.MatchLeftTotemFrame(BuildTotemFrame(), w, h, templates)
+        };
+
+        var winner = TftAugmentReviewer.EvaluateLeftTotemVotes(scores, [true, true, true]);
+        Assert.Equal(1, winner);
+    }
+
+    [Fact]
+    public void PluginLoaderVerifiesManifestLoadsAnalyzerAndUnloadsCleanly()
+    {
+        var pluginDll = Path.Combine(AppContext.BaseDirectory, "OwlRec.Plugin.TftAugments.dll");
+        Assert.True(File.Exists(pluginDll));
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"owlrec_plugintest_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var copiedDll = Path.Combine(tempDir, "OwlRec.Plugin.TftAugments.dll");
+            File.Copy(pluginDll, copiedDll, overwrite: true);
+            var bytes = File.ReadAllBytes(copiedDll);
+            var sha = Convert.ToHexString(SHA256.HashData(bytes));
+            var manifestPath = Path.Combine(tempDir, "plugin-manifest.json");
+            File.WriteAllText(manifestPath, JsonSerializer.Serialize(
+                new TftPluginManifest("test", "OwlRec.Plugin.TftAugments.dll", bytes.Length, sha),
+                OwlJsonOptions.Default));
+
+            var loader = new TftAugmentPluginLoader();
+            var loaded = loader.TryLoad(copiedDll, manifestPath);
+            Assert.NotNull(loaded);
+            loader.Unload();
+
+            // Tampered SHA-256 must be rejected
+            File.WriteAllText(manifestPath, JsonSerializer.Serialize(
+                new TftPluginManifest("test", "OwlRec.Plugin.TftAugments.dll", bytes.Length, new string('0', 64)),
+                OwlJsonOptions.Default));
+            Assert.Null(loader.TryLoad(copiedDll, manifestPath));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
     }
 }

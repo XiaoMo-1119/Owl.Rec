@@ -99,12 +99,45 @@ if (Test-Path (Join-Path $toolsDir "ffmpeg.exe")) {
     Copy-Item -Path (Join-Path $toolsDir "ffmpeg.exe") -Destination (Join-Path $distTools "ffmpeg.exe") -Force
 }
 
+# Build optional TFT augment plugin separately for the `updates` branch (never bundled in Setup/patch)
+$pluginProj = Join-Path $repoRoot "src\OwlRec.Plugin.TftAugments\OwlRec.Plugin.TftAugments.csproj"
+$pluginStageDir = Join-Path $repoRoot "dist\_plugin_tft_stage"
+if (Test-Path $pluginStageDir) { Remove-Item -Recurse -Force $pluginStageDir }
+Write-Host "[Owl.Rec] 編譯選用插件 OwlRec.Plugin.TftAugments..." -ForegroundColor Cyan
+dotnet build $pluginProj -c Release -m:1 -p:UseSharedCompilation=false -p:DebugType=none -p:DebugSymbols=false -o $pluginStageDir
+if ($LASTEXITCODE -ne 0) { throw "OwlRec.Plugin.TftAugments 編譯失敗" }
+
+$builtPluginDll = Join-Path $pluginStageDir "OwlRec.Plugin.TftAugments.dll"
+if (-not (Test-Path $builtPluginDll)) { throw "找不到編譯後的 $builtPluginDll" }
+
+# Guarantee base install never contains the optional plugin DLL
+$unexpectedBasePlugin = Join-Path $distDir "OwlRec.Plugin.TftAugments.dll"
+if (Test-Path $unexpectedBasePlugin) { throw "不應將 OwlRec.Plugin.TftAugments.dll 放入主程式安裝包" }
+
 # Always stage full non-ffmpeg app payload for the dedicated `updates` branch so BOTH
 # core binaries and any changed managed/runtime dependencies stay hash-verified without zip clutter on Releases
 $updatesPayloadRoot = Join-Path $repoRoot "dist\updates-payload"
 $updatesFilesDir = Join-Path $updatesPayloadRoot "payload"
 if (Test-Path $updatesPayloadRoot) { Remove-Item -Recurse -Force $updatesPayloadRoot }
 New-Item -ItemType Directory -Force -Path $updatesFilesDir | Out-Null
+
+$pluginUpdatesDir = Join-Path $updatesPayloadRoot "plugins\tft-augments"
+New-Item -ItemType Directory -Force -Path $pluginUpdatesDir | Out-Null
+$stagedPluginDll = Join-Path $pluginUpdatesDir "OwlRec.Plugin.TftAugments.dll"
+Copy-Item -Path $builtPluginDll -Destination $stagedPluginDll -Force
+Remove-Item -Recurse -Force $pluginStageDir
+
+$pluginSha = (Get-FileHash $stagedPluginDll -Algorithm SHA256).Hash
+$pluginLen = (Get-Item $stagedPluginDll).Length
+$pluginManifest = [ordered]@{
+    version = $appVersion
+    fileName = "OwlRec.Plugin.TftAugments.dll"
+    size = $pluginLen
+    sha256 = $pluginSha
+    downloadUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments/OwlRec.Plugin.TftAugments.dll"
+}
+[System.IO.File]::WriteAllText((Join-Path $pluginUpdatesDir "manifest.json"), ($pluginManifest | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
+Write-Host "[Owl.Rec] 已封裝選用插件：$stagedPluginDll ($pluginLen bytes)" -ForegroundColor Cyan
 
 Get-ChildItem -Path $distDir -Force | Where-Object {
     -not ($_.PSIsContainer -and $_.Name -ieq "tools")

@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { api, bridge, formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
-import type { TftAugmentChoice, TftAugmentReview, TftAugmentReviewProgress } from '../types/models';
+import type { TftAugmentChoice, TftAugmentReview, TftAugmentReviewProgress, TftPluginInstallProgress } from '../types/models';
 
 const buttonClass = 'rounded-md border border-white/15 px-2.5 py-1.5 text-xs text-white hover:bg-white/10 disabled:opacity-45';
 
@@ -28,6 +28,7 @@ export function TftAugmentSettings({ enabled, onEnable }: {
   const [installed, setInstalled] = useState<boolean>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [installProgress, setInstallProgress] = useState<TftPluginInstallProgress | null>(null);
   useEffect(() => {
     let disposed = false;
     void api.getTftAugmentStatus().then((value) => {
@@ -35,22 +36,47 @@ export function TftAugmentSettings({ enabled, onEnable }: {
     }).catch(() => {
       if (!disposed) setFailed(true);
     });
-    return () => { disposed = true; };
+    const offProg = bridge.on<TftPluginInstallProgress>('tft-augments:installProgress', (prog) => {
+      if (!disposed && prog) {
+        setInstallProgress(prog);
+      }
+    });
+    return () => {
+      disposed = true;
+      offProg();
+    };
   }, []);
 
   const manage = async () => {
+    const removing = installed === true;
     setBusy(true);
     setFailed(false);
+    setInstallProgress(removing ? null : { phase: 'DownloadingModule', percent: 2, completedItems: 0, totalItems: 0 });
     try {
-      const next = await (installed ? api.removeTftAugmentCatalog() : api.installTftAugmentCatalog());
+      const next = await (removing ? api.removeTftAugmentCatalog() : api.installTftAugmentCatalog());
       setInstalled(next);
-      if (installed && !next) await onEnable(false);
+      if (removing && !next) await onEnable(false);
     } catch {
       setFailed(true);
     } finally {
       setBusy(false);
+      setInstallProgress(null);
     }
   };
+
+  const progressText = installProgress
+    ? installProgress.phase === 'DownloadingModule'
+      ? t('tftAugment.phaseModule')
+      : installProgress.phase === 'VerifyingModule'
+        ? t('tftAugment.phaseVerify')
+        : installProgress.phase === 'DownloadingCatalog'
+          ? t('tftAugment.phaseCatalog')
+          : installProgress.phase === 'DownloadingIcons'
+            ? t('tftAugment.phaseIcons')
+                .replace('{done}', String(installProgress.completedItems))
+                .replace('{total}', String(installProgress.totalItems))
+            : t('tftAugment.phaseDone')
+    : null;
 
   return (
     <section className="space-y-2 border-t border-white/[0.08] pt-3">
@@ -59,7 +85,9 @@ export function TftAugmentSettings({ enabled, onEnable }: {
       <p className="text-[11px] text-[#9B9C9E]">{t('tftAugment.location')}</p>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" className={buttonClass} disabled={busy || (installed == null && !failed)} onClick={() => void manage()}>
-          {t(busy ? 'tftAugment.working' : installed ? 'tftAugment.remove' : 'tftAugment.install')}
+          {busy && installProgress && installed !== true
+            ? `${t('tftAugment.installing')} ${Math.round(installProgress.percent)}%`
+            : t(busy ? 'tftAugment.working' : installed ? 'tftAugment.remove' : 'tftAugment.install')}
         </button>
         <label className="flex items-center gap-2 text-xs text-[#E8E8E8]">
           <input type="checkbox" checked={installed === true && enabled} disabled={!installed || busy}
@@ -70,6 +98,20 @@ export function TftAugmentSettings({ enabled, onEnable }: {
           {t('tftAugment.enable')}
         </label>
       </div>
+      {busy && installProgress && installed !== true && (
+        <div className="space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-3 py-2">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-[#CDCECF]">
+            <span>{progressText}</span>
+            <span className="font-mono-stats text-[#A6B0F2]">{Math.round(installProgress.percent)}%</span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#82DBF7] to-[#A6B0F2] transition-all duration-200"
+              style={{ width: `${Math.max(3, Math.min(100, installProgress.percent))}%` }}
+            />
+          </div>
+        </div>
+      )}
       {failed && <p role="alert" className="text-[11px] text-[#FF727C]">{t('tftAugment.installError')}</p>}
     </section>
   );

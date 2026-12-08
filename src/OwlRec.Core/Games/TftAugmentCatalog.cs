@@ -1,12 +1,16 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using OwlRec.Core.Models;
+using OwlRec.Core.Plugins;
 
 namespace OwlRec.Core.Games;
 
 internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
 {
     private const string FallbackDataDragonBuild = "16.23.1";
+    private const string DefaultPluginManifestUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments/manifest.json";
+    private const string DefaultPluginBaseUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments/";
     private const RegexOptions CatOpts = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
     private static readonly string[] Locales = ["zh_TW", "zh_CN", "en_US"];
@@ -14,6 +18,9 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
 
     private static readonly Regex EmblemIdRegex = new(
         @"Circlet|Crown|Crest|Emblem|Spatula|FryingPan|WanderingTrainer|BranchingOut|TraitTracker|TomeOfTraits|Flexible|PrismaticTour",
+        CatOpts);
+    private static readonly Regex ExclusionClauseRegex = new(
+        @"（[^）]*(?:除外|無法|不能|不含|不包括)[^）]*）|\([^)]*(?:excluding|except|cannot|does not)[^)]*\)|(?:不含|不包括|除了)[^。；，,.]*|\b(?:excluding|except)\b[^.;,]*",
         CatOpts);
     private static readonly Regex EmblemTextRegex = new(
         @"徽章|紋章|纹章|鍋鏟|锅铲|平底鍋|平底锅|特性之書|纹章之书|轉職|转职|\b(?:Emblem|Spatula|Frying Pan|Tome of Traits)\b",
@@ -31,10 +38,10 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
         @"重抽|刷新|\brefresh\b",
         CatOpts);
     private static readonly Regex ItemIdRegex = new(
-        @"Item|Smith|Anvil|Artifact|Radiant|Pandora|Gloves|Thieves|Shimmers|Forge|Component|GrabBag|Buried|Support|Remover|Reforger|Relic|Equip|ArmorStand|Belt|Sword|Bow|Rod|Vest|Cloak|Tear",
+        @"Item|Smith|Anvil|Artifact|Radiant|Pandora|Gloves|Thieves|Shimmers|Forge|Component|GrabBag|Buried|Support|Remover|Reforger|Relic|Equip|ArmorStand|Belt|Sword|Bow|Rod|Vest|Cloak|Tear|SalvageBin|Scrap|BigGrabBag|ComponentBuffet|ItemGrabBag|PortableForge|LivingForge|RadiantRelics|BuriedTreasures",
         CatOpts);
     private static readonly Regex ItemStrongRegex = new(
-        @"組件|组件|鐵砧|铁砧|神器|聖光|圣光|完整道具|成裝|成装|推薦道具|推荐装备|幸運道具寶箱|幸运装备宝箱|輔助道具|辅助装|竊賊手套|窃贼手套|重鑄器|重铸器|磁性卸除器|拆卸器|坦克道具|物理道具|魔攻道具|\b(?:component|anvil|artifact|radiant|support item|completed item|thief's gloves|reforger|magnetic remover|lucky item chest|recommended item)\b",
+        @"組件|组件|鐵砧|铁砧|神器|聖光|圣光|完整道具|成裝|成装|推薦道具|推荐装备|幸運道具寶箱|幸运装备宝箱|輔助道具|辅助装|竊賊手套|窃贼手套|重鑄器|重铸器|磁性卸除器|拆卸器|坦克道具|物理道具|魔攻道具|拆解|散裝|散件|隨機道具|隨機裝備|\b(?:component|anvil|artifact|radiant|support item|completed item|thief's gloves|reforger|magnetic remover|lucky item chest|recommended item|random item)\b",
         CatOpts);
     private static readonly Regex ItemMediumRegex = new(
         @"獲得\s*\d+\s*(?:件|個|把|副|頂|條|滴).{0,8}(?:道具|裝備|装备|手套|之劍|之刃|魔棒|神盔|腰帶|背心|斗篷|之淚)",
@@ -43,7 +50,13 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
     private readonly SemaphoreSlim _installGate = new(1, 1);
     private readonly SemaphoreSlim _iconGate = new(4, 4);
     private string? _resolvedBuild;
-    private string IconsDirectory => Path.Combine(Path.GetDirectoryName(path)!, "icons");
+    private string PluginDirectory => Path.GetDirectoryName(path)!;
+    private string IconsDirectory => Path.Combine(PluginDirectory, "icons");
+
+    public string PluginDllPath => Path.Combine(PluginDirectory, "OwlRec.Plugin.TftAugments.dll");
+    public string PluginManifestPath => Path.Combine(PluginDirectory, "plugin-manifest.json");
+    public string ProgressFilePath => Path.Combine(PluginDirectory, ".install-progress.json");
+    public string IconsDirectoryPath => IconsDirectory;
 
     internal sealed record Card(
         string Id,
@@ -54,12 +67,18 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
         string? Category = null);
 
     public bool IsInstalled => File.Exists(path);
+    public bool IsPluginModuleInstalled => File.Exists(PluginDllPath);
+    public bool IsFullyInstalled => IsInstalled && IsPluginModuleInstalled;
 
     internal static string ClassifyCategory(string id, string name, string? description)
     {
         var combined = string.IsNullOrWhiteSpace(description) ? name : $"{name} {description}";
+        var scrubbedDesc = string.IsNullOrWhiteSpace(description)
+            ? string.Empty
+            : ExclusionClauseRegex.Replace(description, " ");
+        var emblemCheckText = string.IsNullOrWhiteSpace(scrubbedDesc) ? name : $"{name} {scrubbedDesc}";
         if ((!string.IsNullOrEmpty(id) && EmblemIdRegex.IsMatch(id)) ||
-            (!string.IsNullOrEmpty(combined) && EmblemTextRegex.IsMatch(combined)))
+            (!string.IsNullOrEmpty(emblemCheckText) && EmblemTextRegex.IsMatch(emblemCheckText)))
         {
             return "emblem";
         }
@@ -88,44 +107,221 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
         return "combat";
     }
 
-    public async Task InstallAsync(CancellationToken ct = default)
+    public async Task InstallAsync(
+        IProgress<TftPluginInstallProgress>? progress = null,
+        bool writeProgressFile = false,
+        CancellationToken ct = default)
     {
+        void Report(string phase, int percent, int completed = 0, int total = 0)
+        {
+            var snap = new TftPluginInstallProgress(phase, Math.Clamp(percent, 0, 100), completed, total);
+            progress?.Report(snap);
+            if (writeProgressFile)
+            {
+                WriteProgressFileSafe(ProgressFilePath, snap);
+            }
+        }
+
         await _installGate.WaitAsync(ct);
         try
         {
             RejectLinkedPackageFolders();
             MigrateLegacyCatalog();
-            if (IsInstalled) return;
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var cards = await DownloadAllLocalesAsync(ct);
-            await InstallIconsAsync(cards, ct);
+            if (IsFullyInstalled)
+            {
+                Report("Done", 100);
+                return;
+            }
+            Directory.CreateDirectory(PluginDirectory);
+
+            if (!IsPluginModuleInstalled)
+            {
+                Report("DownloadingModule", 3);
+                await InstallPluginModuleAsync(Report, ct);
+            }
+
+            Card[] cards;
+            if (IsInstalled)
+            {
+                cards = await LoadAsync(ct);
+                Report("DownloadingCatalog", 30, Locales.Length, Locales.Length);
+            }
+            else
+            {
+                Report("DownloadingCatalog", 20, 0, Locales.Length);
+                cards = await DownloadAllLocalesAsync(ct);
+                Report("DownloadingCatalog", 30, Locales.Length, Locales.Length);
+            }
+
+            await InstallIconsAsync(cards, Report, ct);
+            Report("DownloadingCatalog", 98, Locales.Length, Locales.Length);
             await SaveCatalogAtomicAsync(cards, ct);
+            Report("Done", 100);
         }
         finally
         {
+            if (writeProgressFile)
+            {
+                try { if (File.Exists(ProgressFilePath)) File.Delete(ProgressFilePath); } catch { }
+            }
             _installGate.Release();
         }
     }
 
-    private async Task InstallIconsAsync(IEnumerable<Card> cards, CancellationToken ct)
+    private async Task InstallPluginModuleAsync(Action<string, int, int, int> report, CancellationToken ct)
+    {
+        try
+        {
+            var manifestJson = await Http.GetStringAsync(DefaultPluginManifestUrl, ct);
+            var manifest = JsonSerializer.Deserialize<TftPluginManifest>(manifestJson, OwlJsonOptions.Default)
+                ?? throw new InvalidDataException("Invalid TFT plugin manifest.");
+            var fileName = string.IsNullOrWhiteSpace(manifest.FileName)
+                ? "OwlRec.Plugin.TftAugments.dll"
+                : manifest.FileName.Trim();
+            var downloadUrl = !string.IsNullOrWhiteSpace(manifest.DownloadUrl) &&
+                              manifest.DownloadUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                ? manifest.DownloadUrl
+                : $"{DefaultPluginBaseUrl}{Uri.EscapeDataString(fileName)}";
+
+            var dllBytes = await DownloadBytesWithProgressAsync(downloadUrl, 3, 15, "DownloadingModule", report, ct);
+            if (dllBytes.Length == 0) throw new InvalidDataException("Downloaded TFT plugin module is empty.");
+
+            report("VerifyingModule", 16, 0, 0);
+            if (!string.IsNullOrWhiteSpace(manifest.Sha256))
+            {
+                var actual = Convert.ToHexString(SHA256.HashData(dllBytes));
+                if (!string.Equals(actual, manifest.Sha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException("TFT plugin module SHA-256 verification failed.");
+                }
+            }
+
+            await WriteBytesAtomicAsync(PluginDllPath, dllBytes, ct);
+            await WriteTextAtomicAsync(PluginManifestPath, manifestJson, ct);
+            report("VerifyingModule", 18, 0, 0);
+            return;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && TryFindDevPluginDll() is { } localDll)
+        {
+            System.Diagnostics.Debug.WriteLine($"GitHub plugin download unavailable in dev repo, using local build: {ex.Message}");
+            var dllBytes = await File.ReadAllBytesAsync(localDll, ct);
+            var sha = Convert.ToHexString(SHA256.HashData(dllBytes));
+            var localManifest = new TftPluginManifest("dev", "OwlRec.Plugin.TftAugments.dll", dllBytes.Length, sha, null);
+            report("VerifyingModule", 16, 0, 0);
+            await WriteBytesAtomicAsync(PluginDllPath, dllBytes, ct);
+            await WriteTextAtomicAsync(PluginManifestPath, JsonSerializer.Serialize(localManifest, OwlJsonOptions.Default), ct);
+            report("VerifyingModule", 18, 0, 0);
+        }
+    }
+
+    private static async Task<byte[]> DownloadBytesWithProgressAsync(
+        string url,
+        int startPct,
+        int endPct,
+        string phase,
+        Action<string, int, int, int> report,
+        CancellationToken ct)
+    {
+        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        response.EnsureSuccessStatusCode();
+        var totalBytes = response.Content.Headers.ContentLength ?? 0;
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var ms = totalBytes > 0 && totalBytes < 64 * 1024 * 1024
+            ? new MemoryStream((int)totalBytes)
+            : new MemoryStream();
+        var buffer = new byte[32 * 1024];
+        long readTotal = 0;
+        var lastPct = startPct;
+        while (true)
+        {
+            var n = await stream.ReadAsync(buffer, ct);
+            if (n <= 0) break;
+            ms.Write(buffer, 0, n);
+            readTotal += n;
+            if (totalBytes > 0)
+            {
+                var pct = startPct + (int)Math.Round((endPct - startPct) * Math.Clamp((double)readTotal / totalBytes, 0, 1));
+                if (pct > lastPct)
+                {
+                    lastPct = pct;
+                    report(phase, pct, (int)(readTotal / 1024), (int)Math.Max(1, totalBytes / 1024));
+                }
+            }
+        }
+        return ms.ToArray();
+    }
+
+    private static string? TryFindDevPluginDll()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (!File.Exists(Path.Combine(dir.FullName, "OwlRec.sln"))) continue;
+            string[] candidates =
+            [
+                Path.Combine(dir.FullName, "src", "OwlRec.Plugin.TftAugments", "bin", "Release", "net8.0-windows10.0.22621.0", "OwlRec.Plugin.TftAugments.dll"),
+                Path.Combine(dir.FullName, "src", "OwlRec.Plugin.TftAugments", "bin", "Debug", "net8.0-windows10.0.22621.0", "OwlRec.Plugin.TftAugments.dll")
+            ];
+            return candidates.FirstOrDefault(File.Exists);
+        }
+        return null;
+    }
+
+    private static void WriteProgressFileSafe(string filePath, TftPluginInstallProgress snap)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
+            var tmp = filePath + $".{Guid.NewGuid():N}.tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(snap, OwlJsonOptions.Default));
+            File.Move(tmp, filePath, overwrite: true);
+        }
+        catch { }
+    }
+
+    private async Task InstallIconsAsync(
+        IEnumerable<Card> cards,
+        Action<string, int, int, int> report,
+        CancellationToken ct)
     {
         var images = cards.Select(card => card.ImageFile).OfType<string>()
-            .Where(ValidIconName).Distinct(StringComparer.OrdinalIgnoreCase);
+            .Where(ValidIconName).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         Directory.CreateDirectory(IconsDirectory);
         var build = await ResolveBuildAsync(ct);
+        var total = images.Length;
+        if (total == 0)
+        {
+            report("DownloadingIcons", 97, 0, 0);
+            return;
+        }
+
+        var completed = 0;
+        var lastReportedPct = 30;
+        report("DownloadingIcons", 30, 0, total);
         await Parallel.ForEachAsync(images, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct },
             async (image, token) =>
             {
                 var destination = Path.Combine(IconsDirectory, image);
-                if (File.Exists(destination)) return;
                 try
                 {
-                    var url = $"https://ddragon.leagueoflegends.com/cdn/{build}/img/tft-augment/{Uri.EscapeDataString(image)}";
-                    var data = await Http.GetByteArrayAsync(url, token);
-                    if (data.Length > 0) await WriteIconAtomicAsync(destination, data, token);
+                    if (!File.Exists(destination))
+                    {
+                        var url = $"https://ddragon.leagueoflegends.com/cdn/{build}/img/tft-augment/{Uri.EscapeDataString(image)}";
+                        var data = await Http.GetByteArrayAsync(url, token);
+                        if (data.Length > 0) await WriteBytesAtomicAsync(destination, data, token);
+                    }
                 }
                 catch (HttpRequestException ex) { System.Diagnostics.Debug.WriteLine(ex); }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+                finally
+                {
+                    var done = Interlocked.Increment(ref completed);
+                    var pct = 30 + (int)Math.Round(66.0 * done / total);
+                    if (done == total || done % 5 == 0 || pct > lastReportedPct + 1)
+                    {
+                        Interlocked.Exchange(ref lastReportedPct, pct);
+                        report("DownloadingIcons", pct, done, total);
+                    }
+                }
             });
     }
 
@@ -207,6 +403,20 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
         if (!Directory.Exists(directory) || File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint)) return;
         File.Delete(catalogPath);
         File.Delete(catalogPath + ".download");
+        var dllPath = Path.Combine(directory, "OwlRec.Plugin.TftAugments.dll");
+        var manifestPath = Path.Combine(directory, "plugin-manifest.json");
+        var progressPath = Path.Combine(directory, ".install-progress.json");
+        try { if (File.Exists(dllPath)) File.Delete(dllPath); } catch { }
+        try { if (File.Exists(manifestPath)) File.Delete(manifestPath); } catch { }
+        try { if (File.Exists(progressPath)) File.Delete(progressPath); } catch { }
+        foreach (var leftover in Directory.EnumerateFiles(directory, "*.download"))
+        {
+            try { File.Delete(leftover); } catch { }
+        }
+        foreach (var leftover in Directory.EnumerateFiles(directory, "*.tmp"))
+        {
+            try { File.Delete(leftover); } catch { }
+        }
         var icons = Path.Combine(directory, "icons");
         if (Directory.Exists(icons) && !File.GetAttributes(icons).HasFlag(FileAttributes.ReparsePoint))
         {
@@ -252,13 +462,10 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
 
         for (var i = 0; i < cards.Length; i++)
         {
-            if (string.IsNullOrWhiteSpace(cards[i].Category))
+            cards[i] = cards[i] with
             {
-                cards[i] = cards[i] with
-                {
-                    Category = ClassifyCategory(cards[i].Id, cards[i].Name, cards[i].Description)
-                };
-            }
+                Category = ClassifyCategory(cards[i].Id, cards[i].Name, cards[i].Description)
+            };
         }
         return cards;
     }
@@ -288,7 +495,7 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
                 if (!IsInstalled) return null;
                 if (File.Exists(targetPath)) return targetPath;
                 Directory.CreateDirectory(IconsDirectory);
-                await WriteIconAtomicAsync(targetPath, bytes, ct);
+                await WriteBytesAtomicAsync(targetPath, bytes, ct);
             }
             finally
             {
@@ -307,23 +514,35 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
         }
     }
 
-    private static async Task WriteIconAtomicAsync(string path, byte[] bytes, CancellationToken ct)
+    private static async Task WriteBytesAtomicAsync(string targetPath, byte[] bytes, CancellationToken ct)
     {
-        var stagingPath = path + $".{Guid.NewGuid():N}.download";
+        var stagingPath = targetPath + $".{Guid.NewGuid():N}.download";
         try
         {
             await File.WriteAllBytesAsync(stagingPath, bytes, ct);
-            File.Move(stagingPath, path, overwrite: true);
+            File.Move(stagingPath, targetPath, overwrite: true);
         }
         finally
         {
-            File.Delete(stagingPath);
+            if (File.Exists(stagingPath)) File.Delete(stagingPath);
         }
     }
 
-    internal static string Normalize(string text) =>
-        string.Concat(text.Normalize(System.Text.NormalizationForm.FormKC)
-            .Where(character => char.IsLetterOrDigit(character) || character == '+')).ToLowerInvariant();
+    private static async Task WriteTextAtomicAsync(string targetPath, string text, CancellationToken ct)
+    {
+        var stagingPath = targetPath + $".{Guid.NewGuid():N}.download";
+        try
+        {
+            await File.WriteAllTextAsync(stagingPath, text, ct);
+            File.Move(stagingPath, targetPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(stagingPath)) File.Delete(stagingPath);
+        }
+    }
+
+    internal static string Normalize(string text) => TftAugmentText.Normalize(text);
 
     private async Task<Card[]> DownloadAllLocalesAsync(CancellationToken ct)
     {

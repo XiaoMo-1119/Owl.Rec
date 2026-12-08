@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using OwlRec.Core.Models;
+using OwlRec.Core.Plugins;
 
 namespace OwlRec.Core.Games;
 
@@ -89,7 +90,7 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
         {
             var anchorOffsets = clipEvents
                 .Where(ev => ev.EventType == TimelineEventType.Objective &&
-                             (TftAugmentReviewer.IsAugmentEvent(ev.Label) ||
+                             (TftAugmentEvents.IsAugmentEvent(ev.Label) ||
                               ev.Label.Contains("Stage", StringComparison.OrdinalIgnoreCase)))
                 .Select(ev => ev.OffsetSeconds)
                 .ToArray();
