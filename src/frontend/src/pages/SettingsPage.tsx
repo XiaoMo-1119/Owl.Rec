@@ -441,7 +441,26 @@ export function SettingsPage({
                   type="checkbox"
                   disabled={!settings.startWithWindows}
                   checked={settings.startMinimizedToTray}
-                  onChange={(e) => patch({ startMinimizedToTray: e.target.checked })}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    patch({ startMinimizedToTray: checked });
+                  }}
+                  className="w-4 h-4 accent-[#A6B0F2]"
+                />
+              </label>
+
+              <label className="md:col-span-2 card-hover-lift flex items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+                <div>
+                  <p className="font-semibold text-white">{t('settings.releaseWebViewOnTray')}</p>
+                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.releaseWebViewOnTrayDesc')}</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.releaseWebViewOnTray ?? false}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    patch({ releaseWebViewOnTray: checked });
+                  }}
                   className="w-4 h-4 accent-[#A6B0F2]"
                 />
               </label>

@@ -23,9 +23,12 @@ public sealed class WebBridgeService
     private readonly Action<double>? _previewSound;
     private readonly Action<int>? _previewToast;
     private readonly Action<string>? _openTftAugmentWindow;
+    private readonly Action? _requestHideToTray;
     private readonly object _viewsLock = new();
     private readonly List<(Window Window, CoreWebView2 WebView)> _secondaryViews = [];
     private volatile bool _primaryWindowActive = true;
+    private volatile bool _primarySuspended;
+    private volatile bool _missedUpdatesWhileSuspended;
     private (string DownloadedPath, bool IsInstaller, bool IsPatch, string Version)? _pendingUpdate;
     private CoreWebView2? _webView;
 
@@ -39,7 +42,8 @@ public sealed class WebBridgeService
         Action requestAppExit,
         Action<double>? previewSound = null,
         Action<int>? previewToast = null,
-        Action<string>? openTftAugmentWindow = null)
+        Action<string>? openTftAugmentWindow = null,
+        Action? requestHideToTray = null)
     {
         _orchestrator = orchestrator;
         _mediaServer = mediaServer;
@@ -51,6 +55,7 @@ public sealed class WebBridgeService
         _previewSound = previewSound;
         _previewToast = previewToast;
         _openTftAugmentWindow = openTftAugmentWindow;
+        _requestHideToTray = requestHideToTray;
 
         _orchestrator.StatusChanged += status =>
         {
@@ -87,13 +92,23 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.8";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.9";
     }
 
     public void Attach(CoreWebView2 webView)
     {
+        DetachPrimary();
         _webView = webView;
         _webView.WebMessageReceived += OnWebMessageReceived;
+    }
+
+    public void DetachPrimary()
+    {
+        if (_webView is { } current)
+        {
+            try { current.WebMessageReceived -= OnWebMessageReceived; } catch { }
+            _webView = null;
+        }
     }
 
     public void AttachSecondary(Window window, CoreWebView2 webView)
@@ -118,15 +133,37 @@ public sealed class WebBridgeService
     {
         var wasActive = _primaryWindowActive;
         _primaryWindowActive = active;
-        if (active && !wasActive)
+        if (active && !wasActive && !_primarySuspended)
         {
             PushEvent("status:updated", _orchestrator.GetStatusSnapshot());
         }
     }
 
+    public void SetPrimarySuspended(bool suspended)
+    {
+        _primarySuspended = suspended;
+        if (!suspended && _webView is not null)
+        {
+            PushEvent("status:updated", _orchestrator.GetStatusSnapshot());
+            if (_missedUpdatesWhileSuspended)
+            {
+                _missedUpdatesWhileSuspended = false;
+                PushEvent("settings:updated", _orchestrator.CurrentSettings);
+                PushEvent("window:resumed", new { refreshClips = true });
+            }
+        }
+    }
+
     public void PushEvent(string eventName, object? payload)
     {
-        var skipPrimary = string.Equals(eventName, "status:updated", StringComparison.Ordinal) && !_primaryWindowActive;
+        var skipPrimary = _primarySuspended ||
+            (string.Equals(eventName, "status:updated", StringComparison.Ordinal) && !_primaryWindowActive);
+        if (_primarySuspended &&
+            !string.Equals(eventName, "status:updated", StringComparison.Ordinal) &&
+            !string.Equals(eventName, "window:hidden", StringComparison.Ordinal))
+        {
+            _missedUpdatesWhileSuspended = true;
+        }
         (Window Window, CoreWebView2 WebView)[] secondaries;
         lock (_viewsLock)
         {
@@ -725,11 +762,18 @@ public sealed class WebBridgeService
 
             case "window:close":
             case "window:hideToTray":
-                senderWindow.Dispatcher.Invoke(() =>
+                if (ReferenceEquals(senderWindow, _window))
                 {
-                    if (ReferenceEquals(senderWindow, _window)) senderWindow.Hide();
-                    else senderWindow.Close();
-                });
+                    _ = _window.Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_requestHideToTray is not null) _requestHideToTray();
+                        else _window.Hide();
+                    });
+                }
+                else
+                {
+                    senderWindow.Dispatcher.Invoke(senderWindow.Close);
+                }
                 return new { ok = true };
 
             case "window:exitApp":

@@ -200,6 +200,19 @@ function MainApp() {
     tabRef.current = tab;
   }, [tab]);
 
+  const pauseAllMedia = useCallback(() => {
+    for (const el of document.querySelectorAll('video, audio')) {
+      const media = el as HTMLMediaElement;
+      try {
+        if (!media.paused) {
+          media.pause();
+        }
+      } catch {
+        // Ignore media elements already torn down.
+      }
+    }
+  }, []);
+
   // Block all browser zoom & irrelevant browser shortcuts (Ctrl+F, Ctrl+R, F5, Ctrl+P, etc.)
   useEffect(() => {
     const onWheel = (e: WheelEvent) => {
@@ -330,6 +343,18 @@ function MainApp() {
     const offCloseReq = bridge.on('window:closeRequested', () => {
       setCloseModalOpen(true);
     });
+    const offWindowHidden = bridge.on('window:hidden', pauseAllMedia);
+    const offWindowResumed = bridge.on<{ refreshClips?: boolean }>('window:resumed', (p) => {
+      if (p?.refreshClips) {
+        void reloadAllClips();
+      }
+    });
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        pauseAllMedia();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       active = false;
@@ -346,8 +371,11 @@ function MainApp() {
       offNavOpenTab();
       offSettingsUpdated();
       offCloseReq();
+      offWindowHidden();
+      offWindowResumed();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [loadChangelog, notify, reloadAllClips]);
+  }, [loadChangelog, notify, pauseAllMedia, reloadAllClips]);
 
   // Synchronous zero-latency filtering for instant search & tab switching
   const selectedSessionClips = useMemo(() => selectedSessionKey
@@ -470,12 +498,15 @@ function MainApp() {
 
   const handleRequestClose = () => {
     if (!settings) {
+      pauseAllMedia();
       void api.closeToTray();
       return;
     }
     if (settings.closeBehavior === 'HideToTray') {
+      pauseAllMedia();
       void api.closeToTray();
     } else if (settings.closeBehavior === 'ExitApp') {
+      pauseAllMedia();
       void api.exitApp();
     } else {
       setCloseModalOpen(true);
@@ -487,6 +518,7 @@ function MainApp() {
     if (remember && settings) {
       await handleSaveSettings({ ...settings, closeBehavior: action });
     }
+    pauseAllMedia();
     if (action === 'HideToTray') {
       void api.closeToTray();
     } else {

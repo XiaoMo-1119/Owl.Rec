@@ -411,4 +411,84 @@ public sealed class TftAugmentReviewTests
         // 4. Unhovered Hide click must return null instead of guessing
         Assert.Null(TftAugmentReviewer.EvaluatePreClickHoverAndFlash(flashHistory, [0, 0, 0], valid, 4));
     }
+
+    [Fact]
+    public void HideAndReopenClearsPrematurePickPreservesOptionsAndSelectsFinalPick()
+    {
+        var tracker = new TftAugmentRoundTracker("3-2", 40.0);
+        var cardA = new TftAugmentCatalog.Card("a", "Card A", "Desc A", "en_US", "a.png", "combat");
+        var cardB = new TftAugmentCatalog.Card("b", "Card B", "Desc B", "en_US", "b.png", "economy");
+        var cardC = new TftAugmentCatalog.Card("c", "Card C", "Desc C", "en_US", "c.png", "item");
+        var rerolledD = new TftAugmentCatalog.Card("d", "Card D", "Desc D", "en_US", "d.png", "emblem");
+
+        // 1. Initial augment screen shown at t=40.0..43.0 before player clicks Hide.
+        tracker.ObserveOptions([cardA, cardB, cardC], 40.0, [false, false, false]);
+        tracker.ObserveOptions([cardA, cardB, cardC], 43.0, [true, true, true]);
+        Assert.Equal(43.0, tracker.LastOfferTime);
+
+        // 2. Spurious selection evidence observed right after Hide (before player actually picks).
+        Assert.True(tracker.ObserveSelectionEvidence(cardA, 44.2, fromText: false, score: 0.48));
+        Assert.Equal("Card A", tracker.GetResult().Selected?.Name);
+
+        // 3. Player clicks Show at t=52.0 (same cards still on board) -> clears premature pick with zero phantom rerolls.
+        tracker.ObserveOptions([cardA, cardB, cardC], 52.0, [true, true, true]);
+        Assert.Null(tracker.GetResult().Selected);
+        Assert.Equal(52.0, tracker.LastOfferTime);
+
+        // 4. Player rerolls slot 1 to Card D and picks Card D.
+        tracker.ObserveOptions([cardA, rerolledD, cardC], 53.0, [true, false, true]);
+        tracker.ObserveOptions([cardA, rerolledD, cardC], 53.3, [true, false, true]);
+        Assert.True(tracker.TrySelectSlot(1, 55.2));
+
+        var result = tracker.GetResult();
+        Assert.Equal("Card B", result.Slots[1].Initial?.Name);
+        Assert.Equal("Card D", Assert.Single(result.Slots[1].Replacements).Name);
+        Assert.Empty(result.Slots[0].Replacements);
+        Assert.Equal("Card D", result.Selected?.Name);
+    }
+
+    [Fact]
+    public void ReopenWaitHelpersThrottleAndExpireCleanlyAfterGraceWindow()
+    {
+        Assert.False(TftAugmentReviewer.ShouldStopWaitingForReopen(null, 100.0));
+        Assert.False(TftAugmentReviewer.ShouldStopWaitingForReopen(40.0, 95.0));
+        Assert.True(TftAugmentReviewer.ShouldStopWaitingForReopen(40.0, 95.1));
+
+        // Immediate post-close selection window (<= 4.5s): never skip
+        Assert.False(TftAugmentReviewer.ShouldSkipIdleReopenCheck(40.0, 44.0, 1));
+        Assert.False(TftAugmentReviewer.ShouldSkipIdleReopenCheck(40.0, 44.0, 2));
+
+        // 4.5s .. 25s: 3 fps (even frames only)
+        Assert.False(TftAugmentReviewer.ShouldSkipIdleReopenCheck(40.0, 50.0, 0));
+        Assert.True(TftAugmentReviewer.ShouldSkipIdleReopenCheck(40.0, 50.0, 1));
+
+        // 25s .. 55s: 2 fps (every 3rd frame)
+        Assert.False(TftAugmentReviewer.ShouldSkipIdleReopenCheck(40.0, 70.0, 3));
+        Assert.True(TftAugmentReviewer.ShouldSkipIdleReopenCheck(40.0, 70.0, 4));
+    }
+
+    [Fact]
+    public void TryMatchClickHintRejectsBoardClicksTooFarAfterClose()
+    {
+        var tracker = new TftAugmentRoundTracker("2-1", 10);
+        var cardA = new TftAugmentCatalog.Card("a", "Card A", "Desc A", "en_US", "a.png");
+        var cardB = new TftAugmentCatalog.Card("b", "Card B", "Desc B", "en_US", "b.png");
+        var cardC = new TftAugmentCatalog.Card("c", "Card C", "Desc C", "en_US", "c.png");
+        tracker.ObserveOptions([cardA, cardB, cardC], 10.0, [false, false, false]);
+        tracker.ObserveOptions([cardA, cardB, cardC], 10.2, [false, false, false]);
+
+        var baseUtc = DateTimeOffset.UtcNow;
+        var postCloseBoardClick = new List<TftAugmentClickHint>
+        {
+            new(2, 12.35, baseUtc.AddSeconds(12.35))
+        };
+        Assert.False(TftAugmentReviewer.TryMatchClickHint(postCloseBoardClick, 12.0, tracker));
+
+        var validPickNearClose = new List<TftAugmentClickHint>
+        {
+            new(2, 12.10, baseUtc.AddSeconds(12.10))
+        };
+        Assert.True(TftAugmentReviewer.TryMatchClickHint(validPickNearClose, 12.0, tracker));
+        Assert.Equal("Card C", tracker.GetResult().Selected?.Name);
+    }
 }

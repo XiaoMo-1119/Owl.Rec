@@ -456,6 +456,7 @@ public sealed class AppSettings
     public bool AutoCleanStorage { get; set; } = true;
     public bool StartWithWindows { get; set; } = false;
     public bool StartMinimizedToTray { get; set; } = true;
+    public bool ReleaseWebViewOnTray { get; set; } = false;
     public bool EnableSoundFeedback { get; set; } = true;
     public double SoundFeedbackVolume { get; set; } = 0.8;
     public bool EnableToastOverlay { get; set; } = true;

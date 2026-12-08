@@ -1,9 +1,11 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 using OwlRec.App.Overlay;
 using OwlRec.App.Services;
 using OwlRec.Core.Models;
@@ -39,10 +41,15 @@ public partial class MainWindow : Window
     private readonly ToastWindow _automaticToastWindow;
     private readonly ModePickerWindow _modePickerWindow;
     private readonly WebBridgeService _bridge;
+    private WebView2? _webView;
     private TftAugmentReviewWindow? _tftAugmentReviewWindow;
     private GlobalHotkeyService? _hotkeys;
     private HwndSource? _hwndSource;
     private bool _isExiting;
+    private bool _isHiddenToTray;
+    private bool _isWebViewInitializing;
+    private int _webViewGeneration;
+    private string? _pendingNavTab;
     private bool _isWebFullscreen;
     private WindowState _restoreStateBeforeFullscreen = WindowState.Normal;
     private Rect _restoreBoundsBeforeFullscreen = Rect.Empty;
@@ -105,7 +112,8 @@ public partial class MainWindow : Window
                 };
                 ShowOverlayToast(_toastWindow, title, subtitle, "info", scale);
             }),
-            OpenTftAugmentReviewWindow);
+            OpenTftAugmentReviewWindow,
+            HideToTray);
 
         _orchestrator.StatusChanged += OnStatusChanged;
         _orchestrator.ToastRequested += OnToastRequested;
@@ -113,12 +121,8 @@ public partial class MainWindow : Window
         _orchestrator.ModePromptRequested += OnModePromptRequested;
         _orchestrator.ModePromptDismissed += OnModePromptDismissed;
 
-        _trayService.OpenRequested += () => Dispatcher.BeginInvoke(RestoreFromTray);
-        _trayService.SettingsRequested += () => Dispatcher.BeginInvoke(() =>
-        {
-            RestoreFromTray();
-            _bridge.PushEvent("nav:openTab", new { tab = "settings-general" });
-        });
+        _trayService.OpenRequested += () => Dispatcher.BeginInvoke(() => RestoreFromTray());
+        _trayService.SettingsRequested += () => Dispatcher.BeginInvoke(() => RestoreFromTray("settings-general"));
         _trayService.SaveReplayRequested += () =>
         {
             var snap = _orchestrator.GetStatusSnapshot();
@@ -139,6 +143,7 @@ public partial class MainWindow : Window
 
         if (startMinimized)
         {
+            _isHiddenToTray = true;
             ShowInTaskbar = false;
             WindowState = WindowState.Minimized;
             Hide();
@@ -425,7 +430,7 @@ public partial class MainWindow : Window
         }
         else if (WmShowOwlRec != 0 && (uint)msg == WmShowOwlRec)
         {
-            Dispatcher.BeginInvoke(RestoreFromTray);
+            Dispatcher.BeginInvoke(() => RestoreFromTray());
             handled = true;
         }
 
@@ -452,55 +457,18 @@ public partial class MainWindow : Window
         Marshal.StructureToPtr(mmi, lParam, true);
     }
 
+    internal static CoreWebView2EnvironmentOptions CreateWebViewEnvironmentOptions() =>
+        new("--disable-extensions --disable-component-update --disable-features=msSmartScreenProtection,Translate,OptimizationHints,msEdgeOnRamp");
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         try
         {
             EnsureHotkeysInitialized();
             await EnsureBackendInitializedAsync();
-
-            var env = await CoreWebView2Environment.CreateAsync(null, _paths.WebView2DataDir);
-            await WebView.EnsureCoreWebView2Async(env);
-
-            WebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
-            WebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
-            WebView.CoreWebView2.Settings.IsZoomControlEnabled = false;
-            WebView.CoreWebView2.Settings.IsPinchZoomEnabled = false;
-            WebView.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = false;
-#if !DEBUG
-            WebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
-#endif
-            WebView.CoreWebView2.ContainsFullScreenElementChanged += OnWebViewFullScreenChanged;
-            ApplyZoomFactor(_orchestrator.CurrentSettings.UiZoomPercent, resizeWindow: false);
-            if (_restoreMaximizedOnLoad)
+            if (!_isHiddenToTray)
             {
-                _restoreMaximizedOnLoad = false;
-                WindowState = WindowState.Maximized;
-            }
-            _windowBoundsReady = true;
-            _bridge.Attach(WebView.CoreWebView2);
-
-            var devUrl = Environment.GetEnvironmentVariable("OWLREC_DEV_URL");
-            if (!string.IsNullOrWhiteSpace(devUrl))
-            {
-                WebView.CoreWebView2.Navigate(devUrl);
-            }
-            else
-            {
-                var wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
-                if (Directory.Exists(wwwroot))
-                {
-                    WebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                        "app.owlrec.local",
-                        wwwroot,
-                        CoreWebView2HostResourceAccessKind.Allow);
-                    WebView.CoreWebView2.Navigate("https://app.owlrec.local/index.html");
-                }
-                else
-                {
-                    WebView.NavigateToString(
-                        "<html><body style='background:#0A0B0E;color:#F4F5F7;font-family:sans-serif;padding:40px'><h2>Owl.Rec 前端尚未建置</h2><p>請先執行 scripts/build-release.ps1 或 scripts/dev.ps1。</p></body></html>");
-                }
+                await EnsureWebViewMountedAsync();
             }
         }
         catch (Exception ex)
@@ -513,10 +481,126 @@ public partial class MainWindow : Window
         }
     }
 
+    private async Task EnsureWebViewMountedAsync()
+    {
+        if (_isExiting || _isHiddenToTray) return;
+
+        if (_webView?.CoreWebView2 is { } existingCore)
+        {
+            try { existingCore.IsMuted = false; } catch { }
+            ApplyZoomFactor(_orchestrator.CurrentSettings.UiZoomPercent, resizeWindow: false);
+            if (_pendingNavTab is { } pending)
+            {
+                _pendingNavTab = null;
+                _bridge.PushEvent("nav:openTab", new { tab = pending });
+            }
+            return;
+        }
+
+        if (_isWebViewInitializing) return;
+        _isWebViewInitializing = true;
+        var gen = ++_webViewGeneration;
+        WebView2? webView = null;
+
+        try
+        {
+            await EnsureBackendInitializedAsync();
+            if (_isExiting || _isHiddenToTray || gen != _webViewGeneration) return;
+
+            webView = new WebView2
+            {
+                DefaultBackgroundColor = System.Drawing.Color.FromArgb(0xFF, 0x08, 0x0B, 0x13)
+            };
+            _webView = webView;
+            RootBorder.Child = webView;
+
+            var env = await CoreWebView2Environment.CreateAsync(
+                null,
+                _paths.WebView2DataDir,
+                CreateWebViewEnvironmentOptions());
+            await webView.EnsureCoreWebView2Async(env);
+
+            if (_isExiting || _isHiddenToTray || gen != _webViewGeneration)
+            {
+                if (ReferenceEquals(RootBorder.Child, webView)) RootBorder.Child = null;
+                if (ReferenceEquals(_webView, webView)) _webView = null;
+                try { webView.Dispose(); } catch { }
+                return;
+            }
+
+            webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+            webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            webView.CoreWebView2.Settings.IsZoomControlEnabled = false;
+            webView.CoreWebView2.Settings.IsPinchZoomEnabled = false;
+            webView.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = false;
+#if !DEBUG
+            webView.CoreWebView2.Settings.AreDevToolsEnabled = false;
+#endif
+            webView.CoreWebView2.ContainsFullScreenElementChanged += OnWebViewFullScreenChanged;
+            webView.CoreWebView2.NavigationCompleted += OnWebViewNavigationCompleted;
+            ApplyZoomFactor(_orchestrator.CurrentSettings.UiZoomPercent, resizeWindow: false);
+            if (_restoreMaximizedOnLoad)
+            {
+                _restoreMaximizedOnLoad = false;
+                WindowState = WindowState.Maximized;
+            }
+            _windowBoundsReady = true;
+            _bridge.Attach(webView.CoreWebView2);
+
+            var devUrl = Environment.GetEnvironmentVariable("OWLREC_DEV_URL");
+            if (!string.IsNullOrWhiteSpace(devUrl))
+            {
+                webView.CoreWebView2.Navigate(devUrl);
+            }
+            else
+            {
+                var wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+                if (Directory.Exists(wwwroot))
+                {
+                    webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                        "app.owlrec.local",
+                        wwwroot,
+                        CoreWebView2HostResourceAccessKind.Allow);
+                    webView.CoreWebView2.Navigate("https://app.owlrec.local/index.html");
+                }
+                else
+                {
+                    webView.NavigateToString(
+                        "<html><body style='background:#0A0B0E;color:#F4F5F7;font-family:sans-serif;padding:40px'><h2>Owl.Rec 前端尚未建置</h2><p>請先執行 scripts/build-release.ps1 或 scripts/dev.ps1。</p></body></html>");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (webView is not null && ReferenceEquals(_webView, webView))
+            {
+                if (ReferenceEquals(RootBorder.Child, webView)) RootBorder.Child = null;
+                _webView = null;
+                try { webView.Dispose(); } catch { }
+            }
+            System.Windows.MessageBox.Show(
+                $"Owl.Rec 初始化失敗：{ex.Message}\n請確認系統已安裝 Microsoft Edge WebView2 Runtime。",
+                "Owl.Rec",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+        finally
+        {
+            _isWebViewInitializing = false;
+        }
+    }
+
+    private void OnWebViewNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+    {
+        if (!e.IsSuccess || _pendingNavTab is not { } pending) return;
+        _pendingNavTab = null;
+        _bridge.PushEvent("nav:openTab", new { tab = pending });
+    }
+
     private void OnWebViewFullScreenChanged(object? sender, object e)
     {
-        if (WebView.CoreWebView2 is null) return;
-        var enterFullscreen = WebView.CoreWebView2.ContainsFullScreenElement;
+        if (_webView?.CoreWebView2 is null) return;
+        var enterFullscreen = _webView.CoreWebView2.ContainsFullScreenElement;
         if (enterFullscreen == _isWebFullscreen) return;
 
         Dispatcher.BeginInvoke(() =>
@@ -603,7 +687,7 @@ public partial class MainWindow : Window
 
     private void ApplyZoomFactor(int zoomPercent, bool resizeWindow = false)
     {
-        if (WebView.CoreWebView2 is null) return;
+        if (_webView?.CoreWebView2 is null) return;
         var clamped = Math.Clamp((int)(Math.Round(zoomPercent / 25.0) * 25), 50, 300);
         var scale = clamped / 100.0;
 
@@ -653,7 +737,7 @@ public partial class MainWindow : Window
                 MinHeight = Math.Min(MinHeight, targetHDip);
 
                 SetWindowPos(hwnd, IntPtr.Zero, targetLeftPx, targetTopPx, targetWPx, targetHPx, SWP_NOZORDER | SWP_NOACTIVATE);
-                WebView.ZoomFactor = scale;
+                _webView.ZoomFactor = scale;
                 MinWidth = newMinW;
                 MinHeight = newMinH;
             }
@@ -666,7 +750,7 @@ public partial class MainWindow : Window
 
                 MinWidth = Math.Min(MinWidth, targetWDip);
                 MinHeight = Math.Min(MinHeight, targetHDip);
-                WebView.ZoomFactor = scale;
+                _webView.ZoomFactor = scale;
 
                 Left = Math.Clamp(centerX - targetWDip / 2.0, workDip.Left + 8, Math.Max(workDip.Left + 8, workDip.Right - targetWDip - 8));
                 Top = Math.Clamp(centerY - targetHDip / 2.0, workDip.Top + 8, Math.Max(workDip.Top + 8, workDip.Bottom - targetHDip - 8));
@@ -681,7 +765,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            WebView.ZoomFactor = scale;
+            _webView.ZoomFactor = scale;
             MinWidth = newMinW;
             MinHeight = newMinH;
         }
@@ -847,8 +931,17 @@ public partial class MainWindow : Window
         });
     }
 
-    public void RestoreFromTray()
+    public void RestoreFromTray() => RestoreFromTray(null);
+
+    public void RestoreFromTray(string? navTab)
     {
+        _webViewGeneration++;
+        _isHiddenToTray = false;
+        if (navTab is not null)
+        {
+            _pendingNavTab = navTab;
+        }
+
         ShowInTaskbar = true;
         if (!IsVisible)
         {
@@ -867,6 +960,129 @@ public partial class MainWindow : Window
         {
             SetForegroundWindow(hwnd);
         }
+
+        if (_webView is { } wv && wv.CoreWebView2 is { } core)
+        {
+            wv.Visibility = Visibility.Visible;
+            try { core.Resume(); } catch { }
+            try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; } catch { }
+            try { core.IsMuted = false; } catch { }
+            _bridge.SetPrimarySuspended(false);
+            UpdateBridgeWindowVisibility();
+            ApplyZoomFactor(_orchestrator.CurrentSettings.UiZoomPercent, resizeWindow: false);
+            if (_pendingNavTab is { } pending)
+            {
+                _pendingNavTab = null;
+                _bridge.PushEvent("nav:openTab", new { tab = pending });
+            }
+        }
+        else
+        {
+            _bridge.SetPrimarySuspended(false);
+            UpdateBridgeWindowVisibility();
+            _ = EnsureWebViewMountedAsync();
+        }
+    }
+
+    public void HideToTray()
+    {
+        var gen = ++_webViewGeneration;
+        _isHiddenToTray = true;
+        if (_isWebFullscreen)
+        {
+            _isWebFullscreen = false;
+            Topmost = false;
+        }
+        PersistWindowBoundsNow();
+
+        if (_webView?.CoreWebView2 is { } core)
+        {
+            _bridge.PushEvent("window:hidden", null);
+            try { _ = core.ExecuteScriptAsync("document.querySelectorAll('video,audio').forEach(m=>{try{m.pause();}catch{}});"); } catch { }
+            try { core.IsMuted = true; } catch { }
+        }
+
+        Hide();
+        ShowInTaskbar = false;
+        UpdateBridgeWindowVisibility();
+
+        if (_orchestrator.CurrentSettings.ReleaseWebViewOnTray)
+        {
+            ReleaseWebView();
+        }
+        else
+        {
+            _ = SuspendWebViewInTrayAsync(gen);
+        }
+    }
+
+    private async Task SuspendWebViewInTrayAsync(int gen)
+    {
+        try
+        {
+            await Task.Delay(150);
+        }
+        catch
+        {
+            return;
+        }
+
+        if (_isExiting || !_isHiddenToTray || gen != _webViewGeneration) return;
+
+        if (_webView is { } wv && wv.CoreWebView2 is { } core)
+        {
+            _bridge.SetPrimarySuspended(true);
+            wv.Visibility = Visibility.Hidden;
+            try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; } catch { }
+            try { await core.TrySuspendAsync(); } catch { }
+
+            if (_isExiting || !_isHiddenToTray || gen != _webViewGeneration)
+            {
+                wv.Visibility = Visibility.Visible;
+                try { core.Resume(); } catch { }
+                try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; } catch { }
+                try { core.IsMuted = false; } catch { }
+                _bridge.SetPrimarySuspended(false);
+                return;
+            }
+        }
+
+        try
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, false);
+            using var proc = Process.GetCurrentProcess();
+            EmptyWorkingSet(proc.Handle);
+        }
+        catch { }
+    }
+
+    private void ReleaseWebView()
+    {
+        _webViewGeneration++;
+        _bridge.SetPrimarySuspended(false);
+        _bridge.DetachPrimary();
+        if (_webView is { } wv)
+        {
+            if (wv.CoreWebView2 is { } core)
+            {
+                try { core.ContainsFullScreenElementChanged -= OnWebViewFullScreenChanged; } catch { }
+                try { core.NavigationCompleted -= OnWebViewNavigationCompleted; } catch { }
+            }
+            if (ReferenceEquals(RootBorder.Child, wv))
+            {
+                RootBorder.Child = null;
+            }
+            try { wv.Dispose(); } catch { }
+            _webView = null;
+        }
+
+        try
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, false);
+            using var proc = Process.GetCurrentProcess();
+            EmptyWorkingSet(proc.Handle);
+        }
+        catch { }
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -881,11 +1097,14 @@ public partial class MainWindow : Window
                     ExitApplication();
                     break;
                 case CloseWindowBehavior.HideToTray:
-                    Hide();
+                    HideToTray();
                     break;
                 default:
                     RestoreFromTray();
-                    _bridge.PushEvent("window:closeRequested", null);
+                    if (_webView?.CoreWebView2 is not null)
+                    {
+                        _bridge.PushEvent("window:closeRequested", null);
+                    }
                     break;
             }
             return;
@@ -904,6 +1123,7 @@ public partial class MainWindow : Window
         _automaticToastWindow.Close();
         _modePickerWindow.Close();
         _tftAugmentReviewWindow?.Close();
+        ReleaseWebView();
         await _mediaServer.DisposeAsync();
         await _orchestrator.DisposeAsync();
         System.Windows.Application.Current.Shutdown();
@@ -935,6 +1155,9 @@ public partial class MainWindow : Window
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("psapi.dll", SetLastError = true)]
+    private static extern bool EmptyWorkingSet(IntPtr hProcess);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT

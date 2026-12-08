@@ -90,7 +90,10 @@ public partial class TftAugmentReviewWindow : Window
     {
         try
         {
-            var env = await CoreWebView2Environment.CreateAsync(null, _paths.WebView2DataDir);
+            var env = await CoreWebView2Environment.CreateAsync(
+                null,
+                _paths.WebView2DataDir,
+                MainWindow.CreateWebViewEnvironmentOptions());
             await WebView.EnsureCoreWebView2Async(env);
 
             WebView.CoreWebView2.Settings.IsStatusBarEnabled = false;

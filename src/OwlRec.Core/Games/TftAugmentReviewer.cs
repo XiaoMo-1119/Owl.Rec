@@ -15,6 +15,7 @@ internal static class TftAugmentReviewer
     private const int ScanPostRollSeconds = 180;
     private const int SampleRate = 6;
     private const int SelectionSampleRate = 20;
+    internal const double ReopenGraceSeconds = 55.0;
     private const int CropX = 300;
     private const int CropY = 132;
     private const int CropWidth = 1320;
@@ -580,6 +581,21 @@ internal static class TftAugmentReviewer
                 var currentFrameIndex = frameIndex++;
                 onOffset?.Invoke(offset);
 
+                // After offers were seen, stop waiting once ReopenGraceSeconds elapses after the last visible offer.
+                if (tracker.HasAnyObservedOffers && ShouldStopWaitingForReopen(tracker.LastOfferTime, offset))
+                {
+                    break;
+                }
+
+                // While waiting outside the immediate post-close selection window for a potential Hide -> Show reopen,
+                // throttle OCR checks cleanly (3 fps up to 25s, 2 fps up to 55s) instead of returning prematurely.
+                if (tracker.HasAnyObservedOffers &&
+                    !tracker.CanObserveSelection(offset) &&
+                    ShouldSkipIdleReopenCheck(tracker.LastOfferTime, offset, currentFrameIndex))
+                {
+                    continue;
+                }
+
                 var visible = false;
                 if (selectedEngine is { } current)
                 {
@@ -629,49 +645,6 @@ internal static class TftAugmentReviewer
                     selectedCatalogLocale = sibling;
                 }
                 activeCatalog = catalog;
-
-                if (!visible && tracker.SelectionSettled(offset))
-                {
-                    return new FrameScanSession(active, activeCatalog, preClickIcons, preClickPanels, lastRefinedOfferTime);
-                }
-
-                if (!visible &&
-                    tracker.GetResult().Selected is null &&
-                    tracker.HasAnyObservedOffers &&
-                    tracker.LastOfferTime is { } lo &&
-                    offset - lo >= 2.2 &&
-                    lastRefinedOfferTime != lo)
-                {
-                    lastRefinedOfferTime = lo;
-                    tracker.FinalizeSelection();
-                    if (tracker.GetResult().Selected is not null)
-                    {
-                        return new FrameScanSession(active, activeCatalog, preClickIcons, preClickPanels, lastRefinedOfferTime);
-                    }
-
-                    var microStart = Math.Max(start, lo - 3.0);
-                    var microEnd = Math.Min(end, lo + 4.0);
-                    if (microEnd > microStart + 0.15)
-                    {
-                        onRefine?.Invoke();
-                        await AnalyzeSelectionWindowAsync(
-                            file,
-                            ffmpeg,
-                            microStart,
-                            microEnd,
-                            active,
-                            activeCatalog,
-                            preClickIcons,
-                            preClickPanels,
-                            tracker,
-                            clickHints,
-                            ct);
-                        if (tracker.GetResult().Selected is not null)
-                        {
-                            return new FrameScanSession(active, activeCatalog, preClickIcons, preClickPanels, lastRefinedOfferTime);
-                        }
-                    }
-                }
 
                 if (visible)
                 {
@@ -869,6 +842,18 @@ internal static class TftAugmentReviewer
         double[] LocalMotion,
         bool[] RerollTransition);
 
+    internal static bool ShouldStopWaitingForReopen(double? lastOfferTime, double offset) =>
+        lastOfferTime is { } lo && offset - lo > ReopenGraceSeconds;
+
+    internal static bool ShouldSkipIdleReopenCheck(double? lastOfferTime, double offset, int frameIndex)
+    {
+        if (lastOfferTime is not { } lo) return false;
+        var elapsed = offset - lo;
+        if (elapsed <= 4.5) return false;
+        if (elapsed <= 25.0) return frameIndex % 2 != 0;
+        return frameIndex % 3 != 0;
+    }
+
     internal static bool TryMatchClickHint(
         IReadOnlyList<TftAugmentClickHint>? hints,
         double closeTime,
@@ -878,7 +863,7 @@ internal static class TftAugmentReviewer
 
         var match = hints
             .Where(h => h.OffsetSeconds >= closeTime - 1.25 &&
-                        h.OffsetSeconds <= closeTime + 0.55 &&
+                        h.OffsetSeconds <= closeTime + 0.20 &&
                         tracker.CurrentSlotCardId(h.Slot) is not null)
             .OrderBy(h => Math.Abs(h.OffsetSeconds - (closeTime - 0.10)))
             .ThenByDescending(h => h.OffsetSeconds)
