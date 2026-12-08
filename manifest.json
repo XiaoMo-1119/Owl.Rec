@@ -1,5 +1,5 @@
 {
-  "version": "2.9.21",
+  "version": "2.9.22",
   "baseUrl": "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/payload/",
   "files": [
     {
@@ -214,23 +214,23 @@
     },
     {
       "path": "OwlRec.Core.dll",
-      "size": 1014272,
-      "sha256": "C26A5148A1F2CF464EC404DB8D646AF14C6BD1C5A9E0583DFBBD6CF748B4189A"
+      "size": 1047552,
+      "sha256": "A799205DEE5FB972A1DE7E258AF8C0C3A8040E8F87AA15BB90330E637F485D6C"
     },
     {
       "path": "OwlRec.deps.json",
       "size": 51274,
-      "sha256": "825FC6255DEF42155062EC95E539BC9B60677355EE7E5F7AA49EC5B1123DE354"
+      "sha256": "A43E8E9D95BF3E2FB056A2D5C5DB5D19941C849A9A01555F913DE00CBE3FBA53"
     },
     {
       "path": "OwlRec.dll",
-      "size": 358400,
-      "sha256": "B36D6DA9FAF51DC46387C3D63A122582E8EDB80E431FE33EC515B654BCD39EE0"
+      "size": 358912,
+      "sha256": "A8EFF63BF81AC8CE909C405367FAD9C6E95E72FA7B6D993662A19DCB5A71483D"
     },
     {
       "path": "OwlRec.exe",
       "size": 224768,
-      "sha256": "9E68777FBFC3A85F63A321D3B2674AFB85B5F666A71CE3D8D24851337054A2A4"
+      "sha256": "F15D9932717917D20DF7CF14ACBB2CD06B16721CC187B795CA0FEF903FC73C66"
     },
     {
       "path": "OwlRec.runtimeconfig.json",
@@ -1370,7 +1370,7 @@
     {
       "path": "wwwroot/index.html",
       "size": 1012,
-      "sha256": "5384E2D4019DBE8E5BC4877C91F351B8AADB7D59C09FFF85D124A723E5DBF8DF"
+      "sha256": "0F5F885869DE776E3A50BC25A72DDF7AF4BFCA4DCFFE6BD88C368F316179CBB8"
     },
     {
       "path": "wwwroot/owlrec-logo.png",
@@ -1378,14 +1378,14 @@
       "sha256": "93EE7622B008677A610BFE63ACE41ABB37648DE7FADE0731D58192548B6F7D98"
     },
     {
-      "path": "wwwroot/assets/index-BnCEROb3.js",
-      "size": 702239,
-      "sha256": "D71B7B7D9FEA9EAD5057FD77F4C9EB87529A251D6B70348A212DF5640574F961"
+      "path": "wwwroot/assets/index-D51R49Uo.js",
+      "size": 714493,
+      "sha256": "E688003D55C04C69D921AC7E24B3A958671B418B3C81739FB7450A9E7040E529"
     },
     {
-      "path": "wwwroot/assets/index-PBjNpxDg.css",
-      "size": 117763,
-      "sha256": "894D6EA6F5E85CAB22A3E66922EE114B23409BA56C789A44DBF4ACE688811D0D"
+      "path": "wwwroot/assets/index-zfN-MfmH.css",
+      "size": 119315,
+      "sha256": "1C9980BA65CDFC00F1B337972DE22FD589DC93C45C76657D4AAE293BBD8A77E6"
     },
     {
       "path": "zh-Hans/Microsoft.VisualBasic.Forms.resources.dll",
