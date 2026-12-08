@@ -620,4 +620,79 @@ public sealed class TftAugmentReviewTests
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void ActivePluginPathsPrefersVerifiedNewerUserCacheOverInstallDir()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"owlrec_plugincache_{Guid.NewGuid():N}");
+        var installDir = Path.Combine(tempRoot, "install", "tft-augments");
+        var cacheDir = Path.Combine(tempRoot, "cache");
+        Directory.CreateDirectory(installDir);
+        try
+        {
+            var catalog = new TftAugmentCatalog(Path.Combine(installDir, "catalog-19.1.json"), userCacheDir: cacheDir);
+            var oldBytes = "old-plugin-v2913"u8.ToArray();
+            var oldSha = Convert.ToHexString(SHA256.HashData(oldBytes));
+            File.WriteAllBytes(catalog.PluginDllPath, oldBytes);
+            File.WriteAllText(catalog.PluginManifestPath, JsonSerializer.Serialize(
+                new TftPluginManifest("2.9.13", "OwlRec.Plugin.TftAugments.dll", oldBytes.Length, oldSha),
+                OwlJsonOptions.Default));
+
+            // Without cache, resolves install dir
+            Assert.Equal(catalog.PluginDllPath, catalog.GetActivePluginPaths().DllPath);
+
+            // With verified newer user-cache plugin, resolves user-cache dir
+            var cachePluginDir = Path.GetDirectoryName(catalog.CachePluginDllPath)!;
+            Directory.CreateDirectory(cachePluginDir);
+            var newBytes = "new-plugin-v2915"u8.ToArray();
+            var newSha = Convert.ToHexString(SHA256.HashData(newBytes));
+            File.WriteAllBytes(catalog.CachePluginDllPath, newBytes);
+            File.WriteAllText(catalog.CachePluginManifestPath, JsonSerializer.Serialize(
+                new TftPluginManifest("2.9.15", "OwlRec.Plugin.TftAugments.dll", newBytes.Length, newSha),
+                OwlJsonOptions.Default));
+
+            Assert.Equal(catalog.CachePluginDllPath, catalog.GetActivePluginPaths().DllPath);
+
+            // Tampered user-cache plugin must be rejected and fall back to install dir
+            File.WriteAllBytes(catalog.CachePluginDllPath, "tampered"u8.ToArray());
+            Assert.Equal(catalog.PluginDllPath, catalog.GetActivePluginPaths().DllPath);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TftReviewModelsJsonRoundTripWithBinaryCompatibleOverloads()
+    {
+        var legacyCard = new TftShopCard(1, "Ahri", 4, true);
+        var legacyHit = new TftStarHit("Ahri", 2, 4, 420.5, "live");
+        var legacyRound = new TftShopRound(
+            "4-2", 410.0, 8, 52, 12, 10, 20, 40, true,
+            [new TftShopSnapshot(412.0, 40, 1, false, [legacyCard])],
+            [legacyHit]);
+        var legacyChamp = new TftChampionInfo("TFT_Ahri", "Ahri", 4, "en_US", "TFT_Ahri.png");
+        var review = new TftAugmentReview(
+            "Ready",
+            [],
+            [legacyRound],
+            [new TftFinalTrait("Set_Trait", "Arcanist", 4, 2, 6, 900.0, "both", "arcanist.png")]);
+
+        var json = JsonSerializer.Serialize(review, OwlJsonOptions.Default);
+        var roundTripped = JsonSerializer.Deserialize<TftAugmentReview>(json, OwlJsonOptions.Default);
+
+        Assert.NotNull(roundTripped);
+        Assert.Equal("Ready", roundTripped.State);
+        Assert.Single(roundTripped.ShopRounds!);
+        Assert.Equal("Ahri", roundTripped.ShopRounds![0].Snapshots[0].Cards[0].Name);
+        Assert.Equal("Ahri", roundTripped.ShopRounds![0].StarHits[0].UnitName);
+        Assert.Single(roundTripped.FinalTraits!);
+        Assert.Equal("Arcanist", roundTripped.FinalTraits![0].Name);
+
+        var champJson = JsonSerializer.Serialize(legacyChamp, OwlJsonOptions.Default);
+        var champBack = JsonSerializer.Deserialize<TftChampionInfo>(champJson, OwlJsonOptions.Default);
+        Assert.NotNull(champBack);
+        Assert.Equal("TFT_Ahri", champBack.Id);
+    }
 }

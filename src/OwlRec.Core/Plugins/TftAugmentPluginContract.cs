@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using OwlRec.Core.Models;
 
 namespace OwlRec.Core.Plugins;
@@ -20,14 +21,39 @@ public sealed record TftTraitCatalogItem(
     string? IconUrl = null,
     IReadOnlyList<TftTraitBreakpoint>? Breakpoints = null);
 
-public sealed record TftChampionInfo(
-    string Id,
-    string Name,
-    int Cost,
-    string Locale,
-    string? ImageFile = null,
-    IReadOnlyList<string>? Traits = null,
-    string? IconUrl = null);
+public sealed record TftChampionInfo
+{
+    [JsonConstructor]
+    public TftChampionInfo(
+        string Id,
+        string Name,
+        int Cost,
+        string Locale,
+        string? ImageFile = null,
+        IReadOnlyList<string>? Traits = null,
+        string? IconUrl = null)
+    {
+        this.Id = Id;
+        this.Name = Name;
+        this.Cost = Cost;
+        this.Locale = Locale;
+        this.ImageFile = ImageFile;
+        this.Traits = Traits;
+        this.IconUrl = IconUrl;
+    }
+
+    // Binary-compatible overload for older TFT plugin DLLs
+    public TftChampionInfo(string Id, string Name, int Cost, string Locale, string? ImageFile)
+        : this(Id, Name, Cost, Locale, ImageFile, null, null) { }
+
+    public string Id { get; init; }
+    public string Name { get; init; }
+    public int Cost { get; init; }
+    public string Locale { get; init; }
+    public string? ImageFile { get; init; }
+    public IReadOnlyList<string>? Traits { get; init; }
+    public string? IconUrl { get; init; }
+}
 
 public sealed record TftPluginInstallProgress(
     string Phase,

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace OwlRec.Core.Models;
 
 public sealed record TftAugmentChoice(
@@ -12,12 +14,33 @@ public sealed record TftAugmentSlot(int Slot, TftAugmentChoice? Initial, IReadOn
 public sealed record TftAugmentRound(
     string Stage, double OffsetSeconds, IReadOnlyList<TftAugmentSlot> Slots, TftAugmentChoice? Selected);
 
-public sealed record TftShopCard(
-    int Slot,
-    string Name,
-    int Cost,
-    bool Purchased = false,
-    string? ImageFile = null);
+public sealed record TftShopCard
+{
+    [JsonConstructor]
+    public TftShopCard(
+        int Slot,
+        string Name,
+        int Cost,
+        bool Purchased = false,
+        string? ImageFile = null)
+    {
+        this.Slot = Slot;
+        this.Name = Name;
+        this.Cost = Cost;
+        this.Purchased = Purchased;
+        this.ImageFile = ImageFile;
+    }
+
+    // Binary-compatible overload for older TFT plugin DLLs
+    public TftShopCard(int Slot, string Name, int Cost, bool Purchased)
+        : this(Slot, Name, Cost, Purchased, null) { }
+
+    public int Slot { get; init; }
+    public string Name { get; init; }
+    public int Cost { get; init; }
+    public bool Purchased { get; init; }
+    public string? ImageFile { get; init; }
+}
 
 public sealed record TftShopSnapshot(
     double OffsetSeconds,
@@ -26,30 +49,105 @@ public sealed record TftShopSnapshot(
     bool IsFreeRoll,
     IReadOnlyList<TftShopCard> Cards);
 
-public sealed record TftStarHit(
-    string UnitName,
-    int StarLevel,
-    int Cost,
-    double OffsetSeconds,
-    string Source,
-    string? ImageFile = null);
+public sealed record TftStarHit
+{
+    [JsonConstructor]
+    public TftStarHit(
+        string UnitName,
+        int StarLevel,
+        int Cost,
+        double OffsetSeconds,
+        string Source,
+        string? ImageFile = null)
+    {
+        this.UnitName = UnitName;
+        this.StarLevel = StarLevel;
+        this.Cost = Cost;
+        this.OffsetSeconds = OffsetSeconds;
+        this.Source = Source;
+        this.ImageFile = ImageFile;
+    }
 
-public sealed record TftShopRound(
-    string Stage,
-    double OffsetSeconds,
-    int? Level,
-    int? StartGold,
-    int? EndGold,
-    int RollCount,
-    int RollGoldSpent,
-    int TotalGoldSpent,
-    bool IsRollDown,
-    IReadOnlyList<TftShopSnapshot> Snapshots,
-    IReadOnlyList<TftStarHit> StarHits,
-    int? StartLevel = null,
-    int? EndLevel = null,
-    int XpBuyCount = 0,
-    int XpGoldSpent = 0);
+    // Binary-compatible overload for older TFT plugin DLLs
+    public TftStarHit(string UnitName, int StarLevel, int Cost, double OffsetSeconds, string Source)
+        : this(UnitName, StarLevel, Cost, OffsetSeconds, Source, null) { }
+
+    public string UnitName { get; init; }
+    public int StarLevel { get; init; }
+    public int Cost { get; init; }
+    public double OffsetSeconds { get; init; }
+    public string Source { get; init; }
+    public string? ImageFile { get; init; }
+}
+
+public sealed record TftShopRound
+{
+    [JsonConstructor]
+    public TftShopRound(
+        string Stage,
+        double OffsetSeconds,
+        int? Level,
+        int? StartGold,
+        int? EndGold,
+        int RollCount,
+        int RollGoldSpent,
+        int TotalGoldSpent,
+        bool IsRollDown,
+        IReadOnlyList<TftShopSnapshot> Snapshots,
+        IReadOnlyList<TftStarHit> StarHits,
+        int? StartLevel = null,
+        int? EndLevel = null,
+        int XpBuyCount = 0,
+        int XpGoldSpent = 0)
+    {
+        this.Stage = Stage;
+        this.OffsetSeconds = OffsetSeconds;
+        this.Level = Level;
+        this.StartGold = StartGold;
+        this.EndGold = EndGold;
+        this.RollCount = RollCount;
+        this.RollGoldSpent = RollGoldSpent;
+        this.TotalGoldSpent = TotalGoldSpent;
+        this.IsRollDown = IsRollDown;
+        this.Snapshots = Snapshots;
+        this.StarHits = StarHits;
+        this.StartLevel = StartLevel;
+        this.EndLevel = EndLevel;
+        this.XpBuyCount = XpBuyCount;
+        this.XpGoldSpent = XpGoldSpent;
+    }
+
+    // Binary-compatible overload for older TFT plugin DLLs
+    public TftShopRound(
+        string Stage,
+        double OffsetSeconds,
+        int? Level,
+        int? StartGold,
+        int? EndGold,
+        int RollCount,
+        int RollGoldSpent,
+        int TotalGoldSpent,
+        bool IsRollDown,
+        IReadOnlyList<TftShopSnapshot> Snapshots,
+        IReadOnlyList<TftStarHit> StarHits)
+        : this(Stage, OffsetSeconds, Level, StartGold, EndGold, RollCount, RollGoldSpent, TotalGoldSpent, IsRollDown, Snapshots, StarHits, null, null, 0, 0) { }
+
+    public string Stage { get; init; }
+    public double OffsetSeconds { get; init; }
+    public int? Level { get; init; }
+    public int? StartGold { get; init; }
+    public int? EndGold { get; init; }
+    public int RollCount { get; init; }
+    public int RollGoldSpent { get; init; }
+    public int TotalGoldSpent { get; init; }
+    public bool IsRollDown { get; init; }
+    public IReadOnlyList<TftShopSnapshot> Snapshots { get; init; }
+    public IReadOnlyList<TftStarHit> StarHits { get; init; }
+    public int? StartLevel { get; init; }
+    public int? EndLevel { get; init; }
+    public int XpBuyCount { get; init; }
+    public int XpGoldSpent { get; init; }
+}
 
 public sealed record TftFinalTrait(
     string ApiName,
@@ -61,11 +159,33 @@ public sealed record TftFinalTrait(
     string Source,
     string? IconFile = null);
 
-public sealed record TftAugmentReview(
-    string State,
-    IReadOnlyList<TftAugmentRound> Rounds,
-    IReadOnlyList<TftShopRound>? ShopRounds = null,
-    IReadOnlyList<TftFinalTrait>? FinalTraits = null);
+public sealed record TftAugmentReview
+{
+    [JsonConstructor]
+    public TftAugmentReview(
+        string State,
+        IReadOnlyList<TftAugmentRound> Rounds,
+        IReadOnlyList<TftShopRound>? ShopRounds = null,
+        IReadOnlyList<TftFinalTrait>? FinalTraits = null)
+    {
+        this.State = State;
+        this.Rounds = Rounds;
+        this.ShopRounds = ShopRounds;
+        this.FinalTraits = FinalTraits;
+    }
+
+    // Binary-compatible overloads for older TFT plugin DLLs
+    public TftAugmentReview(string State, IReadOnlyList<TftAugmentRound> Rounds)
+        : this(State, Rounds, null, null) { }
+
+    public TftAugmentReview(string State, IReadOnlyList<TftAugmentRound> Rounds, IReadOnlyList<TftShopRound>? ShopRounds)
+        : this(State, Rounds, ShopRounds, null) { }
+
+    public string State { get; init; }
+    public IReadOnlyList<TftAugmentRound> Rounds { get; init; }
+    public IReadOnlyList<TftShopRound>? ShopRounds { get; init; }
+    public IReadOnlyList<TftFinalTrait>? FinalTraits { get; init; }
+}
 
 public sealed record TftAugmentReviewProgress(
     string ClipId,

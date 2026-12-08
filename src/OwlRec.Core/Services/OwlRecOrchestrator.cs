@@ -1169,6 +1169,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     _isManualRecording = false;
                     _manualStartUtc = null;
                     _manualReturnMode = null;
+                    ResumeTftReviewWhenIdle();
 
                     if (savedBuffered is not null)
                     {
@@ -1195,6 +1196,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 _isStandbyMode = false;
                 _manualStartUtc = null;
                 _manualReturnMode = null;
+                ResumeTftReviewWhenIdle();
 
                 if (savedStandalone is not null)
                 {
@@ -1240,6 +1242,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     _lastError = null;
                     _isManualRecording = true;
                     _manualStartUtc = manualStart;
+                    PauseTftReviewForActiveMatch();
 
                     var activeProfile = _currentGame?.Profile;
                     var inHighlightsMode = activeProfile?.RecordingMode == RecordingMode.ReplayBufferAndHighlights ||
@@ -1266,6 +1269,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             _isManualRecording = true;
             _manualStartUtc = DateTimeOffset.UtcNow;
             _manualReturnMode = null;
+            PauseTftReviewForActiveMatch();
 
             var gameId = _currentGame?.Profile.GameId ?? "generic";
             var gameName = _currentGame?.Profile.DisplayName ?? "螢幕錄影";
@@ -2255,6 +2259,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
         var launchMode = GameLaunchMode(game.Profile);
         await StartGameCaptureAsync(game, launchMode, ct);
+        if (launchMode is RecordingMode.FullGame or RecordingMode.FullMatch)
+        {
+            PauseTftReviewForActiveMatch();
+        }
         var message = game.Profile.RecordingMode switch
         {
             RecordingMode.ManualOnly => $"僅手動模式 · 按 {_settings.Hotkeys.SaveReplay} 存重播 · {_settings.Hotkeys.ToggleRecording} 手動錄影",
@@ -2381,6 +2389,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     _isStandbyMode = false;
                     _manualStartUtc = null;
                     _manualReturnMode = null;
+                    ResumeTftReviewWhenIdle();
                     PublishStatus();
                 }
             }
@@ -2520,8 +2529,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (_currentGame is null || !IsCurrentGame(info.GameId) || !_ffmpegLocation.IsReady) return;
             if (_currentGame.Profile.RecordingMode == RecordingMode.Disabled) return;
 
-            _tftReviewCts?.Cancel();
-            _nextTftReviewCheckUtc = DateTimeOffset.UtcNow.AddSeconds(20);
             if (info.GameId == "tft" &&
                 !TftAugmentCatalogInstalled &&
                 !_settings.TftPluginPromptDismissed &&
@@ -2541,6 +2548,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 _recorder.GameMatchClock = new(info.GameId, matchStartUtc);
                 _clipsWaitingForMatchDuration.Clear();
             }
+            PauseTftReviewForActiveMatch();
             var startLabel = GetMatchStartLabel(info);
             if (_currentGame.Profile.RecordingMode == RecordingMode.FullGame)
             {
@@ -2680,6 +2688,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
         finally
         {
+            if (!IsTftReviewPausedByActiveMatch)
+            {
+                ResumeTftReviewWhenIdle();
+            }
             _opGate.Release();
         }
     }
@@ -3397,6 +3409,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public async Task<TftAugmentReview?> GetEnrichedTftAugmentReviewAsync(string clipId, CancellationToken ct = default)
     {
         var review = await _clipRepo.GetTftAugmentReviewAsync(clipId);
+        if (review is { State: "Queued" } && IsTftReviewPausedByActiveMatch && !_tftReviewProgress.ContainsKey(clipId))
+        {
+            return review with { State = "Paused" };
+        }
         if (review is null || !_tftAugmentCatalog.IsInstalled)
         {
             return review;
@@ -3539,6 +3555,25 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private bool TftAugmentReviewActive => _settings.TftAugmentReviewEnabled && TftAugmentCatalogInstalled;
 
+    internal bool IsTftReviewPausedByActiveMatch =>
+        _recorder.GameMatchClock is { DurationSeconds: null } ||
+        _recorder.MatchStartUtc.HasValue ||
+        _isManualRecording ||
+        (_currentGame is { Profile.RecordingMode: RecordingMode.FullGame } && _recorder.IsRunning);
+
+    private void PauseTftReviewForActiveMatch()
+    {
+        _tftReviewCts?.Cancel();
+        _nextTftReviewCheckUtc = DateTimeOffset.UtcNow.AddSeconds(5);
+        TftAugmentReviewUpdated?.Invoke("*");
+    }
+
+    private void ResumeTftReviewWhenIdle()
+    {
+        _nextTftReviewCheckUtc = DateTimeOffset.MinValue;
+        TftAugmentReviewUpdated?.Invoke("*");
+    }
+
     private async Task QueueTftAugmentReviewAsync(ClipRecord clip)
     {
         if (clip.GameId != "tft" || !TftAugmentReviewActive) return;
@@ -3563,8 +3598,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private void StartQueuedTftReview(CancellationToken shutdown)
     {
         if (!TftAugmentReviewActive || !_ffmpegLocation.IsReady || _tftReviewTask is { IsCompleted: false } ||
-            _recorder.GameMatchClock is { DurationSeconds: null } || _isManualRecording ||
-            (_currentGame is not null && _recorder.IsRunning) ||
+            IsTftReviewPausedByActiveMatch ||
             DateTimeOffset.UtcNow < _nextTftReviewCheckUtc) return;
         _nextTftReviewCheckUtc = DateTimeOffset.UtcNow.AddSeconds(15);
         _tftReviewCts?.Dispose();
@@ -3596,9 +3630,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     _tftPluginLoader.Unload();
                 }
 
-                var analyzer = _tftPluginLoader.TryLoad(_paths.TftAugmentPluginDllPath, _paths.TftAugmentPluginManifestPath);
+                var (pluginDllPath, pluginManifestPath) = _tftAugmentCatalog.GetActivePluginPaths();
+                var analyzer = _tftPluginLoader.TryLoad(pluginDllPath, pluginManifestPath);
                 if (analyzer is null)
                 {
+                    LogTftReviewDiagnostic($"clip={id} Failed to load TFT plugin from '{pluginDllPath}' (exists={File.Exists(pluginDllPath)}, manifestExists={File.Exists(pluginManifestPath)})");
                     result = new("Failed", []);
                 }
                 else
@@ -3629,6 +3665,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 Debug.WriteLine(ex);
+                LogTftReviewDiagnostic($"clip={id} AnalyzeAsync exception: {ex}");
                 result = new("Failed", []);
             }
             ct.ThrowIfCancellationRequested();
@@ -3645,8 +3682,27 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (activeClipId is not null)
             {
                 _tftReviewProgress.TryRemove(activeClipId, out _);
+                if (ct.IsCancellationRequested)
+                {
+                    TftAugmentReviewUpdated?.Invoke(activeClipId);
+                }
             }
         }
+    }
+
+    private void LogTftReviewDiagnostic(string message)
+    {
+        try
+        {
+            Directory.CreateDirectory(_paths.DataRoot);
+            var logPath = Path.Combine(_paths.DataRoot, "tft-review-error.log");
+            if (File.Exists(logPath) && new FileInfo(logPath).Length > 64 * 1024)
+            {
+                File.Delete(logPath);
+            }
+            File.AppendAllText(logPath, $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+        }
+        catch { }
     }
 
     public void SaveWindowBounds(double width, double height, bool maximized)

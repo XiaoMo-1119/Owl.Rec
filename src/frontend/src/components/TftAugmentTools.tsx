@@ -6,12 +6,14 @@ import {
   ArrowUp,
   Check,
   ChevronRight,
+  Clock,
   Coins,
   Cpu,
   Dices,
   Download,
   ExternalLink,
   Minus,
+  Pause,
   Play,
   RefreshCw,
   Sparkles,
@@ -285,7 +287,7 @@ function useTftAugmentReviewData(clipId: string) {
     }).catch(() => {});
 
     const offUpdated = bridge.on<{ clipId: string }>('tft-augments:updated', (event) => {
-      if (event.clipId === clipId) load();
+      if (event.clipId === clipId || event.clipId === '*') load();
     });
     const offProgress = bridge.on<TftAugmentReviewProgress>('tft-augments:progress', (event) => {
       if (event.clipId !== clipId) return;
@@ -372,16 +374,55 @@ function ReanalyzeWarningBox({
   );
 }
 
-function AnalysisProgressBar({ progress }: { progress: TftAugmentReviewProgress | null }) {
+function AnalysisProgressBar({
+  progress,
+  reviewState,
+}: {
+  progress: TftAugmentReviewProgress | null;
+  reviewState?: TftAugmentReview['state'];
+}) {
   const { t } = useI18n();
-  const percent = Math.max(0, Math.min(100, progress?.percent ?? 0));
-  const stageText = progress?.phase === 'AnalyzingTraits'
+
+  if (reviewState === 'Paused' && !progress) {
+    return (
+      <div className="rounded-md border border-amber-400/30 bg-amber-400/[0.07] p-2.5 space-y-1.5">
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-amber-200">
+            <Pause className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <span className="truncate">{t('tftAugment.pausedTitle')}</span>
+          </span>
+          <span className="shrink-0 rounded border border-amber-400/35 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+            {t('tftAugment.pausedBadge')}
+          </span>
+        </div>
+        <p className="text-[10px] text-[#CDCECF]/80 leading-relaxed">{t('tftAugment.pausedHint')}</p>
+      </div>
+    );
+  }
+
+  if (!progress) {
+    return (
+      <div className="rounded-md border border-white/12 bg-white/[0.03] p-2.5 space-y-1.5">
+        <div className="flex items-center gap-1.5 text-[11px]">
+          <Clock className="h-3.5 w-3.5 shrink-0 text-[#82DBF7]/80" />
+          <span className="truncate font-medium text-[#E8E8E8]">{t('tftAugment.queuedWaiting')}</span>
+        </div>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+          <div className="h-full w-1/3 rounded-full bg-gradient-to-r from-[#818CF8]/70 to-[#82DBF7]/70 animate-pulse" />
+        </div>
+        <p className="text-[10px] text-[#9B9C9E] leading-relaxed">{t('tftAugment.queuedHint')}</p>
+      </div>
+    );
+  }
+
+  const percent = Math.max(0, Math.min(100, progress.percent ?? 0));
+  const stageText = progress.phase === 'AnalyzingTraits'
     ? t('tftAugment.analyzingTraits')
-    : progress?.phase === 'AnalyzingShop'
+    : progress.phase === 'AnalyzingShop'
       ? t('tftAugment.analyzingShop')
-      : progress?.phase === 'RefiningSelection' && progress.stage
+      : progress.phase === 'RefiningSelection' && progress.stage
         ? t('tftAugment.refiningSelection', { stage: progress.stage })
-        : progress?.stage && progress.totalRounds > 0
+        : progress.stage && progress.totalRounds > 0
           ? t('tftAugment.analyzingStage', {
               stage: progress.stage,
               done: Math.min(progress.completedRounds + 1, progress.totalRounds),
@@ -1220,9 +1261,10 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
     </button>
   ) : null;
 
-  const isAnalyzing = review.state === 'Queued' || progress !== null;
+  const isAnalyzing = review.state === 'Queued' || review.state === 'Paused' || progress !== null;
 
-  const stateText = review.state === 'Queued' ? t('tftAugment.queued')
+  const stateText = review.state === 'Paused' ? t('tftAugment.pausedTitle')
+    : review.state === 'Queued' ? t('tftAugment.queued')
     : review.state === 'OcrUnavailable' ? t('tftAugment.ocrUnavailable')
     : review.state === 'Failed' ? t('tftAugment.failed')
     : t('tftAugment.noRounds');
@@ -1263,7 +1305,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
         />
       )}
 
-      {isAnalyzing && <AnalysisProgressBar progress={progress} />}
+      {isAnalyzing && <AnalysisProgressBar progress={progress} reviewState={review.state} />}
 
       {!isAnalyzing && (review.finalTraits?.length ?? 0) > 0 && (
         <FinalTraitsStrip
@@ -1536,11 +1578,12 @@ export function TftAugmentReviewStandaloneView({
     void api.seekTftAugmentClip(clipId, seconds);
   };
 
-  const isAnalyzing = review?.state === 'Queued' || progress !== null;
+  const isAnalyzing = review?.state === 'Queued' || review?.state === 'Paused' || progress !== null;
   const shopRounds = review?.shopRounds ?? [];
   const rollDownCount = shopRounds.filter((r) => r.isRollDown).length;
 
   const stateText = !review ? t('tftAugment.queued')
+    : review.state === 'Paused' ? t('tftAugment.pausedTitle')
     : review.state === 'Queued' ? t('tftAugment.queued')
     : review.state === 'OcrUnavailable' ? t('tftAugment.ocrUnavailable')
     : review.state === 'Failed' ? t('tftAugment.failed')
@@ -1612,7 +1655,7 @@ export function TftAugmentReviewStandaloneView({
           />
         )}
 
-        {isAnalyzing && <AnalysisProgressBar progress={progress} />}
+        {isAnalyzing && <AnalysisProgressBar progress={progress} reviewState={review?.state} />}
 
         {!isAnalyzing && (review?.finalTraits?.length ?? 0) > 0 && (
           <FinalTraitsStrip

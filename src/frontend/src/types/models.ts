@@ -253,7 +253,7 @@ export interface TftFinalTrait {
 }
 
 export interface TftAugmentReview {
-  state: 'Queued' | 'Ready' | 'Failed' | 'OcrUnavailable';
+  state: 'Queued' | 'Paused' | 'Ready' | 'Failed' | 'OcrUnavailable';
   rounds: {
     stage: string;
     offsetSeconds: number;
