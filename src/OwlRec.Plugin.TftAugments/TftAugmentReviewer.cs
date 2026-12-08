@@ -211,24 +211,26 @@ internal static class TftAugmentReviewer
                     var refinePct = Math.Min(98, basePct + (int)Math.Round(spanPct * 0.88));
                     onProgress?.Invoke(new(clip.Id, "RefiningSelection", refinePct, anchor.Stage, i, anchors.Count));
 
-                    // Layer 1: Direct verification from the left-side augment totem bar after picking.
-                    var totemSlot = await AnalyzeLeftTotemBarAsync(
+                    // Layer 1 + Layer 2 cross-verified: Left-side augment totem bar (with before-pick baseline diff)
+                    // cross-checked against external Win32 click hint near close time.
+                    var totemResult = await AnalyzeLeftTotemBarDetailedAsync(
                         clip.FilePath,
                         ffmpeg,
+                        anchor.ScanStart,
                         lastOffer,
                         anchor.ScanEnd,
                         session.IconTemplates,
                         tracker,
                         iconsDirectory,
                         ct);
-                    if (totemSlot is int winnerSlot)
+                    var clickHint = FindMatchingClickHint(clip.Metadata?.TftClickHints, lastOffer, tracker);
+                    var resolvedSlot = ResolveFinalSelectionSlot(totemResult, clickHint);
+                    if (resolvedSlot is int winnerSlot)
                     {
-                        tracker.ForceSelectSlot(winnerSlot, lastOffer + 2.0);
-                    }
-                    else
-                    {
-                        // Layer 2: External Win32 click hint near close time.
-                        TryMatchClickHint(clip.Metadata?.TftClickHints, lastOffer, tracker);
+                        var pickTime = clickHint is not null && clickHint.Slot == winnerSlot
+                            ? clickHint.OffsetSeconds
+                            : lastOffer + 2.0;
+                        tracker.ForceSelectSlot(winnerSlot, pickTime);
                     }
 
                     if (tracker.GetResult().Selected is null)
@@ -557,7 +559,7 @@ internal static class TftAugmentReviewer
 
         foreach (var arg in new[]
         {
-            "-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "2",
+            "-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1",
             "-ss", start.ToString(CultureInfo.InvariantCulture), "-i", file,
             "-t", (end - start).ToString(CultureInfo.InvariantCulture),
             "-map", "0:v:0", "-filter_threads", "1",
@@ -609,6 +611,10 @@ internal static class TftAugmentReviewer
             {
                 var offset = start + (double)frameIndex / SampleRate;
                 var currentFrameIndex = frameIndex++;
+                if (currentFrameIndex % 5 == 4)
+                {
+                    await Task.Delay(12, ct);
+                }
                 onOffset?.Invoke(offset);
 
                 // After offers were seen, stop waiting once ReopenGraceSeconds elapses after the last visible offer.
@@ -887,21 +893,50 @@ internal static class TftAugmentReviewer
         return frameIndex % 3 != 0;
     }
 
-    internal static bool TryMatchClickHint(
+    internal sealed record LeftTotemMatchResult(int Slot, int Votes, double PeakScore, double PeakMargin);
+
+    internal static TftAugmentClickHint? FindMatchingClickHint(
         IReadOnlyList<TftAugmentClickHint>? hints,
         double closeTime,
         TftAugmentRoundTracker tracker)
     {
-        if (hints is null || hints.Count == 0) return false;
+        if (hints is null || hints.Count == 0) return null;
 
-        var match = hints
+        return hints
             .Where(h => h.OffsetSeconds >= closeTime - 1.25 &&
                         h.OffsetSeconds <= closeTime + 0.20 &&
                         tracker.CurrentSlotCardId(h.Slot) is not null)
             .OrderBy(h => Math.Abs(h.OffsetSeconds - (closeTime - 0.10)))
             .ThenByDescending(h => h.OffsetSeconds)
             .FirstOrDefault();
+    }
 
+    internal static int? ResolveFinalSelectionSlot(
+        LeftTotemMatchResult? totem,
+        TftAugmentClickHint? clickHint)
+    {
+        if (clickHint is not null)
+        {
+            if (totem is not null &&
+                totem.Slot != clickHint.Slot &&
+                totem.Votes >= 3 &&
+                totem.PeakScore >= 0.72 &&
+                totem.PeakMargin >= 0.18)
+            {
+                return totem.Slot;
+            }
+            return clickHint.Slot;
+        }
+
+        return totem?.Slot;
+    }
+
+    internal static bool TryMatchClickHint(
+        IReadOnlyList<TftAugmentClickHint>? hints,
+        double closeTime,
+        TftAugmentRoundTracker tracker)
+    {
+        var match = FindMatchingClickHint(hints, closeTime, tracker);
         return match is not null && tracker.TrySelectSlot(match.Slot, match.OffsetSeconds);
     }
 
@@ -1970,9 +2005,24 @@ internal static class TftAugmentReviewer
         return pixels;
     }
 
-    internal static async Task<int?> AnalyzeLeftTotemBarAsync(
+    internal static Task<int?> AnalyzeLeftTotemBarAsync(
         string file,
         string ffmpeg,
+        double lastOfferTime,
+        double scanEnd,
+        float[]?[] preClickIcons,
+        TftAugmentRoundTracker tracker,
+        string? iconsDirectory,
+        CancellationToken ct) =>
+        AnalyzeLeftTotemBarDetailedAsync(
+            file, ffmpeg, Math.Max(0, lastOfferTime - 25.0), lastOfferTime, scanEnd,
+            preClickIcons, tracker, iconsDirectory, ct)
+            .ContinueWith(t => t.Result?.Slot, ct, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+    internal static async Task<LeftTotemMatchResult?> AnalyzeLeftTotemBarDetailedAsync(
+        string file,
+        string ffmpeg,
+        double scanStart,
         double lastOfferTime,
         double scanEnd,
         float[]?[] preClickIcons,
@@ -1999,6 +2049,16 @@ internal static class TftAugmentReviewer
         var end = Math.Min(scanEnd, lastOfferTime + 11.8);
         if (end - start < 1.0) return null;
 
+        // Capture a pre-pick baseline frame so previously chosen Stage 2-1/3-2 totem icons and static arena patches are ignored.
+        byte[]? baselineFrame = null;
+        var baselineTime = Math.Max(0, Math.Min(lastOfferTime - 15.0, scanStart + 2.0));
+        if (baselineTime < lastOfferTime - 3.0)
+        {
+            baselineFrame = await ReadSingleCropFrameAsync(
+                file, ffmpeg, baselineTime,
+                LeftBarCropX, LeftBarCropY, LeftBarCropWidth, LeftBarCropHeight, ct);
+        }
+
         using var process = StartCropFfmpeg(
             file,
             ffmpeg,
@@ -2015,14 +2075,17 @@ internal static class TftAugmentReviewer
         try
         {
             var frame = new byte[LeftBarCropWidth * LeftBarCropHeight];
+            var idx = 0;
             while (await ReadFrameAsync(process.StandardOutput.BaseStream, frame, ct))
             {
+                if (++idx % 4 == 0) await Task.Delay(12, ct);
                 var scores = MatchLeftTotemFrame(
                     frame,
                     LeftBarCropWidth,
                     LeftBarCropHeight,
                     preClickIcons,
-                    catalogIcons);
+                    catalogIcons,
+                    baselineFrame);
                 frameScores.Add(scores);
             }
             await process.WaitForExitAsync(ct);
@@ -2043,7 +2106,42 @@ internal static class TftAugmentReviewer
             await stderr;
         }
 
-        return EvaluateLeftTotemVotes(frameScores, validSlots);
+        return EvaluateLeftTotemVotesDetailed(frameScores, validSlots);
+    }
+
+    private static async Task<byte[]?> ReadSingleCropFrameAsync(
+        string file,
+        string ffmpeg,
+        double offsetSeconds,
+        int cropX,
+        int cropY,
+        int cropWidth,
+        int cropHeight,
+        CancellationToken ct)
+    {
+        using var process = StartCropFfmpeg(
+            file, ffmpeg, offsetSeconds, offsetSeconds + 1.0, 1, cropX, cropY, cropWidth, cropHeight);
+        var stderr = process.StandardError.ReadToEndAsync();
+        try
+        {
+            var frame = new byte[cropWidth * cropHeight];
+            var ok = await ReadFrameAsync(process.StandardOutput.BaseStream, frame, ct);
+            return ok ? frame : null;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is IOException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                await process.WaitForExitAsync();
+            }
+            await stderr;
+        }
     }
 
     internal static double[] MatchLeftTotemFrame(
@@ -2051,7 +2149,8 @@ internal static class TftAugmentReviewer
         int cropWidth,
         int cropHeight,
         float[]?[] primaryTemplates,
-        float[]?[]? secondaryTemplates = null)
+        float[]?[]? secondaryTemplates = null,
+        byte[]? baselineFrame = null)
     {
         var bestScores = new double[3];
         var bestCoords = new (int Cx, int Cy, int Size)[3];
@@ -2070,6 +2169,11 @@ internal static class TftAugmentReviewer
                 for (var cx = minCx; cx <= maxCx; cx += 2)
                 {
                     if (!PassesLeftTotemDarkBarGate(frame, cropWidth, cx, cy, sz)) continue;
+                    if (baselineFrame is not null &&
+                        ComputePatchMeanDiff(frame, baselineFrame, cropWidth, cx, cy, sz) < 14.0)
+                    {
+                        continue;
+                    }
 
                     var patch = ReadNormalizedGrid(frame, cx, cy, sz, sz, 18, 18, 0, 0, cropWidth, cropHeight);
                     for (var slot = 0; slot < 3; slot++)
@@ -2099,6 +2203,11 @@ internal static class TftAugmentReviewer
                 {
                     var cx = bcx + dx;
                     if (cx < half + 1 || cx > cropWidth - half - 2) continue;
+                    if (baselineFrame is not null &&
+                        ComputePatchMeanDiff(frame, baselineFrame, cropWidth, cx, cy, bsz) < 14.0)
+                    {
+                        continue;
+                    }
                     var patch = ReadNormalizedGrid(frame, cx, cy, bsz, bsz, 18, 18, 0, 0, cropWidth, cropHeight);
                     var score = BestTemplateDot(patch, primaryTemplates[slot], secondaryTemplates?[slot]);
                     if (score > bestScores[slot]) bestScores[slot] = score;
@@ -2107,6 +2216,26 @@ internal static class TftAugmentReviewer
         }
 
         return bestScores;
+    }
+
+    private static double ComputePatchMeanDiff(byte[] a, byte[] b, int cropWidth, int cx, int cy, int sz)
+    {
+        if (a.Length != b.Length) return 255.0;
+        var half = sz / 2;
+        var left = cx - half;
+        var top = cy - half;
+        long sum = 0;
+        var count = 0;
+        for (var y = top + 3; y < top + sz - 2; y += 4)
+        {
+            var row = y * cropWidth;
+            for (var x = left + 3; x < left + sz - 2; x += 4)
+            {
+                sum += Math.Abs(a[row + x] - b[row + x]);
+                count++;
+            }
+        }
+        return count > 0 ? (double)sum / count : 0;
     }
 
     private static bool PassesLeftTotemDarkBarGate(byte[] frame, int cropWidth, int cx, int cy, int sz)
@@ -2118,11 +2247,17 @@ internal static class TftAugmentReviewer
         var bottom = cy + half - 1;
 
         var darkCorners = 0;
-        if (frame[top * cropWidth + left] <= 105) darkCorners++;
-        if (frame[top * cropWidth + right] <= 105) darkCorners++;
-        if (frame[bottom * cropWidth + left] <= 105) darkCorners++;
-        if (frame[bottom * cropWidth + right] <= 105) darkCorners++;
+        if (frame[top * cropWidth + left] <= 60) darkCorners++;
+        if (frame[top * cropWidth + right] <= 60) darkCorners++;
+        if (frame[bottom * cropWidth + left] <= 60) darkCorners++;
+        if (frame[bottom * cropWidth + right] <= 60) darkCorners++;
         if (darkCorners < 3) return false;
+
+        var borderAvg = (frame[top * cropWidth + left] + frame[top * cropWidth + right] +
+                         frame[bottom * cropWidth + left] + frame[bottom * cropWidth + right] +
+                         frame[top * cropWidth + cx] + frame[bottom * cropWidth + cx] +
+                         frame[cy * cropWidth + left] + frame[cy * cropWidth + right]) / 8.0;
+        if (borderAvg > 72.0) return false;
 
         var min = 255;
         var max = 0;
@@ -2147,7 +2282,10 @@ internal static class TftAugmentReviewer
         return best;
     }
 
-    internal static int? EvaluateLeftTotemVotes(IReadOnlyList<double[]> frameScores, bool[] validSlots)
+    internal static int? EvaluateLeftTotemVotes(IReadOnlyList<double[]> frameScores, bool[] validSlots) =>
+        EvaluateLeftTotemVotesDetailed(frameScores, validSlots)?.Slot;
+
+    internal static LeftTotemMatchResult? EvaluateLeftTotemVotesDetailed(IReadOnlyList<double[]> frameScores, bool[] validSlots)
     {
         if (frameScores.Count == 0) return null;
 
@@ -2183,7 +2321,7 @@ internal static class TftAugmentReviewer
 
             if (best < 0 || !double.IsFinite(secondScore)) continue;
             var margin = bestScore - secondScore;
-            if (bestScore >= 0.48 && margin >= 0.08)
+            if (bestScore >= 0.54 && margin >= 0.11)
             {
                 votes[best]++;
                 marginSum[best] += margin;
@@ -2207,14 +2345,14 @@ internal static class TftAugmentReviewer
 
         if (votes[winner] >= 2 &&
             (votes[winner] >= runnerVotes + 2 ||
-             (votes[winner] > runnerVotes && marginSum[winner] >= runnerMargin * 1.5 && peakScore[winner] >= 0.56)))
+             (votes[winner] > runnerVotes && marginSum[winner] >= runnerMargin * 1.5 && peakScore[winner] >= 0.58)))
         {
-            return winner;
+            return new LeftTotemMatchResult(winner, votes[winner], peakScore[winner], peakMargin[winner]);
         }
 
         if (votes[winner] == 1 && runnerVotes == 0 && peakScore[winner] >= 0.68 && peakMargin[winner] >= 0.16)
         {
-            return winner;
+            return new LeftTotemMatchResult(winner, votes[winner], peakScore[winner], peakMargin[winner]);
         }
 
         return null;

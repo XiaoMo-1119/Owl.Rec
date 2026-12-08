@@ -52,6 +52,7 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
     private string? _resolvedBuild;
     private string PluginDirectory => Path.GetDirectoryName(path)!;
     private string IconsDirectory => Path.Combine(PluginDirectory, "icons");
+    private string ChampionIconsDirectory => Path.Combine(PluginDirectory, "champ-icons");
 
     public string PluginDllPath => Path.Combine(PluginDirectory, "OwlRec.Plugin.TftAugments.dll");
     public string PluginManifestPath => Path.Combine(PluginDirectory, "plugin-manifest.json");
@@ -342,7 +343,7 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
     private void RejectLinkedPackageFolders()
     {
         var plugin = Path.GetDirectoryName(path)!;
-        foreach (var dir in new[] { Path.GetDirectoryName(plugin)!, plugin, IconsDirectory })
+        foreach (var dir in new[] { Path.GetDirectoryName(plugin)!, plugin, IconsDirectory, ChampionIconsDirectory })
         {
             if (Directory.Exists(dir) && File.GetAttributes(dir).HasFlag(FileAttributes.ReparsePoint))
                 throw new IOException("The TFT plugin directory contains a reparse point.");
@@ -443,6 +444,17 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
                     File.Delete(icon);
             }
             if (!Directory.EnumerateFileSystemEntries(icons).Any()) Directory.Delete(icons);
+        }
+        var champIcons = Path.Combine(directory, "champ-icons");
+        if (Directory.Exists(champIcons) && !File.GetAttributes(champIcons).HasFlag(FileAttributes.ReparsePoint))
+        {
+            foreach (var icon in Directory.EnumerateFiles(champIcons))
+            {
+                var name = Path.GetFileName(icon);
+                if (ValidImageFileRegex.IsMatch(name) || name.EndsWith(".download", StringComparison.Ordinal))
+                    File.Delete(icon);
+            }
+            if (!Directory.EnumerateFileSystemEntries(champIcons).Any()) Directory.Delete(champIcons);
         }
         if (!Directory.EnumerateFileSystemEntries(directory).Any()) Directory.Delete(directory);
     }
@@ -679,6 +691,51 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
                 if (!IsInstalled) return null;
                 if (File.Exists(targetPath)) return targetPath;
                 Directory.CreateDirectory(IconsDirectory);
+                await WriteBytesAtomicAsync(targetPath, bytes, ct);
+            }
+            finally
+            {
+                _installGate.Release();
+            }
+            return targetPath;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            return null;
+        }
+        finally
+        {
+            _iconGate.Release();
+        }
+    }
+
+    public async Task<string?> EnsureChampionIconAsync(string imageFile, CancellationToken ct = default)
+    {
+        if (!IsInstalled || !ValidIconName(imageFile))
+        {
+            return null;
+        }
+
+        var targetPath = Path.Combine(ChampionIconsDirectory, imageFile);
+        if (File.Exists(targetPath)) return targetPath;
+
+        await _iconGate.WaitAsync(ct);
+        try
+        {
+            if (File.Exists(targetPath)) return targetPath;
+            var build = await ResolveBuildAsync(ct);
+            var url = $"https://ddragon.leagueoflegends.com/cdn/{build}/img/tft-champion/{Uri.EscapeDataString(imageFile)}";
+            var bytes = await Http.GetByteArrayAsync(url, ct);
+            if (bytes.Length == 0) return null;
+
+            await _installGate.WaitAsync(ct);
+            try
+            {
+                if (!IsInstalled) return null;
+                if (File.Exists(targetPath)) return targetPath;
+                RejectLinkedPackageFolders();
+                Directory.CreateDirectory(ChampionIconsDirectory);
                 await WriteBytesAtomicAsync(targetPath, bytes, ct);
             }
             finally

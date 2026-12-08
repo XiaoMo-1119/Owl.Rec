@@ -3,11 +3,13 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowRight,
+  ArrowUp,
   Check,
   ChevronRight,
   Coins,
   Cpu,
   Dices,
+  Download,
   ExternalLink,
   Minus,
   Play,
@@ -404,44 +406,141 @@ function AnalysisProgressBar({ progress }: { progress: TftAugmentReviewProgress 
   );
 }
 
-function shopCostStyle(cost: number): string {
+function shopCostBorder(cost: number): string {
   switch (cost) {
-    case 1: return 'border-slate-400/30 bg-slate-400/10 text-slate-200';
-    case 2: return 'border-emerald-400/35 bg-emerald-400/12 text-emerald-200';
-    case 3: return 'border-sky-400/35 bg-sky-400/12 text-sky-200';
-    case 4: return 'border-purple-400/40 bg-purple-400/15 text-purple-200';
+    case 1: return 'border-slate-400/35 bg-slate-500/10';
+    case 2: return 'border-emerald-400/40 bg-emerald-500/10';
+    case 3: return 'border-sky-400/45 bg-sky-500/10';
+    case 4: return 'border-purple-400/50 bg-purple-500/12';
     case 5:
     case 6:
-    case 7: return 'border-amber-400/45 bg-amber-400/15 text-amber-200';
-    default: return 'border-white/15 bg-white/[0.05] text-[#E8E8E8]';
+    case 7: return 'border-amber-400/60 bg-amber-500/14';
+    default: return 'border-white/15 bg-white/[0.04]';
   }
 }
 
-function ShopCardChip({ card, compact }: { card: TftShopCard; compact?: boolean }) {
-  const { t } = useI18n();
+function shopCostText(cost: number): string {
+  switch (cost) {
+    case 1: return 'text-slate-300';
+    case 2: return 'text-emerald-300';
+    case 3: return 'text-sky-300';
+    case 4: return 'text-purple-300';
+    case 5:
+    case 6:
+    case 7: return 'text-amber-200';
+    default: return 'text-[#CDCECF]';
+  }
+}
+
+function ChampionPortrait({
+  name,
+  imageFile,
+  cost,
+  mediaServerBaseUrl,
+  size = 28,
+}: {
+  name: string;
+  imageFile?: string | null;
+  cost: number;
+  mediaServerBaseUrl: string;
+  size?: number;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const src =
+    imageFile && mediaServerBaseUrl
+      ? `${mediaServerBaseUrl}/tft-champion-icon/${encodeURIComponent(imageFile)}`
+      : null;
+
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded border font-medium ${
-        compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'
-      } ${shopCostStyle(card.cost)} ${card.purchased ? 'ring-1 ring-[#F5D08A]/60' : ''}`}
-      title={card.purchased ? `${card.name} (${t('tftShop.boughtTag')})` : card.name}
+      style={{ width: size, height: size }}
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded border ${shopCostBorder(cost)}`}
     >
-      {card.cost > 0 && (
-        <span className="font-mono-stats text-[9px] opacity-80">{card.cost}g</span>
+      {src && failedSrc !== src ? (
+        <img
+          src={src}
+          alt={name}
+          loading="lazy"
+          onError={() => setFailedSrc(src)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <span className={`font-bold ${size >= 30 ? 'text-[11px]' : 'text-[9px]'} ${shopCostText(cost)}`}>
+          {name.slice(0, 1)}
+        </span>
       )}
-      <span className="truncate max-w-[96px]">{card.name}</span>
-      {card.purchased && <Check className="h-2.5 w-2.5 shrink-0 text-[#F5D08A]" />}
     </span>
   );
 }
 
+function ChampionPortraitCard({
+  card,
+  mediaServerBaseUrl,
+  compact,
+}: {
+  card: TftShopCard;
+  mediaServerBaseUrl: string;
+  compact?: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      className={`relative flex items-center gap-1.5 rounded-md border transition-colors ${
+        compact ? 'px-1.5 py-1' : 'px-2 py-1.5'
+      } ${shopCostBorder(card.cost)} ${
+        card.purchased ? 'ring-1 ring-[#F5D08A]/75 bg-[#F5D08A]/[0.09]' : ''
+      }`}
+      title={card.purchased ? `${card.name} (${t('tftShop.boughtTag')})` : card.name}
+    >
+      <ChampionPortrait
+        name={card.name}
+        imageFile={card.imageFile}
+        cost={card.cost}
+        mediaServerBaseUrl={mediaServerBaseUrl}
+        size={compact ? 24 : 34}
+      />
+      <div className="min-w-0 flex-1">
+        <div className={`truncate font-semibold text-white ${compact ? 'text-[10px]' : 'text-[11px]'}`}>
+          {card.name}
+        </div>
+        <div className="flex items-center gap-1">
+          {card.cost > 0 && (
+            <span className={`font-mono-stats text-[9px] font-semibold ${shopCostText(card.cost)}`}>
+              {card.cost}g
+            </span>
+          )}
+          {card.purchased && (
+            <span className="inline-flex items-center gap-0.5 rounded bg-[#F5D08A]/22 px-1 text-[8px] font-bold text-[#F5D08A]">
+              <Check className="h-2 w-2" />
+              {t('tftShop.boughtTag')}
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function formatLevelTransition(round: TftShopRound): { text: string; leveledUp: boolean } | null {
+  const start = round.startLevel ?? round.level ?? null;
+  const end = round.endLevel ?? round.level ?? null;
+  if (start == null && end == null) return null;
+  if (start != null && end != null && end > start) {
+    return { text: `Lv.${start} → Lv.${end}`, leveledUp: true };
+  }
+  const lvl = end ?? start;
+  return lvl != null ? { text: `Lv.${lvl}`, leveledUp: false } : null;
+}
+
 function TftShopReviewView({
   shopRounds,
+  mediaServerBaseUrl,
   onSeek,
   canSeek,
   compact = false,
 }: {
   shopRounds: TftShopRound[];
+  mediaServerBaseUrl: string;
   onSeek: (seconds: number) => void;
   canSeek: boolean;
   compact?: boolean;
@@ -459,12 +558,13 @@ function TftShopReviewView({
   const rollDownRounds = shopRounds.filter((r) => r.isRollDown);
   const totalRolls = shopRounds.reduce((sum, r) => sum + r.rollCount, 0);
   const totalRollGold = shopRounds.reduce((sum, r) => sum + r.rollGoldSpent, 0);
+  const totalXpGold = shopRounds.reduce((sum, r) => sum + (r.xpGoldSpent ?? 0), 0);
   const totalStarHits = shopRounds.reduce((sum, r) => sum + r.starHits.length, 0);
 
   return (
-    <div className={compact ? 'space-y-2.5' : 'space-y-4'}>
+    <div className={compact ? 'space-y-3' : 'space-y-5'}>
       {/* Summary Strip */}
-      <div className={`grid ${compact ? 'grid-cols-2 gap-1.5' : 'grid-cols-2 md:grid-cols-4 gap-2.5'}`}>
+      <div className={`grid ${compact ? 'grid-cols-2 gap-1.5' : 'grid-cols-2 md:grid-cols-5 gap-2.5'}`}>
         <div className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5">
           <div className="text-[10px] text-[#9B9C9E]">{t('tftShop.summaryRollDowns')}</div>
           <div className="font-mono-stats text-xs font-bold text-[#F5D08A]">{rollDownRounds.length}</div>
@@ -482,6 +582,12 @@ function TftShopReviewView({
           </div>
         </div>
         <div className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5">
+          <div className="text-[10px] text-[#9B9C9E]">{t('tftShop.summaryXpGold')}</div>
+          <div className="font-mono-stats text-xs font-bold text-[#A6B0F2]">
+            {t('tftShop.goldUnit', { gold: totalXpGold })}
+          </div>
+        </div>
+        <div className={`rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 ${compact ? 'col-span-2' : ''}`}>
           <div className="text-[10px] text-[#9B9C9E]">{t('tftShop.summaryStarHits')}</div>
           <div className="font-mono-stats text-xs font-bold text-emerald-200">{totalStarHits}</div>
         </div>
@@ -489,175 +595,403 @@ function TftShopReviewView({
 
       {/* Key Roll-Down Highlights */}
       {rollDownRounds.length > 0 && (
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <h5 className="text-[10px] font-bold uppercase tracking-[0.06em] text-[#F5D08A]/90">
             {t('tftShop.rollDownHighlights')}
           </h5>
-          <div className="space-y-1.5">
-            {rollDownRounds.map((round) => (
-              <div
-                key={`rd-${round.stage}-${round.offsetSeconds}`}
-                className="rounded-lg border border-[#F5D08A]/35 bg-[#F5D08A]/[0.06] px-2.5 py-2 space-y-1.5 text-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-bold text-white">
-                      {/^\d+-\d+$/.test(round.stage) ? `Stage ${round.stage}` : round.stage}
-                    </span>
-                    {round.level != null && (
-                      <span className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono-stats text-[10px] text-[#CDCECF]">
-                        Lv.{round.level}
+          <div className="space-y-2">
+            {rollDownRounds.map((round) => {
+              const lvl = formatLevelTransition(round);
+              const xpBuys = round.xpBuyCount ?? 0;
+              const xpGold = round.xpGoldSpent ?? 0;
+              return (
+                <div
+                  key={`rd-${round.stage}-${round.offsetSeconds}`}
+                  className="rounded-lg border border-[#F5D08A]/35 bg-[#F5D08A]/[0.06] px-3 py-2.5 space-y-2 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-bold text-white">
+                        {/^\d+-\d+$/.test(round.stage) ? `Stage ${round.stage}` : round.stage}
                       </span>
-                    )}
-                    <span className="inline-flex items-center gap-1 rounded bg-[#82DBF7]/15 px-1.5 py-0.5 font-mono-stats text-[10px] font-semibold text-[#82DBF7]">
-                      <Dices className="h-2.5 w-2.5" />
-                      {t('tftShop.rollsUnit', { count: round.rollCount })}
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded bg-amber-400/15 px-1.5 py-0.5 font-mono-stats text-[10px] font-semibold text-amber-200">
-                      <Coins className="h-2.5 w-2.5" />
-                      {t('tftShop.rollSpent', { gold: round.rollGoldSpent })}
-                    </span>
-                    {round.startGold != null && round.endGold != null && (
-                      <span className="font-mono-stats text-[10px] text-[#9B9C9E]">
-                        {round.startGold}g → {round.endGold}g
+                      {lvl && (
+                        <span className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono-stats text-[10px] font-semibold ${
+                          lvl.leveledUp
+                            ? 'bg-[#A6B0F2]/22 text-[#C5D0FF]'
+                            : 'bg-white/[0.08] text-[#CDCECF]'
+                        }`}>
+                          {lvl.leveledUp && <ArrowUp className="h-2.5 w-2.5" />}
+                          {lvl.text}
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-1 rounded bg-[#82DBF7]/15 px-1.5 py-0.5 font-mono-stats text-[10px] font-semibold text-[#82DBF7]">
+                        <Dices className="h-2.5 w-2.5" />
+                        {t('tftShop.rollsUnit', { count: round.rollCount })} · {t('tftShop.goldUnit', { gold: round.rollGoldSpent })}
                       </span>
-                    )}
+                      {xpBuys > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded bg-[#A6B0F2]/18 px-1.5 py-0.5 font-mono-stats text-[10px] font-semibold text-[#C5D0FF]">
+                          <ArrowUp className="h-2.5 w-2.5" />
+                          {t('tftShop.xpBuys', { count: xpBuys })} · {t('tftShop.goldUnit', { gold: xpGold })}
+                        </span>
+                      )}
+                      {round.startGold != null && round.endGold != null && (
+                        <span className="inline-flex items-center gap-0.5 font-mono-stats text-[10px] text-amber-200/90">
+                          <Coins className="h-2.5 w-2.5" />
+                          {round.startGold}g → {round.endGold}g
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canSeek}
+                      onClick={() => onSeek(round.offsetSeconds)}
+                      className="inline-flex items-center gap-1 rounded border border-[#F5D08A]/35 bg-[#F5D08A]/12 px-2 py-0.5 font-mono-stats text-[10px] text-[#F5D08A] enabled:hover:bg-[#F5D08A]/22 cursor-pointer disabled:cursor-default"
+                    >
+                      <Play className="h-2.5 w-2.5" />
+                      {formatDuration(round.offsetSeconds)}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    disabled={!canSeek}
-                    onClick={() => onSeek(round.offsetSeconds)}
-                    className="inline-flex items-center gap-1 rounded border border-[#F5D08A]/35 bg-[#F5D08A]/12 px-1.5 py-0.5 font-mono-stats text-[10px] text-[#F5D08A] enabled:hover:bg-[#F5D08A]/22 cursor-pointer disabled:cursor-default"
-                  >
-                    <Play className="h-2.5 w-2.5" />
-                    {formatDuration(round.offsetSeconds)}
-                  </button>
-                </div>
 
-                {round.starHits.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    {round.starHits.map((hit, idx) => (
-                      <button
-                        key={`rd-hit-${idx}-${hit.unitName}`}
-                        type="button"
-                        disabled={!canSeek}
-                        onClick={() => onSeek(hit.offsetSeconds)}
-                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer disabled:cursor-default ${
-                          hit.starLevel >= 3
-                            ? 'border-amber-300/60 bg-amber-400/25 text-amber-100'
-                            : 'border-[#F5D08A]/40 bg-[#F5D08A]/15 text-[#F5D08A]'
-                        }`}
-                      >
-                        {hit.starLevel >= 3
-                          ? t('tftShop.starHitThree', { unit: hit.unitName })
-                          : t('tftShop.starHitTwo', { unit: hit.unitName })}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
+                  {round.starHits.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {round.starHits.map((hit, idx) => (
+                        <button
+                          key={`rd-hit-${idx}-${hit.unitName}`}
+                          type="button"
+                          disabled={!canSeek}
+                          onClick={() => onSeek(hit.offsetSeconds)}
+                          className={`inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer disabled:cursor-default ${
+                            hit.starLevel >= 3
+                              ? 'border-amber-300/60 bg-amber-400/25 text-amber-100'
+                              : 'border-[#F5D08A]/45 bg-[#F5D08A]/15 text-[#F5D08A]'
+                          }`}
+                        >
+                          <ChampionPortrait
+                            name={hit.unitName}
+                            imageFile={hit.imageFile}
+                            cost={hit.cost}
+                            mediaServerBaseUrl={mediaServerBaseUrl}
+                            size={18}
+                          />
+                          <span>
+                            {hit.starLevel >= 3
+                              ? t('tftShop.starHitThree', { unit: hit.unitName })
+                              : t('tftShop.starHitTwo', { unit: hit.unitName })}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
 
       {/* All Rounds Accordion */}
-      <div className="space-y-1.5">
+      <div className="space-y-2">
         <h5 className="text-[10px] font-bold uppercase tracking-[0.06em] text-[#686B6E]">
           {t('tftShop.allRounds')}
         </h5>
-        <div className="space-y-1.5">
-          {shopRounds.map((round) => (
-            <details
-              key={`shop-${round.stage}-${round.offsetSeconds}`}
-              open={!compact && round.isRollDown}
-              className={`dpm-glass rounded-md border px-2.5 py-2 text-xs ${
-                round.isRollDown
-                  ? 'border-[#F5D08A]/30 bg-[#F5D08A]/[0.03]'
-                  : 'border-white/[0.09] bg-white/[0.025]'
-              }`}
-            >
-              <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-1.5 select-none">
-                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                  <span className="font-semibold text-white">
-                    {/^\d+-\d+$/.test(round.stage) ? `Stage ${round.stage}` : round.stage}
-                  </span>
-                  {round.level != null && (
-                    <span className="rounded bg-white/[0.07] px-1 py-0.5 font-mono-stats text-[9px] text-[#9B9C9E]">
-                      Lv.{round.level}
-                    </span>
-                  )}
-                  {round.isRollDown && (
-                    <span className="rounded bg-[#F5D08A]/18 px-1.5 py-0.5 text-[9px] font-bold text-[#F5D08A]">
-                      {t('tftShop.rollDownBadge')}
-                    </span>
-                  )}
-                  {round.rollCount > 0 && (
-                    <span className="rounded bg-[#82DBF7]/12 px-1.5 py-0.5 font-mono-stats text-[10px] text-[#82DBF7]">
-                      {t('tftShop.rollsUnit', { count: round.rollCount })} · {t('tftShop.goldUnit', { gold: round.rollGoldSpent })}
-                    </span>
-                  )}
-                  {round.starHits.map((hit, idx) => (
-                    <span
-                      key={`sum-hit-${idx}-${hit.unitName}`}
-                      className="rounded bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200"
-                    >
-                      {hit.starLevel >= 3 ? `★★★ ${hit.unitName}` : `★★ ${hit.unitName}`}
-                    </span>
-                  ))}
-                </div>
-                <span className="font-mono-stats text-[10px] text-[#9B9C9E] shrink-0">
-                  {round.startGold != null && round.endGold != null && round.startGold !== round.endGold
-                    ? `${round.startGold}g → ${round.endGold}g`
-                    : round.startGold != null
-                      ? `${round.startGold}g`
-                      : formatDuration(round.offsetSeconds)}
-                </span>
-              </summary>
+        <div className="space-y-2.5">
+          {shopRounds.map((round) => {
+            const lvl = formatLevelTransition(round);
+            const xpBuys = round.xpBuyCount ?? 0;
+            const xpGold = round.xpGoldSpent ?? 0;
+            const initialSnap = round.snapshots[0] ?? null;
+            const rerollSnaps = round.snapshots.slice(1);
 
-              <div className="mt-2 space-y-1.5 border-t border-white/[0.06] pt-2">
-                {round.snapshots.map((snap) => (
-                  <div
-                    key={`snap-${round.stage}-${snap.rollIndex}-${snap.offsetSeconds}`}
-                    className="rounded border border-white/[0.06] bg-white/[0.02] px-2 py-1.5 space-y-1"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-[10px]">
-                      <div className="flex items-center gap-1.5">
-                        <span className={snap.rollIndex === 0 ? 'font-semibold text-[#CDCECF]' : 'font-semibold text-[#82DBF7]'}>
-                          {snap.rollIndex === 0 ? t('tftShop.initialShop') : t('tftShop.rollStep', { index: snap.rollIndex })}
-                        </span>
-                        {snap.isFreeRoll && (
-                          <span className="rounded bg-emerald-400/15 px-1 py-0.2 text-[9px] text-emerald-200">
-                            {t('tftShop.freeRoll')}
+            return (
+              <details
+                key={`shop-${round.stage}-${round.offsetSeconds}`}
+                open={!compact && (round.isRollDown || xpBuys > 0 || round.starHits.length > 0)}
+                className={`dpm-glass rounded-lg border px-3 py-2.5 text-xs ${
+                  round.isRollDown
+                    ? 'border-[#F5D08A]/35 bg-[#F5D08A]/[0.035]'
+                    : 'border-white/[0.09] bg-white/[0.025]'
+                }`}
+              >
+                <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 select-none">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span className="font-bold text-white">
+                      {/^\d+-\d+$/.test(round.stage) ? `Stage ${round.stage}` : round.stage}
+                    </span>
+                    {lvl && (
+                      <span className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono-stats text-[10px] ${
+                        lvl.leveledUp
+                          ? 'bg-[#A6B0F2]/20 font-semibold text-[#C5D0FF]'
+                          : 'bg-white/[0.07] text-[#9B9C9E]'
+                      }`}>
+                        {lvl.leveledUp && <ArrowUp className="h-2.5 w-2.5" />}
+                        {lvl.text}
+                      </span>
+                    )}
+                    {round.isRollDown && (
+                      <span className="rounded bg-[#F5D08A]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#F5D08A]">
+                        {t('tftShop.rollDownBadge')}
+                      </span>
+                    )}
+                    {round.rollCount > 0 && (
+                      <span className="rounded bg-[#82DBF7]/14 px-1.5 py-0.5 font-mono-stats text-[10px] text-[#82DBF7]">
+                        {t('tftShop.rollsUnit', { count: round.rollCount })} · {t('tftShop.goldUnit', { gold: round.rollGoldSpent })}
+                      </span>
+                    )}
+                    {xpBuys > 0 && (
+                      <span className="rounded bg-[#A6B0F2]/16 px-1.5 py-0.5 font-mono-stats text-[10px] text-[#C5D0FF]">
+                        {t('tftShop.xpBuys', { count: xpBuys })} · {t('tftShop.goldUnit', { gold: xpGold })}
+                      </span>
+                    )}
+                    {round.starHits.map((hit, idx) => (
+                      <span
+                        key={`sum-hit-${idx}-${hit.unitName}`}
+                        className="inline-flex items-center gap-1 rounded bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200"
+                      >
+                        <ChampionPortrait
+                          name={hit.unitName}
+                          imageFile={hit.imageFile}
+                          cost={hit.cost}
+                          mediaServerBaseUrl={mediaServerBaseUrl}
+                          size={14}
+                        />
+                        {hit.starLevel >= 3 ? `★★★ ${hit.unitName}` : `★★ ${hit.unitName}`}
+                      </span>
+                    ))}
+                  </div>
+                  <span className="font-mono-stats text-[10px] text-[#9B9C9E] shrink-0">
+                    {round.startGold != null && round.endGold != null && round.startGold !== round.endGold
+                      ? `${round.startGold}g → ${round.endGold}g`
+                      : round.startGold != null
+                        ? `${round.startGold}g`
+                        : formatDuration(round.offsetSeconds)}
+                  </span>
+                </summary>
+
+                <div className="mt-3 space-y-3 border-t border-white/[0.08] pt-3">
+                  {/* Section 1: Initial Round Shop */}
+                  {initialSnap && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold uppercase tracking-wider text-[#CDCECF]">
+                            {t('tftShop.initialShopSection')}
                           </span>
-                        )}
-                        {snap.gold != null && (
-                          <span className="font-mono-stats text-amber-200/90">{snap.gold}g</span>
+                          {initialSnap.gold != null && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-amber-400/12 px-1.5 py-0.2 font-mono-stats text-amber-200">
+                              <Coins className="h-2.5 w-2.5" />
+                              {initialSnap.gold}g
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!canSeek}
+                          onClick={() => onSeek(initialSnap.offsetSeconds)}
+                          className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono-stats text-[#9B9C9E] enabled:hover:text-white cursor-pointer disabled:cursor-default"
+                        >
+                          <Play className="h-2.5 w-2.5" />
+                          {formatDuration(initialSnap.offsetSeconds)}
+                        </button>
+                      </div>
+                      <div className={`grid gap-1.5 ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'}`}>
+                        {initialSnap.cards.length > 0 ? (
+                          initialSnap.cards.map((card) => (
+                            <ChampionPortraitCard
+                              key={`init-${card.slot}-${card.name}`}
+                              card={card}
+                              mediaServerBaseUrl={mediaServerBaseUrl}
+                              compact={compact}
+                            />
+                          ))
+                        ) : (
+                          <span className="text-[10px] text-[#686B6E]">{t('tftShop.noCards')}</span>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        disabled={!canSeek}
-                        onClick={() => onSeek(snap.offsetSeconds)}
-                        className="font-mono-stats text-[#9B9C9E] enabled:hover:text-white cursor-pointer disabled:cursor-default"
-                      >
-                        {formatDuration(snap.offsetSeconds)}
-                      </button>
                     </div>
-                    <div className="flex flex-wrap gap-1">
-                      {snap.cards.length > 0 ? (
-                        snap.cards.map((card) => (
-                          <ShopCardChip key={`c-${snap.rollIndex}-${card.slot}-${card.name}`} card={card} compact={compact} />
-                        ))
-                      ) : (
-                        <span className="text-[10px] text-[#686B6E]">{t('tftShop.noCards')}</span>
-                      )}
+                  )}
+
+                  {/* Section 2: Reroll History (clearly separated) */}
+                  {rerollSnaps.length > 0 && (
+                    <div className="space-y-2 border-t border-white/[0.07] pt-2.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#82DBF7]/90">
+                        {t('tftShop.rollSectionTitle', { count: rerollSnaps.length })}
+                      </div>
+                      <div className="space-y-2">
+                        {rerollSnaps.map((snap, idx) => {
+                          const prevSnap = round.snapshots[idx];
+                          return (
+                            <div
+                              key={`snap-${round.stage}-${snap.rollIndex}-${snap.offsetSeconds}`}
+                              className="rounded-md border border-white/[0.07] bg-white/[0.02] p-2 space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[10px]">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="rounded bg-[#82DBF7]/15 px-1.5 py-0.5 font-mono-stats font-bold text-[#82DBF7]">
+                                    {t('tftShop.rollStep', { index: snap.rollIndex })}
+                                  </span>
+                                  {snap.isFreeRoll && (
+                                    <span className="rounded bg-emerald-400/18 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200">
+                                      {t('tftShop.freeRoll')}
+                                    </span>
+                                  )}
+                                  {snap.gold != null && (
+                                    <span className="font-mono-stats text-amber-200/90">
+                                      {prevSnap?.gold != null && prevSnap.gold !== snap.gold
+                                        ? `${prevSnap.gold}g → ${snap.gold}g`
+                                        : `${snap.gold}g`}
+                                    </span>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={!canSeek}
+                                  onClick={() => onSeek(snap.offsetSeconds)}
+                                  className="inline-flex items-center gap-1 font-mono-stats text-[#9B9C9E] enabled:hover:text-white cursor-pointer disabled:cursor-default"
+                                >
+                                  <Play className="h-2.5 w-2.5" />
+                                  {formatDuration(snap.offsetSeconds)}
+                                </button>
+                              </div>
+                              <div className={`grid gap-1.5 ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'}`}>
+                                {snap.cards.length > 0 ? (
+                                  snap.cards.map((card) => (
+                                    <ChampionPortraitCard
+                                      key={`c-${snap.rollIndex}-${card.slot}-${card.name}`}
+                                      card={card}
+                                      mediaServerBaseUrl={mediaServerBaseUrl}
+                                      compact={compact}
+                                    />
+                                  ))
+                                ) : (
+                                  <span className="text-[10px] text-[#686B6E]">{t('tftShop.noCards')}</span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            </details>
-          ))}
+                  )}
+                </div>
+              </details>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function TftPluginInstallPromptModal({
+  open,
+  onClose,
+  onDismissForever,
+  onInstalledAndEnabled,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onDismissForever: () => Promise<void>;
+  onInstalledAndEnabled: () => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [progress, setProgress] = useState<TftPluginInstallProgress | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const off = bridge.on<TftPluginInstallProgress>('tft-augments:installProgress', (prog) => {
+      if (prog) setProgress(prog);
+    });
+    return off;
+  }, [open]);
+
+  if (!open) return null;
+
+  const handleInstall = async () => {
+    setBusy(true);
+    setFailed(false);
+    setProgress({ phase: 'DownloadingModule', percent: 3, completedItems: 0, totalItems: 0 });
+    try {
+      const ok = await api.installTftAugmentCatalog();
+      if (ok) {
+        await onInstalledAndEnabled();
+        onClose();
+      } else {
+        setFailed(true);
+      }
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
+      <div className="w-full max-w-md rounded-xl border border-[#82DBF7]/30 bg-[#0D111C] p-5 shadow-2xl space-y-4 text-xs">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-[#82DBF7]" />
+            <h3 className="text-sm font-bold text-white">{t('tftPrompt.title')}</h3>
+          </div>
+          {!busy && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded p-1 text-[#9B9C9E] hover:bg-white/10 hover:text-white cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        <p className="text-xs leading-relaxed text-[#CDCECF]">{t('tftPrompt.body')}</p>
+
+        {busy && progress && (
+          <div className="space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-3 py-2">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[#CDCECF]">
+              <span>{t('tftAugment.installing')}</span>
+              <span className="font-mono-stats text-[#82DBF7]">{Math.round(progress.percent)}%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#82DBF7] to-[#A6B0F2] transition-all duration-200"
+                style={{ width: `${Math.max(4, Math.min(100, progress.percent))}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {failed && <p className="text-[11px] text-[#FF727C]">{t('tftAugment.installError')}</p>}
+
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void onDismissForever().then(onClose)}
+            className="rounded-md border border-white/10 px-2.5 py-1.5 text-[11px] text-[#9B9C9E] hover:bg-white/[0.06] hover:text-white cursor-pointer disabled:opacity-45"
+          >
+            {t('tftPrompt.dismiss')}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+            className="rounded-md border border-white/15 px-3 py-1.5 text-[11px] text-[#E8E8E8] hover:bg-white/10 cursor-pointer disabled:opacity-45"
+          >
+            {t('tftPrompt.later')}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleInstall()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#82DBF7]/45 bg-[#82DBF7]/20 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#82DBF7]/30 cursor-pointer disabled:opacity-45"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {busy ? t('tftAugment.installing') : t('tftPrompt.installNow')}
+          </button>
         </div>
       </div>
     </div>
@@ -672,6 +1006,9 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
 }) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<'augments' | 'shop'>('augments');
+  const [pluginInstalled, setPluginInstalled] = useState<boolean | null>(null);
+  const [installingInline, setInstallingInline] = useState(false);
+  const [inlineProgress, setInlineProgress] = useState<TftPluginInstallProgress | null>(null);
   const {
     review,
     progress,
@@ -680,6 +1017,73 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
     reanalyzing,
     confirmReanalyze,
   } = useTftAugmentReviewData(clipId);
+
+  useEffect(() => {
+    let disposed = false;
+    void api.getTftAugmentStatus().then((ok) => {
+      if (!disposed) setPluginInstalled(ok);
+    }).catch(() => {});
+    const offProg = bridge.on<TftPluginInstallProgress>('tft-augments:installProgress', (prog) => {
+      if (!disposed && prog) setInlineProgress(prog);
+    });
+    return () => {
+      disposed = true;
+      offProg();
+    };
+  }, [clipId]);
+
+  if (pluginInstalled === false && !review) {
+    return (
+      <section className="space-y-2 border-t border-white/[0.08] pt-4">
+        <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#82DBF7]">{t('tftAugment.title')}</h4>
+        <div className="rounded-md border border-[#82DBF7]/25 bg-[#82DBF7]/[0.05] p-2.5 space-y-2 text-[11px]">
+          <p className="text-[#CDCECF] leading-relaxed">{t('tftPrompt.inlineHint')}</p>
+          {installingInline && inlineProgress && (
+            <div className="space-y-1">
+              <div className="flex justify-between text-[10px] text-[#82DBF7]">
+                <span>{t('tftAugment.installing')}</span>
+                <span className="font-mono-stats">{Math.round(inlineProgress.percent)}%</span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#82DBF7] to-[#A6B0F2] transition-all duration-200"
+                  style={{ width: `${Math.max(4, Math.min(100, inlineProgress.percent))}%` }}
+                />
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={installingInline}
+            onClick={async () => {
+              setInstallingInline(true);
+              setInlineProgress({ phase: 'DownloadingModule', percent: 3, completedItems: 0, totalItems: 0 });
+              try {
+                const ok = await api.installTftAugmentCatalog();
+                if (ok) {
+                  setPluginInstalled(true);
+                  const boot = await api.getBootstrap();
+                  await api.saveSettings({
+                    ...boot.settings,
+                    tftAugmentReviewEnabled: true,
+                    tftPluginPromptDismissed: true,
+                  });
+                  await api.reanalyzeTftAugmentReview(clipId);
+                }
+              } finally {
+                setInstallingInline(false);
+                setInlineProgress(null);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded border border-[#82DBF7]/45 bg-[#82DBF7]/20 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#82DBF7]/30 cursor-pointer disabled:opacity-45"
+          >
+            <Download className="h-3 w-3" />
+            {installingInline ? t('tftAugment.installing') : t('tftPrompt.installNow')}
+          </button>
+        </div>
+      </section>
+    );
+  }
 
   if (!review) return null;
 
@@ -789,7 +1193,13 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
       )}
 
       {!isAnalyzing && activeTab === 'shop' ? (
-        <TftShopReviewView shopRounds={shopRounds} onSeek={onSeek} canSeek={canSeek} compact />
+        <TftShopReviewView
+          shopRounds={shopRounds}
+          mediaServerBaseUrl={mediaServerBaseUrl}
+          onSeek={onSeek}
+          canSeek={canSeek}
+          compact
+        />
       ) : !isAnalyzing && review.rounds.length === 0 ? (
         <p className="text-[11px] text-[#9B9C9E]">{stateText}</p>
       ) : activeTab === 'augments' && review.rounds.length > 0 ? (
@@ -1122,7 +1532,12 @@ export function TftAugmentReviewStandaloneView({
         )}
 
         {!isAnalyzing && activeTab === 'shop' ? (
-          <TftShopReviewView shopRounds={shopRounds} onSeek={seekClip} canSeek />
+          <TftShopReviewView
+            shopRounds={shopRounds}
+            mediaServerBaseUrl={mediaServerBaseUrl}
+            onSeek={seekClip}
+            canSeek
+          />
         ) : !isAnalyzing && (!review || review.rounds.length === 0) ? (
           <div className="dpm-glass rounded-lg border border-white/[0.09] p-6 text-center text-xs text-[#9B9C9E]">
             {stateText}

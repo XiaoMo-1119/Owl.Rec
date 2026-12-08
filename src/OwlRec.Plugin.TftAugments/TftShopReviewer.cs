@@ -24,6 +24,12 @@ internal static class TftShopReviewer
     private const int LevelW = 110;
     private const int LevelH = 40;
 
+    // Calibrated XP counter ("2/68") right next to Level HUD (1080p x=460..540, y=884..924)
+    private const int XpX = 140;
+    private const int XpY = 4;
+    private const int XpW = 80;
+    private const int XpH = 40;
+
     private const int GoldX = 645;
     private const int GoldY = 4;
     private const int GoldW = 120;
@@ -31,7 +37,6 @@ internal static class TftShopReviewer
 
     private const int FirstSlotX = 224;
     private const int SlotStride = 202;
-    private const int SlotWidth = 196;
     private const int PortraitOffsetX = 8;
     private const int PortraitY = 50;
     private const int PortraitW = 180;
@@ -50,6 +55,10 @@ internal static class TftShopReviewer
         @"\bStage\s+([1-8]-[1-7])\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex LevelEventRegex = new(
+        @"Lv\.?\s*(10|[1-9])\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static readonly Regex GoldNumberRegex = new(
         @"\b(\d{1,3})\b",
         RegexOptions.CultureInvariant);
@@ -57,6 +66,10 @@ internal static class TftShopReviewer
     private static readonly Regex LevelNumberRegex = new(
         @"(?:Lv\.?|等級|等级)\s*(\d{1,2})\b|\b(10|[1-9])\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex XpCounterRegex = new(
+        @"(\d{1,3})\s*/\s*(\d{1,3})",
+        RegexOptions.CultureInvariant);
 
     private static readonly Regex TrailingCostRegex = new(
         @"([1-5])\s*$",
@@ -66,19 +79,25 @@ internal static class TftShopReviewer
         @"^(二星升級|三星升級)(?:\s*[·•:\-：]\s*(.+))?$",
         RegexOptions.CultureInvariant);
 
-    internal sealed record ObservedSlot(int Slot, string Name, int Cost, bool Purchased);
+    internal sealed record ObservedSlot(int Slot, string Name, int Cost, bool Purchased, string? ImageFile = null);
 
     internal sealed record ObservedShopFrame(
         double OffsetSeconds,
         int? Gold,
         int? Level,
-        IReadOnlyList<ObservedSlot> Slots);
+        IReadOnlyList<ObservedSlot> Slots,
+        int? XpCur = null,
+        int? XpMax = null,
+        bool IsXpOnlyUpdate = false);
 
     private sealed class MutableShopFrame
     {
         public double OffsetSeconds { get; set; }
         public int? Gold { get; set; }
         public int? Level { get; set; }
+        public int? XpCur { get; set; }
+        public int? XpMax { get; set; }
+        public bool IsXpOnlyUpdate { get; set; }
         public ObservedSlot?[] Slots { get; } = new ObservedSlot?[5];
         public bool[] Occupied { get; } = new bool[5];
         public byte[][] Signatures { get; } = new byte[5][];
@@ -125,7 +144,8 @@ internal static class TftShopReviewer
             ct);
 
         var costLookup = BuildCostLookup(champions);
-        return BuildShopRounds(observed, clip.Events ?? [], costLookup);
+        var imageLookup = BuildImageLookup(champions);
+        return BuildShopRounds(observed, clip.Events ?? [], costLookup, imageLookup);
     }
 
     private static Dictionary<string, int> BuildCostLookup(IReadOnlyList<TftChampionInfo> champions)
@@ -137,6 +157,20 @@ internal static class TftShopReviewer
             if (key.Length > 0 && champ.Cost is >= 1 and <= 7)
             {
                 map[key] = champ.Cost;
+            }
+        }
+        return map;
+    }
+
+    private static Dictionary<string, string> BuildImageLookup(IReadOnlyList<TftChampionInfo> champions)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var champ in champions)
+        {
+            var key = TftAugmentText.Normalize(champ.Name);
+            if (key.Length > 0 && !string.IsNullOrWhiteSpace(champ.ImageFile) && !map.ContainsKey(key))
+            {
+                map[key] = champ.ImageFile;
             }
         }
         return map;
@@ -156,8 +190,13 @@ internal static class TftShopReviewer
             "-nostdin",
             "-hide_banner",
             "-loglevel", "error",
+            "-threads", "1",
             "-i", $"\"{filePath}\"",
+            "-map", "0:v:0",
+            "-filter_threads", "1",
             "-vf", $"\"scale=1920:1080,crop={CropWidth}:{CropHeight}:{CropX}:{CropY},fps={SampleRate},format=gray\"",
+            "-an", "-sn",
+            "-threads", "1",
             "-f", "rawvideo",
             "-pix_fmt", "gray",
             "pipe:1");
@@ -183,6 +222,7 @@ internal static class TftShopReviewer
             return [];
         }
 
+        try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
         _ = process.StandardError.ReadToEndAsync(CancellationToken.None);
 
         try
@@ -191,6 +231,10 @@ internal static class TftShopReviewer
             var buffer = new byte[FrameBytes];
             var frameIndex = 0;
             MutableShopFrame? active = null;
+            MutableShopFrame? prevActive = null;
+            byte[]? lastGoldXpSig = null;
+            byte[][]? pendingSigs = null;
+            bool[]? pendingOccupied = null;
             string? preferredLocale = null;
             var lastReportedPct = -1;
 
@@ -205,6 +249,12 @@ internal static class TftShopReviewer
                 var offsetSeconds = frameIndex / (double)SampleRate;
                 frameIndex++;
 
+                // Gentle background CPU yield so OCR/decoding never stutters a live game
+                if (frameIndex % 6 == 0)
+                {
+                    await Task.Delay(12, ct);
+                }
+
                 var pct = (int)Math.Clamp(Math.Round(offsetSeconds / totalDuration * 100.0), 0, 99);
                 if (pct >= lastReportedPct + 3)
                 {
@@ -214,6 +264,8 @@ internal static class TftShopReviewer
 
                 if (!IsShopBarLikelyOpen(buffer))
                 {
+                    pendingSigs = null;
+                    pendingOccupied = null;
                     continue;
                 }
 
@@ -230,8 +282,12 @@ internal static class TftShopReviewer
 
                 if (occupiedCount == 0 && active is null)
                 {
+                    pendingSigs = null;
+                    pendingOccupied = null;
                     continue;
                 }
+
+                var goldXpSig = SampleGoldXpSignature(buffer);
 
                 if (active is not null)
                 {
@@ -252,13 +308,15 @@ internal static class TftShopReviewer
                         else if (active.Occupied[s] && occupied[s])
                         {
                             var diff = ComputeL1Diff(active.Signatures[s], sigs[s]);
-                            if (diff >= 22.0) changedOccupied++;
+                            if (diff >= 24.0) changedOccupied++;
                         }
                     }
 
                     // Case A: Same shop, 1+ slots were purchased (became empty dark slots)
                     if (emptiedSlots > 0 && refilledSlots == 0 && changedOccupied == 0)
                     {
+                        pendingSigs = null;
+                        pendingOccupied = null;
                         for (var s = 0; s < 5; s++)
                         {
                             if (active.Occupied[s] && !occupied[s])
@@ -270,25 +328,75 @@ internal static class TftShopReviewer
                                 }
                             }
                         }
+                        lastGoldXpSig = goldXpSig;
                         continue;
                     }
 
-                    // Case B: No meaningful change
+                    // Case B: Shop cards unchanged — check if Gold / Level / XP changed (e.g. Buy XP!)
                     if (refilledSlots == 0 && changedOccupied < 2)
                     {
+                        pendingSigs = null;
+                        pendingOccupied = null;
+
+                        if (lastGoldXpSig is not null && ComputeL1Diff(lastGoldXpSig, goldXpSig) >= 10.0)
+                        {
+                            lastGoldXpSig = goldXpSig;
+                            var hudEngine = PickEngine(engines, preferredLocale).Engine;
+                            var hudGold = await OcrGoldAsync(buffer, hudEngine, ct);
+                            var hudLevel = await OcrLevelAsync(buffer, hudEngine, ct);
+                            var hudXp = await OcrXpAsync(buffer, hudEngine, ct);
+                            await Task.Delay(12, ct);
+
+                            var goldChanged = hudGold.HasValue && hudGold != active.Gold;
+                            var levelChanged = hudLevel.HasValue && hudLevel != active.Level;
+                            var xpChanged = hudXp.HasValue && (hudXp.Value.Cur != active.XpCur || hudXp.Value.Max != active.XpMax);
+
+                            if (goldChanged || levelChanged || xpChanged)
+                            {
+                                frames.Add(new MutableShopFrame
+                                {
+                                    OffsetSeconds = offsetSeconds,
+                                    Gold = hudGold ?? active.Gold,
+                                    Level = hudLevel ?? active.Level,
+                                    XpCur = hudXp?.Cur ?? active.XpCur,
+                                    XpMax = hudXp?.Max ?? active.XpMax,
+                                    IsXpOnlyUpdate = true
+                                });
+                                if (hudGold.HasValue) active.Gold = hudGold;
+                                if (hudLevel.HasValue) active.Level = hudLevel;
+                                if (hudXp.HasValue)
+                                {
+                                    active.XpCur = hudXp.Value.Cur;
+                                    active.XpMax = hudXp.Value.Max;
+                                }
+                            }
+                        }
+                        continue;
+                    }
+
+                    // Case C: Potential shop refresh — require 2-frame visual stability before running OCR
+                    // (eliminates transient sell-drag overlays, scouting flickers, and combat transitions)
+                    if (pendingSigs is null || pendingOccupied is null ||
+                        !AreShopVisualsStable(pendingOccupied, pendingSigs, occupied, sigs))
+                    {
+                        pendingSigs = sigs;
+                        pendingOccupied = occupied;
                         continue;
                     }
                 }
 
-                // Stage 2: Selective OCR on newly opened / refreshed shop frame
+                pendingSigs = null;
+                pendingOccupied = null;
+
+                // Stage 2: Selective OCR on confirmed new/refreshed shop frame
                 var ocrEngine = PickEngine(engines, preferredLocale);
                 var gold = await OcrGoldAsync(buffer, ocrEngine.Engine, ct);
                 var level = await OcrLevelAsync(buffer, ocrEngine.Engine, ct);
+                var xp = await OcrXpAsync(buffer, ocrEngine.Engine, ct);
 
                 var parsedSlots = new ObservedSlot?[5];
                 var matchedCount = 0;
 
-                // Try preferred locale first; if < 2 matches and other locales exist, probe others once
                 var candidateEngines = preferredLocale is not null
                     ? new[] { ocrEngine }.Concat(engines.Where(e => e.Locale != preferredLocale)).ToArray()
                     : engines;
@@ -309,7 +417,12 @@ internal static class TftShopReviewer
                         var (champ, parsedCost) = MatchChampion(text, catalog);
                         if (champ is not null)
                         {
-                            attemptSlots[s] = new ObservedSlot(s + 1, champ.Name, champ.Cost > 0 ? champ.Cost : parsedCost, false);
+                            attemptSlots[s] = new ObservedSlot(
+                                s + 1,
+                                champ.Name,
+                                champ.Cost > 0 ? champ.Cost : parsedCost,
+                                false,
+                                champ.ImageFile);
                             attemptMatched++;
                         }
                     }
@@ -331,24 +444,39 @@ internal static class TftShopReviewer
                     }
                 }
 
-                if (matchedCount == 0 && gold is null)
+                await Task.Delay(15, ct);
+
+                // Require >= 2 recognized valid champions (or >= 1 when <= 2 slots occupied) to reject sell/combat overlays
+                var minRequired = occupiedCount <= 2 ? 1 : 2;
+                if (matchedCount < minRequired)
                 {
                     continue;
                 }
 
-                // Deduplicate against immediately preceding snapshot if >= 3 slots have the same champion name in the same positions
-                if (active is not null && IsDuplicateShop(active, parsedSlots, occupied))
+                // Multi-snapshot duplicate guard: reject returning to same shop after scouting/hovering
+                if ((active is not null && IsDuplicateShop(active, parsedSlots, occupied)) ||
+                    (prevActive is not null && offsetSeconds - prevActive.OffsetSeconds <= 35.0 &&
+                     IsDuplicateShop(prevActive, parsedSlots, occupied)))
                 {
-                    if (gold.HasValue) active.Gold = gold;
-                    if (level.HasValue) active.Level = level;
-                    for (var s = 0; s < 5; s++)
+                    if (active is not null)
                     {
-                        if (active.Occupied[s] && !occupied[s] && active.Slots[s] is { } existing)
+                        if (gold.HasValue) active.Gold = gold;
+                        if (level.HasValue) active.Level = level;
+                        if (xp.HasValue)
                         {
-                            active.Occupied[s] = false;
-                            active.Slots[s] = existing with { Purchased = true };
+                            active.XpCur = xp.Value.Cur;
+                            active.XpMax = xp.Value.Max;
+                        }
+                        for (var s = 0; s < 5; s++)
+                        {
+                            if (active.Occupied[s] && !occupied[s] && active.Slots[s] is { } existing)
+                            {
+                                active.Occupied[s] = false;
+                                active.Slots[s] = existing with { Purchased = true };
+                            }
                         }
                     }
+                    lastGoldXpSig = goldXpSig;
                     continue;
                 }
 
@@ -356,7 +484,10 @@ internal static class TftShopReviewer
                 {
                     OffsetSeconds = offsetSeconds,
                     Gold = gold,
-                    Level = level
+                    Level = level,
+                    XpCur = xp?.Cur,
+                    XpMax = xp?.Max,
+                    IsXpOnlyUpdate = false
                 };
                 for (var s = 0; s < 5; s++)
                 {
@@ -366,7 +497,9 @@ internal static class TftShopReviewer
                 }
 
                 frames.Add(nextFrame);
+                prevActive = active;
                 active = nextFrame;
+                lastGoldXpSig = goldXpSig;
             }
 
             return FinalizeFrames(frames);
@@ -384,13 +517,56 @@ internal static class TftShopReviewer
         }
     }
 
+    private static bool AreShopVisualsStable(
+        bool[] prevOccupied,
+        byte[][] prevSigs,
+        bool[] currOccupied,
+        byte[][] currSigs)
+    {
+        var compared = 0;
+        double diffSum = 0;
+        for (var s = 0; s < 5; s++)
+        {
+            if (prevOccupied[s] != currOccupied[s]) return false;
+            if (currOccupied[s])
+            {
+                diffSum += ComputeL1Diff(prevSigs[s], currSigs[s]);
+                compared++;
+            }
+        }
+        return compared == 0 || (diffSum / compared) < 14.0;
+    }
+
+    private static byte[] SampleGoldXpSignature(byte[] frame)
+    {
+        // Sample compact 32-byte signature across Level/XP (x=15..220) and Gold (x=645..765) at y=10..34
+        var sig = new byte[32];
+        var idx = 0;
+        for (var y = 12; y <= 30; y += 9)
+        {
+            var row = y * CropWidth;
+            for (var x = 25; x <= 215 && idx < 20; x += 24)
+            {
+                sig[idx++] = frame[row + x];
+            }
+            for (var x = 655; x <= 755 && idx < 32; x += 18)
+            {
+                sig[idx++] = frame[row + x];
+            }
+        }
+        return sig;
+    }
+
     private static List<ObservedShopFrame> FinalizeFrames(List<MutableShopFrame> frames) =>
         frames
             .Select(f => new ObservedShopFrame(
                 Math.Round(f.OffsetSeconds, 1),
                 f.Gold,
                 f.Level,
-                f.Slots.OfType<ObservedSlot>().ToArray()))
+                f.Slots.OfType<ObservedSlot>().ToArray(),
+                f.XpCur,
+                f.XpMax,
+                f.IsXpOnlyUpdate))
             .ToList();
 
     private static bool IsDuplicateShop(MutableShopFrame prev, ObservedSlot?[] nextSlots, bool[] nextOccupied)
@@ -409,7 +585,7 @@ internal static class TftShopReviewer
                 sameNamePos++;
             }
         }
-        return !refilled && sameNamePos >= 3;
+        return !refilled && sameNamePos >= 2;
     }
 
     private static (string Locale, OcrEngine Engine) PickEngine(
@@ -428,7 +604,6 @@ internal static class TftShopReviewer
 
     private static bool IsShopBarLikelyOpen(byte[] frame)
     {
-        // Check the 4 narrow dark vertical dividers between the 5 shop cards (y=55..140)
         var darkDividers = 0;
         for (var d = 1; d <= 4; d++)
         {
@@ -449,7 +624,6 @@ internal static class TftShopReviewer
 
         if (darkDividers < 3) return false;
 
-        // Also check dark gold header backdrop strip (x=630..780, y=4..12)
         long topSum = 0;
         var topCount = 0;
         for (var y = 4; y <= 10; y += 2)
@@ -533,6 +707,21 @@ internal static class TftShopReviewer
             : null;
     }
 
+    private static async Task<(int Cur, int Max)?> OcrXpAsync(byte[] frame, OcrEngine engine, CancellationToken ct)
+    {
+        var text = await OcrCropUpscaled2xAsync(frame, XpX, XpY, XpW, XpH, engine, ct);
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var m = XpCounterRegex.Match(text);
+        if (m.Success &&
+            int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var cur) &&
+            int.TryParse(m.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var max) &&
+            max is >= 2 and <= 120 && cur >= 0 && cur <= max)
+        {
+            return (cur, max);
+        }
+        return null;
+    }
+
     private static Task<string> OcrSlotNameAsync(byte[] frame, int slotIndex, OcrEngine engine, CancellationToken ct)
     {
         var x = FirstSlotX + slotIndex * SlotStride + NameOffsetX;
@@ -597,7 +786,6 @@ internal static class TftShopReviewer
             return (null, parsedCost);
         }
 
-        // 1. Exact normalized match (prefer matching cost when parsedCost > 0)
         TftChampionInfo? exactFallback = null;
         foreach (var champ in catalog)
         {
@@ -610,7 +798,6 @@ internal static class TftShopReviewer
         }
         if (exactFallback is not null) return (exactFallback, parsedCost);
 
-        // 2. Fuzzy similarity / containment match
         TftChampionInfo? best = null;
         var bestScore = 0.0;
         foreach (var champ in catalog)
@@ -651,7 +838,8 @@ internal static class TftShopReviewer
     internal static IReadOnlyList<TftShopRound> BuildShopRounds(
         IReadOnlyList<ObservedShopFrame> frames,
         IReadOnlyList<TimelineEvent> events,
-        IReadOnlyDictionary<string, int>? championCosts = null)
+        IReadOnlyDictionary<string, int>? championCosts = null,
+        IReadOnlyDictionary<string, string>? championImages = null)
     {
         var stageMarkers = events
             .Select(ev => (Event: ev, Match: StageEventRegex.Match(ev.Label ?? string.Empty)))
@@ -673,7 +861,14 @@ internal static class TftShopReviewer
             .OrderBy(x => x.Offset)
             .ToList();
 
-        // Build round buckets
+        var levelEvents = events
+            .Where(ev => ev.EventType == TimelineEventType.Assist)
+            .Select(ev => (Event: ev, Match: LevelEventRegex.Match(ev.Label ?? string.Empty)))
+            .Where(x => x.Match.Success && int.TryParse(x.Match.Groups[1].Value, out _))
+            .Select(x => (Level: int.Parse(x.Match.Groups[1].Value, CultureInfo.InvariantCulture), Offset: x.Event.OffsetSeconds))
+            .OrderBy(x => x.Offset)
+            .ToList();
+
         var buckets = new List<(string Stage, double StartOffset, double EndOffset, List<ObservedShopFrame> Frames)>();
         if (stageMarkers.Count > 0)
         {
@@ -726,7 +921,6 @@ internal static class TftShopReviewer
             buckets.Add(($"Round {roundIdx}", bucketStart, double.MaxValue, currentList));
         }
 
-        // Track cumulative purchases across the match for 2-star / 3-star hit detection
         var purchaseCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var rounds = new List<TftShopRound>();
 
@@ -734,26 +928,38 @@ internal static class TftShopReviewer
         {
             var roundStarHits = new List<TftStarHit>();
 
-            // Attribute live/event star upgrades that occurred inside this round
             foreach (var se in starEvents)
             {
                 if (se.Offset >= bucket.StartOffset - 1.0 && se.Offset < bucket.EndOffset)
                 {
                     var cost = 0;
-                    if (!string.IsNullOrWhiteSpace(se.UnitName) && championCosts is not null)
+                    string? img = null;
+                    if (!string.IsNullOrWhiteSpace(se.UnitName))
                     {
-                        championCosts.TryGetValue(TftAugmentText.Normalize(se.UnitName), out cost);
+                        var normUnit = TftAugmentText.Normalize(se.UnitName);
+                        championCosts?.TryGetValue(normUnit, out cost);
+                        championImages?.TryGetValue(normUnit, out img);
                     }
                     roundStarHits.Add(new TftStarHit(
                         string.IsNullOrWhiteSpace(se.UnitName) ? (se.StarLevel == 3 ? "三星英雄" : "二星英雄") : se.UnitName,
                         se.StarLevel,
                         cost,
                         Math.Round(se.Offset, 1),
-                        "event"));
+                        "event",
+                        img));
                 }
             }
 
-            if (bucket.Frames.Count == 0 && roundStarHits.Count == 0)
+            int? eventMaxLevel = null;
+            foreach (var le in levelEvents)
+            {
+                if (le.Offset >= bucket.StartOffset - 1.0 && le.Offset < bucket.EndOffset)
+                {
+                    eventMaxLevel = eventMaxLevel.HasValue ? Math.Max(eventMaxLevel.Value, le.Level) : le.Level;
+                }
+            }
+
+            if (bucket.Frames.Count == 0 && roundStarHits.Count == 0 && eventMaxLevel is null)
             {
                 continue;
             }
@@ -761,14 +967,17 @@ internal static class TftShopReviewer
             var snapshots = new List<TftShopSnapshot>();
             var rollCount = 0;
             var rollGoldSpent = 0;
+            var xpBuyCount = 0;
             var boughtGoldTotal = 0;
             int? startGold = null;
             int? endGold = null;
-            int? roundLevel = null;
+            int? startLevel = null;
+            int? endLevel = null;
+            ObservedShopFrame? prevObserved = null;
+            var shopSnapshotIdx = 0;
 
-            for (var i = 0; i < bucket.Frames.Count; i++)
+            foreach (var frame in bucket.Frames)
             {
-                var frame = bucket.Frames[i];
                 if (frame.Gold.HasValue)
                 {
                     startGold ??= frame.Gold;
@@ -776,72 +985,144 @@ internal static class TftShopReviewer
                 }
                 if (frame.Level.HasValue)
                 {
-                    roundLevel = frame.Level;
+                    startLevel ??= frame.Level;
+                    endLevel = endLevel.HasValue ? Math.Max(endLevel.Value, frame.Level.Value) : frame.Level.Value;
                 }
 
+                var stepRollCost = 0;
                 var isFreeRoll = false;
-                if (i > 0)
+
+                if (prevObserved is not null)
                 {
-                    rollCount++;
-                    var prevFrame = bucket.Frames[i - 1];
-                    var prevBoughtCost = prevFrame.Slots.Where(s => s.Purchased).Sum(s => Math.Max(0, s.Cost));
-                    if (prevFrame.Gold.HasValue && frame.Gold.HasValue)
+                    var prevBoughtCost = prevObserved.IsXpOnlyUpdate
+                        ? 0
+                        : prevObserved.Slots.Where(s => s.Purchased).Sum(s => Math.Max(0, s.Cost));
+
+                    // Compute XP delta from HUD XP counter if both frames have valid XP
+                    var deltaXp = ComputeXpDelta(prevObserved, frame);
+                    var levelIncreased = prevObserved.Level.HasValue && frame.Level.HasValue &&
+                                         frame.Level.Value > prevObserved.Level.Value;
+
+                    if (!frame.IsXpOnlyUpdate && shopSnapshotIdx > 0)
                     {
-                        var goldDrop = prevFrame.Gold.Value - frame.Gold.Value;
-                        var rerollDelta = goldDrop - prevBoughtCost;
-                        if (rerollDelta <= 0)
+                        rollCount++;
+                        if (prevObserved.Gold.HasValue && frame.Gold.HasValue)
                         {
-                            isFreeRoll = true;
-                        }
-                        else if (rerollDelta is >= 1 and <= 2)
-                        {
-                            rollGoldSpent += rerollDelta;
+                            var goldDrop = prevObserved.Gold.Value - frame.Gold.Value;
+                            var netDelta = goldDrop - prevBoughtCost;
+                            if (deltaXp >= 4)
+                            {
+                                var xpClicks = deltaXp / 4;
+                                xpBuyCount += xpClicks;
+                                var afterXp = netDelta - xpClicks * 4;
+                                if (afterXp <= 0) isFreeRoll = true;
+                                else stepRollCost = Math.Clamp(afterXp, 1, 2);
+                            }
+                            else if (netDelta <= 0)
+                            {
+                                isFreeRoll = true;
+                            }
+                            else if (netDelta is >= 1 and <= 2)
+                            {
+                                stepRollCost = netDelta;
+                            }
+                            else if (netDelta >= 6 && ((netDelta - 2) % 4 == 0 || levelIncreased))
+                            {
+                                // Combined 2g roll + k*4g Buy XP between frames
+                                var xpClicks = (netDelta - 2) / 4;
+                                xpBuyCount += xpClicks;
+                                stepRollCost = 2;
+                            }
+                            else
+                            {
+                                stepRollCost = 2;
+                            }
                         }
                         else
                         {
-                            rollGoldSpent += 2;
+                            stepRollCost = 2;
+                            if (deltaXp >= 4) xpBuyCount += deltaXp / 4;
                         }
+                        rollGoldSpent += stepRollCost;
                     }
                     else
                     {
-                        rollGoldSpent += 2;
+                        // XP-only HUD update (same shop cards, no reroll!)
+                        var goldDrop = prevObserved.Gold.HasValue && frame.Gold.HasValue
+                            ? Math.Max(0, prevObserved.Gold.Value - frame.Gold.Value - prevBoughtCost)
+                            : 0;
+
+                        if (deltaXp >= 4)
+                        {
+                            xpBuyCount += deltaXp / 4;
+                        }
+                        else if (goldDrop >= 4 && (goldDrop % 4 == 0 || levelIncreased))
+                        {
+                            xpBuyCount += goldDrop / 4;
+                        }
                     }
                 }
 
-                // Count purchased cards in this snapshot toward cumulative 2★ / 3★ hits
-                foreach (var card in frame.Slots)
+                if (!frame.IsXpOnlyUpdate)
                 {
-                    if (!card.Purchased) continue;
-                    boughtGoldTotal += Math.Max(0, card.Cost);
-                    var key = TftAugmentText.Normalize(card.Name);
-                    if (key.Length == 0) continue;
-
-                    var prevCount = purchaseCounts.GetValueOrDefault(key, 0);
-                    var nextCount = prevCount + 1;
-                    purchaseCounts[key] = nextCount;
-
-                    if (nextCount == 3 || nextCount == 6)
+                    foreach (var card in frame.Slots)
                     {
-                        roundStarHits.Add(new TftStarHit(card.Name, 2, card.Cost, frame.OffsetSeconds, "shop"));
+                        if (!card.Purchased) continue;
+                        boughtGoldTotal += Math.Max(0, card.Cost);
+                        var key = TftAugmentText.Normalize(card.Name);
+                        if (key.Length == 0) continue;
+
+                        var prevCount = purchaseCounts.GetValueOrDefault(key, 0);
+                        var nextCount = prevCount + 1;
+                        purchaseCounts[key] = nextCount;
+
+                        var cardImg = card.ImageFile;
+                        if (string.IsNullOrWhiteSpace(cardImg) && championImages is not null)
+                        {
+                            championImages.TryGetValue(key, out cardImg);
+                        }
+
+                        if (nextCount == 3 || nextCount == 6)
+                        {
+                            roundStarHits.Add(new TftStarHit(card.Name, 2, card.Cost, frame.OffsetSeconds, "shop", cardImg));
+                        }
+                        else if (nextCount == 9)
+                        {
+                            roundStarHits.Add(new TftStarHit(card.Name, 3, card.Cost, frame.OffsetSeconds, "shop", cardImg));
+                        }
                     }
-                    else if (nextCount == 9)
-                    {
-                        roundStarHits.Add(new TftStarHit(card.Name, 3, card.Cost, frame.OffsetSeconds, "shop"));
-                    }
+
+                    snapshots.Add(new TftShopSnapshot(
+                        frame.OffsetSeconds,
+                        frame.Gold,
+                        shopSnapshotIdx,
+                        isFreeRoll,
+                        frame.Slots.Select(s =>
+                        {
+                            var img = s.ImageFile;
+                            if (string.IsNullOrWhiteSpace(img) && championImages is not null)
+                            {
+                                championImages.TryGetValue(TftAugmentText.Normalize(s.Name), out img);
+                            }
+                            return new TftShopCard(s.Slot, s.Name, s.Cost, s.Purchased, img);
+                        }).ToArray()));
+                    shopSnapshotIdx++;
                 }
 
-                snapshots.Add(new TftShopSnapshot(
-                    frame.OffsetSeconds,
-                    frame.Gold,
-                    i,
-                    isFreeRoll,
-                    frame.Slots.Select(s => new TftShopCard(s.Slot, s.Name, s.Cost, s.Purchased)).ToArray()));
+                prevObserved = frame;
             }
 
+            if (eventMaxLevel.HasValue)
+            {
+                endLevel = endLevel.HasValue ? Math.Max(endLevel.Value, eventMaxLevel.Value) : eventMaxLevel.Value;
+                startLevel ??= eventMaxLevel.Value > 1 ? eventMaxLevel.Value - 1 : eventMaxLevel.Value;
+            }
+
+            var xpGoldSpent = xpBuyCount * 4;
             var dedupedHits = DeduplicateStarHits(roundStarHits);
             var totalGoldSpent = startGold.HasValue && endGold.HasValue && startGold.Value > endGold.Value
-                ? Math.Max(rollGoldSpent, startGold.Value - endGold.Value)
-                : rollGoldSpent + boughtGoldTotal;
+                ? Math.Max(rollGoldSpent + xpGoldSpent, startGold.Value - endGold.Value)
+                : rollGoldSpent + xpGoldSpent + boughtGoldTotal;
             var isRollDown = rollCount >= 3 || rollGoldSpent >= 6;
             var roundOffset = snapshots.Count > 0
                 ? snapshots[0].OffsetSeconds
@@ -850,7 +1131,7 @@ internal static class TftShopReviewer
             rounds.Add(new TftShopRound(
                 bucket.Stage,
                 roundOffset,
-                roundLevel,
+                endLevel ?? startLevel,
                 startGold,
                 endGold,
                 rollCount,
@@ -858,10 +1139,34 @@ internal static class TftShopReviewer
                 totalGoldSpent,
                 isRollDown,
                 snapshots,
-                dedupedHits));
+                dedupedHits,
+                startLevel,
+                endLevel,
+                xpBuyCount,
+                xpGoldSpent));
         }
 
         return rounds;
+    }
+
+    private static int ComputeXpDelta(ObservedShopFrame prev, ObservedShopFrame curr)
+    {
+        if (!prev.XpCur.HasValue || !curr.XpCur.HasValue) return 0;
+
+        var sameLevel = !prev.Level.HasValue || !curr.Level.HasValue || prev.Level.Value == curr.Level.Value;
+        if (sameLevel)
+        {
+            return Math.Max(0, curr.XpCur.Value - prev.XpCur.Value);
+        }
+
+        if (prev.Level.HasValue && curr.Level.HasValue &&
+            curr.Level.Value == prev.Level.Value + 1 &&
+            prev.XpMax.HasValue && prev.XpMax.Value > 0)
+        {
+            return Math.Max(0, prev.XpMax.Value - prev.XpCur.Value) + curr.XpCur.Value;
+        }
+
+        return 0;
     }
 
     private static IReadOnlyList<TftStarHit> DeduplicateStarHits(List<TftStarHit> hits)

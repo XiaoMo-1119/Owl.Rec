@@ -205,6 +205,38 @@ public sealed class LocalMediaServer : IAsyncDisposable
                 return;
             }
 
+            if (req.HttpMethod == "GET" && path.StartsWith("/tft-champion-icon/", StringComparison.OrdinalIgnoreCase))
+            {
+                var rawFile = path["/tft-champion-icon/".Length..].Trim('/');
+                var fileName = Uri.UnescapeDataString(rawFile);
+                if (string.IsNullOrWhiteSpace(fileName) ||
+                    fileName.Contains("..") ||
+                    fileName.IndexOfAny(['/', '\\']) >= 0 ||
+                    !fileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                {
+                    res.StatusCode = 400;
+                    res.Close();
+                    return;
+                }
+
+                var iconPath = await _orchestrator.EnsureTftChampionIconAsync(fileName, ct);
+                if (string.IsNullOrEmpty(iconPath) || !File.Exists(iconPath))
+                {
+                    res.StatusCode = 404;
+                    res.Close();
+                    return;
+                }
+
+                var bytes = await File.ReadAllBytesAsync(iconPath, ct);
+                res.ContentType = "image/png";
+                res.Headers["Cache-Control"] = "public, max-age=604800";
+                res.ContentLength64 = bytes.Length;
+                res.StatusCode = 200;
+                await res.OutputStream.WriteAsync(bytes, ct);
+                res.Close();
+                return;
+            }
+
             if (req.HttpMethod == "POST" && path.Equals("/api/events/external", StringComparison.OrdinalIgnoreCase))
             {
                 using var sr = new StreamReader(req.InputStream, req.ContentEncoding);

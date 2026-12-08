@@ -9,7 +9,7 @@ import { DisclaimerModal } from './components/DisclaimerModal';
 import { bumpGameIconVersion, configureGameIconServer } from './components/GameIcon';
 import { Sidebar, type NavTab } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
-import { TftAugmentReviewStandaloneView } from './components/TftAugmentTools';
+import { TftAugmentReviewStandaloneView, TftPluginInstallPromptModal } from './components/TftAugmentTools';
 import { UpdateReadyModal } from './components/UpdateReadyModal';
 import { I18nProvider, labelsFor, useI18n } from './i18n';
 import { ClipDetailPage } from './pages/ClipDetailPage';
@@ -133,6 +133,7 @@ function MainApp() {
 
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
   const [closeModalOpen, setCloseModalOpen] = useState(false);
+  const [tftPromptOpen, setTftPromptOpen] = useState(false);
   const [disclaimerViewOpen, setDisclaimerViewOpen] = useState(false);
   const [montageExportProgress, setMontageExportProgress] = useState<number | null>(null);
   const [focusSearchTick, setFocusSearchTick] = useState(0);
@@ -343,6 +344,11 @@ function MainApp() {
     const offCloseReq = bridge.on('window:closeRequested', () => {
       setCloseModalOpen(true);
     });
+    const offTftSuggest = bridge.on('tft-plugin:suggestInstall', () => {
+      if (!settingsRef.current?.tftPluginPromptDismissed) {
+        setTftPromptOpen(true);
+      }
+    });
     const offWindowHidden = bridge.on('window:hidden', pauseAllMedia);
     const offWindowResumed = bridge.on<{ refreshClips?: boolean }>('window:resumed', (p) => {
       if (p?.refreshClips) {
@@ -371,6 +377,7 @@ function MainApp() {
       offNavOpenTab();
       offSettingsUpdated();
       offCloseReq();
+      offTftSuggest();
       offWindowHidden();
       offWindowResumed();
       document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -892,6 +899,21 @@ function MainApp() {
           open={closeModalOpen}
           onCancel={() => setCloseModalOpen(false)}
           onConfirm={(action, remember) => void handleConfirmClose(action, remember)}
+        />
+
+        <TftPluginInstallPromptModal
+          open={tftPromptOpen}
+          onClose={() => setTftPromptOpen(false)}
+          onDismissForever={async () => {
+            await handleSaveSettings((prev) => ({ ...prev, tftPluginPromptDismissed: true }));
+          }}
+          onInstalledAndEnabled={async () => {
+            await handleSaveSettings((prev) => ({
+              ...prev,
+              tftAugmentReviewEnabled: true,
+              tftPluginPromptDismissed: true,
+            }));
+          }}
         />
 
         <UpdateReadyModal

@@ -137,4 +137,81 @@ public sealed class TftShopReviewTests
         Assert.Contains("二星升級", upgrade.Label);
         Assert.Contains("凱特琳", upgrade.Label);
     }
+
+    [Fact]
+    public void InfersBuyXpFromHudCounterAndGoldDropsAndTracksLevelUp()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var events = new List<TimelineEvent>
+        {
+            new("e1", "clip1", TimelineEventType.Objective, "Stage 4-1", 100, now),
+            new("e2", "clip1", TimelineEventType.Assist, "升級 (Lv.8)", 118, now),
+        };
+
+        var frames = new List<TftShopReviewer.ObservedShopFrame>
+        {
+            // Initial shop at Lv.7 (28/40 XP, 50g)
+            new(104, 50, 7, [
+                new(1, "艾克", 4, false, "TFT13_Ekko.png"),
+                new(2, "菲艾", 4, false, "TFT13_Vi.png"),
+            ], XpCur: 28, XpMax: 40),
+
+            // XP-only update: player clicked Buy XP 3 times (+12 XP -> Lv.8 0/68, 50g -> 38g), shop unchanged
+            new(112, 38, 8, [], XpCur: 0, XpMax: 68, IsXpOnlyUpdate: true),
+
+            // Another XP-only update without XP OCR, inferred from -8g drop (38g -> 30g = 2 XP buys)
+            new(120, 30, 8, [], XpCur: null, XpMax: null, IsXpOnlyUpdate: true),
+        };
+
+        var rounds = TftShopReviewer.BuildShopRounds(frames, events);
+        var r41 = Assert.Single(rounds);
+
+        Assert.Equal("4-1", r41.Stage);
+        Assert.Equal(7, r41.StartLevel);
+        Assert.Equal(8, r41.EndLevel);
+        Assert.Equal(0, r41.RollCount);
+        Assert.Equal(5, r41.XpBuyCount);
+        Assert.Equal(20, r41.XpGoldSpent);
+        Assert.Single(r41.Snapshots);
+        Assert.Equal("TFT13_Ekko.png", r41.Snapshots[0].Cards[0].ImageFile);
+    }
+
+    [Fact]
+    public void CrossChecksClickHintAgainstBorderlineLeftTotemAndMasksBaselineIcons()
+    {
+        // Borderline left totem (votes=2, score=0.60, margin=0.12) must NOT override an exact Win32 click hint
+        var click = new TftAugmentClickHint(Slot: 2, OffsetSeconds: 120.0, TimestampUtc: DateTimeOffset.UtcNow);
+        var weakTotem = new TftAugmentReviewer.LeftTotemMatchResult(Slot: 0, Votes: 2, PeakScore: 0.60, PeakMargin: 0.12);
+        Assert.Equal(2, TftAugmentReviewer.ResolveFinalSelectionSlot(weakTotem, click));
+
+        // Overwhelming left totem (votes>=3, score>=0.72, margin>=0.18) can override a stray click hint
+        var strongTotem = new TftAugmentReviewer.LeftTotemMatchResult(Slot: 0, Votes: 4, PeakScore: 0.80, PeakMargin: 0.25);
+        Assert.Equal(0, TftAugmentReviewer.ResolveFinalSelectionSlot(strongTotem, click));
+
+        // Baseline masking: an identical icon present in both baselineFrame and afterFrame is ignored
+        const int w = 120;
+        const int h = 80;
+        var after = new byte[w * h];
+        var baseline = new byte[w * h];
+        Array.Fill(after, (byte)15);
+        Array.Fill(baseline, (byte)15);
+
+        // Paint a bright cross inside a dark totem box at (40, 40) in BOTH baseline and after
+        for (var y = 30; y <= 50; y++)
+        {
+            after[y * w + 40] = 220;
+            baseline[y * w + 40] = 220;
+        }
+        for (var x = 30; x <= 50; x++)
+        {
+            after[40 * w + x] = 220;
+            baseline[40 * w + x] = 220;
+        }
+
+        var tpl = TftAugmentReviewer.ReadIcon(after, 40, 40, 32, 0, 0, w, h);
+        var templates = new float[]?[] { tpl, null, null };
+
+        var scoresWithBaseline = TftAugmentReviewer.MatchLeftTotemFrame(after, w, h, templates, null, baseline);
+        Assert.True(scoresWithBaseline[0] < 0.05, $"Expected baseline-masked icon to be skipped, got {scoresWithBaseline[0]}");
+    }
 }

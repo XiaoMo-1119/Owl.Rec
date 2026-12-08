@@ -16,7 +16,8 @@ public sealed record TftShopCard(
     int Slot,
     string Name,
     int Cost,
-    bool Purchased = false);
+    bool Purchased = false,
+    string? ImageFile = null);
 
 public sealed record TftShopSnapshot(
     double OffsetSeconds,
@@ -30,7 +31,8 @@ public sealed record TftStarHit(
     int StarLevel,
     int Cost,
     double OffsetSeconds,
-    string Source);
+    string Source,
+    string? ImageFile = null);
 
 public sealed record TftShopRound(
     string Stage,
@@ -43,7 +45,11 @@ public sealed record TftShopRound(
     int TotalGoldSpent,
     bool IsRollDown,
     IReadOnlyList<TftShopSnapshot> Snapshots,
-    IReadOnlyList<TftStarHit> StarHits);
+    IReadOnlyList<TftStarHit> StarHits,
+    int? StartLevel = null,
+    int? EndLevel = null,
+    int XpBuyCount = 0,
+    int XpGoldSpent = 0);
 
 public sealed record TftAugmentReview(
     string State,

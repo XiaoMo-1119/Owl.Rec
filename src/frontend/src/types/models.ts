@@ -130,6 +130,7 @@ export interface AudioSettings {
 
 export interface AppSettings {
   tftAugmentReviewEnabled?: boolean;
+  tftPluginPromptDismissed?: boolean;
   settingsSchemaVersion?: number;
   language: AppLanguage;
   captureSource: CaptureSourceMode;
@@ -202,6 +203,7 @@ export interface TftShopCard {
   name: string;
   cost: number;
   purchased?: boolean;
+  imageFile?: string | null;
 }
 
 export interface TftShopSnapshot {
@@ -218,6 +220,7 @@ export interface TftStarHit {
   cost: number;
   offsetSeconds: number;
   source: string;
+  imageFile?: string | null;
 }
 
 export interface TftShopRound {
@@ -232,6 +235,10 @@ export interface TftShopRound {
   isRollDown: boolean;
   snapshots: TftShopSnapshot[];
   starHits: TftStarHit[];
+  startLevel?: number | null;
+  endLevel?: number | null;
+  xpBuyCount?: number;
+  xpGoldSpent?: number;
 }
 
 export interface TftAugmentReview {

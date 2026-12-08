@@ -78,6 +78,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private DateTimeOffset _lastTrashPurgeUtc = DateTimeOffset.MinValue;
     private readonly ConcurrentDictionary<string, TftAugmentReviewProgress> _tftReviewProgress = new(StringComparer.Ordinal);
     private Dictionary<string, TftAugmentCatalog.Card>? _tftCatalogLookupCache;
+    private Dictionary<string, string>? _tftChampionImageLookupCache;
+    private bool _tftInstallSuggestedThisSession;
 
     private sealed class MatchHighlightSession
     {
@@ -116,6 +118,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public event Action<string>? TftAugmentReviewUpdated;
     public event Action<TftAugmentReviewProgress>? TftAugmentReviewProgressChanged;
     public event Action<TftPluginInstallProgress>? TftPluginInstallProgressChanged;
+    public event Action? TftPluginInstallSuggested;
     public event Action<string>? ClipDeleted;
     public event Action<ToastNotificationEvent>? ToastRequested;
     public event Action<string, string?>? GameExecutableSeen;
@@ -2518,6 +2521,15 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (_currentGame.Profile.RecordingMode == RecordingMode.Disabled) return;
 
             _tftReviewCts?.Cancel();
+            _nextTftReviewCheckUtc = DateTimeOffset.UtcNow.AddSeconds(20);
+            if (info.GameId == "tft" &&
+                !TftAugmentCatalogInstalled &&
+                !_settings.TftPluginPromptDismissed &&
+                !_tftInstallSuggestedThisSession)
+            {
+                _tftInstallSuggestedThisSession = true;
+                TftPluginInstallSuggested?.Invoke();
+            }
             var matchStartUtc = info.TimestampUtc.AddSeconds(-(info.GameTimeSeconds ?? 0));
             if (info.GameId == "lol" && _recorder.GameMatchClock is { GameId: "lol", DurationSeconds: null } currentClock &&
                 Math.Abs((matchStartUtc - currentClock.StartUtc).TotalSeconds) <= 2)
@@ -3289,6 +3301,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             catch (UnauthorizedAccessException) { await RunElevatedTftPluginOperationAsync(install: false); }
             _tftAugmentCatalog.RemoveLegacyFiles();
             _tftCatalogLookupCache = null;
+            _tftChampionImageLookupCache = null;
         }
         finally
         {
@@ -3362,58 +3375,123 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public Task<string?> EnsureTftAugmentIconAsync(string imageFile, CancellationToken ct = default) =>
         _tftAugmentCatalog.EnsureIconAsync(imageFile, ct);
 
+    public Task<string?> EnsureTftChampionIconAsync(string imageFile, CancellationToken ct = default) =>
+        _tftAugmentCatalog.EnsureChampionIconAsync(imageFile, ct);
+
     public async Task<TftAugmentReview?> GetEnrichedTftAugmentReviewAsync(string clipId, CancellationToken ct = default)
     {
         var review = await _clipRepo.GetTftAugmentReviewAsync(clipId);
-        if (review is null || review.Rounds.Count == 0 || !_tftAugmentCatalog.IsInstalled)
+        if (review is null || !_tftAugmentCatalog.IsInstalled)
         {
             return review;
         }
 
-        var lookup = await GetTftCatalogLookupAsync(ct);
-        if (lookup.Count == 0) return review;
-
-        TftAugmentChoice? EnrichChoice(TftAugmentChoice? choice)
+        var enrichedRounds = review.Rounds;
+        if (review.Rounds.Count > 0)
         {
-            if (choice is null) return null;
-            var key = TftAugmentCatalog.Normalize(choice.Name);
-            if (key.Length == 0 || !lookup.TryGetValue(key, out var card))
+            var lookup = await GetTftCatalogLookupAsync(ct);
+            if (lookup.Count > 0)
             {
-                var refreshedCat = TftAugmentCatalog.ClassifyCategory("", choice.Name, choice.Description);
-                return choice.Category == refreshedCat
-                    ? choice
-                    : choice with { Category = refreshedCat };
+                TftAugmentChoice? EnrichChoice(TftAugmentChoice? choice)
+                {
+                    if (choice is null) return null;
+                    var key = TftAugmentCatalog.Normalize(choice.Name);
+                    if (key.Length == 0 || !lookup.TryGetValue(key, out var card))
+                    {
+                        var refreshedCat = TftAugmentCatalog.ClassifyCategory("", choice.Name, choice.Description);
+                        return choice.Category == refreshedCat
+                            ? choice
+                            : choice with { Category = refreshedCat };
+                    }
+                    var cardCat = card.Category ?? TftAugmentCatalog.ClassifyCategory(card.Id, card.Name, card.Description);
+                    if (!string.IsNullOrWhiteSpace(choice.ImageFile) &&
+                        !string.IsNullOrWhiteSpace(choice.Description) &&
+                        choice.Category == cardCat)
+                    {
+                        return choice;
+                    }
+                    return choice with
+                    {
+                        Description = choice.Description ?? card.Description,
+                        ImageFile = choice.ImageFile ?? card.ImageFile,
+                        Category = cardCat
+                    };
+                }
+
+                enrichedRounds = review.Rounds
+                    .Select(round => round with
+                    {
+                        Slots = round.Slots
+                            .Select(slot => slot with
+                            {
+                                Initial = EnrichChoice(slot.Initial),
+                                Replacements = slot.Replacements.Select(c => EnrichChoice(c)!).ToArray()
+                            })
+                            .ToArray(),
+                        Selected = EnrichChoice(round.Selected)
+                    })
+                    .ToArray();
             }
-            var cardCat = card.Category ?? TftAugmentCatalog.ClassifyCategory(card.Id, card.Name, card.Description);
-            if (!string.IsNullOrWhiteSpace(choice.ImageFile) &&
-                !string.IsNullOrWhiteSpace(choice.Description) &&
-                choice.Category == cardCat)
-            {
-                return choice;
-            }
-            return choice with
-            {
-                Description = choice.Description ?? card.Description,
-                ImageFile = choice.ImageFile ?? card.ImageFile,
-                Category = cardCat
-            };
         }
 
-        var enrichedRounds = review.Rounds
-            .Select(round => round with
+        var enrichedShopRounds = review.ShopRounds;
+        if (review.ShopRounds is { Count: > 0 })
+        {
+            var champImages = await GetTftChampionImageLookupAsync(ct);
+            if (champImages.Count > 0)
             {
-                Slots = round.Slots
-                    .Select(slot => slot with
+                enrichedShopRounds = review.ShopRounds
+                    .Select(round => round with
                     {
-                        Initial = EnrichChoice(slot.Initial),
-                        Replacements = slot.Replacements.Select(c => EnrichChoice(c)!).ToArray()
+                        Snapshots = round.Snapshots
+                            .Select(snap => snap with
+                            {
+                                Cards = snap.Cards
+                                    .Select(card => string.IsNullOrWhiteSpace(card.ImageFile) &&
+                                                    champImages.TryGetValue(TftAugmentCatalog.Normalize(card.Name), out var img)
+                                        ? card with { ImageFile = img }
+                                        : card)
+                                    .ToArray()
+                            })
+                            .ToArray(),
+                        StarHits = round.StarHits
+                            .Select(hit => string.IsNullOrWhiteSpace(hit.ImageFile) &&
+                                           champImages.TryGetValue(TftAugmentCatalog.Normalize(hit.UnitName), out var img)
+                                ? hit with { ImageFile = img }
+                                : hit)
+                            .ToArray()
                     })
-                    .ToArray(),
-                Selected = EnrichChoice(round.Selected)
-            })
-            .ToArray();
+                    .ToArray();
+            }
+        }
 
-        return review with { Rounds = enrichedRounds };
+        return review with { Rounds = enrichedRounds, ShopRounds = enrichedShopRounds };
+    }
+
+    private async Task<Dictionary<string, string>> GetTftChampionImageLookupAsync(CancellationToken ct)
+    {
+        if (_tftChampionImageLookupCache is { Count: > 0 } cached) return cached;
+        try
+        {
+            var champs = await _tftAugmentCatalog.LoadChampionsAsync(ct);
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var c in champs)
+            {
+                if (string.IsNullOrWhiteSpace(c.ImageFile)) continue;
+                var key = TftAugmentCatalog.Normalize(c.Name);
+                if (key.Length > 0 && !map.ContainsKey(key))
+                {
+                    map[key] = c.ImageFile;
+                }
+            }
+            _tftChampionImageLookupCache = map;
+            return map;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            Debug.WriteLine(ex);
+            return [];
+        }
     }
 
     private async Task<Dictionary<string, TftAugmentCatalog.Card>> GetTftCatalogLookupAsync(CancellationToken ct)
@@ -3470,6 +3548,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     {
         if (!TftAugmentReviewActive || !_ffmpegLocation.IsReady || _tftReviewTask is { IsCompleted: false } ||
             _recorder.GameMatchClock is { DurationSeconds: null } || _isManualRecording ||
+            (_currentGame is not null && _recorder.IsRunning) ||
             DateTimeOffset.UtcNow < _nextTftReviewCheckUtc) return;
         _nextTftReviewCheckUtc = DateTimeOffset.UtcNow.AddSeconds(15);
         _tftReviewCts?.Dispose();
