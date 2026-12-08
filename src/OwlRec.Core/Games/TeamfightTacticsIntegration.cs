@@ -749,6 +749,7 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly HttpClient _http = RiotLocalClient.CreateHttpClient();
     private readonly RiotMonitoringTask _monitor = new();
+    private readonly TftAugmentClickTracker _clickTracker = new();
     private readonly ScreenHudOcrScanner _ocr = new(regionCount: 6);
     private TftEventParser _parser = new();
     private DateTimeOffset? _matchStartUtc;
@@ -766,6 +767,7 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
 
     public string GameId => TftEventParser.Id;
     internal MatchResultInfo? LastMatchResult { get; private set; }
+    internal IReadOnlyList<TftAugmentClickHint> GetClickHintsSnapshot() => _clickTracker.GetSnapshot();
     public event Action<MatchInfo>? MatchStarted;
     public event Action<MatchResultInfo>? MatchEnded;
     public event Action<DetectedGameEvent>? GameEventDetected;
@@ -782,6 +784,7 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
             await StopMonitoringCoreAsync();
             _parser = new TftEventParser();
             _ocr.Reset();
+            _clickTracker.Reset();
             _metadata = null;
             _matchEnded = false;
             _inStandaloneMatch = false;
@@ -792,6 +795,7 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TFT", "Saved", "Logs", "TFT.log")
                 : null;
             _monitor.Start(token => PollAsync(processId, executablePath, standaloneLog, new RiotLogTail(processId), token), ct);
+            _clickTracker.Start(processId, now => _matchStartUtc.HasValue ? Elapsed(now) : null, ct);
         }
         finally
         {
@@ -820,6 +824,7 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
         }
         finally
         {
+            await _clickTracker.StopAsync();
             _ocr.ReleaseCaptureResources();
         }
 
@@ -1221,6 +1226,7 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
         }
 
         _ocr.Reset();
+        _clickTracker.Reset();
         _matchEnded = false;
         LastMatchResult = null;
         _metadata = start.Metadata;
@@ -1312,6 +1318,7 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
             }
             finally
             {
+                await _clickTracker.DisposeAsync();
                 _ocr.Dispose();
                 _http.Dispose();
             }

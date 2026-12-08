@@ -309,4 +309,106 @@ public sealed class TftAugmentReviewTests
         Assert.Equal("combat", TftAugmentCatalog.ClassifyCategory(
             "DA_HealingOrbsII", "治癒靈球II", "敵軍陣亡後，1名鄰近友軍回復575生命。"));
     }
+
+    [Fact]
+    public void MapsScreenClickToAugmentSlotAcrossAspectRatiosAndIgnoresRerollOrHideButtons()
+    {
+        // 1920x1080 fullscreen/borderless
+        Assert.Equal(0, TftAugmentClickTracker.MapScreenPointToAugmentSlot(528, 520, 0, 0, 1920, 1080));
+        Assert.Equal(1, TftAugmentClickTracker.MapScreenPointToAugmentSlot(960, 420, 0, 0, 1920, 1080));
+        Assert.Equal(2, TftAugmentClickTracker.MapScreenPointToAugmentSlot(1392, 680, 0, 0, 1920, 1080));
+
+        // 2560x1440 (1.333x scale, windowed offset at +100, +50)
+        Assert.Equal(0, TftAugmentClickTracker.MapScreenPointToAugmentSlot(100 + 704, 50 + 693, 100, 50, 2560, 1440));
+        Assert.Equal(1, TftAugmentClickTracker.MapScreenPointToAugmentSlot(100 + 1280, 50 + 693, 100, 50, 2560, 1440));
+        Assert.Equal(2, TftAugmentClickTracker.MapScreenPointToAugmentSlot(100 + 1856, 50 + 693, 100, 50, 2560, 1440));
+
+        // 3440x1440 ultrawide (scaled width 2580 -> center crop shifts x by -330)
+        Assert.Equal(0, TftAugmentClickTracker.MapScreenPointToAugmentSlot(1144, 693, 0, 0, 3440, 1440));
+        Assert.Equal(1, TftAugmentClickTracker.MapScreenPointToAugmentSlot(1720, 693, 0, 0, 3440, 1440));
+        Assert.Equal(2, TftAugmentClickTracker.MapScreenPointToAugmentSlot(2296, 693, 0, 0, 3440, 1440));
+
+        // Reroll button (~y=835 in 1080p) and Hide button (~y=930 in 1080p) must return null
+        Assert.Null(TftAugmentClickTracker.MapScreenPointToAugmentSlot(528, 835, 0, 0, 1920, 1080));
+        Assert.Null(TftAugmentClickTracker.MapScreenPointToAugmentSlot(960, 835, 0, 0, 1920, 1080));
+        Assert.Null(TftAugmentClickTracker.MapScreenPointToAugmentSlot(960, 930, 0, 0, 1920, 1080));
+    }
+
+    [Fact]
+    public void MatchesRecordedClickHintNearAugmentCloseTimeAndIgnoresDistantClicks()
+    {
+        var tracker = new TftAugmentRoundTracker("2-1", 10);
+        var cardA = new TftAugmentCatalog.Card("a", "Card A", "Desc A", "en_US", "a.png");
+        var cardB = new TftAugmentCatalog.Card("b", "Card B", "Desc B", "en_US", "b.png");
+        var cardC = new TftAugmentCatalog.Card("c", "Card C", "Desc C", "en_US", "c.png");
+        tracker.ObserveOptions([cardA, cardB, cardC], 10.0, [false, false, false]);
+        tracker.ObserveOptions([cardA, cardB, cardC], 10.2, [false, false, false]);
+
+        var baseUtc = DateTimeOffset.UtcNow;
+        var distantHints = new List<TftAugmentClickHint>
+        {
+            new(0, 4.0, baseUtc.AddSeconds(4)),
+            new(2, 18.0, baseUtc.AddSeconds(18))
+        };
+        Assert.False(TftAugmentReviewer.TryMatchClickHint(distantHints, 12.0, tracker));
+        Assert.Null(tracker.GetResult().Selected);
+
+        var hintsWithPick = new List<TftAugmentClickHint>
+        {
+            new(0, 9.8, baseUtc.AddSeconds(9.8)),
+            new(1, 11.92, baseUtc.AddSeconds(11.92)),
+            new(2, 14.0, baseUtc.AddSeconds(14.0))
+        };
+        Assert.True(TftAugmentReviewer.TryMatchClickHint(hintsWithPick, 12.0, tracker));
+        Assert.Equal("Card B", tracker.GetResult().Selected?.Name);
+    }
+
+    [Fact]
+    public void DetectsChosenSlotFromPreClickHoverLiftCrossBorderGlowCursorMotionAndClickFlash()
+    {
+        var valid = new[] { true, true, true };
+
+        // 1. Hover lift + cursor motion before click on slot 1, no closing flash
+        var hoverLiftHistory = new List<TftAugmentReviewer.OpenFrameSample>();
+        for (var i = 0; i < 16; i++)
+        {
+            var hovered = i >= 10;
+            hoverLiftHistory.Add(new TftAugmentReviewer.OpenFrameSample(
+                20.0 + i * 0.05,
+                [110, hovered ? 124 : 110, 111],
+                [85, hovered ? 91 : 85, 85],
+                [0.1, hovered ? 2.4 : 0.1, 0.1],
+                [false, false, false]));
+        }
+        Assert.Equal(1, TftAugmentReviewer.EvaluatePreClickHoverAndFlash(hoverLiftHistory, [0, 0, 0], valid, 4));
+
+        // 2. Card hovered throughout the baseline (no temporal lift) -> cross-border brightness + motion identifies slot 2
+        var steadyHoverHistory = new List<TftAugmentReviewer.OpenFrameSample>();
+        for (var i = 0; i < 14; i++)
+        {
+            steadyHoverHistory.Add(new TftAugmentReviewer.OpenFrameSample(
+                30.0 + i * 0.05,
+                [112, 113, 127],
+                [84, 85, 89],
+                [0.1, 0.1, 1.9],
+                [false, false, false]));
+        }
+        Assert.Equal(2, TftAugmentReviewer.EvaluatePreClickHoverAndFlash(steadyHoverHistory, [0, 0, 0], valid, 4));
+
+        // 3. Click flash right on close selects slot 0 even with minimal hover lift
+        var flashHistory = new List<TftAugmentReviewer.OpenFrameSample>();
+        for (var i = 0; i < 12; i++)
+        {
+            flashHistory.Add(new TftAugmentReviewer.OpenFrameSample(
+                40.0 + i * 0.05,
+                [110, 110, 110],
+                [85, 85, 85],
+                [0.1, 0.1, 0.1],
+                [false, false, false]));
+        }
+        Assert.Equal(0, TftAugmentReviewer.EvaluatePreClickHoverAndFlash(flashHistory, [18.0, 0, 0], valid, 4));
+
+        // 4. Unhovered Hide click must return null instead of guessing
+        Assert.Null(TftAugmentReviewer.EvaluatePreClickHoverAndFlash(flashHistory, [0, 0, 0], valid, 4));
+    }
 }

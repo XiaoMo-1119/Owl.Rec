@@ -118,6 +118,13 @@ public sealed record HighlightChapter(
     DateTimeOffset? RecordedAtUtc = null
 );
 
+public sealed record TftAugmentClickHint(
+    int Slot,
+    double OffsetSeconds,
+    DateTimeOffset TimestampUtc,
+    double? GameTimeSeconds = null
+);
+
 public sealed class ClipMetadata
 {
     public RecordingMode? RecordingMode { get; set; }
@@ -144,6 +151,7 @@ public sealed class ClipMetadata
     public double? MatchDurationSeconds { get; set; }
     public double? RecordingStartGameSeconds { get; set; }
     public List<HighlightChapter> Chapters { get; set; } = [];
+    public List<TftAugmentClickHint>? TftClickHints { get; set; }
     public double? ShareTargetMb { get; set; }
     public bool HasRebasedChapters { get; set; }
 
@@ -185,6 +193,19 @@ public sealed class ClipMetadata
                 GameEndSeconds = chapter.GameStartSeconds + gameSpan * ((end - chapter.StartSeconds) / span),
                 RecordedAtUtc = chapter.RecordedAtUtc?.AddSeconds(start - chapter.StartSeconds)
             });
+        }
+
+        if (TftClickHints is { Count: > 0 })
+        {
+            var rebasedHints = new List<TftAugmentClickHint>();
+            foreach (var hint in TftClickHints)
+            {
+                if (hint.OffsetSeconds >= startSeconds && hint.OffsetSeconds <= endSeconds)
+                {
+                    rebasedHints.Add(hint with { OffsetSeconds = hint.OffsetSeconds - startSeconds });
+                }
+            }
+            metadata.TftClickHints = rebasedHints.Count > 0 ? rebasedHints : null;
         }
 
         return metadata;

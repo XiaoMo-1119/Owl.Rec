@@ -89,6 +89,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         public List<string> PartPaths { get; } = [];
         public List<HighlightChapter> Chapters { get; } = [];
         public List<TimelineEvent> AllEvents { get; } = [];
+        public List<TftAugmentClickHint> TftClickHints { get; } = [];
         public double TotalDurationSeconds { get; set; }
         public double LatestGameTimeSeconds { get; set; }
         public ClipMetadata? LatestMetadata { get; set; }
@@ -2216,6 +2217,18 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 var saved = await _recorder.FinalizeMatchAsync(result.TitleHint, result.Metadata, endUtc, keepBufferRunning);
                 if (saved is not null)
                 {
+                    if (result.GameId == "tft" && saved.Metadata?.RecordedAtUtc is { } recStart)
+                    {
+                        var mapped = TftAugmentClickTracker.MapToSingleRange(
+                            _tftIntegration.GetClickHintsSnapshot(),
+                            recStart,
+                            saved.DurationSeconds,
+                            saved.Events);
+                        if (mapped.Count > 0)
+                        {
+                            saved.Metadata.TftClickHints = mapped;
+                        }
+                    }
                     await PersistAndNotifyClipAsync(saved, "已儲存對局錄影", CancellationToken.None, isAutoEvent: true);
                     await QueueTftAugmentReviewAsync(saved);
                 }
@@ -2236,6 +2249,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     mergedMeta.GameSessionStartedAtUtc = existing.Metadata?.GameSessionStartedAtUtc;
                     mergedMeta.MatchStartedAtUtc = existing.Metadata?.MatchStartedAtUtc;
                     mergedMeta.Chapters = session.Chapters.ToList();
+                    mergedMeta.TftClickHints = session.TftClickHints.Count > 0
+                        ? session.TftClickHints.ToList()
+                        : existing.Metadata?.TftClickHints;
                     mergedMeta.AudioTrackCount = existing.Metadata?.AudioTrackCount ?? 1;
                     mergedMeta.EncoderUsed = existing.Metadata?.EncoderUsed;
                     mergedMeta.Resolution = existing.Metadata?.Resolution;
@@ -2572,6 +2588,23 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             meta.MatchStartedAtUtc = clock.StartUtc;
         ApplyGameSessionMetadata(meta, gameId);
         meta.Chapters = session.Chapters.ToList();
+        if (gameId == "tft")
+        {
+            var chapterHints = TftAugmentClickTracker.MapToChapter(
+                _tftIntegration.GetClickHintsSnapshot(),
+                actualStart,
+                partDuration,
+                offsetBase);
+            foreach (var hint in chapterHints)
+            {
+                if (!session.TftClickHints.Any(existing =>
+                        existing.Slot == hint.Slot && existing.TimestampUtc == hint.TimestampUtc))
+                {
+                    session.TftClickHints.Add(hint);
+                }
+            }
+            meta.TftClickHints = session.TftClickHints.Count > 0 ? session.TftClickHints.ToList() : null;
+        }
         meta.MatchDurationSeconds = Math.Max(
             meta.MatchDurationSeconds ?? 0,
             Math.Max(session.LatestGameTimeSeconds, resolvedGameEnd));

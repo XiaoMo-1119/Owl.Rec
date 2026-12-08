@@ -19,6 +19,10 @@ internal static class TftAugmentReviewer
     private const int CropY = 132;
     private const int CropWidth = 1320;
     private const int CropHeight = 492;
+    private const int SelCropX = 300;
+    private const int SelCropY = 220;
+    private const int SelCropWidth = 1320;
+    private const int SelCropHeight = 580;
     private static readonly string[] Stages = ["2-1", "3-2", "4-2"];
     private static readonly (int Stage, int Round)[] StandardStageTuples = [(2, 1), (3, 2), (4, 2)];
     private static readonly Regex StageMarkerRegex = new(@"\bStage\s+([1-8])-([1-7])\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -185,6 +189,7 @@ internal static class TftAugmentReviewer
                     engines,
                     catalogs,
                     tracker,
+                    clip.Metadata?.TftClickHints,
                     offset =>
                     {
                         var pct = basePct + (int)Math.Round(spanPct * 0.85 * Math.Clamp((offset - anchor.ScanStart) / frameSpan, 0, 1));
@@ -210,8 +215,8 @@ internal static class TftAugmentReviewer
                     session.ActiveEngine is { } activeEngine &&
                     session.ActiveCatalog is { } activeCatalog)
                 {
-                    var microStart = Math.Max(anchor.ScanStart, lastOffer - 1.5);
-                    var microEnd = Math.Min(anchor.ScanEnd, lastOffer + 5.0);
+                    var microStart = Math.Max(anchor.ScanStart, lastOffer - 3.0);
+                    var microEnd = Math.Min(anchor.ScanEnd, lastOffer + 4.0);
                     if (microEnd > microStart + 0.15)
                     {
                         var refinePct = Math.Min(98, basePct + (int)Math.Round(spanPct * 0.9));
@@ -226,8 +231,14 @@ internal static class TftAugmentReviewer
                             session.IconTemplates,
                             session.PanelTemplates,
                             tracker,
+                            clip.Metadata?.TftClickHints,
                             ct);
                     }
+                }
+
+                if (tracker.GetResult().Selected is null && tracker.LastOfferTime is { } finalOffer)
+                {
+                    TryMatchClickHint(clip.Metadata?.TftClickHints, finalOffer, tracker);
                 }
             }
             else
@@ -489,7 +500,16 @@ internal static class TftAugmentReviewer
         float[]?[] PanelTemplates,
         double? LastRefinedOfferTime);
 
-    private static Process StartCropFfmpeg(string file, string ffmpeg, double start, double end, int fps)
+    private static Process StartCropFfmpeg(
+        string file,
+        string ffmpeg,
+        double start,
+        double end,
+        int fps,
+        int cropX = CropX,
+        int cropY = CropY,
+        int cropWidth = CropWidth,
+        int cropHeight = CropHeight)
     {
         var psi = new ProcessStartInfo(ffmpeg)
         {
@@ -502,7 +522,7 @@ internal static class TftAugmentReviewer
             $"fps={fps},scale=w='trunc(iw*1080/ih/2)*2':h=1080:flags=lanczos," +
             "crop=w='min(iw,1920)':h=1080:x='(iw-ow)/2':y=0," +
             "pad=w=1920:h=1080:x='(ow-iw)/2':y=0," +
-            $"crop={CropWidth}:{CropHeight}:{CropX}:{CropY},format=gray";
+            $"crop={cropWidth}:{cropHeight}:{cropX}:{cropY},format=gray";
 
         foreach (var arg in new[]
         {
@@ -531,6 +551,7 @@ internal static class TftAugmentReviewer
         (string Locale, OcrEngine Engine)[] engines,
         Dictionary<string, CardCatalog> catalogs,
         TftAugmentRoundTracker tracker,
+        IReadOnlyList<TftAugmentClickHint>? clickHints,
         Action<double>? onOffset,
         Action? onRefine,
         CancellationToken ct)
@@ -628,8 +649,8 @@ internal static class TftAugmentReviewer
                         return new FrameScanSession(active, activeCatalog, preClickIcons, preClickPanels, lastRefinedOfferTime);
                     }
 
-                    var microStart = Math.Max(start, lo - 1.5);
-                    var microEnd = Math.Min(end, lo + 5.0);
+                    var microStart = Math.Max(start, lo - 3.0);
+                    var microEnd = Math.Min(end, lo + 4.0);
                     if (microEnd > microStart + 0.15)
                     {
                         onRefine?.Invoke();
@@ -643,6 +664,7 @@ internal static class TftAugmentReviewer
                             preClickIcons,
                             preClickPanels,
                             tracker,
+                            clickHints,
                             ct);
                         if (tracker.GetResult().Selected is not null)
                         {
@@ -840,6 +862,288 @@ internal static class TftAugmentReviewer
         }
     }
 
+    internal sealed record OpenFrameSample(
+        double Offset,
+        double[] BorderLuma,
+        double[] BodyLuma,
+        double[] LocalMotion,
+        bool[] RerollTransition);
+
+    internal static bool TryMatchClickHint(
+        IReadOnlyList<TftAugmentClickHint>? hints,
+        double closeTime,
+        TftAugmentRoundTracker tracker)
+    {
+        if (hints is null || hints.Count == 0) return false;
+
+        var match = hints
+            .Where(h => h.OffsetSeconds >= closeTime - 1.25 &&
+                        h.OffsetSeconds <= closeTime + 0.55 &&
+                        tracker.CurrentSlotCardId(h.Slot) is not null)
+            .OrderBy(h => Math.Abs(h.OffsetSeconds - (closeTime - 0.10)))
+            .ThenByDescending(h => h.OffsetSeconds)
+            .FirstOrDefault();
+
+        return match is not null && tracker.TrySelectSlot(match.Slot, match.OffsetSeconds);
+    }
+
+    internal static int? EvaluatePreClickHoverAndFlash(
+        IReadOnlyList<OpenFrameSample> openHistory,
+        double[] closingPeakFlash,
+        bool[] validSlots,
+        int consecutiveClosedFrames)
+    {
+        if (openHistory.Count < 4 || consecutiveClosedFrames < 3) return null;
+
+        var finalBorder = new double[3];
+        var temporalLift = new double[3];
+        var motionScore = new double[3];
+        var evaluated = new bool[3];
+
+        for (var slot = 0; slot < 3; slot++)
+        {
+            if (!validSlots[slot]) continue;
+
+            var startIdx = 0;
+            for (var i = openHistory.Count - 1; i >= 0; i--)
+            {
+                if (openHistory[i].RerollTransition[slot])
+                {
+                    startIdx = i + 1;
+                    break;
+                }
+            }
+
+            var sliceCount = openHistory.Count - startIdx;
+            if (sliceCount < 2) continue;
+            evaluated[slot] = true;
+
+            var finalLen = Math.Min(10, sliceCount);
+            var finalStart = openHistory.Count - finalLen;
+            double finalBorderSum = 0;
+            double finalBodySum = 0;
+            var borders = new List<double>(sliceCount);
+            var bodies = new List<double>(sliceCount);
+
+            for (var i = startIdx; i < openHistory.Count; i++)
+            {
+                var sample = openHistory[i];
+                borders.Add(sample.BorderLuma[slot]);
+                bodies.Add(sample.BodyLuma[slot]);
+                if (i >= finalStart)
+                {
+                    finalBorderSum += sample.BorderLuma[slot];
+                    finalBodySum += sample.BodyLuma[slot];
+                }
+            }
+
+            finalBorder[slot] = finalBorderSum / finalLen;
+            var finalBody = finalBodySum / finalLen;
+            borders.Sort();
+            bodies.Sort();
+            var p20Idx = Math.Clamp((int)Math.Floor((sliceCount - 1) * 0.20), 0, sliceCount - 1);
+            var baseBorder = borders[p20Idx];
+            var baseBody = bodies[p20Idx];
+
+            temporalLift[slot] = Math.Max(0, 0.65 * (finalBorder[slot] - baseBorder) + 0.35 * (finalBody - baseBody));
+
+            var motionLen = Math.Min(24, sliceCount);
+            var motionStart = openHistory.Count - motionLen;
+            double motionWeightedSum = 0;
+            double motionWeightTotal = 0;
+            for (var i = motionStart; i < openHistory.Count; i++)
+            {
+                var weight = i >= finalStart ? 2.0 : 1.0;
+                motionWeightedSum += openHistory[i].LocalMotion[slot] * weight;
+                motionWeightTotal += weight;
+            }
+            motionScore[slot] = motionWeightTotal > 0 ? motionWeightedSum / motionWeightTotal : 0;
+        }
+
+        if (!evaluated.Any(v => v)) return null;
+
+        var motionSum = 0.0;
+        for (var slot = 0; slot < 3; slot++)
+        {
+            if (evaluated[slot]) motionSum += motionScore[slot];
+        }
+
+        var scores = new double[3];
+        var motionNorm = new double[3];
+        for (var slot = 0; slot < 3; slot++)
+        {
+            if (!evaluated[slot])
+            {
+                scores[slot] = double.NegativeInfinity;
+                continue;
+            }
+
+            var otherMaxBorder = double.NegativeInfinity;
+            for (var other = 0; other < 3; other++)
+            {
+                if (other != slot && evaluated[other])
+                {
+                    otherMaxBorder = Math.Max(otherMaxBorder, finalBorder[other]);
+                }
+            }
+
+            var crossBorderAdv = double.IsFinite(otherMaxBorder)
+                ? Math.Max(0, finalBorder[slot] - otherMaxBorder)
+                : 0;
+            motionNorm[slot] = motionSum > 0.01 ? motionScore[slot] / motionSum : 0;
+            var motionBonus = motionNorm[slot] > 0.45 ? (motionNorm[slot] - 0.33) * 18.0 : 0.0;
+            var flashBonus = Math.Max(0, closingPeakFlash[slot]) * 0.55;
+
+            scores[slot] = temporalLift[slot] + crossBorderAdv * 0.75 + motionBonus + flashBonus;
+        }
+
+        var rank = Enumerable.Range(0, 3)
+            .Where(i => evaluated[i])
+            .OrderByDescending(i => scores[i])
+            .ToArray();
+        if (rank.Length == 0) return null;
+
+        var best = rank[0];
+        var second = rank.Length > 1 ? rank[1] : -1;
+        var secondScore = second >= 0 ? scores[second] : 0;
+
+        if (scores[best] >= 4.0 &&
+            (scores[best] - secondScore) >= 2.2 &&
+            scores[best] >= secondScore * 1.35)
+        {
+            return best;
+        }
+
+        var motionRank = Enumerable.Range(0, 3)
+            .Where(i => evaluated[i])
+            .OrderByDescending(i => motionScore[i])
+            .ToArray();
+        var motionBest = motionRank[0];
+        var motionSecond = motionRank.Length > 1 ? motionRank[1] : -1;
+        if (motionScore[motionBest] >= 1.2 &&
+            motionNorm[motionBest] >= 0.58 &&
+            (motionSecond < 0 || motionScore[motionBest] >= motionScore[motionSecond] * 1.8))
+        {
+            return motionBest;
+        }
+
+        return null;
+    }
+
+    private static (double[] BorderLuma, double[] BodyLuma) MeasureCardLuminance(
+        byte[] frame,
+        int cropX,
+        int cropY,
+        int cropWidth,
+        int cropHeight)
+    {
+        var borderLuma = new double[3];
+        var bodyLuma = new double[3];
+        const int cardTop = 260;
+        const int cardBottom = 765;
+        const int innerTop = 276;
+        const int innerBottom = 749;
+
+        for (var slot = 0; slot < 3; slot++)
+        {
+            var cx = 528 + slot * 432;
+            var left = cx - 188;
+            var right = cx + 188;
+            var innerLeft = cx - 172;
+            var innerRight = cx + 172;
+
+            var yMin = Math.Clamp(cardTop - cropY, 0, cropHeight - 1);
+            var yMax = Math.Clamp(cardBottom - cropY, yMin + 1, cropHeight);
+            var xMin = Math.Clamp(left - cropX, 0, cropWidth - 1);
+            var xMax = Math.Clamp(right - cropX, xMin + 1, cropWidth);
+
+            double borderSum = 0;
+            var borderCount = 0;
+            double bodySum = 0;
+            var bodyCount = 0;
+
+            for (var py = yMin; py < yMax; py += 4)
+            {
+                var screenY = cropY + py;
+                var rowOffset = py * cropWidth;
+                var isVerticalBorder = screenY < innerTop || screenY > innerBottom;
+                for (var px = xMin; px < xMax; px += 4)
+                {
+                    var screenX = cropX + px;
+                    var v = frame[rowOffset + px];
+                    if (isVerticalBorder || screenX < innerLeft || screenX > innerRight)
+                    {
+                        borderSum += v;
+                        borderCount++;
+                    }
+                    else
+                    {
+                        bodySum += v;
+                        bodyCount++;
+                    }
+                }
+            }
+
+            borderLuma[slot] = borderCount > 0 ? borderSum / borderCount : 0;
+            bodyLuma[slot] = bodyCount > 0 ? bodySum / bodyCount : 0;
+        }
+
+        return (borderLuma, bodyLuma);
+    }
+
+    private static (double[] Motion, bool[] RerollTransition) MeasureCardMotion(
+        byte[]? prevFrame,
+        byte[] frame,
+        int cropX,
+        int cropY,
+        int cropWidth,
+        int cropHeight)
+    {
+        var motion = new double[3];
+        var reroll = new bool[3];
+        if (prevFrame is null) return (motion, reroll);
+
+        const int yTop = 270;
+        const int yBottom = 755;
+
+        for (var slot = 0; slot < 3; slot++)
+        {
+            var cx = 528 + slot * 432;
+            var yMin = Math.Clamp(yTop - cropY, 0, cropHeight - 1);
+            var yMax = Math.Clamp(yBottom - cropY, yMin + 1, cropHeight);
+            var xMin = Math.Clamp(cx - 175 - cropX, 0, cropWidth - 1);
+            var xMax = Math.Clamp(cx + 175 - cropX, xMin + 1, cropWidth);
+
+            double excessSum = 0;
+            double rawSum = 0;
+            var count = 0;
+
+            for (var py = yMin; py < yMax; py += 4)
+            {
+                var rowOffset = py * cropWidth;
+                for (var px = xMin; px < xMax; px += 4)
+                {
+                    var idx = rowOffset + px;
+                    var diff = Math.Abs(frame[idx] - prevFrame[idx]);
+                    rawSum += diff;
+                    if (diff >= 8)
+                    {
+                        excessSum += Math.Min(diff - 6, 90);
+                    }
+                    count++;
+                }
+            }
+
+            if (count > 0)
+            {
+                motion[slot] = excessSum / count;
+                reroll[slot] = rawSum / count >= 14.0;
+            }
+        }
+
+        return (motion, reroll);
+    }
+
     private static async Task AnalyzeSelectionWindowAsync(
         string file,
         string ffmpeg,
@@ -850,6 +1154,7 @@ internal static class TftAugmentReviewer
         float[]?[] iconTemplates,
         float[]?[] panelTemplates,
         TftAugmentRoundTracker tracker,
+        IReadOnlyList<TftAugmentClickHint>? clickHints,
         CancellationToken ct)
     {
         if (iconTemplates.Count(t => t is not null) < 2 && panelTemplates.Count(t => t is not null) < 2)
@@ -857,7 +1162,16 @@ internal static class TftAugmentReviewer
             return;
         }
 
-        using var process = StartCropFfmpeg(file, ffmpeg, microStart, microEnd, SelectionSampleRate);
+        using var process = StartCropFfmpeg(
+            file,
+            ffmpeg,
+            microStart,
+            microEnd,
+            SelectionSampleRate,
+            SelCropX,
+            SelCropY,
+            SelCropWidth,
+            SelCropHeight);
         var stderr = process.StandardError.ReadToEndAsync();
         var dominanceFrames = new int[3];
         var dominanceMarginSum = new double[3];
@@ -866,10 +1180,22 @@ internal static class TftAugmentReviewer
         var lastStandingFrame = new int[3];
         var firstDominantTime = new double?[3];
         var closingFrameCount = 0;
+        double? closeTime = null;
+
+        var openHistory = new List<OpenFrameSample>(64);
+        byte[]? prevOpenFrame = null;
+        var validSlots = Enumerable.Range(0, 3).Select(i => tracker.CurrentSlotCardId(i) is not null).ToArray();
+        var earlyMaxBorderLuma = new double[3];
+        var earlyMaxBodyLuma = new double[3];
+        var settledBorderSum = new double[3];
+        var settledBodySum = new double[3];
+        var settledCount = 0;
+        var preCloseBorderLuma = new double[3];
+        var preCloseBodyLuma = new double[3];
 
         try
         {
-            var frame = new byte[CropWidth * CropHeight];
+            var frame = new byte[SelCropWidth * SelCropHeight];
             var frameIndex = 0;
 
             while (await ReadFrameAsync(process.StandardOutput.BaseStream, frame, ct))
@@ -880,7 +1206,9 @@ internal static class TftAugmentReviewer
                 var openCount = 0;
                 for (var slot = 0; slot < 3; slot++)
                 {
-                    currentPanels[slot] = ReadCardPanel(frame, 528 + slot * 432, 420, 300, 350);
+                    currentPanels[slot] = ReadCardPanel(
+                        frame, 528 + slot * 432, 420, 300, 350,
+                        SelCropX, SelCropY, SelCropWidth, SelCropHeight);
                     if (panelTemplates[slot] is { } tpl && DotProduct(currentPanels[slot], tpl) >= 0.72)
                     {
                         openCount++;
@@ -889,16 +1217,31 @@ internal static class TftAugmentReviewer
 
                 if (openCount >= 2)
                 {
+                    var (borderLuma, bodyLuma) = MeasureCardLuminance(frame, SelCropX, SelCropY, SelCropWidth, SelCropHeight);
+                    var (motion, reroll) = MeasureCardMotion(prevOpenFrame, frame, SelCropX, SelCropY, SelCropWidth, SelCropHeight);
+                    if (openHistory.Count >= 60) openHistory.RemoveAt(0);
+                    openHistory.Add(new OpenFrameSample(offset, borderLuma, bodyLuma, motion, reroll));
+                    prevOpenFrame ??= new byte[frame.Length];
+                    Buffer.BlockCopy(frame, 0, prevOpenFrame, 0, frame.Length);
+
                     // Cards are still solidly open before the click: refresh baseline templates and reset closing streak.
                     for (var slot = 0; slot < 3; slot++)
                     {
                         if (panelTemplates[slot] is not null)
                         {
                             panelTemplates[slot] = currentPanels[slot];
-                            iconTemplates[slot] = ReadIcon(frame, 528 + slot * 432, 417, 123);
+                            iconTemplates[slot] = ReadIcon(
+                                frame, 528 + slot * 432, 417, 123,
+                                SelCropX, SelCropY, SelCropWidth, SelCropHeight);
                         }
                     }
                     closingFrameCount = 0;
+                    closeTime = null;
+                    settledCount = 0;
+                    Array.Clear(earlyMaxBorderLuma);
+                    Array.Clear(earlyMaxBodyLuma);
+                    Array.Clear(settledBorderSum);
+                    Array.Clear(settledBodySum);
                     Array.Clear(dominanceFrames);
                     Array.Clear(dominanceMarginSum);
                     Array.Clear(peakScore);
@@ -909,6 +1252,40 @@ internal static class TftAugmentReviewer
                 }
 
                 closingFrameCount++;
+                closeTime ??= offset;
+
+                if (closingFrameCount == 1 && openHistory.Count > 0)
+                {
+                    var lastOpen = openHistory[^1];
+                    Array.Copy(lastOpen.BorderLuma, preCloseBorderLuma, 3);
+                    Array.Copy(lastOpen.BodyLuma, preCloseBodyLuma, 3);
+                }
+
+                if (closingFrameCount >= 2 && TryMatchClickHint(clickHints, closeTime.Value, tracker))
+                {
+                    return;
+                }
+
+                if (closingFrameCount <= 4)
+                {
+                    var (cb, cbody) = MeasureCardLuminance(frame, SelCropX, SelCropY, SelCropWidth, SelCropHeight);
+                    for (var slot = 0; slot < 3; slot++)
+                    {
+                        earlyMaxBorderLuma[slot] = Math.Max(earlyMaxBorderLuma[slot], cb[slot]);
+                        earlyMaxBodyLuma[slot] = Math.Max(earlyMaxBodyLuma[slot], cbody[slot]);
+                    }
+                }
+                else if (closingFrameCount is >= 8 and <= 14)
+                {
+                    var (sb, sbody) = MeasureCardLuminance(frame, SelCropX, SelCropY, SelCropWidth, SelCropHeight);
+                    settledCount++;
+                    for (var slot = 0; slot < 3; slot++)
+                    {
+                        settledBorderSum[slot] += sb[slot];
+                        settledBodySum[slot] += sbody[slot];
+                    }
+                }
+
                 var scores = new double[3];
                 for (var slot = 0; slot < 3; slot++)
                 {
@@ -927,7 +1304,9 @@ internal static class TftAugmentReviewer
                             {
                                 foreach (var sz in new[] { 96, 110, 123, 138, 156, 174 })
                                 {
-                                    var obs = ReadIcon(frame, cx, cy, sz);
+                                    var obs = ReadIcon(
+                                        frame, cx, cy, sz,
+                                        SelCropX, SelCropY, SelCropWidth, SelCropHeight);
                                     iconScore = Math.Max(iconScore, DotProduct(iconTpl, obs));
                                 }
                             }
@@ -971,12 +1350,14 @@ internal static class TftAugmentReviewer
                     for (var pos = 0; pos < 3; pos++)
                     {
                         var lines = await RecognizeLinesAsync(
-                            activeEngine.Engine, frame, 336 + pos * 432, 492, 384, 104, highContrast: false, ct);
+                            activeEngine.Engine, frame, 336 + pos * 432, 492, 384, 104, highContrast: false, ct,
+                            SelCropX, SelCropY, SelCropWidth, SelCropHeight);
                         var card = MatchCardLines(lines, catalog);
                         if (card is null || catalog.HasHigherTierSibling(card))
                         {
                             var hcLines = await RecognizeLinesAsync(
-                                activeEngine.Engine, frame, 336 + pos * 432, 492, 384, 104, highContrast: true, ct);
+                                activeEngine.Engine, frame, 336 + pos * 432, 492, 384, 104, highContrast: true, ct,
+                                SelCropX, SelCropY, SelCropWidth, SelCropHeight);
                             var hcCard = MatchCardLines(hcLines, catalog);
                             if (card is null && hcCard is not null)
                             {
@@ -1022,6 +1403,11 @@ internal static class TftAugmentReviewer
 
         if (tracker.GetResult().Selected is not null) return;
 
+        if (closeTime is { } ctTime && TryMatchClickHint(clickHints, ctTime, tracker))
+        {
+            return;
+        }
+
         var finalRank = Enumerable.Range(0, 3)
             .OrderByDescending(i => dominanceFrames[i])
             .ThenByDescending(i => dominanceMarginSum[i])
@@ -1049,10 +1435,30 @@ internal static class TftAugmentReviewer
         if (multiFrameDominance || singleStrongPeak)
         {
             tracker.TrySelectSlot(winner, firstDominantTime[winner] ?? microStart);
+            return;
         }
-        else if (persistedLonger)
+        if (persistedLonger)
         {
             tracker.TrySelectSlot(standingWinner, firstDominantTime[standingWinner] ?? microStart);
+            return;
+        }
+
+        var closingPeakFlash = new double[3];
+        if (settledCount > 0 && openHistory.Count > 0)
+        {
+            for (var slot = 0; slot < 3; slot++)
+            {
+                var settledBorder = settledBorderSum[slot] / settledCount;
+                var settledBody = settledBodySum[slot] / settledCount;
+                var borderFlash = Math.Max(0, earlyMaxBorderLuma[slot] - Math.Max(preCloseBorderLuma[slot], settledBorder));
+                var bodyFlash = Math.Max(0, earlyMaxBodyLuma[slot] - Math.Max(preCloseBodyLuma[slot], settledBody));
+                closingPeakFlash[slot] = Math.Max(borderFlash, bodyFlash);
+            }
+        }
+
+        if (EvaluatePreClickHoverAndFlash(openHistory, closingPeakFlash, validSlots, closingFrameCount) is { } hoverWinner)
+        {
+            tracker.TrySelectSlot(hoverWinner, closeTime ?? openHistory[^1].Offset);
         }
     }
 
@@ -1180,7 +1586,18 @@ internal static class TftAugmentReviewer
     }
 
     private static async Task<IReadOnlyList<string>> RecognizeLinesAsync(
-        OcrEngine engine, byte[] frame, int x, int y, int width, int height, bool highContrast, CancellationToken ct)
+        OcrEngine engine,
+        byte[] frame,
+        int x,
+        int y,
+        int width,
+        int height,
+        bool highContrast,
+        CancellationToken ct,
+        int cropX = CropX,
+        int cropY = CropY,
+        int cropWidth = CropWidth,
+        int cropHeight = CropHeight)
     {
         ct.ThrowIfCancellationRequested();
         var dstW = width * 2;
@@ -1190,20 +1607,20 @@ internal static class TftAugmentReviewer
         for (var dy = 0; dy < dstH; dy++)
         {
             var fy = Math.Clamp((dy + 0.5) * 0.5 - 0.5, 0, height - 1);
-            var y0 = (int)Math.Floor(fy);
-            var y1 = Math.Min(y0 + 1, height - 1);
-            var wy = fy - y0;
+            var y0 = Math.Clamp((int)Math.Floor(fy) + y - cropY, 0, cropHeight - 1);
+            var y1 = Math.Clamp(y0 + 1, 0, cropHeight - 1);
+            var wy = fy - Math.Floor(fy);
 
-            var srcRow0 = (y - CropY + y0) * CropWidth + (x - CropX);
-            var srcRow1 = (y - CropY + y1) * CropWidth + (x - CropX);
+            var srcRow0 = y0 * cropWidth;
+            var srcRow1 = y1 * cropWidth;
             var dstRow = dy * dstW;
 
             for (var dx = 0; dx < dstW; dx++)
             {
                 var fx = Math.Clamp((dx + 0.5) * 0.5 - 0.5, 0, width - 1);
-                var x0 = (int)Math.Floor(fx);
-                var x1 = Math.Min(x0 + 1, width - 1);
-                var wx = fx - x0;
+                var x0 = Math.Clamp((int)Math.Floor(fx) + x - cropX, 0, cropWidth - 1);
+                var x1 = Math.Clamp(x0 + 1, 0, cropWidth - 1);
+                var wx = fx - Math.Floor(fx);
 
                 var p00 = frame[srcRow0 + x0];
                 var p10 = frame[srcRow0 + x1];
@@ -1460,14 +1877,41 @@ internal static class TftAugmentReviewer
         return sum;
     }
 
-    private static float[] ReadIcon(byte[] frame, int centerX, int centerY, int size) =>
-        ReadNormalizedGrid(frame, centerX, centerY, size, size, 18, 18);
+    private static float[] ReadIcon(
+        byte[] frame,
+        int centerX,
+        int centerY,
+        int size,
+        int cropX = CropX,
+        int cropY = CropY,
+        int cropWidth = CropWidth,
+        int cropHeight = CropHeight) =>
+        ReadNormalizedGrid(frame, centerX, centerY, size, size, 18, 18, cropX, cropY, cropWidth, cropHeight);
 
-    private static float[] ReadCardPanel(byte[] frame, int centerX, int centerY, int width, int height) =>
-        ReadNormalizedGrid(frame, centerX, centerY, width, height, 16, 18);
+    private static float[] ReadCardPanel(
+        byte[] frame,
+        int centerX,
+        int centerY,
+        int width,
+        int height,
+        int cropX = CropX,
+        int cropY = CropY,
+        int cropWidth = CropWidth,
+        int cropHeight = CropHeight) =>
+        ReadNormalizedGrid(frame, centerX, centerY, width, height, 16, 18, cropX, cropY, cropWidth, cropHeight);
 
     private static float[] ReadNormalizedGrid(
-        byte[] frame, int centerX, int centerY, int width, int height, int gridX, int gridY)
+        byte[] frame,
+        int centerX,
+        int centerY,
+        int width,
+        int height,
+        int gridX,
+        int gridY,
+        int cropX = CropX,
+        int cropY = CropY,
+        int cropWidth = CropWidth,
+        int cropHeight = CropHeight)
     {
         var pixels = new float[gridX * gridY];
         var left = centerX - width / 2;
@@ -1475,17 +1919,17 @@ internal static class TftAugmentReviewer
 
         for (var gy = 0; gy < gridY; gy++)
         {
-            var yStart = Math.Clamp(top + gy * height / gridY - CropY, 0, CropHeight - 1);
-            var yEnd = Math.Clamp(top + (gy + 1) * height / gridY - CropY, yStart + 1, CropHeight);
+            var yStart = Math.Clamp(top + gy * height / gridY - cropY, 0, cropHeight - 1);
+            var yEnd = Math.Clamp(top + (gy + 1) * height / gridY - cropY, yStart + 1, cropHeight);
             for (var gx = 0; gx < gridX; gx++)
             {
-                var xStart = Math.Clamp(left + gx * width / gridX - CropX, 0, CropWidth - 1);
-                var xEnd = Math.Clamp(left + (gx + 1) * width / gridX - CropX, xStart + 1, CropWidth);
+                var xStart = Math.Clamp(left + gx * width / gridX - cropX, 0, cropWidth - 1);
+                var xEnd = Math.Clamp(left + (gx + 1) * width / gridX - cropX, xStart + 1, cropWidth);
                 var sum = 0;
                 var samples = 0;
                 for (var py = yStart; py < yEnd; py++)
                 {
-                    var rowOffset = py * CropWidth;
+                    var rowOffset = py * cropWidth;
                     for (var px = xStart; px < xEnd; px++)
                     {
                         sum += frame[rowOffset + px];
