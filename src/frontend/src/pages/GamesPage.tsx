@@ -621,14 +621,15 @@ export function GamesPage({
                 key={`jump_${profile.gameId}`}
                 type="button"
                 onClick={() => handleJumpToGame(profile.gameId)}
-                className={`btn-press shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold cursor-pointer ${
+                title={profile.displayName}
+                aria-label={profile.displayName}
+                className={`btn-press shrink-0 flex size-8 items-center justify-center rounded cursor-pointer ${
                   active
                     ? 'bg-[#A6B0F2]/22 text-white border border-[#A6B0F2]/50 shadow-[0_0_12px_rgba(166,176,242,0.25)]'
                     : 'text-[#CDCECF] hover:text-white hover:bg-white/[0.06] border border-transparent'
                 }`}
               >
-                <GameIcon gameId={profile.gameId} size={profile.gameId === 'generic' ? 18 : 16} />
-                <span className="max-w-[150px] truncate">{profile.displayName}</span>
+                <GameIcon gameId={profile.gameId} size={22} />
               </button>
             );
           })}
@@ -639,6 +640,7 @@ export function GamesPage({
           type="button"
           onClick={() => setJumpBarCollapsed((c) => !c)}
           title={jumpBarCollapsed ? t('games.expandBar') : t('games.collapseBar')}
+          aria-expanded={!jumpBarCollapsed}
           className={`btn-press shrink-0 h-8 w-8 rounded flex items-center justify-center border cursor-pointer ${
             !jumpBarCollapsed
               ? 'bg-[#A6B0F2]/20 border-[#A6B0F2]/45 text-[#A6B0F2]'
@@ -962,7 +964,7 @@ export function GamesPage({
                       {(testLogs?.entries ?? darktideDiagnostics).slice(-6).map((entry, idx) => (
                         <div key={idx} className="flex items-center gap-2 text-[#CDCECF]">
                           <span className="px-1.5 rounded bg-[#82DBF7]/15 text-[#82DBF7] shrink-0">
-                            {entry.action}
+                            {entry.action === '對局開始' ? t('clip.matchStart') : entry.action}
                           </span>
                           <span className="truncate text-[#686B6E]">{entry.line}</span>
                         </div>

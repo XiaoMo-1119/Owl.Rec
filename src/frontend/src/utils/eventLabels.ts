@@ -130,12 +130,19 @@ function mapRiotEntityName(raw: string, language: AppLanguage): string {
  * carrying raw Riot entity IDs (e.g. `陣亡 (Turret_TChaos_L1_P0_1017949901_0)`)
  * display friendly names immediately.
  */
-export function formatEventLabel(label: string, language: AppLanguage): string {
+export function formatEventLabel(label: string, language: AppLanguage, gameId?: string): string {
   if (!label) return label;
   if (label.includes(' · ')) {
     const parts = label.split(' · ');
     const augmentStages = new Set(parts.map((part) => part.match(TFT_AUGMENT_STAGE)?.[1]));
-    return parts.filter((part) => !augmentStages.has(part)).map((part) => formatEventLabel(part, language)).join(' · ');
+    return parts.filter((part) => !augmentStages.has(part)).map((part) => formatEventLabel(part, language, gameId)).join(' · ');
+  }
+  if (gameId === 'darktide') {
+    const matchStart = label.match(/^(?:任[務务]|[對对]局)[開开]始(?:[：:]\s*(.+))?$/);
+    if (matchStart) {
+      const startLabel = labelsFor(language)['clip.matchStart'];
+      return matchStart[1] ? `${startLabel} · ${matchStart[1]}` : startLabel;
+    }
   }
   const augmentStage = label.match(TFT_AUGMENT_STAGE)?.[1];
   if (augmentStage) return `${labelsFor(language)['clip.tftAugment']} (${augmentStage})`;

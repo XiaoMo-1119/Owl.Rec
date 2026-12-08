@@ -5,7 +5,7 @@ export function gameSessionKey(clip: ClipRecord): string | undefined {
   const session = clip.metadata?.gameSessionId;
   if (!session || clip.clipType === 'TrimmedExport') return undefined;
 
-  if (clip.gameId === 'tft' || clip.gameId === 'overwatch2') {
+  if (clip.gameId === 'tft' || clip.gameId === 'overwatch2' || clip.gameId === 'darktide') {
     const matchStart = timestamp(clip.metadata?.matchStartedAtUtc);
     return matchStart == null ? undefined : `${clip.gameId}:${session}:${matchStart}`;
   }

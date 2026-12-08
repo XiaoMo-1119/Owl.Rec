@@ -155,7 +155,7 @@ function MatchRow({
   const groupedEvents = groupClipEvents(clip.events);
   const thumbUrl = clip.thumbnailPath ? `${mediaServerBaseUrl}/thumb/${clip.id}` : '';
   const eventLabels = groupedEvents.map(({ sample, count }) =>
-    formatEventLabel(sample.label, language) + (count > 1 ? ` x${count}` : ''));
+    formatEventLabel(sample.label, language, clip.gameId) + (count > 1 ? ` x${count}` : ''));
   const eventSummary = eventLabels.join('\n');
 
   const typeText = getClipTypeLabel(clip, t, members);

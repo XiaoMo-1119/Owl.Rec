@@ -245,7 +245,7 @@ public sealed class DarktideIntegration : IGameIntegration
             var res = testParser.ProcessLine(line);
             if (res.MatchedRule is not null)
             {
-                var action = res.IsMissionStart ? "任務開始" : res.IsMissionEnd ? "任務結束" : res.IsHubTransition ? "返回主城" : "更新任務資訊";
+                var action = res.IsMissionStart ? "對局開始" : res.IsMissionEnd ? "任務結束" : res.IsHubTransition ? "返回主城" : "更新任務資訊";
                 entries.Add(new DarktideDiagnosticEntry(DateTimeOffset.UtcNow, line.Trim(), res.MatchedRule, action));
             }
         }
@@ -364,7 +364,7 @@ public sealed class DarktideIntegration : IGameIntegration
         if (outcome.MatchedRule is null) return;
 
         var now = DateTimeOffset.UtcNow;
-        var actionLabel = outcome.IsMissionStart ? "任務開始" : outcome.IsMissionEnd ? "任務結束" : outcome.IsHubTransition ? "返回主城" : "狀態更新";
+        var actionLabel = outcome.IsMissionStart ? "對局開始" : outcome.IsMissionEnd ? "任務結束" : outcome.IsHubTransition ? "返回主城" : "狀態更新";
 
         lock (_diagGate)
         {
@@ -376,12 +376,6 @@ public sealed class DarktideIntegration : IGameIntegration
         {
             var meta = new ClipMetadata { MissionName = outcome.MissionName };
             MatchStarted?.Invoke(new MatchInfo(GameId, "戰鎚 40K：黑潮", BuildTitle(meta), meta, now));
-            GameEventDetected?.Invoke(new DetectedGameEvent(
-                GameId,
-                TimelineEventType.MissionStart,
-                string.IsNullOrEmpty(outcome.MissionName) ? "任務開始" : $"任務開始：{outcome.MissionName}",
-                now,
-                meta));
         }
         else if (outcome.IsMissionEnd)
         {

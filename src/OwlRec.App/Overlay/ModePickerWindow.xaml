@@ -165,7 +165,7 @@
                             </Grid>
                         </Border>
 
-                        <!-- Option 2: Match & Round -->
+                        <!-- Option 2: Match Only -->
                         <Border x:Name="Opt2Border"
                                 Tag="2"
                                 Cursor="Hand"
@@ -187,7 +187,7 @@
                                 <Border CornerRadius="5" Background="#2482DBF7" BorderBrush="#5C82DBF7" BorderThickness="1" Padding="7,2" Margin="0,0,10,0">
                                     <TextBlock Text="Ctrl+2" FontFamily="Consolas, Segoe UI" FontSize="11.5" FontWeight="Bold" Foreground="#82DBF7" />
                                 </Border>
-                                <TextBlock x:Name="Opt2Text" Grid.Column="1" Text="對局回合" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                                <TextBlock x:Name="Opt2Text" Grid.Column="1" Text="僅限對局" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Border x:Name="Opt2SelectedBadge" CornerRadius="4" Background="#3282DBF7" BorderBrush="#FF82DBF7" BorderThickness="1" Padding="7,2" Visibility="Collapsed">
                                         <TextBlock x:Name="Opt2SelectedText" Text="✓ 已選擇" FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI" FontSize="10.5" FontWeight="Bold" Foreground="#E0F7FE" />

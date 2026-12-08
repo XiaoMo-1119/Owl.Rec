@@ -109,9 +109,9 @@ public partial class ModePickerWindow : Window
         };
         Opt2Text.Text = language switch
         {
-            "zh-CN" => "对局回合",
-            "en" => "Match & Round",
-            _ => "對局回合"
+            "zh-CN" => "仅限对局",
+            "en" => "Match Only",
+            _ => "僅限對局"
         };
         Opt3Text.Text = language switch
         {

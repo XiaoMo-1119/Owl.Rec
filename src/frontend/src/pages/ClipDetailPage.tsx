@@ -773,7 +773,7 @@ export function ClipDetailPage({
                       className="text-left min-w-0 flex-1 cursor-pointer"
                     >
                       <p className="text-xs font-semibold text-white truncate hover:text-[#A6B0F2]">
-                        #{idx + 1} {formatEventLabel(ch.label, language)}
+                        #{idx + 1} {formatEventLabel(ch.label, language, clip.gameId)}
                       </p>
                       <p className="text-[10px] font-mono-stats text-[#9B9C9E]">
                         {formatDuration(ch.startSeconds)} - {formatDuration(ch.endSeconds)}
@@ -827,7 +827,7 @@ export function ClipDetailPage({
                     >
                       <span className={`inline-flex items-center gap-1.5 text-xs font-medium min-w-0 ${visual.textClass}`}>
                         <EventIcon eventType={ev.eventType} label={ev.label} size={13} gameId={clip.gameId} />
-                        <span className="text-white truncate">{formatEventLabel(ev.label, language)}</span>
+                        <span className="text-white truncate">{formatEventLabel(ev.label, language, clip.gameId)}</span>
                       </span>
                       <span className="text-[11px] font-mono-stats text-[#82DBF7]">
                         {formatDuration(gameTime ?? ev.offsetSeconds)}

@@ -2187,8 +2187,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             {
                 RecordingMode.ReplayBufferAndHighlights => $"精華模式 · 按 {_settings.Hotkeys.SaveReplay} 存重播 / {_settings.Hotkeys.ToggleRecording} 手動錄影",
                 RecordingMode.FullMatch => isDeferredFullMatch
-                    ? $"對局回合待機 · 按 {_settings.Hotkeys.SaveReplay} 存重播"
-                    : $"對局回合 · 開錄後按 {_settings.Hotkeys.SaveReplay} 加書籤",
+                    ? $"僅限對局待機 · 按 {_settings.Hotkeys.SaveReplay} 存重播"
+                    : $"僅限對局 · 開錄後按 {_settings.Hotkeys.SaveReplay} 加書籤",
                 RecordingMode.FullGame => $"完整遊戲 · 啟動即錄影，按 {_settings.Hotkeys.SaveReplay} 標記書籤",
                 RecordingMode.ManualOnly => $"僅手動錄影 · 按 {_settings.Hotkeys.SaveReplay} 存重播",
                 _ => "已停用自動錄影，可隨時於「遊戲錄製規則」變更"
@@ -2260,8 +2260,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             RecordingMode.ManualOnly => $"僅手動模式 · 按 {_settings.Hotkeys.SaveReplay} 存重播 · {_settings.Hotkeys.ToggleRecording} 手動錄影",
             RecordingMode.FullGame => $"完整遊戲錄影中 · 按 {_settings.Hotkeys.SaveReplay} 標記時間軸書籤",
             RecordingMode.FullMatch when launchMode == RecordingMode.FullMatch
-                => $"對局回合錄影中 · 按 {_settings.Hotkeys.SaveReplay} 加書籤",
-            RecordingMode.FullMatch => $"對局回合待機 · 開局自動錄影，按 {_settings.Hotkeys.SaveReplay} 存重播",
+                => $"僅限對局錄影中 · 按 {_settings.Hotkeys.SaveReplay} 加書籤",
+            RecordingMode.FullMatch => $"僅限對局待機 · 開局自動錄影，按 {_settings.Hotkeys.SaveReplay} 存重播",
             _ => $"精華模式 · 自動偵測事件，按 {_settings.Hotkeys.SaveReplay} 存重播 / {_settings.Hotkeys.ToggleRecording} 手動錄影"
         };
         ToastRequested?.Invoke(new ToastNotificationEvent(
@@ -2541,13 +2541,14 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 _recorder.GameMatchClock = new(info.GameId, matchStartUtc);
                 _clipsWaitingForMatchDuration.Clear();
             }
+            var startLabel = GetMatchStartLabel(info);
             if (_currentGame.Profile.RecordingMode == RecordingMode.FullGame)
             {
                 if (_recorder.IsRunning)
                 {
                     _recorder.RecordTimelineEvent(
                         TimelineEventType.MissionStart,
-                        string.IsNullOrWhiteSpace(info.TitleHint) ? "對局開始" : info.TitleHint,
+                        startLabel,
                         info.TimestampUtc,
                         info.GameTimeSeconds);
                 }
@@ -2587,6 +2588,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             }
 
+            if (info.GameId == "darktide")
+                _recorder.RecordTimelineEvent(TimelineEventType.MissionStart, startLabel, matchStartUtc, 0);
+
             var matchHint = string.IsNullOrWhiteSpace(info.TitleHint)
                 ? $"對局自動錄影中 · 按 {_settings.Hotkeys.SaveReplay} 標記時間軸書籤"
                 : $"{info.TitleHint} · 按 {_settings.Hotkeys.SaveReplay} 標記書籤";
@@ -2607,6 +2611,13 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         {
             _opGate.Release();
         }
+    }
+
+    private static string GetMatchStartLabel(MatchInfo info)
+    {
+        if (info.GameId == "darktide")
+            return info.Metadata?.MissionName is { Length: > 0 } name ? $"對局開始：{name}" : "對局開始";
+        return string.IsNullOrWhiteSpace(info.TitleHint) ? "對局開始" : info.TitleHint;
     }
 
     private async void OnMatchEnded(MatchResultInfo result)

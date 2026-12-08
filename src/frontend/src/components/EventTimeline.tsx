@@ -342,7 +342,7 @@ export function EventTimeline({
         >
           {/* Highlight chapters on the video timeline */}
           {matchTimeline ? matchTimeline.segments.map((segment) => {
-            const label = segment.labels.map((value) => formatEventLabel(value, language)).join(' · ') || t('clip.recordedSegment');
+            const label = segment.labels.map((value) => formatEventLabel(value, language, gameId)).join(' · ') || t('clip.recordedSegment');
             return (
               <button
                 type="button"
@@ -366,7 +366,7 @@ export function EventTimeline({
                   key={ch.id}
                   style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                   className="absolute top-1 bottom-0 bg-white/[0.11] hover:bg-white/[0.15] border-t border-x border-white/[0.16] rounded-t-[3px] transition-colors"
-                  title={`#${idx + 1} ${formatEventLabel(ch.label, language)} (${formatDuration(ch.startSeconds)} - ${formatDuration(ch.endSeconds)})`}
+                  title={`#${idx + 1} ${formatEventLabel(ch.label, language, gameId)} (${formatDuration(ch.startSeconds)} - ${formatDuration(ch.endSeconds)})`}
                 />
               );
             })
@@ -406,7 +406,7 @@ export function EventTimeline({
               <button
                 key={ev.id}
                 type="button"
-                aria-label={formatEventLabel(ev.label, language)}
+                aria-label={formatEventLabel(ev.label, language, gameId)}
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -435,7 +435,7 @@ export function EventTimeline({
               <span style={{ color: getEventVisual(hoveredEvent.eventType, hoveredEvent.label, gameId).color }} className="shrink-0">
                 <EventIcon eventType={hoveredEvent.eventType} label={hoveredEvent.label} size={12} gameId={gameId} />
               </span>
-              <span className="truncate">{formatEventLabel(hoveredEvent.label, language)}</span>
+              <span className="truncate">{formatEventLabel(hoveredEvent.label, language, gameId)}</span>
               <span className="font-mono-stats text-[#82DBF7] shrink-0">
                 {formatDuration(eventPosition(hoveredEvent) ?? hoveredEvent.offsetSeconds)}
               </span>
@@ -494,7 +494,7 @@ export function EventTimeline({
             >
               <span className="font-mono-stats text-[#A6B0F2]">#{idx + 1}</span>
               <span className="max-w-[180px] truncate">
-                {segment.labels.map((label) => formatEventLabel(label, language)).join(' · ') || t('clip.recordedSegment')}
+                {segment.labels.map((label) => formatEventLabel(label, language, gameId)).join(' · ') || t('clip.recordedSegment')}
               </span>
               <span className="font-mono-stats text-[#FFD47D]">{formatDuration(segment.gameStart)}</span>
             </button>
@@ -509,7 +509,7 @@ export function EventTimeline({
               className="btn-press shrink-0 px-2 py-0.5 rounded bg-[#0D0F10] hover:bg-white/[0.06] border border-white/[0.08] text-[10px] text-[#CDCECF] flex items-center gap-1.5 cursor-pointer"
             >
               <span className="font-mono-stats text-[#A6B0F2]">#{idx + 1}</span>
-              <span className="truncate max-w-[140px]">{formatEventLabel(ch.label, language)}</span>
+              <span className="truncate max-w-[140px]">{formatEventLabel(ch.label, language, gameId)}</span>
               <span className="font-mono-stats text-[#FFD47D]">
                 {formatDuration(ch.startSeconds)}
               </span>
