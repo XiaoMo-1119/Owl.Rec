@@ -859,6 +859,12 @@ function MainApp() {
                   onSaveSettings={handleSaveSettings}
                   onResetSettingsSection={handleResetSettingsSection}
                   onNotify={notify}
+                  onStorageMigrated={async () => {
+                    const boot = await api.getBootstrap();
+                    setSettings(boot.settings);
+                    setUsedStorageBytes(boot.usedStorageBytes);
+                    await reloadAllClips();
+                  }}
                   onReprobeEncoders={async () => {
                     await api.reprobeEncoders();
                     const boot = await api.getBootstrap();

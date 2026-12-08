@@ -3,8 +3,11 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowRight,
+  Check,
   ChevronRight,
+  Coins,
   Cpu,
+  Dices,
   ExternalLink,
   Minus,
   Play,
@@ -16,7 +19,14 @@ import {
 } from 'lucide-react';
 import { api, bridge, formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
-import type { TftAugmentChoice, TftAugmentReview, TftAugmentReviewProgress, TftPluginInstallProgress } from '../types/models';
+import type {
+  TftAugmentChoice,
+  TftAugmentReview,
+  TftAugmentReviewProgress,
+  TftPluginInstallProgress,
+  TftShopCard,
+  TftShopRound,
+} from '../types/models';
 
 const buttonClass = 'rounded-md border border-white/15 px-2.5 py-1.5 text-xs text-white hover:bg-white/10 disabled:opacity-45';
 
@@ -362,15 +372,17 @@ function ReanalyzeWarningBox({
 function AnalysisProgressBar({ progress }: { progress: TftAugmentReviewProgress | null }) {
   const { t } = useI18n();
   const percent = Math.max(0, Math.min(100, progress?.percent ?? 0));
-  const stageText = progress?.phase === 'RefiningSelection' && progress.stage
-    ? t('tftAugment.refiningSelection', { stage: progress.stage })
-    : progress?.stage && progress.totalRounds > 0
-      ? t('tftAugment.analyzingStage', {
-          stage: progress.stage,
-          done: Math.min(progress.completedRounds + 1, progress.totalRounds),
-          total: progress.totalRounds,
-        })
-      : t('tftAugment.analyzingGeneric');
+  const stageText = progress?.phase === 'AnalyzingShop'
+    ? t('tftAugment.analyzingShop')
+    : progress?.phase === 'RefiningSelection' && progress.stage
+      ? t('tftAugment.refiningSelection', { stage: progress.stage })
+      : progress?.stage && progress.totalRounds > 0
+        ? t('tftAugment.analyzingStage', {
+            stage: progress.stage,
+            done: Math.min(progress.completedRounds + 1, progress.totalRounds),
+            total: progress.totalRounds,
+          })
+        : t('tftAugment.analyzingGeneric');
 
   return (
     <div className="rounded-md border border-[#82DBF7]/25 bg-[#82DBF7]/[0.06] p-2.5 space-y-1.5">
@@ -392,6 +404,266 @@ function AnalysisProgressBar({ progress }: { progress: TftAugmentReviewProgress 
   );
 }
 
+function shopCostStyle(cost: number): string {
+  switch (cost) {
+    case 1: return 'border-slate-400/30 bg-slate-400/10 text-slate-200';
+    case 2: return 'border-emerald-400/35 bg-emerald-400/12 text-emerald-200';
+    case 3: return 'border-sky-400/35 bg-sky-400/12 text-sky-200';
+    case 4: return 'border-purple-400/40 bg-purple-400/15 text-purple-200';
+    case 5:
+    case 6:
+    case 7: return 'border-amber-400/45 bg-amber-400/15 text-amber-200';
+    default: return 'border-white/15 bg-white/[0.05] text-[#E8E8E8]';
+  }
+}
+
+function ShopCardChip({ card, compact }: { card: TftShopCard; compact?: boolean }) {
+  const { t } = useI18n();
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded border font-medium ${
+        compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'
+      } ${shopCostStyle(card.cost)} ${card.purchased ? 'ring-1 ring-[#F5D08A]/60' : ''}`}
+      title={card.purchased ? `${card.name} (${t('tftShop.boughtTag')})` : card.name}
+    >
+      {card.cost > 0 && (
+        <span className="font-mono-stats text-[9px] opacity-80">{card.cost}g</span>
+      )}
+      <span className="truncate max-w-[96px]">{card.name}</span>
+      {card.purchased && <Check className="h-2.5 w-2.5 shrink-0 text-[#F5D08A]" />}
+    </span>
+  );
+}
+
+function TftShopReviewView({
+  shopRounds,
+  onSeek,
+  canSeek,
+  compact = false,
+}: {
+  shopRounds: TftShopRound[];
+  onSeek: (seconds: number) => void;
+  canSeek: boolean;
+  compact?: boolean;
+}) {
+  const { t } = useI18n();
+
+  if (shopRounds.length === 0) {
+    return (
+      <div className={compact ? 'text-[11px] text-[#9B9C9E]' : 'dpm-glass rounded-lg border border-white/[0.09] p-6 text-center text-xs text-[#9B9C9E]'}>
+        {t('tftShop.empty')}
+      </div>
+    );
+  }
+
+  const rollDownRounds = shopRounds.filter((r) => r.isRollDown);
+  const totalRolls = shopRounds.reduce((sum, r) => sum + r.rollCount, 0);
+  const totalRollGold = shopRounds.reduce((sum, r) => sum + r.rollGoldSpent, 0);
+  const totalStarHits = shopRounds.reduce((sum, r) => sum + r.starHits.length, 0);
+
+  return (
+    <div className={compact ? 'space-y-2.5' : 'space-y-4'}>
+      {/* Summary Strip */}
+      <div className={`grid ${compact ? 'grid-cols-2 gap-1.5' : 'grid-cols-2 md:grid-cols-4 gap-2.5'}`}>
+        <div className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5">
+          <div className="text-[10px] text-[#9B9C9E]">{t('tftShop.summaryRollDowns')}</div>
+          <div className="font-mono-stats text-xs font-bold text-[#F5D08A]">{rollDownRounds.length}</div>
+        </div>
+        <div className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5">
+          <div className="text-[10px] text-[#9B9C9E]">{t('tftShop.summaryTotalRolls')}</div>
+          <div className="font-mono-stats text-xs font-bold text-[#82DBF7]">
+            {t('tftShop.rollsUnit', { count: totalRolls })}
+          </div>
+        </div>
+        <div className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5">
+          <div className="text-[10px] text-[#9B9C9E]">{t('tftShop.summaryRollGold')}</div>
+          <div className="font-mono-stats text-xs font-bold text-amber-200">
+            {t('tftShop.goldUnit', { gold: totalRollGold })}
+          </div>
+        </div>
+        <div className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5">
+          <div className="text-[10px] text-[#9B9C9E]">{t('tftShop.summaryStarHits')}</div>
+          <div className="font-mono-stats text-xs font-bold text-emerald-200">{totalStarHits}</div>
+        </div>
+      </div>
+
+      {/* Key Roll-Down Highlights */}
+      {rollDownRounds.length > 0 && (
+        <div className="space-y-1.5">
+          <h5 className="text-[10px] font-bold uppercase tracking-[0.06em] text-[#F5D08A]/90">
+            {t('tftShop.rollDownHighlights')}
+          </h5>
+          <div className="space-y-1.5">
+            {rollDownRounds.map((round) => (
+              <div
+                key={`rd-${round.stage}-${round.offsetSeconds}`}
+                className="rounded-lg border border-[#F5D08A]/35 bg-[#F5D08A]/[0.06] px-2.5 py-2 space-y-1.5 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-white">
+                      {/^\d+-\d+$/.test(round.stage) ? `Stage ${round.stage}` : round.stage}
+                    </span>
+                    {round.level != null && (
+                      <span className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono-stats text-[10px] text-[#CDCECF]">
+                        Lv.{round.level}
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1 rounded bg-[#82DBF7]/15 px-1.5 py-0.5 font-mono-stats text-[10px] font-semibold text-[#82DBF7]">
+                      <Dices className="h-2.5 w-2.5" />
+                      {t('tftShop.rollsUnit', { count: round.rollCount })}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded bg-amber-400/15 px-1.5 py-0.5 font-mono-stats text-[10px] font-semibold text-amber-200">
+                      <Coins className="h-2.5 w-2.5" />
+                      {t('tftShop.rollSpent', { gold: round.rollGoldSpent })}
+                    </span>
+                    {round.startGold != null && round.endGold != null && (
+                      <span className="font-mono-stats text-[10px] text-[#9B9C9E]">
+                        {round.startGold}g → {round.endGold}g
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!canSeek}
+                    onClick={() => onSeek(round.offsetSeconds)}
+                    className="inline-flex items-center gap-1 rounded border border-[#F5D08A]/35 bg-[#F5D08A]/12 px-1.5 py-0.5 font-mono-stats text-[10px] text-[#F5D08A] enabled:hover:bg-[#F5D08A]/22 cursor-pointer disabled:cursor-default"
+                  >
+                    <Play className="h-2.5 w-2.5" />
+                    {formatDuration(round.offsetSeconds)}
+                  </button>
+                </div>
+
+                {round.starHits.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {round.starHits.map((hit, idx) => (
+                      <button
+                        key={`rd-hit-${idx}-${hit.unitName}`}
+                        type="button"
+                        disabled={!canSeek}
+                        onClick={() => onSeek(hit.offsetSeconds)}
+                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer disabled:cursor-default ${
+                          hit.starLevel >= 3
+                            ? 'border-amber-300/60 bg-amber-400/25 text-amber-100'
+                            : 'border-[#F5D08A]/40 bg-[#F5D08A]/15 text-[#F5D08A]'
+                        }`}
+                      >
+                        {hit.starLevel >= 3
+                          ? t('tftShop.starHitThree', { unit: hit.unitName })
+                          : t('tftShop.starHitTwo', { unit: hit.unitName })}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* All Rounds Accordion */}
+      <div className="space-y-1.5">
+        <h5 className="text-[10px] font-bold uppercase tracking-[0.06em] text-[#686B6E]">
+          {t('tftShop.allRounds')}
+        </h5>
+        <div className="space-y-1.5">
+          {shopRounds.map((round) => (
+            <details
+              key={`shop-${round.stage}-${round.offsetSeconds}`}
+              open={!compact && round.isRollDown}
+              className={`dpm-glass rounded-md border px-2.5 py-2 text-xs ${
+                round.isRollDown
+                  ? 'border-[#F5D08A]/30 bg-[#F5D08A]/[0.03]'
+                  : 'border-white/[0.09] bg-white/[0.025]'
+              }`}
+            >
+              <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-1.5 select-none">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span className="font-semibold text-white">
+                    {/^\d+-\d+$/.test(round.stage) ? `Stage ${round.stage}` : round.stage}
+                  </span>
+                  {round.level != null && (
+                    <span className="rounded bg-white/[0.07] px-1 py-0.5 font-mono-stats text-[9px] text-[#9B9C9E]">
+                      Lv.{round.level}
+                    </span>
+                  )}
+                  {round.isRollDown && (
+                    <span className="rounded bg-[#F5D08A]/18 px-1.5 py-0.5 text-[9px] font-bold text-[#F5D08A]">
+                      {t('tftShop.rollDownBadge')}
+                    </span>
+                  )}
+                  {round.rollCount > 0 && (
+                    <span className="rounded bg-[#82DBF7]/12 px-1.5 py-0.5 font-mono-stats text-[10px] text-[#82DBF7]">
+                      {t('tftShop.rollsUnit', { count: round.rollCount })} · {t('tftShop.goldUnit', { gold: round.rollGoldSpent })}
+                    </span>
+                  )}
+                  {round.starHits.map((hit, idx) => (
+                    <span
+                      key={`sum-hit-${idx}-${hit.unitName}`}
+                      className="rounded bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200"
+                    >
+                      {hit.starLevel >= 3 ? `★★★ ${hit.unitName}` : `★★ ${hit.unitName}`}
+                    </span>
+                  ))}
+                </div>
+                <span className="font-mono-stats text-[10px] text-[#9B9C9E] shrink-0">
+                  {round.startGold != null && round.endGold != null && round.startGold !== round.endGold
+                    ? `${round.startGold}g → ${round.endGold}g`
+                    : round.startGold != null
+                      ? `${round.startGold}g`
+                      : formatDuration(round.offsetSeconds)}
+                </span>
+              </summary>
+
+              <div className="mt-2 space-y-1.5 border-t border-white/[0.06] pt-2">
+                {round.snapshots.map((snap) => (
+                  <div
+                    key={`snap-${round.stage}-${snap.rollIndex}-${snap.offsetSeconds}`}
+                    className="rounded border border-white/[0.06] bg-white/[0.02] px-2 py-1.5 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <div className="flex items-center gap-1.5">
+                        <span className={snap.rollIndex === 0 ? 'font-semibold text-[#CDCECF]' : 'font-semibold text-[#82DBF7]'}>
+                          {snap.rollIndex === 0 ? t('tftShop.initialShop') : t('tftShop.rollStep', { index: snap.rollIndex })}
+                        </span>
+                        {snap.isFreeRoll && (
+                          <span className="rounded bg-emerald-400/15 px-1 py-0.2 text-[9px] text-emerald-200">
+                            {t('tftShop.freeRoll')}
+                          </span>
+                        )}
+                        {snap.gold != null && (
+                          <span className="font-mono-stats text-amber-200/90">{snap.gold}g</span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!canSeek}
+                        onClick={() => onSeek(snap.offsetSeconds)}
+                        className="font-mono-stats text-[#9B9C9E] enabled:hover:text-white cursor-pointer disabled:cursor-default"
+                      >
+                        {formatDuration(snap.offsetSeconds)}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {snap.cards.length > 0 ? (
+                        snap.cards.map((card) => (
+                          <ShopCardChip key={`c-${snap.rollIndex}-${card.slot}-${card.name}`} card={card} compact={compact} />
+                        ))
+                      ) : (
+                        <span className="text-[10px] text-[#686B6E]">{t('tftShop.noCards')}</span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </details>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canSeek }: {
   clipId: string;
   mediaServerBaseUrl: string;
@@ -399,6 +671,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
   canSeek: boolean;
 }) {
   const { t } = useI18n();
+  const [activeTab, setActiveTab] = useState<'augments' | 'shop'>('augments');
   const {
     review,
     progress,
@@ -409,6 +682,9 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
   } = useTftAugmentReviewData(clipId);
 
   if (!review) return null;
+
+  const shopRounds = review.shopRounds ?? [];
+  const rollDownCount = shopRounds.filter((r) => r.isRollDown).length;
 
   const slotLabel = (slot: number) => {
     if (slot === 1) return t('tftAugment.slotLeft');
@@ -485,9 +761,38 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
 
       {isAnalyzing && <AnalysisProgressBar progress={progress} />}
 
-      {!isAnalyzing && review.rounds.length === 0 ? (
+      {!isAnalyzing && (
+        <div className="grid grid-cols-2 gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] p-0.5 text-[10px]">
+          <button
+            type="button"
+            onClick={() => setActiveTab('augments')}
+            className={`rounded px-2 py-1 font-semibold transition-colors cursor-pointer ${
+              activeTab === 'augments'
+                ? 'bg-[#A6B0F2]/22 text-white'
+                : 'text-[#9B9C9E] hover:text-white'
+            }`}
+          >
+            {t('tftShop.tabAugments')} ({review.rounds.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('shop')}
+            className={`rounded px-2 py-1 font-semibold transition-colors cursor-pointer ${
+              activeTab === 'shop'
+                ? 'bg-[#82DBF7]/20 text-white'
+                : 'text-[#9B9C9E] hover:text-white'
+            }`}
+          >
+            {t('tftShop.tabShop')}{rollDownCount > 0 ? ` (${rollDownCount})` : shopRounds.length > 0 ? ` (${shopRounds.length})` : ''}
+          </button>
+        </div>
+      )}
+
+      {!isAnalyzing && activeTab === 'shop' ? (
+        <TftShopReviewView shopRounds={shopRounds} onSeek={onSeek} canSeek={canSeek} compact />
+      ) : !isAnalyzing && review.rounds.length === 0 ? (
         <p className="text-[11px] text-[#9B9C9E]">{stateText}</p>
-      ) : review.rounds.length > 0 ? (
+      ) : activeTab === 'augments' && review.rounds.length > 0 ? (
         <div className="space-y-2">
           {review.rounds.map((round) => {
             const { rerolls, stepBySlotAndIndex, pickedSlot } = buildRoundMetrics(round);
@@ -672,6 +977,7 @@ export function TftAugmentReviewStandaloneView({
   const { t } = useI18n();
   const [clipId, setClipId] = useState(initialClipId);
   const [clipTitle, setClipTitle] = useState<string>('');
+  const [activeTab, setActiveTab] = useState<'augments' | 'shop'>('augments');
 
   useEffect(() => {
     const offSelect = bridge.on<{ clipId: string }>('tft-augments:selectClip', (event) => {
@@ -711,6 +1017,8 @@ export function TftAugmentReviewStandaloneView({
   };
 
   const isAnalyzing = review?.state === 'Queued' || progress !== null;
+  const shopRounds = review?.shopRounds ?? [];
+  const rollDownCount = shopRounds.filter((r) => r.isRollDown).length;
 
   const stateText = !review ? t('tftAugment.queued')
     : review.state === 'Queued' ? t('tftAugment.queued')
@@ -786,11 +1094,40 @@ export function TftAugmentReviewStandaloneView({
 
         {isAnalyzing && <AnalysisProgressBar progress={progress} />}
 
-        {!isAnalyzing && (!review || review.rounds.length === 0) ? (
+        {!isAnalyzing && review && (
+          <div className="inline-flex items-center gap-1 rounded-lg border border-white/[0.09] bg-white/[0.03] p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setActiveTab('augments')}
+              className={`rounded-md px-3 py-1.5 font-semibold transition-colors cursor-pointer ${
+                activeTab === 'augments'
+                  ? 'bg-[#A6B0F2]/25 text-white'
+                  : 'text-[#9B9C9E] hover:text-white'
+              }`}
+            >
+              {t('tftShop.tabAugments')} ({review.rounds.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('shop')}
+              className={`rounded-md px-3 py-1.5 font-semibold transition-colors cursor-pointer ${
+                activeTab === 'shop'
+                  ? 'bg-[#82DBF7]/22 text-white'
+                  : 'text-[#9B9C9E] hover:text-white'
+              }`}
+            >
+              {t('tftShop.tabShop')}{rollDownCount > 0 ? ` (${rollDownCount})` : shopRounds.length > 0 ? ` (${shopRounds.length})` : ''}
+            </button>
+          </div>
+        )}
+
+        {!isAnalyzing && activeTab === 'shop' ? (
+          <TftShopReviewView shopRounds={shopRounds} onSeek={seekClip} canSeek />
+        ) : !isAnalyzing && (!review || review.rounds.length === 0) ? (
           <div className="dpm-glass rounded-lg border border-white/[0.09] p-6 text-center text-xs text-[#9B9C9E]">
             {stateText}
           </div>
-        ) : review && review.rounds.length > 0 ? (
+        ) : activeTab === 'augments' && review && review.rounds.length > 0 ? (
           <div className="space-y-4">
             {review.rounds.map((round) => {
               const { rerolls, stepBySlotAndIndex, pickedSlot } = buildRoundMetrics(round);

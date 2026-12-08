@@ -140,6 +140,77 @@ public sealed class SqliteClipRepository
         return updated;
     }
 
+    public async Task<int> RewriteClipPathsAsync(
+        IReadOnlyDictionary<string, string> exactPathMap,
+        string oldRootDir,
+        string newRootDir,
+        CancellationToken ct = default)
+    {
+        var oldNorm = oldRootDir.Trim().TrimEnd('\\', '/');
+        var newNorm = newRootDir.Trim().TrimEnd('\\', '/');
+        var oldPrefix = string.IsNullOrEmpty(oldNorm) ? string.Empty : oldNorm + Path.DirectorySeparatorChar;
+        var hasPrefixFallback = !string.IsNullOrEmpty(oldNorm) &&
+                                !string.IsNullOrEmpty(newNorm) &&
+                                !string.Equals(oldNorm, newNorm, StringComparison.OrdinalIgnoreCase);
+
+        var lookup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kvp in exactPathMap)
+        {
+            if (!string.IsNullOrWhiteSpace(kvp.Key) && !string.IsNullOrWhiteSpace(kvp.Value))
+            {
+                lookup[kvp.Key] = kvp.Value;
+            }
+        }
+
+        await using var conn = OpenConnection();
+        await using var selectCmd = conn.CreateCommand();
+        selectCmd.CommandText = "SELECT id, file_path FROM clips;";
+
+        var rewrites = new List<(string Id, string NewPath)>();
+        await using (var reader = await selectCmd.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+            {
+                var id = reader.GetString(0);
+                var currentPath = reader.GetString(1);
+                if (lookup.TryGetValue(currentPath, out var mapped) && File.Exists(mapped))
+                {
+                    if (!string.Equals(currentPath, mapped, StringComparison.OrdinalIgnoreCase))
+                    {
+                        rewrites.Add((id, mapped));
+                    }
+                    continue;
+                }
+
+                if (hasPrefixFallback && currentPath.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    var rel = currentPath[oldPrefix.Length..];
+                    var candidate = Path.Combine(newNorm, rel);
+                    if (!File.Exists(currentPath) && File.Exists(candidate))
+                    {
+                        rewrites.Add((id, candidate));
+                    }
+                }
+            }
+        }
+
+        if (rewrites.Count == 0) return 0;
+
+        var updated = 0;
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+        foreach (var (id, newPath) in rewrites)
+        {
+            await using var updateCmd = conn.CreateCommand();
+            updateCmd.Transaction = tx;
+            updateCmd.CommandText = "UPDATE clips SET file_path = $path WHERE id = $id;";
+            updateCmd.Parameters.AddWithValue("$path", newPath);
+            updateCmd.Parameters.AddWithValue("$id", id);
+            updated += await updateCmd.ExecuteNonQueryAsync(ct);
+        }
+        await tx.CommitAsync(ct);
+        return updated;
+    }
+
     private static void EnsureColumnExists(SqliteConnection conn, string table, string column, string definition)
     {
         using var checkCmd = conn.CreateCommand();

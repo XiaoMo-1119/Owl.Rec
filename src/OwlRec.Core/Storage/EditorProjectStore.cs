@@ -73,6 +73,79 @@ public sealed class EditorProjectStore
         }
     }
 
+    public int MigrateSegmentPaths(
+        IReadOnlyDictionary<string, string> exactPathMap,
+        string oldRootDir,
+        string newRootDir)
+    {
+        var oldNorm = oldRootDir.Trim().TrimEnd('\\', '/');
+        var newNorm = newRootDir.Trim().TrimEnd('\\', '/');
+        var oldPrefix = string.IsNullOrEmpty(oldNorm) ? string.Empty : oldNorm + Path.DirectorySeparatorChar;
+        var hasPrefixFallback = !string.IsNullOrEmpty(oldNorm) &&
+                                !string.IsNullOrEmpty(newNorm) &&
+                                !string.Equals(oldNorm, newNorm, StringComparison.OrdinalIgnoreCase);
+
+        var lookup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kvp in exactPathMap)
+        {
+            if (!string.IsNullOrWhiteSpace(kvp.Key) && !string.IsNullOrWhiteSpace(kvp.Value))
+            {
+                lookup[kvp.Key] = kvp.Value;
+            }
+        }
+
+        lock (_gate)
+        {
+            var list = LoadInternal();
+            if (list.Count == 0) return 0;
+
+            var updated = 0;
+            foreach (var project in list)
+            {
+                var projectChanged = false;
+                foreach (var seg in project.Segments)
+                {
+                    if (string.IsNullOrWhiteSpace(seg.FilePath)) continue;
+
+                    if (lookup.TryGetValue(seg.FilePath, out var mapped) && File.Exists(mapped))
+                    {
+                        if (!string.Equals(seg.FilePath, mapped, StringComparison.OrdinalIgnoreCase))
+                        {
+                            seg.FilePath = mapped;
+                            updated++;
+                            projectChanged = true;
+                        }
+                        continue;
+                    }
+
+                    if (hasPrefixFallback && seg.FilePath.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var rel = seg.FilePath[oldPrefix.Length..];
+                        var candidate = Path.Combine(newNorm, rel);
+                        if (!File.Exists(seg.FilePath) && File.Exists(candidate))
+                        {
+                            seg.FilePath = candidate;
+                            updated++;
+                            projectChanged = true;
+                        }
+                    }
+                }
+
+                if (projectChanged)
+                {
+                    project.UpdatedAtUtc = DateTimeOffset.UtcNow;
+                }
+            }
+
+            if (updated > 0)
+            {
+                SaveInternal(list);
+            }
+
+            return updated;
+        }
+    }
+
     private static EditorSegment NormalizeSegment(EditorSegment seg)
     {
         var dur = Math.Max(0, seg.SourceDurationSeconds);

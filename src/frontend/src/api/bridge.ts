@@ -13,6 +13,7 @@ import type {
   ReleaseChangelogEntry,
   TftAugmentReview,
   TftAugmentReviewProgress,
+  StorageMigrationResult,
   UpdateCheckResult,
 } from '../types/models';
 
@@ -304,6 +305,8 @@ export const api = {
   previewToast: (scalePercent: number) => bridge.invoke('settings:previewToast', { scalePercent }),
   downloadFfmpeg: () => bridge.invoke<{ isReady: boolean; ffmpegPath: string }>('settings:downloadFfmpeg'),
   pickFolder: () => bridge.invoke<string | null>('settings:pickFolder'),
+  migrateOutputFolder: (targetDirectory: string, deleteOldFolder: boolean) =>
+    bridge.invoke<StorageMigrationResult>('storage:migrateFolder', { targetDirectory, deleteOldFolder }),
   pickExe: (filter?: string) => bridge.invoke<string | null>('settings:pickExe', { filter }),
 
   getDrives: () => bridge.invoke<DriveOption[]>('games:getDrives'),

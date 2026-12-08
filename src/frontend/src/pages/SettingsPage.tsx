@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Download,
   FolderOpen,
+  FolderInput,
   RefreshCw,
   Loader2,
   ArrowUpCircle,
@@ -23,7 +24,7 @@ import {
   AlertTriangle,
   X,
 } from 'lucide-react';
-import { api, formatBytes } from '../api/bridge';
+import { api, bridge, formatBytes } from '../api/bridge';
 import { EditableNumberValue } from '../components/EditableNumberValue';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import { SelectDropdown } from '../components/SelectDropdown';
@@ -40,6 +41,8 @@ import type {
   MonitorInfo,
   RecorderStatusSnapshot,
   ReleaseChangelogEntry,
+  StorageMigrationProgress,
+  StorageMigrationResult,
   UpdateCheckResult,
   VideoCodec,
   VideoResolutionPreset,
@@ -69,6 +72,7 @@ interface SettingsPageProps {
   onSaveSettings: (next: AppSettings | ((prev: AppSettings) => AppSettings)) => Promise<void>;
   onResetSettingsSection: (section: 'general' | 'recording' | 'storage' | 'system') => Promise<void>;
   onNotify: (msg: string) => void;
+  onStorageMigrated?: () => Promise<void>;
   onReprobeEncoders: () => Promise<void>;
   onDownloadFfmpeg: () => Promise<void>;
   onCheckUpdates: () => Promise<void>;
@@ -146,6 +150,7 @@ export function SettingsPage({
   onSaveSettings,
   onResetSettingsSection,
   onNotify,
+  onStorageMigrated,
   onReprobeEncoders,
   onDownloadFfmpeg,
   onCheckUpdates,
@@ -163,7 +168,19 @@ export function SettingsPage({
   const [changelogExpanded, setChangelogExpanded] = useState(false);
   const [trashDaysInput, setTrashDaysInput] = useState(() => String(settings.trashRetentionDays ?? 7));
   const [soundVolDraft, setSoundVolDraft] = useState(() => Math.round((settings.soundFeedbackVolume ?? 0.8) * 100));
+  const [pendingMoveTarget, setPendingMoveTarget] = useState<string | null>(null);
+  const [deleteOldFolderOnMove, setDeleteOldFolderOnMove] = useState(true);
+  const [migratingFolder, setMigratingFolder] = useState(false);
+  const [migrationProgress, setMigrationProgress] = useState<StorageMigrationProgress | null>(null);
+  const [migrationResult, setMigrationResult] = useState<StorageMigrationResult | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const off = bridge.on<StorageMigrationProgress>('storage:migrateProgress', (prog) => {
+      if (prog) setMigrationProgress(prog);
+    });
+    return off;
+  }, []);
 
   useEffect(() => {
     setConfirmingReset(false);
@@ -231,6 +248,64 @@ export function SettingsPage({
     const picked = await api.pickFolder();
     if (picked) {
       patch({ outputDirectory: picked, outputDirectoryIsCustom: true });
+    }
+  };
+
+  const handleStartMoveOutputFolder = async () => {
+    if (migratingFolder) return;
+    setMigrationResult(null);
+    const picked = await api.pickFolder();
+    if (!picked) return;
+    setPendingMoveTarget(picked);
+    setDeleteOldFolderOnMove(true);
+  };
+
+  const handleConfirmMoveOutputFolder = async () => {
+    if (!pendingMoveTarget || migratingFolder) return;
+    const target = pendingMoveTarget;
+    const deleteOld = deleteOldFolderOnMove;
+    setMigratingFolder(true);
+    setMigrationResult(null);
+    setMigrationProgress({
+      phase: 'Scanning',
+      percent: 2,
+      completedFiles: 0,
+      totalFiles: 0,
+      bytesCopied: 0,
+      totalBytes: 0,
+    });
+    try {
+      const res = await api.migrateOutputFolder(target, deleteOld);
+      setMigrationResult(res);
+      if (res.success) {
+        setPendingMoveTarget(null);
+        await onStorageMigrated?.();
+        const toastMsg = res.oldFolderDeleted
+          ? t('settings.moveSuccessDeleted', { moved: res.movedFiles, clips: res.updatedClipRecords })
+          : res.oldFolderPreservedReason === 'NotEmpty'
+            ? t('settings.moveSuccessKeptNotEmpty', { moved: res.movedFiles, clips: res.updatedClipRecords })
+            : res.oldFolderPreservedReason === 'ProtectedFolder'
+              ? t('settings.moveSuccessKeptProtected', { moved: res.movedFiles, clips: res.updatedClipRecords })
+              : t('settings.moveSuccessKept', { moved: res.movedFiles, clips: res.updatedClipRecords });
+        onNotify(toastMsg);
+      }
+    } catch {
+      setMigrationResult({
+        success: false,
+        errorMessage: 'UnknownError',
+        oldDirectory: settings.outputDirectory,
+        newDirectory: target,
+        movedFiles: 0,
+        skippedFiles: 0,
+        failedFiles: 0,
+        updatedClipRecords: 0,
+        updatedEditorSegments: 0,
+        oldFolderDeleted: false,
+        oldFolderPreservedReason: null,
+      });
+    } finally {
+      setMigratingFolder(false);
+      setMigrationProgress(null);
     }
   };
 
@@ -1086,20 +1161,137 @@ export function SettingsPage({
 
             <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
               <span className="text-[#9B9C9E]">{t('settings.outputFolder')}</span>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <input
                   readOnly
                   value={settings.outputDirectory}
-                  className="flex-1 px-3 py-2 rounded-md bg-[#0A0D16]/90 border border-white/[0.1] font-mono-stats text-[#E8E8E8]"
+                  className="flex-1 min-w-[200px] px-3 py-2 rounded-md bg-[#0A0D16]/90 border border-white/[0.1] font-mono-stats text-[#E8E8E8]"
                 />
                 <button
+                  type="button"
+                  disabled={migratingFolder}
                   onClick={handlePickOutputFolder}
-                  className="btn-press flex items-center gap-1.5 px-3 py-2 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] text-white font-semibold cursor-pointer"
+                  className="btn-press flex items-center gap-1.5 px-3 py-2 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] text-white font-semibold cursor-pointer disabled:opacity-45"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
                   {t('settings.browse')}
                 </button>
+                <button
+                  type="button"
+                  disabled={migratingFolder}
+                  onClick={() => void handleStartMoveOutputFolder()}
+                  className="btn-press flex items-center gap-1.5 px-3 py-2 rounded-md bg-[#82DBF7]/15 hover:bg-[#82DBF7]/25 border border-[#82DBF7]/35 text-[#82DBF7] font-semibold cursor-pointer disabled:opacity-45"
+                >
+                  <FolderInput className="w-3.5 h-3.5" />
+                  {t('settings.moveFolder')}
+                </button>
               </div>
+
+              {pendingMoveTarget && !migratingFolder && (
+                <div className="mt-2.5 rounded-md border border-[#82DBF7]/35 bg-[#82DBF7]/[0.06] p-3 space-y-2.5">
+                  <div className="space-y-1">
+                    <p className="font-semibold text-[#82DBF7]">{t('settings.moveConfirmTitle')}</p>
+                    <p className="text-[11px] text-[#CDCECF] leading-relaxed">{t('settings.moveConfirmDesc')}</p>
+                    <div className="rounded bg-[#0A0D16]/80 border border-white/[0.08] px-2.5 py-1.5 font-mono-stats text-[11px] text-[#E8E8E8] space-y-0.5 break-all">
+                      <div className="text-[#9B9C9E]">{settings.outputDirectory}</div>
+                      <div className="text-[#82DBF7]">→ {pendingMoveTarget}</div>
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-[11px] text-[#E8E8E8] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={deleteOldFolderOnMove}
+                      onChange={(e) => {
+                        const checked = e.currentTarget.checked;
+                        setDeleteOldFolderOnMove(checked);
+                      }}
+                      className="accent-[#82DBF7]"
+                    />
+                    <span>{t('settings.moveDeleteOld')}</span>
+                  </label>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPendingMoveTarget(null)}
+                      className="px-2.5 py-1 rounded border border-white/15 text-[11px] text-[#CDCECF] hover:bg-white/10 cursor-pointer"
+                    >
+                      {t('tftAugment.cancel')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleConfirmMoveOutputFolder()}
+                      className="px-3 py-1 rounded border border-[#82DBF7]/45 bg-[#82DBF7]/20 text-[11px] font-semibold text-white hover:bg-[#82DBF7]/30 cursor-pointer"
+                    >
+                      {t('settings.moveConfirmAction')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {migratingFolder && migrationProgress && (
+                <div className="mt-2.5 rounded-md border border-[#82DBF7]/30 bg-[#82DBF7]/[0.06] p-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="truncate text-[#E8E8E8] font-medium">
+                      {t('settings.movingProgress', {
+                        done: migrationProgress.completedFiles,
+                        total: migrationProgress.totalFiles,
+                      })}
+                      {migrationProgress.currentFile ? ` · ${migrationProgress.currentFile}` : ''}
+                    </span>
+                    <span className="shrink-0 font-mono-stats font-semibold text-[#82DBF7]">
+                      {Math.round(migrationProgress.percent)}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#82DBF7] to-[#A6B0F2] transition-all duration-200"
+                      style={{ width: `${Math.max(4, Math.min(100, migrationProgress.percent))}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {migrationResult && !migratingFolder && (
+                <div
+                  className={`mt-2.5 rounded-md border px-3 py-2 text-[11px] ${
+                    migrationResult.success
+                      ? 'border-emerald-400/35 bg-emerald-400/[0.08] text-emerald-200'
+                      : 'border-rose-400/35 bg-rose-400/[0.08] text-rose-200'
+                  }`}
+                >
+                  {migrationResult.success ? (
+                    migrationResult.oldFolderDeleted
+                      ? t('settings.moveSuccessDeleted', {
+                          moved: migrationResult.movedFiles,
+                          clips: migrationResult.updatedClipRecords,
+                        })
+                      : migrationResult.oldFolderPreservedReason === 'NotEmpty'
+                        ? t('settings.moveSuccessKeptNotEmpty', {
+                            moved: migrationResult.movedFiles,
+                            clips: migrationResult.updatedClipRecords,
+                          })
+                        : migrationResult.oldFolderPreservedReason === 'ProtectedFolder'
+                          ? t('settings.moveSuccessKeptProtected', {
+                              moved: migrationResult.movedFiles,
+                              clips: migrationResult.updatedClipRecords,
+                            })
+                          : t('settings.moveSuccessKept', {
+                              moved: migrationResult.movedFiles,
+                              clips: migrationResult.updatedClipRecords,
+                            })
+                  ) : (
+                    migrationResult.errorMessage === 'RecordingActive'
+                      ? t('settings.moveErrorRecording')
+                      : migrationResult.errorMessage === 'SameDirectory'
+                        ? t('settings.moveErrorSameDir')
+                        : migrationResult.errorMessage === 'TargetInsideSource'
+                          ? t('settings.moveErrorSubdir')
+                          : migrationResult.errorMessage === 'TargetNotWritable'
+                            ? t('settings.moveErrorNotWritable')
+                            : t('settings.moveErrorGeneric')
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-2">

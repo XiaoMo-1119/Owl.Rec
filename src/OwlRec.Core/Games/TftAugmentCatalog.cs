@@ -55,6 +55,7 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
 
     public string PluginDllPath => Path.Combine(PluginDirectory, "OwlRec.Plugin.TftAugments.dll");
     public string PluginManifestPath => Path.Combine(PluginDirectory, "plugin-manifest.json");
+    public string ChampionsPath => Path.Combine(PluginDirectory, "champions-19.1.json");
     public string ProgressFilePath => Path.Combine(PluginDirectory, ".install-progress.json");
     public string IconsDirectoryPath => IconsDirectory;
 
@@ -154,6 +155,19 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
             }
 
             await InstallIconsAsync(cards, Report, ct);
+            Report("DownloadingCatalog", 96, Locales.Length, Locales.Length);
+            try
+            {
+                var champions = await DownloadAllChampionsAsync(ct);
+                if (champions.Length > 0)
+                {
+                    await SaveChampionsAtomicAsync(champions, ct);
+                }
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                System.Diagnostics.Debug.WriteLine($"Failed to download TFT champion catalog: {ex.Message}");
+            }
             Report("DownloadingCatalog", 98, Locales.Length, Locales.Length);
             await SaveCatalogAtomicAsync(cards, ct);
             Report("Done", 100);
@@ -405,9 +419,11 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
         File.Delete(catalogPath + ".download");
         var dllPath = Path.Combine(directory, "OwlRec.Plugin.TftAugments.dll");
         var manifestPath = Path.Combine(directory, "plugin-manifest.json");
+        var championsPath = Path.Combine(directory, "champions-19.1.json");
         var progressPath = Path.Combine(directory, ".install-progress.json");
         try { if (File.Exists(dllPath)) File.Delete(dllPath); } catch { }
         try { if (File.Exists(manifestPath)) File.Delete(manifestPath); } catch { }
+        try { if (File.Exists(championsPath)) File.Delete(championsPath); } catch { }
         try { if (File.Exists(progressPath)) File.Delete(progressPath); } catch { }
         foreach (var leftover in Directory.EnumerateFiles(directory, "*.download"))
         {
@@ -468,6 +484,174 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null)
             };
         }
         return cards;
+    }
+
+    public async Task<TftChampionInfo[]> LoadChampionsAsync(CancellationToken ct)
+    {
+        if (File.Exists(ChampionsPath))
+        {
+            try
+            {
+                var loaded = JsonSerializer.Deserialize<TftChampionInfo[]>(
+                    await File.ReadAllTextAsync(ChampionsPath, ct),
+                    OwlJsonOptions.Default);
+                if (loaded is { Length: > 0 }) return loaded;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                System.Diagnostics.Debug.WriteLine(ex);
+            }
+        }
+
+        if (!IsInstalled) return [];
+
+        try
+        {
+            await _installGate.WaitAsync(ct);
+            try
+            {
+                if (File.Exists(ChampionsPath))
+                {
+                    var cached = JsonSerializer.Deserialize<TftChampionInfo[]>(
+                        await File.ReadAllTextAsync(ChampionsPath, ct),
+                        OwlJsonOptions.Default);
+                    if (cached is { Length: > 0 }) return cached;
+                }
+
+                var downloaded = await DownloadAllChampionsAsync(ct);
+                if (downloaded.Length > 0)
+                {
+                    await SaveChampionsAtomicAsync(downloaded, ct);
+                }
+                return downloaded;
+            }
+            finally
+            {
+                _installGate.Release();
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            return [];
+        }
+    }
+
+    public async Task<bool> EnsureLatestPluginModuleAsync(CancellationToken ct)
+    {
+        if (!IsPluginModuleInstalled) return false;
+
+        try
+        {
+            using var checkCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            checkCts.CancelAfter(TimeSpan.FromSeconds(6));
+
+            string? currentSha = null;
+            if (File.Exists(PluginManifestPath))
+            {
+                var current = JsonSerializer.Deserialize<TftPluginManifest>(
+                    await File.ReadAllTextAsync(PluginManifestPath, checkCts.Token),
+                    OwlJsonOptions.Default);
+                currentSha = current?.Sha256?.Trim();
+            }
+
+            if (TryFindDevPluginDll() is { } localDll)
+            {
+                var localBytes = await File.ReadAllBytesAsync(localDll, checkCts.Token);
+                var localSha = Convert.ToHexString(SHA256.HashData(localBytes));
+                if (!string.Equals(localSha, currentSha, StringComparison.OrdinalIgnoreCase))
+                {
+                    await _installGate.WaitAsync(checkCts.Token);
+                    try
+                    {
+                        var localManifest = new TftPluginManifest("dev", "OwlRec.Plugin.TftAugments.dll", localBytes.Length, localSha, null);
+                        await WriteBytesAtomicAsync(PluginDllPath, localBytes, checkCts.Token);
+                        await WriteTextAtomicAsync(PluginManifestPath, JsonSerializer.Serialize(localManifest, OwlJsonOptions.Default), checkCts.Token);
+                        return true;
+                    }
+                    finally
+                    {
+                        _installGate.Release();
+                    }
+                }
+                return false;
+            }
+
+            var manifestJson = await Http.GetStringAsync(DefaultPluginManifestUrl, checkCts.Token);
+            var remote = JsonSerializer.Deserialize<TftPluginManifest>(manifestJson, OwlJsonOptions.Default);
+            if (remote is null || string.IsNullOrWhiteSpace(remote.Sha256) ||
+                string.Equals(remote.Sha256.Trim(), currentSha, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            await _installGate.WaitAsync(ct);
+            try
+            {
+                await InstallPluginModuleAsync((_, _, _, _) => { }, ct);
+                return true;
+            }
+            finally
+            {
+                _installGate.Release();
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            System.Diagnostics.Debug.WriteLine($"Plugin auto-update check skipped: {ex.Message}");
+            return false;
+        }
+    }
+
+    private async Task<TftChampionInfo[]> DownloadAllChampionsAsync(CancellationToken ct)
+    {
+        var build = await ResolveBuildAsync(ct);
+        var perLocale = await Task.WhenAll(Locales.Select(locale => DownloadChampionsLocaleAsync(build, locale, ct)));
+        return perLocale.SelectMany(list => list).ToArray();
+    }
+
+    private static async Task<List<TftChampionInfo>> DownloadChampionsLocaleAsync(string build, string locale, CancellationToken ct)
+    {
+        var json = await Http.GetStringAsync(
+            $"https://ddragon.leagueoflegends.com/cdn/{build}/data/{locale}/tft-champion.json", ct);
+        using var document = JsonDocument.Parse(json);
+        var list = new List<TftChampionInfo>();
+        if (!document.RootElement.TryGetProperty("data", out var dataProp) || dataProp.ValueKind != JsonValueKind.Object)
+        {
+            return list;
+        }
+
+        foreach (var entry in dataProp.EnumerateObject())
+        {
+            var data = entry.Value;
+            if (!data.TryGetProperty("name", out var nameProp)) continue;
+            var name = nameProp.GetString()?.Trim();
+            if (string.IsNullOrWhiteSpace(name)) continue;
+
+            var tier = data.TryGetProperty("tier", out var tierProp) && tierProp.TryGetInt32(out var parsedTier)
+                ? parsedTier
+                : 0;
+            if (tier is < 1 or > 7) continue;
+
+            var id = data.TryGetProperty("id", out var idProp) ? idProp.GetString() ?? entry.Name : entry.Name;
+            string? imageFile = null;
+            if (data.TryGetProperty("image", out var img) &&
+                img.ValueKind == JsonValueKind.Object &&
+                img.TryGetProperty("full", out var fullProp))
+            {
+                imageFile = fullProp.GetString();
+            }
+
+            list.Add(new TftChampionInfo(id, name, tier, locale, imageFile));
+        }
+
+        return list;
+    }
+
+    private async Task SaveChampionsAtomicAsync(TftChampionInfo[] champions, CancellationToken ct)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(ChampionsPath)!);
+        await WriteTextAtomicAsync(ChampionsPath, JsonSerializer.Serialize(champions, OwlJsonOptions.Default), ct);
     }
 
     public async Task<string?> EnsureIconAsync(string imageFile, CancellationToken ct = default)

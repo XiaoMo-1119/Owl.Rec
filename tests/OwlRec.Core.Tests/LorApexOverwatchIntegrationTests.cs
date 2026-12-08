@@ -421,7 +421,7 @@ public class LorApexOverwatchIntegrationTests
 
         parser.ParseLiveClientJson("""{"activePlayer":{"riotId":"Player#123"},"gameData":{"gameMode":"TFT","gameTime":45}}""", t0.AddSeconds(45));
         var star3 = parser.ParseHudText("Player#123 已將 Jinx 升至 ★★★", t0.AddSeconds(45));
-        Assert.Contains(star3, e => e.EventType == TimelineEventType.Multikill && e.Label == "三星升級");
+        Assert.Contains(star3, e => e.EventType == TimelineEventType.Multikill && e.Label == "三星升級 · Jinx");
 
         var win = parser.ParseHudText("回合勝利 ROUND WIN", t0.AddSeconds(55));
         Assert.Contains(win, e => e.EventType == TimelineEventType.Kill && e.Label == "回合勝利");

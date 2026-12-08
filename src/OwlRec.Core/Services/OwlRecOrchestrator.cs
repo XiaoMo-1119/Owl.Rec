@@ -552,6 +552,455 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
+    private static readonly HashSet<string> MigratedMediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".mkv", ".mov", ".webm", ".ts", ".flv",
+        ".jpg", ".jpeg", ".png", ".webp"
+    };
+
+    internal static bool IsProtectedDirectory(string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath)) return true;
+        string norm;
+        try
+        {
+            norm = Path.GetFullPath(fullPath).TrimEnd('\\', '/');
+        }
+        catch
+        {
+            return true;
+        }
+
+        if (string.IsNullOrEmpty(norm)) return true;
+        var root = Path.GetPathRoot(norm)?.TrimEnd('\\', '/');
+        if (string.Equals(norm, root, StringComparison.OrdinalIgnoreCase) || Path.GetDirectoryName(norm) is null)
+        {
+            return true;
+        }
+
+        var installRoot = Path.GetFullPath(AppContext.BaseDirectory).TrimEnd('\\', '/');
+        if (string.Equals(norm, installRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var protectedSpecialFolders = new[]
+        {
+            Environment.SpecialFolder.Desktop,
+            Environment.SpecialFolder.DesktopDirectory,
+            Environment.SpecialFolder.MyDocuments,
+            Environment.SpecialFolder.MyVideos,
+            Environment.SpecialFolder.MyPictures,
+            Environment.SpecialFolder.UserProfile,
+            Environment.SpecialFolder.ProgramFiles,
+            Environment.SpecialFolder.ProgramFilesX86,
+            Environment.SpecialFolder.Windows,
+            Environment.SpecialFolder.ApplicationData,
+            Environment.SpecialFolder.LocalApplicationData
+        };
+
+        foreach (var sf in protectedSpecialFolders)
+        {
+            var sfPath = Environment.GetFolderPath(sf);
+            if (!string.IsNullOrWhiteSpace(sfPath) &&
+                string.Equals(norm, Path.GetFullPath(sfPath).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(userProfile))
+        {
+            var downloads = Path.Combine(userProfile, "Downloads").TrimEnd('\\', '/');
+            if (string.Equals(norm, Path.GetFullPath(downloads).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public async Task<StorageMigrationResult> MigrateOutputDirectoryAsync(
+        string targetDirectory,
+        bool deleteOldFolder,
+        IProgress<StorageMigrationProgress>? progress = null,
+        CancellationToken ct = default)
+    {
+        await _opGate.WaitAsync(ct);
+        try
+        {
+            var currentOld = _settings.OutputDirectory ?? string.Empty;
+            if (_recorder.IsRunning || _isManualRecording)
+            {
+                return new StorageMigrationResult(
+                    false, "RecordingActive", currentOld, targetDirectory ?? string.Empty,
+                    0, 0, 0, 0, 0, false, null);
+            }
+
+            if (string.IsNullOrWhiteSpace(targetDirectory))
+            {
+                return new StorageMigrationResult(
+                    false, "InvalidTarget", currentOld, string.Empty,
+                    0, 0, 0, 0, 0, false, null);
+            }
+
+            string oldDir;
+            string newDir;
+            try
+            {
+                oldDir = Path.GetFullPath(currentOld).TrimEnd('\\', '/');
+                newDir = Path.GetFullPath(targetDirectory.Trim()).TrimEnd('\\', '/');
+            }
+            catch
+            {
+                return new StorageMigrationResult(
+                    false, "InvalidTarget", currentOld, targetDirectory,
+                    0, 0, 0, 0, 0, false, null);
+            }
+
+            if (string.Equals(oldDir, newDir, StringComparison.OrdinalIgnoreCase))
+            {
+                return new StorageMigrationResult(
+                    false, "SameDirectory", oldDir, newDir,
+                    0, 0, 0, 0, 0, false, null);
+            }
+
+            var oldPrefix = oldDir + Path.DirectorySeparatorChar;
+            if (newDir.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return new StorageMigrationResult(
+                    false, "TargetInsideSource", oldDir, newDir,
+                    0, 0, 0, 0, 0, false, null);
+            }
+
+            if ((Directory.Exists(oldDir) && File.GetAttributes(oldDir).HasFlag(FileAttributes.ReparsePoint)) ||
+                (Directory.Exists(newDir) && File.GetAttributes(newDir).HasFlag(FileAttributes.ReparsePoint)))
+            {
+                return new StorageMigrationResult(
+                    false, "ReparsePointNotSupported", oldDir, newDir,
+                    0, 0, 0, 0, 0, false, null);
+            }
+
+            try
+            {
+                Directory.CreateDirectory(newDir);
+                var probe = Path.Combine(newDir, $".owlrec-write-test.{Guid.NewGuid():N}.tmp");
+                await File.WriteAllTextAsync(probe, "ok", ct);
+                File.Delete(probe);
+            }
+            catch
+            {
+                return new StorageMigrationResult(
+                    false, "TargetNotWritable", oldDir, newDir,
+                    0, 0, 0, 0, 0, false, null);
+            }
+
+            progress?.Report(new StorageMigrationProgress("Scanning", 2, 0, 0, 0, 0));
+
+            var knownPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var activeClips = await _clipRepo.GetClipsAsync(new ClipQueryFilter { TrashOnly = false }, ct);
+            var trashedClips = await _clipRepo.GetClipsAsync(new ClipQueryFilter { TrashOnly = true }, ct);
+            foreach (var clip in activeClips.Concat(trashedClips))
+            {
+                if (!string.IsNullOrWhiteSpace(clip.FilePath))
+                {
+                    knownPaths.Add(Path.GetFullPath(clip.FilePath));
+                }
+            }
+            foreach (var proj in _editorProjectStore.LoadAll())
+            {
+                foreach (var seg in proj.Segments)
+                {
+                    if (!string.IsNullOrWhiteSpace(seg.FilePath))
+                    {
+                        knownPaths.Add(Path.GetFullPath(seg.FilePath));
+                    }
+                }
+            }
+
+            var isOldProtected = IsProtectedDirectory(oldDir);
+            var filesToMove = new List<(string FullPath, long Length)>();
+            long totalBytes = 0;
+
+            if (Directory.Exists(oldDir))
+            {
+                var montagesPrefix = Path.Combine(oldDir, "Montages") + Path.DirectorySeparatorChar;
+                foreach (var file in EnumerateFilesSafe(oldDir))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string fullFile;
+                    try { fullFile = Path.GetFullPath(file); } catch { continue; }
+
+                    var isKnown = knownPaths.Contains(fullFile);
+                    var inMontages = fullFile.StartsWith(montagesPrefix, StringComparison.OrdinalIgnoreCase);
+                    var ext = Path.GetExtension(fullFile);
+                    var isMedia = MigratedMediaExtensions.Contains(ext);
+
+                    if (isOldProtected)
+                    {
+                        if (!isKnown && !(inMontages && isMedia)) continue;
+                    }
+                    else
+                    {
+                        if (!isKnown && !isMedia) continue;
+                    }
+
+                    try
+                    {
+                        var len = new FileInfo(fullFile).Length;
+                        filesToMove.Add((fullFile, len));
+                        totalBytes += len;
+                    }
+                    catch { }
+                }
+            }
+
+            var exactPathMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var movedCount = 0;
+            var skippedCount = 0;
+            var failedCount = 0;
+            long copiedBytes = 0;
+            var totalFiles = filesToMove.Count;
+            var sameVolume = string.Equals(
+                Path.GetPathRoot(oldDir),
+                Path.GetPathRoot(newDir),
+                StringComparison.OrdinalIgnoreCase);
+
+            progress?.Report(new StorageMigrationProgress("Moving", 5, 0, totalFiles, 0, totalBytes));
+
+            for (var i = 0; i < totalFiles; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var (srcPath, fileLen) = filesToMove[i];
+                var fileName = Path.GetFileName(srcPath);
+                if (!File.Exists(srcPath))
+                {
+                    skippedCount++;
+                    continue;
+                }
+
+                var rel = Path.GetRelativePath(oldDir, srcPath);
+                var dstPath = Path.Combine(newDir, rel);
+                var dstParent = Path.GetDirectoryName(dstPath);
+                if (!string.IsNullOrEmpty(dstParent))
+                {
+                    Directory.CreateDirectory(dstParent);
+                }
+
+                dstPath = ResolveUniqueDestinationPath(dstPath);
+
+                try
+                {
+                    if (sameVolume)
+                    {
+                        File.Move(srcPath, dstPath);
+                        copiedBytes += fileLen;
+                    }
+                    else
+                    {
+                        var baseBytes = copiedBytes;
+                        await MoveCrossVolumeAsync(srcPath, dstPath, fileLen, bytesThisFile =>
+                        {
+                            var currentTotal = baseBytes + bytesThisFile;
+                            var pct = totalBytes > 0
+                                ? 5 + (int)Math.Round(85.0 * Math.Clamp((double)currentTotal / totalBytes, 0, 1))
+                                : 5 + (int)Math.Round(85.0 * (i + 1) / Math.Max(1, totalFiles));
+                            progress?.Report(new StorageMigrationProgress(
+                                "Moving", Math.Clamp(pct, 5, 90), i, totalFiles, currentTotal, totalBytes, fileName));
+                        }, ct);
+                        copiedBytes = baseBytes + fileLen;
+                    }
+
+                    exactPathMap[srcPath] = dstPath;
+                    movedCount++;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    failedCount++;
+                }
+
+                var donePct = totalBytes > 0
+                    ? 5 + (int)Math.Round(85.0 * Math.Clamp((double)copiedBytes / totalBytes, 0, 1))
+                    : 5 + (int)Math.Round(85.0 * (i + 1) / Math.Max(1, totalFiles));
+                progress?.Report(new StorageMigrationProgress(
+                    "Moving", Math.Clamp(donePct, 5, 90), i + 1, totalFiles, copiedBytes, totalBytes, fileName));
+            }
+
+            progress?.Report(new StorageMigrationProgress("UpdatingDatabase", 92, totalFiles, totalFiles, copiedBytes, totalBytes));
+            var updatedClips = await _clipRepo.RewriteClipPathsAsync(exactPathMap, oldDir, newDir, ct);
+            var updatedSegments = _editorProjectStore.MigrateSegmentPaths(exactPathMap, oldDir, newDir);
+
+            var nextSettings = _settingsStore.Load();
+            nextSettings.OutputDirectory = newDir;
+            nextSettings.OutputDirectoryIsCustom = true;
+            await SaveSettingsInternalAsync(nextSettings, runStorageMaintenance: false, ct: ct);
+
+            var oldFolderDeleted = false;
+            string? preservedReason = null;
+
+            if (deleteOldFolder && Directory.Exists(oldDir))
+            {
+                progress?.Report(new StorageMigrationProgress("CleaningOldFolder", 96, totalFiles, totalFiles, copiedBytes, totalBytes));
+                if (isOldProtected)
+                {
+                    preservedReason = "ProtectedFolder";
+                }
+                else if (failedCount > 0)
+                {
+                    preservedReason = "SomeFilesFailed";
+                }
+                else
+                {
+                    DeleteEmptySubdirectories(oldDir);
+                    try
+                    {
+                        if (!Directory.EnumerateFileSystemEntries(oldDir).Any())
+                        {
+                            Directory.Delete(oldDir, recursive: false);
+                            oldFolderDeleted = true;
+                        }
+                        else
+                        {
+                            preservedReason = "NotEmpty";
+                        }
+                    }
+                    catch
+                    {
+                        preservedReason = "DeleteFailed";
+                    }
+                }
+            }
+
+            progress?.Report(new StorageMigrationProgress("Done", 100, totalFiles, totalFiles, copiedBytes, totalBytes));
+            return new StorageMigrationResult(
+                true, null, oldDir, newDir,
+                movedCount, skippedCount, failedCount,
+                updatedClips, updatedSegments,
+                oldFolderDeleted, preservedReason);
+        }
+        finally
+        {
+            _opGate.Release();
+        }
+    }
+
+    private static IEnumerable<string> EnumerateFilesSafe(string rootDir)
+    {
+        var stack = new Stack<string>();
+        stack.Push(rootDir);
+        while (stack.Count > 0)
+        {
+            var dir = stack.Pop();
+            string[] files;
+            try { files = Directory.GetFiles(dir); } catch { continue; }
+            foreach (var f in files) yield return f;
+
+            string[] subDirs;
+            try { subDirs = Directory.GetDirectories(dir); } catch { continue; }
+            foreach (var sub in subDirs)
+            {
+                try
+                {
+                    if (!File.GetAttributes(sub).HasFlag(FileAttributes.ReparsePoint))
+                    {
+                        stack.Push(sub);
+                    }
+                }
+                catch { }
+            }
+        }
+    }
+
+    private static string ResolveUniqueDestinationPath(string candidatePath)
+    {
+        if (!File.Exists(candidatePath)) return candidatePath;
+        var dir = Path.GetDirectoryName(candidatePath) ?? string.Empty;
+        var stem = Path.GetFileNameWithoutExtension(candidatePath);
+        var ext = Path.GetExtension(candidatePath);
+        for (var idx = 2; idx < 10_000; idx++)
+        {
+            var next = Path.Combine(dir, $"{stem} ({idx}){ext}");
+            if (!File.Exists(next)) return next;
+        }
+        return Path.Combine(dir, $"{stem}_{Guid.NewGuid():N}{ext}");
+    }
+
+    private static async Task MoveCrossVolumeAsync(
+        string sourcePath,
+        string destinationPath,
+        long expectedLength,
+        Action<long> onProgress,
+        CancellationToken ct)
+    {
+        var tempPath = destinationPath + $".{Guid.NewGuid():N}.owlrec-moving.tmp";
+        try
+        {
+            const int bufferSize = 1024 * 1024;
+            await using (var src = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize, useAsync: true))
+            await using (var dst = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize, useAsync: true))
+            {
+                var buffer = new byte[bufferSize];
+                long written = 0;
+                long lastReport = 0;
+                while (true)
+                {
+                    var read = await src.ReadAsync(buffer, ct);
+                    if (read <= 0) break;
+                    await dst.WriteAsync(buffer.AsMemory(0, read), ct);
+                    written += read;
+                    if (written - lastReport >= 4 * 1024 * 1024 || written == expectedLength)
+                    {
+                        lastReport = written;
+                        onProgress(written);
+                    }
+                }
+                await dst.FlushAsync(ct);
+            }
+
+            var verifiedLen = new FileInfo(tempPath).Length;
+            if (verifiedLen != expectedLength)
+            {
+                throw new IOException($"Copy verification failed for {sourcePath}: expected {expectedLength} bytes, got {verifiedLen}.");
+            }
+
+            File.Move(tempPath, destinationPath, overwrite: false);
+            File.Delete(sourcePath);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { }
+            }
+        }
+    }
+
+    private static void DeleteEmptySubdirectories(string rootDir)
+    {
+        string[] subDirs;
+        try { subDirs = Directory.GetDirectories(rootDir); } catch { return; }
+
+        foreach (var sub in subDirs)
+        {
+            try
+            {
+                if (File.GetAttributes(sub).HasFlag(FileAttributes.ReparsePoint)) continue;
+                DeleteEmptySubdirectories(sub);
+                if (!Directory.EnumerateFileSystemEntries(sub).Any())
+                {
+                    Directory.Delete(sub, recursive: false);
+                }
+            }
+            catch { }
+        }
+    }
+
     private static bool IsWindowError(string? message) =>
         message is UnifiedSegmentRecorder.WindowUnavailable or UnifiedSegmentRecorder.WindowCaptureFailed;
 
@@ -3047,6 +3496,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 _tftReviewProgress[id] = initialProgress;
                 TftAugmentReviewProgressChanged?.Invoke(initialProgress);
 
+                if (await _tftAugmentCatalog.EnsureLatestPluginModuleAsync(ct))
+                {
+                    _tftPluginLoader.Unload();
+                }
+
                 var analyzer = _tftPluginLoader.TryLoad(_paths.TftAugmentPluginDllPath, _paths.TftAugmentPluginManifestPath);
                 if (analyzer is null)
                 {
@@ -3055,6 +3509,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 else
                 {
                     var cards = await _tftAugmentCatalog.LoadAsync(ct);
+                    var champions = await _tftAugmentCatalog.LoadChampionsAsync(ct);
                     _tftCatalogLookupCache = null;
                     var cardInfos = cards
                         .Select(c => new TftAugmentCardInfo(c.Id, c.Name, c.Description, c.Locale, c.ImageFile, c.Category))
@@ -3063,6 +3518,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                         clip,
                         ffmpeg,
                         cardInfos,
+                        champions,
                         _tftAugmentCatalog.IconsDirectoryPath,
                         ct,
                         progress =>

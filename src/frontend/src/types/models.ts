@@ -197,6 +197,43 @@ export interface TftPluginInstallProgress {
   totalItems: number;
 }
 
+export interface TftShopCard {
+  slot: number;
+  name: string;
+  cost: number;
+  purchased?: boolean;
+}
+
+export interface TftShopSnapshot {
+  offsetSeconds: number;
+  gold?: number | null;
+  rollIndex: number;
+  isFreeRoll: boolean;
+  cards: TftShopCard[];
+}
+
+export interface TftStarHit {
+  unitName: string;
+  starLevel: number;
+  cost: number;
+  offsetSeconds: number;
+  source: string;
+}
+
+export interface TftShopRound {
+  stage: string;
+  offsetSeconds: number;
+  level?: number | null;
+  startGold?: number | null;
+  endGold?: number | null;
+  rollCount: number;
+  rollGoldSpent: number;
+  totalGoldSpent: number;
+  isRollDown: boolean;
+  snapshots: TftShopSnapshot[];
+  starHits: TftStarHit[];
+}
+
 export interface TftAugmentReview {
   state: 'Queued' | 'Ready' | 'Failed' | 'OcrUnavailable';
   rounds: {
@@ -205,6 +242,31 @@ export interface TftAugmentReview {
     slots: { slot: number; initial: TftAugmentChoice | null; replacements: TftAugmentChoice[] }[];
     selected: TftAugmentChoice | null;
   }[];
+  shopRounds?: TftShopRound[] | null;
+}
+
+export interface StorageMigrationProgress {
+  phase: 'Scanning' | 'Moving' | 'UpdatingDatabase' | 'CleaningOldFolder' | 'Done' | string;
+  percent: number;
+  completedFiles: number;
+  totalFiles: number;
+  bytesCopied: number;
+  totalBytes: number;
+  currentFile?: string | null;
+}
+
+export interface StorageMigrationResult {
+  success: boolean;
+  errorMessage?: string | null;
+  oldDirectory: string;
+  newDirectory: string;
+  movedFiles: number;
+  skippedFiles: number;
+  failedFiles: number;
+  updatedClipRecords: number;
+  updatedEditorSegments: number;
+  oldFolderDeleted: boolean;
+  oldFolderPreservedReason?: string | null;
 }
 
 export interface RecorderStatusSnapshot {

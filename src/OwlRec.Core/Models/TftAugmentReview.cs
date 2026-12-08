@@ -12,7 +12,43 @@ public sealed record TftAugmentSlot(int Slot, TftAugmentChoice? Initial, IReadOn
 public sealed record TftAugmentRound(
     string Stage, double OffsetSeconds, IReadOnlyList<TftAugmentSlot> Slots, TftAugmentChoice? Selected);
 
-public sealed record TftAugmentReview(string State, IReadOnlyList<TftAugmentRound> Rounds);
+public sealed record TftShopCard(
+    int Slot,
+    string Name,
+    int Cost,
+    bool Purchased = false);
+
+public sealed record TftShopSnapshot(
+    double OffsetSeconds,
+    int? Gold,
+    int RollIndex,
+    bool IsFreeRoll,
+    IReadOnlyList<TftShopCard> Cards);
+
+public sealed record TftStarHit(
+    string UnitName,
+    int StarLevel,
+    int Cost,
+    double OffsetSeconds,
+    string Source);
+
+public sealed record TftShopRound(
+    string Stage,
+    double OffsetSeconds,
+    int? Level,
+    int? StartGold,
+    int? EndGold,
+    int RollCount,
+    int RollGoldSpent,
+    int TotalGoldSpent,
+    bool IsRollDown,
+    IReadOnlyList<TftShopSnapshot> Snapshots,
+    IReadOnlyList<TftStarHit> StarHits);
+
+public sealed record TftAugmentReview(
+    string State,
+    IReadOnlyList<TftAugmentRound> Rounds,
+    IReadOnlyList<TftShopRound>? ShopRounds = null);
 
 public sealed record TftAugmentReviewProgress(
     string ClipId,

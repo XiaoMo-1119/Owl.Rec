@@ -93,7 +93,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.11";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.12";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -602,6 +602,18 @@ public sealed class WebBridgeService
                     };
                     return dlg.ShowDialog(_window) == true ? dlg.FolderName : null;
                 });
+            }
+
+            case "storage:migrateFolder":
+            {
+                var targetDir = GetString(p, "targetDirectory");
+                var deleteOld = p.ValueKind == JsonValueKind.Object &&
+                                p.TryGetProperty("deleteOldFolder", out var delProp) &&
+                                delProp.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? delProp.GetBoolean()
+                    : true;
+                var progress = new Progress<StorageMigrationProgress>(prog => PushEvent("storage:migrateProgress", prog));
+                return await _orchestrator.MigrateOutputDirectoryAsync(targetDir, deleteOld, progress);
             }
 
             case "settings:pickExe":

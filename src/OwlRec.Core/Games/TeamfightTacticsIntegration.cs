@@ -32,7 +32,7 @@ public sealed class TftEventParser
     private static readonly Regex LevelUpLog = new(@"\b(?:level(?:ed)?[\s_-]*up|player[\s_-]*level)\s*[:=]?\s*([1-9]|10)\b", LogOptions);
     private static readonly Regex RiotLogPrefix = new(@"^\s*[0-9]+(?:\.[0-9]+)?\s*\|\s*[A-Z]+\s*\|\s*", LogOptions);
     private static readonly Regex StarUpgrade = new(
-        @"^(?<player>.{1,64}?)(?:\s+(?:has\s+)?upgraded\s+(?<unit>(?:(?!\bupgraded\b).){1,128}?)\s+to\b|\s*(?:已)?[將将]\s*(?<unit>[^\s:：]{1,64})\s*(?:升[至為为]|合成)|\s*(?:已)?合成)(?<target>.*)$",
+        @"^(?<player>.{1,64}?)(?:\s+(?:has\s+)?upgraded\s+(?<unit>(?:(?!\bupgraded\b).){1,128}?)\s+to\b|\s*(?:已)?[將将]\s*(?<unit>[^\s:：]{1,64})\s*(?:升[級级]?[至為为]|合成)|\s*(?:已)?合成)(?<target>.*)$",
         LogOptions);
     private static readonly Regex ThreeStar = new(@"^\s*(?:a\s+)?(?:3[\s_-]*star\b|三星|3\s*[星★]|★★★(?!★))", LogOptions);
     private static readonly Regex TwoStar = new(@"^\s*(?:a\s+)?(?:2[\s_-]*star\b|[二兩两]星|2\s*[星★]|★★(?!★))", LogOptions);
@@ -705,16 +705,30 @@ public sealed class TftEventParser
         if (!string.Equals(player, expectedName, StringComparison.OrdinalIgnoreCase)) return null;
 
         var target = match.Groups["target"].Value;
-        var unit = match.Groups["unit"].Success ? match.Groups["unit"].Value.Trim() : target.Trim();
+        var hasExplicitUnit = match.Groups["unit"].Success;
+        var unit = hasExplicitUnit ? match.Groups["unit"].Value.Trim() : target.Trim();
+        var cleanUnit = hasExplicitUnit
+            ? Regex.Replace(unit, @"[★☆*\d\-\(\)（）\[\]【】!！。.,，:：]+$", "").Trim()
+            : string.Empty;
+        var isGenericPlaceholder =
+            string.IsNullOrWhiteSpace(cleanUnit) ||
+            cleanUnit.Equals("unit", StringComparison.OrdinalIgnoreCase) ||
+            cleanUnit.Equals("a unit", StringComparison.OrdinalIgnoreCase) ||
+            cleanUnit.Equals("champion", StringComparison.OrdinalIgnoreCase) ||
+            cleanUnit.Equals("a champion", StringComparison.OrdinalIgnoreCase) ||
+            cleanUnit is "英雄" or "單位" or "单位" or "棋子";
+        var unitSuffix = !isGenericPlaceholder && cleanUnit.Length is >= 1 and <= 24
+            ? $" · {cleanUnit}"
+            : string.Empty;
         if (ThreeStar.IsMatch(target))
         {
             return AllowHudEvent($"3star:{unit}", timestampUtc, 10)
-                ? new DetectedGameEvent(Id, TimelineEventType.Multikill, "三星升級", timestampUtc)
+                ? new DetectedGameEvent(Id, TimelineEventType.Multikill, $"三星升級{unitSuffix}", timestampUtc)
                 : null;
         }
 
         return TwoStar.IsMatch(target) && AllowHudEvent($"2star:{unit}", timestampUtc, 8)
-            ? new DetectedGameEvent(Id, TimelineEventType.Multikill, "二星升級", timestampUtc)
+            ? new DetectedGameEvent(Id, TimelineEventType.Multikill, $"二星升級{unitSuffix}", timestampUtc)
             : null;
     }
 
