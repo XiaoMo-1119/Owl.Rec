@@ -228,6 +228,32 @@ public class TftAndValorantIntegrationTests
         Assert.Equal("選秀 (Stage 2-4)", Assert.Single(markers).Label);
     }
 
+    [Theory]
+    [InlineData("2-1")]
+    [InlineData("3-2")]
+    [InlineData("4-2")]
+    public async Task Tft_CombinesAugmentBannerAndStageIntoOneMarker(string stage)
+    {
+        var now = DateTimeOffset.Parse("2026-12-07T17:00:00Z");
+        var parser = new TftEventParser();
+        Assert.Empty(parser.ParseHudRegion(TftEventParser.RegionStage, stage, now, elapsedSeconds: 500));
+        var ocrMarkers = parser.ParseHudRegion(TftEventParser.RegionStage, stage, now.AddSeconds(1), elapsedSeconds: 501);
+        Assert.Equal($"增幅裝置 (Stage {stage})", Assert.Single(ocrMarkers).Label);
+        Assert.Empty(parser.ParseHudText("選擇增幅裝置", now.AddSeconds(40)));
+        Assert.Null(parser.ParseLogLine($"Stage {stage}", now.AddSeconds(41)));
+
+        await using var integration = new TeamfightTacticsIntegration();
+        var markers = new List<DetectedGameEvent>();
+        integration.GameEventDetected += markers.Add;
+        integration.ProcessLogLine("Augment", now);
+        integration.ProcessLogLine($"Stage {stage}", now.AddSeconds(1));
+        integration.ProcessLogLine($"Round {stage}", now.AddSeconds(2));
+        integration.ProcessLogLine("Augment", now.AddSeconds(3));
+        await integration.StopMonitoringAsync();
+
+        Assert.Equal($"增幅裝置 (Stage {stage})", Assert.Single(markers).Label);
+    }
+
     [Fact]
     public void TftEventParser_ParsesLiveClientStartEndAndLogEvents()
     {
@@ -250,7 +276,7 @@ public class TftAndValorantIntegrationTests
 
         var stage = parser.ParseLogLine("Stage 2-1 planning phase started", t0.AddSeconds(45));
         Assert.Equal(TimelineEventType.Objective, stage?.EventType);
-        Assert.Equal("Stage 2-1", stage?.Label);
+        Assert.Equal("增幅裝置 (Stage 2-1)", stage?.Label);
 
         var augment = parser.ParseLogLine("Player chose Augment Prismatic", t0.AddSeconds(50));
         Assert.Equal(TimelineEventType.Objective, augment?.EventType);
@@ -335,7 +361,7 @@ public class TftAndValorantIntegrationTests
 
         parser.ParseHudRegion(TftEventParser.RegionStage, "2-1", t0.AddSeconds(130), elapsedSeconds: 130);
         Assert.Contains(parser.ParseHudRegion(TftEventParser.RegionStage, "2-1", t0.AddSeconds(131), elapsedSeconds: 131),
-            e => e.Label == "Stage 2-1");
+            e => e.Label == "增幅裝置 (Stage 2-1)");
 
         // Survive Stage 2-1 with 100 HP -> transitioning to 2-2 emits Round Win!
         parser.ParseHudRegion(TftEventParser.RegionStage, "2-2", t0.AddSeconds(185), elapsedSeconds: 185);

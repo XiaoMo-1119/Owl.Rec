@@ -7,6 +7,24 @@ const INTERNAL_MINION_RE = /^(?:Minion_|(?:Order|Chaos|Super|Cannon)Minion_)/i;
 const INTERNAL_INHIB_RE = /^(?:Barracks_|Inhibitor_|Inhib_)/i;
 const INTERNAL_ENTITY_RE =
   /(?:^(?:Turret|Minion|SRU|HA_AP|TFT\d*|Barracks|Inhibitor|Inhib|Nexus|OrderTurret|ChaosTurret|Cherry|Strawberry|Kiwi|NPC|Monster|Creep)_|(?:_L\d+_P\d+|_\d{5,}))/i;
+const TFT_AUGMENT_STAGE = /^增幅裝置 \((Stage (?:2-1|3-2|4-2))\)$/;
+
+export function withoutDuplicateTftStages(events: TimelineEvent[]): TimelineEvent[] {
+  const augmentOffsets = new Map<string, number[]>();
+  for (const event of events) {
+    if (event.eventType !== 'Objective') continue;
+    const stage = event.label.match(TFT_AUGMENT_STAGE)?.[1];
+    if (!stage) continue;
+    const offsets = augmentOffsets.get(stage) ?? [];
+    offsets.push(event.offsetSeconds);
+    augmentOffsets.set(stage, offsets);
+  }
+  if (augmentOffsets.size === 0) return events;
+
+  // Earlier recordings stored the plain stage and its augment as separate events.
+  return events.filter((event) => event.eventType !== 'Objective' ||
+    !augmentOffsets.get(event.label)?.some((offset) => Math.abs(offset - event.offsetSeconds) <= 5));
+}
 
 export interface SelectionNames {
   fallback: string;
@@ -114,7 +132,14 @@ function mapRiotEntityName(raw: string, language: AppLanguage): string {
  */
 export function formatEventLabel(label: string, language: AppLanguage): string {
   if (!label) return label;
-  if (label.includes(' · ')) return label.split(' · ').map((part) => formatEventLabel(part, language)).join(' · ');
+  if (label.includes(' · ')) {
+    const parts = label.split(' · ');
+    const augmentStages = new Set(parts.map((part) => part.match(TFT_AUGMENT_STAGE)?.[1]));
+    return parts.filter((part) => !augmentStages.has(part)).map((part) => formatEventLabel(part, language)).join(' · ');
+  }
+  const augmentStage = label.match(TFT_AUGMENT_STAGE)?.[1];
+  if (augmentStage) return `${labelsFor(language)['clip.tftAugment']} (${augmentStage})`;
+  if (label === '增幅裝置') return labelsFor(language)['clip.tftAugment'];
   if (label === '遊戲勝利') return victoryLabel(language);
 
   const parenMatch = label.match(/^(.+?)\s*\(([^()]+)\)$/);

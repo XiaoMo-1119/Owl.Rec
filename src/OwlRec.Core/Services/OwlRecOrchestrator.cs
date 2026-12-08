@@ -170,10 +170,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             ? Math.Max(0, (DateTimeOffset.UtcNow - matchStart.Value).TotalSeconds)
             : 0;
 
-        var resolvedIdleEncoder = EncoderProber.ResolveEncoder(_settings.EncoderPreference, _settings.VideoCodec, _availableEncoders);
+        var configuredEncoder = ResolveConfiguredEncoder();
         var activeEncoder = _recorder.IsRunning && !string.IsNullOrWhiteSpace(_recorder.ActiveEncoder)
             ? _recorder.ActiveEncoder
-            : resolvedIdleEncoder;
+            : configuredEncoder;
 
         var mode = _isStandbyMode
             ? RecordingMode.ManualOnly
@@ -187,6 +187,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             ActiveGameName = _currentGame?.Profile.DisplayName ?? (_isStandbyMode ? "待機錄影" : _recorder.IsRunning ? "螢幕錄影" : string.Empty),
             RecordingMode = mode,
             ActiveEncoder = activeEncoder,
+            PendingEncoder = activeEncoder == configuredEncoder ? null : configuredEncoder,
             BufferDurationSeconds = _recorder.CurrentBufferedSeconds,
             MatchElapsedSeconds = matchElapsed,
             IsManualRecording = _isManualRecording,
@@ -257,6 +258,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 string.Equals(current.GameId, profile.GameId, StringComparison.OrdinalIgnoreCase));
             if (currentProfile is not null) profile.LastOpenedUtc = currentProfile.LastOpenedUtc;
         }
+        var encoderChanged = _settings.EncoderPreference != updated.EncoderPreference ||
+            _settings.VideoCodec != updated.VideoCodec;
         _settings = _settingsStore.Save(updated);
         _ffmpegLocation = _ffmpegProvisioner.Resolve(_settings.CustomFfmpegPath);
         if (_ffmpegLocation.IsReady && _availableEncoders.Count == 0)
@@ -312,6 +315,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             _coalescer.PreRollSeconds = refreshedProfile.PreRollSeconds;
             _coalescer.PostRollSeconds = refreshedProfile.PostRollSeconds;
         }
+        if (encoderChanged) await ApplyConfiguredEncoderToBufferAsync(ct);
 
         if (runStorageMaintenance)
         {
@@ -327,6 +331,38 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         SettingsUpdated?.Invoke(_settings);
         PublishStatus();
         return _settings;
+    }
+
+    private string ResolveConfiguredEncoder() =>
+        EncoderProber.ResolveEncoder(_settings.EncoderPreference, _settings.VideoCodec, _availableEncoders);
+
+    private async Task ApplyConfiguredEncoderToBufferAsync(CancellationToken ct)
+    {
+        if (!_ffmpegLocation.IsReady || !_recorder.IsRunning || _recorder.ActiveEncoder == ResolveConfiguredEncoder() ||
+            _isManualRecording || _recorder.CurrentMode is not (RecordingMode.ReplayBufferAndHighlights or RecordingMode.ManualOnly) ||
+            _recorder.GameMatchClock is { DurationSeconds: null } || _activeHighlightSession is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            await FlushHighlightsAsync();
+            CleanupActiveHighlightSession();
+            if (_isStandbyMode)
+                await StartStandbyCaptureAsync(ct);
+            else if (_currentGame is { } game)
+                await StartGameCaptureAsync(game, _recorder.CurrentMode, ct);
+            else
+                return;
+
+            _lastError = null;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // The preference is already saved. Report a launch failure through the recorder status.
+            ReportRecordingError(ex);
+        }
     }
 
     private async Task RestartForRecordingModeAsync(ActiveGameProcess game, CancellationToken ct)
@@ -535,21 +571,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             _lastError = null;
             _isManualRecording = false;
             _isStandbyMode = true;
-            var gameId = _currentGame?.Profile.GameId ?? "generic";
-            var gameName = _currentGame?.Profile.DisplayName ?? "待機錄影";
-            var hwnd = _currentGame?.MainWindowHandle ?? IntPtr.Zero;
-
-            await _recorder.StartAsync(
-                _ffmpegLocation.FfmpegPath,
-                _ffmpegLocation.FfprobePath,
-                _settings,
-                _availableEncoders,
-                gameId,
-                gameName,
-                RecordingMode.ManualOnly,
-                hwnd,
-                ct,
-                _currentGame?.ProcessId);
+            await StartStandbyCaptureAsync(ct);
 
             ToastRequested?.Invoke(new ToastNotificationEvent(
                 "已啟動待機錄影",
@@ -566,6 +588,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             _opGate.Release();
         }
     }
+
+    private Task StartStandbyCaptureAsync(CancellationToken ct) =>
+        _recorder.StartAsync(_ffmpegLocation.FfmpegPath, _ffmpegLocation.FfprobePath, _settings, _availableEncoders,
+            _currentGame?.Profile.GameId ?? "generic", _currentGame?.Profile.DisplayName ?? "待機錄影",
+            RecordingMode.ManualOnly, _currentGame?.MainWindowHandle ?? IntPtr.Zero, ct, _currentGame?.ProcessId);
 
     public async Task StopRecorderAsync(CancellationToken ct = default)
     {
@@ -658,6 +685,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                             "info"));
                     }
 
+                    await ApplyConfiguredEncoderToBufferAsync(ct);
                     PublishStatus();
                     return;
                 }
@@ -2079,7 +2107,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (!IsCurrentGame(result.GameId)) return;
             CompleteGameMatchClock(result, result.TimestampUtc);
             if (result.GameId == "lol") await UpdatePendingMatchClipsAsync(CancellationToken.None);
-            if (_currentGame?.Profile.RecordingMode == RecordingMode.ManualOnly) return;
+            if (_currentGame?.Profile.RecordingMode == RecordingMode.ManualOnly)
+            {
+                await ApplyConfiguredEncoderToBufferAsync(CancellationToken.None);
+                PublishStatus();
+                return;
+            }
             if (_currentGame?.Profile.RecordingMode == RecordingMode.FullGame)
             {
                 if (_recorder.IsRunning)
@@ -2114,6 +2147,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
 
             await FinalizeMatchAsync(result, keepBufferRunning: UsesBufferedFullMatch(result.GameId));
+            await ApplyConfiguredEncoderToBufferAsync(CancellationToken.None);
+            PublishStatus();
         }
         catch (Exception ex)
         {

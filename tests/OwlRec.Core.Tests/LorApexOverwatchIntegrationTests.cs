@@ -328,8 +328,9 @@ public class LorApexOverwatchIntegrationTests
         var t0 = DateTimeOffset.Parse("2026-12-06T05:00:00Z");
 
         var stage = parser.ParseHudText("Stage 2-1", t0);
-        Assert.Contains(stage, e => e.EventType == TimelineEventType.Objective && e.Label == "Stage 2-1");
-        Assert.Contains(stage, e => e.EventType == TimelineEventType.Objective && e.Label == "增幅裝置 (Stage 2-1)");
+        var stageMarker = Assert.Single(stage);
+        Assert.Equal(TimelineEventType.Objective, stageMarker.EventType);
+        Assert.Equal("增幅裝置 (Stage 2-1)", stageMarker.Label);
 
         // Same stage repeated must be deduplicated
         Assert.Empty(parser.ParseHudText("2-1", t0.AddSeconds(2)));

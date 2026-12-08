@@ -51,6 +51,7 @@ export function Sidebar({
   const maxBytes = settings.maxStorageGb * 1024 * 1024 * 1024;
   const pct = maxBytes > 0 ? Math.min(100, (usedStorageBytes / maxBytes) * 100) : 0;
   const encoderName = status.activeEncoder || (status.availableEncoders[0] ?? t('sidebar.auto'));
+  const pendingEncoderLabel = status.pendingEncoder && t('sidebar.encoderPending').replace('{encoder}', status.pendingEncoder);
 
   const navBtnClass = (isActive: boolean) =>
     `btn-press relative w-full flex items-center ${
@@ -227,7 +228,7 @@ export function Sidebar({
         {collapsed ? (
           <div
             onClick={() => onSelectTab('settings-storage')}
-            title={`${t('sidebar.quota')}: ${formatBytes(usedStorageBytes)} / ${settings.maxStorageGb}G · ${t('sidebar.encoder')}: ${encoderName}`}
+            title={`${t('sidebar.quota')}: ${formatBytes(usedStorageBytes)} / ${settings.maxStorageGb}G · ${t('sidebar.encoder')}: ${encoderName}${pendingEncoderLabel ? ` · ${pendingEncoderLabel}` : ''}`}
             className="shrink-0 dpm-glass neon-edge-bottom neon-edge-bottom--cyan rounded-md p-2 flex flex-col items-center gap-1.5 cursor-pointer hover:bg-white/[0.06]"
           >
             <HardDrive className="w-4 h-4 text-[#A6B0F2]" />
@@ -263,6 +264,7 @@ export function Sidebar({
               <span className="text-[#686B6E]">{t('sidebar.encoder')}</span>
               <span className="font-mono-stats text-[#82DBF7]">{encoderName}</span>
             </div>
+            {pendingEncoderLabel && <div className="text-right text-[10px] text-[#FFD47D]">{pendingEncoderLabel}</div>}
           </div>
         )}
       </div>

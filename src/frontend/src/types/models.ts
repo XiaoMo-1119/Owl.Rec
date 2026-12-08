@@ -176,6 +176,7 @@ export interface RecorderStatusSnapshot {
   activeGameName: string;
   recordingMode: RecordingMode;
   activeEncoder: string;
+  pendingEncoder?: string | null;
   bufferDurationSeconds: number;
   matchElapsedSeconds: number;
   isManualRecording: boolean;

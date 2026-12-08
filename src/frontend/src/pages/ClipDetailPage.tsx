@@ -23,7 +23,7 @@ import { VideoPlayer } from '../components/VideoPlayer';
 import { useI18n } from '../i18n';
 import type { ClipRecord } from '../types/models';
 import { useChampionIconUrl } from '../utils/championIcons';
-import { formatEventLabel, selectionNames } from '../utils/eventLabels';
+import { formatEventLabel, selectionNames, withoutDuplicateTftStages } from '../utils/eventLabels';
 import { useGameSessionPlayback } from '../utils/useGameSessionPlayback';
 import { buildHighlightReel, selectionRanges, buildMatchTimeline, gameTimeAt, matchEventTime, segmentAt, videoTimeAt, type MatchSegment } from '../utils/matchTimeline';
 
@@ -138,7 +138,10 @@ export function ClipDetailPage({
   const visibleMatchTimeline = session?.timeline ?? singleMatchTimeline;
   const matchSegment = singleMatchTimeline?.segments.find(({ id }) => id === selectedSegmentId) ?? singleMatchTimeline?.segments[0];
   const activeSegment = matchSegment ?? reel?.playback;
-  const timelineEvents = session?.events ?? (visibleMatchTimeline ? clip.events : reel?.events ?? clip.events);
+  const sourceTimelineEvents = session?.events ?? (visibleMatchTimeline ? clip.events : reel?.events ?? clip.events);
+  const timelineEvents = useMemo(() => clip.gameId === 'tft'
+    ? withoutDuplicateTftStages(sourceTimelineEvents)
+    : sourceTimelineEvents, [clip.gameId, sourceTimelineEvents]);
   const activeSlice = activeSegment?.slices[playbackSliceRef.current] ?? activeSegment?.slices[0];
   const playerDuration = session?.playerDuration ?? activeSegment?.duration ?? duration;
   const playerTime = session?.playerTime ?? (activeSlice

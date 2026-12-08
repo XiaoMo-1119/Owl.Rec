@@ -54,7 +54,7 @@ public sealed class TftEventParser
     private static readonly Regex ScoreboardHpToken = new(@"\b(1[0-2]\d|[1-9]?\d)\b", LogOptions);
 
     private readonly Dictionary<string, DateTimeOffset> _hudCooldowns = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<(int Stage, int Round)> _carouselStages = [];
+    private readonly HashSet<(int Stage, int Round)> _markedPhaseStages = [];
     private (int Stage, int Round)? _lastConfirmedStage;
     private (int Stage, int Round)? _pendingStage;
     private int _pendingStageConfirmations;
@@ -80,7 +80,7 @@ public sealed class TftEventParser
     private void ResetMatchState()
     {
         _hudCooldowns.Clear();
-        _carouselStages.Clear();
+        _markedPhaseStages.Clear();
         _lastConfirmedStage = null;
         _pendingStage = null;
         _pendingStageConfirmations = 0;
@@ -251,10 +251,9 @@ public sealed class TftEventParser
         {
             var normalized = stage.Groups[1].Value.Replace(" ", "").Replace('–', '-').Replace('—', '-');
             var parts = normalized.Split('-');
-            if (int.TryParse(parts[0], out var stageNumber) && int.TryParse(parts[1], out var roundNumber) &&
-                IsCarouselRound(stageNumber, roundNumber))
+            if (int.TryParse(parts[0], out var stageNumber) && int.TryParse(parts[1], out var roundNumber))
             {
-                return ParseCarouselStage(stageNumber, roundNumber, timestampUtc);
+                return ParseStageMarker(stageNumber, roundNumber, timestampUtc);
             }
             return new DetectedGameEvent(Id, TimelineEventType.Objective, $"Stage {normalized}", timestampUtc);
         }
@@ -454,20 +453,7 @@ public sealed class TftEventParser
         _pendingStage = null;
         _pendingStageConfirmations = 0;
 
-        if (IsCarouselRound(stage, round))
-        {
-            if (ParseCarouselStage(stage, round, timestampUtc) is { } carousel) events.Add(carousel);
-        }
-        else
-        {
-            events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, $"Stage {stageKey}", timestampUtc));
-        }
-
-        if (((stage == 2 && round == 1) || (stage == 3 && round == 2) || (stage == 4 && round == 2)) &&
-            AllowHudEvent("augment", timestampUtc, 30))
-        {
-            events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, $"增幅裝置 (Stage {stageKey})", timestampUtc));
-        }
+        if (ParseStageMarker(stage, round, timestampUtc) is { } marker) events.Add(marker);
 
         return events;
     }
@@ -475,10 +461,21 @@ public sealed class TftEventParser
     private static bool IsCarouselRound(int stage, int round) =>
         (stage == 1 && round == 1) || (stage >= 2 && round == 4);
 
-    private DetectedGameEvent? ParseCarouselStage(int stage, int round, DateTimeOffset timestampUtc) =>
-        _carouselStages.Add((stage, round))
-            ? new DetectedGameEvent(Id, TimelineEventType.Objective, $"選秀 (Stage {stage}-{round})", timestampUtc)
-            : null;
+    private static bool IsAugmentRound(int stage, int round) => (stage, round) is (2, 1) or (3, 2) or (4, 2);
+
+    private DetectedGameEvent? ParseStageMarker(int stage, int round, DateTimeOffset timestampUtc)
+    {
+        var label = $"Stage {stage}-{round}";
+        var phase = IsCarouselRound(stage, round) ? "選秀" : IsAugmentRound(stage, round) ? "增幅裝置" : null;
+        if (phase is not null)
+        {
+            if (!_markedPhaseStages.Add((stage, round))) return null;
+            if (phase == "增幅裝置") _hudCooldowns["augment"] = timestampUtc;
+            label = $"{phase} ({label})";
+        }
+
+        return new DetectedGameEvent(Id, TimelineEventType.Objective, label, timestampUtc);
+    }
 
     private IReadOnlyList<DetectedGameEvent> ParseScoreboardRegion(string text, DateTimeOffset timestampUtc, double? elapsedSeconds)
     {
@@ -619,7 +616,9 @@ public sealed class TftEventParser
             events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, "選秀", timestampUtc));
         }
 
-        if (HudAugment.IsMatch(text) && AllowHudEvent("augment", timestampUtc, 30))
+        if (HudAugment.IsMatch(text) &&
+            !(_lastConfirmedStage is { } stage && IsAugmentRound(stage.Stage, stage.Round)) &&
+            AllowHudEvent("augment", timestampUtc, 30))
         {
             events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, "增幅裝置", timestampUtc));
         }
@@ -755,9 +754,8 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
     private DateTimeOffset? _matchStartUtc;
     private ClipMetadata? _metadata;
     private MatchResultInfo? _pendingEnd;
-    private DetectedGameEvent? _pendingCarousel;
-    private DateTimeOffset? _lastCarouselMarkerUtc;
-    private bool _lastCarouselMarkerHadStage;
+    private readonly PhaseMarker _carouselMarker = new("選秀", TimeSpan.FromSeconds(35));
+    private readonly PhaseMarker _augmentMarker = new("增幅裝置", TimeSpan.FromSeconds(30));
     private bool _hasLiveMatchClock;
     private bool _inStandaloneMatch;
     private StandaloneMatchIdentity? _queuedStandaloneMatch;
@@ -879,8 +877,9 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
 
-            if (_pendingCarousel is { } carousel && DateTimeOffset.UtcNow >= carousel.TimestampUtc.AddSeconds(5))
-                EmitPendingCarousel();
+            var phaseMarkerTime = DateTimeOffset.UtcNow;
+            EmitPendingPhaseMarker(_carouselMarker, phaseMarkerTime);
+            EmitPendingPhaseMarker(_augmentMarker, phaseMarkerTime);
 
             // Give the log a moment to supply a placement after the live client announces GameEnd.
             if (standaloneLog is null && _pendingEnd is { } end && DateTimeOffset.UtcNow >= end.TimestampUtc.AddSeconds(4))
@@ -1130,22 +1129,8 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
         if (!_matchStartUtc.HasValue)
             StartMatch(new MatchInfo(GameId, TftEventParser.Name, $"{TftEventParser.Name} 對局", _metadata, now));
 
-        if (detected.EventType == TimelineEventType.Objective)
-        {
-            if (detected.Label == "選秀")
-            {
-                if (_lastCarouselMarkerUtc is null || now - _lastCarouselMarkerUtc >= TimeSpan.FromSeconds(35))
-                    _pendingCarousel ??= detected;
-                return;
-            }
-            if (detected.Label.StartsWith("選秀 (Stage ", StringComparison.Ordinal))
-            {
-                _pendingCarousel = null;
-                if (!_lastCarouselMarkerHadStage && now - _lastCarouselMarkerUtc < TimeSpan.FromSeconds(35)) return;
-                _lastCarouselMarkerUtc = now;
-                _lastCarouselMarkerHadStage = true;
-            }
-        }
+        if (detected.EventType == TimelineEventType.Objective &&
+            (_carouselMarker.ShouldSuppress(detected) || _augmentMarker.ShouldSuppress(detected))) return;
 
         var gameTime = _pendingEnd?.GameTimeSeconds ?? detected.GameTimeSeconds ?? Elapsed(now);
         var metadata = BuildMetadata(detected.MetadataSnapshot?.Result, now);
@@ -1169,16 +1154,54 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
             metadata, now, duration);
     }
 
-    private void EmitPendingCarousel()
+    private sealed class PhaseMarker(string label, TimeSpan cooldown)
     {
-        if (_pendingCarousel is not { } carousel) return;
-        _pendingCarousel = null;
-        _lastCarouselMarkerUtc = carousel.TimestampUtc;
-        _lastCarouselMarkerHadStage = false;
-        GameEventDetected?.Invoke(carousel with
+        private DetectedGameEvent? _pending;
+        private DateTimeOffset? _lastMarkerUtc;
+        private bool _lastMarkerHadStage;
+
+        public bool ShouldSuppress(DetectedGameEvent detected)
         {
-            MetadataSnapshot = BuildMetadata(null, carousel.TimestampUtc),
-            GameTimeSeconds = Elapsed(carousel.TimestampUtc)
+            if (detected.Label == label)
+            {
+                // Wait briefly for the round number so the banner and round share one marker.
+                if (_lastMarkerUtc is null || detected.TimestampUtc - _lastMarkerUtc >= cooldown)
+                    _pending ??= detected;
+                return true;
+            }
+            if (!detected.Label.StartsWith($"{label} (Stage ", StringComparison.Ordinal)) return false;
+
+            _pending = null;
+            if (!_lastMarkerHadStage && detected.TimestampUtc - _lastMarkerUtc < cooldown) return true;
+            _lastMarkerUtc = detected.TimestampUtc;
+            _lastMarkerHadStage = true;
+            return false;
+        }
+
+        public DetectedGameEvent? TakePending(DateTimeOffset? now)
+        {
+            if (_pending is not { } pending || now < pending.TimestampUtc.AddSeconds(5)) return null;
+            _pending = null;
+            _lastMarkerUtc = pending.TimestampUtc;
+            _lastMarkerHadStage = false;
+            return pending;
+        }
+
+        public void Reset()
+        {
+            _pending = null;
+            _lastMarkerUtc = null;
+            _lastMarkerHadStage = false;
+        }
+    }
+
+    private void EmitPendingPhaseMarker(PhaseMarker phase, DateTimeOffset? now = null)
+    {
+        if (phase.TakePending(now) is not { } marker) return;
+        GameEventDetected?.Invoke(marker with
+        {
+            MetadataSnapshot = BuildMetadata(null, marker.TimestampUtc),
+            GameTimeSeconds = Elapsed(marker.TimestampUtc)
         });
     }
 
@@ -1207,9 +1230,10 @@ public sealed class TeamfightTacticsIntegration : IGameIntegration
 
     private void CompleteMatch(MatchResultInfo end, bool liveClientAlreadyStartedAnotherMatch = false)
     {
-        EmitPendingCarousel();
-        _lastCarouselMarkerUtc = null;
-        _lastCarouselMarkerHadStage = false;
+        EmitPendingPhaseMarker(_carouselMarker);
+        EmitPendingPhaseMarker(_augmentMarker);
+        _carouselMarker.Reset();
+        _augmentMarker.Reset();
         _matchStartUtc = null;
         _pendingEnd = null;
         _metadata = null;

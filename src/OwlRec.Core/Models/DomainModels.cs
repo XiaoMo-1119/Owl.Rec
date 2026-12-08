@@ -847,6 +847,7 @@ public sealed class RecorderStatusSnapshot
     public string ActiveGameName { get; set; } = string.Empty;
     public RecordingMode RecordingMode { get; set; } = RecordingMode.Disabled;
     public string ActiveEncoder { get; set; } = string.Empty;
+    public string? PendingEncoder { get; set; }
     public double BufferDurationSeconds { get; set; }
     public double MatchElapsedSeconds { get; set; }
     public bool IsManualRecording { get; set; }
