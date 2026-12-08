@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Scissors } from 'lucide-react';
 import { formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { HighlightChapter, TimelineEvent } from '../types/models';
 import { formatEventLabel } from '../utils/eventLabels';
 import { matchEventTime, segmentAt, type MatchSegment, type MatchTimeline } from '../utils/matchTimeline';
-import { EventIcon, getEventVisual } from './EventIcon';
+import { EventIcon, getEventVisual, leagueMultikillCount } from './EventIcon';
 
 interface EventTimelineProps {
   gameId?: string;
@@ -67,6 +67,7 @@ export function EventTimeline({
 }: EventTimelineProps) {
   const { t, language } = useI18n();
   const trackRef = useRef<HTMLDivElement>(null);
+  const [trackWidth, setTrackWidth] = useState(0);
   const [hoveredEvent, setHoveredEvent] = useState<TimelineEvent | null>(null);
   const [instantTooltip, setInstantTooltip] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
@@ -82,9 +83,37 @@ export function EventTimeline({
     };
   }, []);
 
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const observer = new ResizeObserver(([entry]) => setTrackWidth(entry.contentRect.width));
+    observer.observe(track);
+    return () => observer.disconnect();
+  }, []);
+
   const timelineTotal = matchTimeline?.duration ?? Math.max(0.1, duration);
+  const hasMultikillLane = gameId === 'lol' && events.some(event => event.eventType === 'Multikill');
   const toPercent = (seconds: number) => Math.min(100, Math.max(0, (seconds / timelineTotal) * 100));
-  const eventPosition = (event: TimelineEvent) => matchTimeline ? matchEventTime(matchTimeline, event) : event.offsetSeconds;
+  const eventPosition = useCallback((event: TimelineEvent) =>
+    matchTimeline ? matchEventTime(matchTimeline, event) : event.offsetSeconds, [matchTimeline]);
+  const markers = useMemo(() => {
+    const positioned = events.flatMap(event => {
+      const time = eventPosition(event);
+      return time == null ? [] : [{ event, time }];
+    });
+    if (!hasMultikillLane || trackWidth <= 0) return positioned;
+
+    const minSpacingSeconds = 16 * timelineTotal / trackWidth;
+    const multikills = positioned.filter(({ event }) => event.eventType === 'Multikill');
+    const groups: typeof positioned = [];
+    for (const marker of multikills.sort((a, b) => a.time - b.time)) {
+      const previous = groups.at(-1);
+      if (!previous || marker.time - previous.time >= minSpacingSeconds) groups.push(marker);
+      else if (leagueMultikillCount(marker.event.label) >= leagueMultikillCount(previous.event.label))
+        groups[groups.length - 1] = marker;
+    }
+    return [...positioned.filter(({ event }) => event.eventType !== 'Multikill'), ...groups];
+  }, [events, eventPosition, hasMultikillLane, timelineTotal, trackWidth]);
 
   const seekTimeline = (seconds: number) => {
     if (!matchTimeline) {
@@ -367,12 +396,12 @@ export function EventTimeline({
             </>
           )}
 
-          {/* Centered Event Icons inside Slim Track */}
-          {events.map((ev) => {
-            const time = eventPosition(ev);
-            if (time == null) return null;
+          {markers.map(({ event: ev, time }) => {
             const leftPct = toPercent(time);
             const visual = getEventVisual(ev.eventType, ev.label, gameId);
+            const markerPosition = hasMultikillLane
+              ? `${ev.eventType === 'Multikill' ? 'top-[8px]' : 'top-[27px]'} -ml-2 -mt-2 w-4 h-4`
+              : 'top-1/2 -ml-2.5 -mt-2.5 w-5 h-5';
             return (
               <button
                 key={ev.id}
@@ -386,7 +415,7 @@ export function EventTimeline({
                 onMouseEnter={() => handleMarkerEnter(ev)}
                 onMouseLeave={handleMarkerLeave}
                 style={{ left: `${leftPct}%`, color: visual.color }}
-                className={`absolute top-1/2 -ml-2.5 -mt-2.5 w-5 h-5 rounded flex items-center justify-center cursor-pointer z-25 ${
+                className={`absolute ${markerPosition} rounded flex items-center justify-center cursor-pointer z-25 ${
                   gameId === 'lol' ? 'hover:z-30' : 'btn-press bg-[#131619]/90 hover:bg-[#1E232B] border border-white/[0.12] shadow'
                 }`}
               >

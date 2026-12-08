@@ -17,6 +17,7 @@ public sealed class Overwatch2EventParser
     private static readonly Regex VictoryBanner = new(@"\bVICTORY\b|勝\s*利|胜\s*利", HudOptions);
     private static readonly Regex DefeatBanner = new(@"\bDEFEAT\b|敗\s*北|戰\s*敗|战\s*败", HudOptions);
     private static readonly Regex DrawBanner = new(@"\bDRAW\b|平\s*手|平\s*局", HudOptions);
+    private static readonly Regex RoundResult = new(@"\bROUND\b|回\s*合", HudOptions);
     private static readonly Regex PotgBanner = new(@"\bPLAY\s+OF\s+THE\s+GAME\b|全[場场]最佳", HudOptions);
     private static readonly Regex TeamKillBanner = new(@"\bTEAM\s+KILL\b|[團团][滅灭]", HudOptions);
 
@@ -41,6 +42,12 @@ public sealed class Overwatch2EventParser
     private static readonly Regex SavedBanner = new(@"\bSAVED\b|拯救|救援", HudOptions);
     private static readonly Regex AssistedBanner = new(@"\bASSIST(?:ED)?\b|助攻|[協协]助\s*(?:消[滅灭]|[擊击][殺杀])", HudOptions);
     private static readonly Regex WorkshopMatchStart = new(@"\bMATCH\s+START(?:ED)?\b|對局開始|对局开始", HudOptions);
+    private static readonly Regex PreparationBanner = new(
+        @"\b(?:PREPARE\s+TO\s+(?:ATTACK|DEFEND)|PREPARE\s+YOUR\s+DEFENSES|ASSEMBLE\s+YOUR\s+TEAM)\b|[準准][備备]\s*(?:[進进]攻|攻[擊击]|防守|防[禦御])|集結\s*你的[隊队]伍",
+        HudOptions);
+    private static readonly Regex ReturnToQueueBanner = new(
+        @"\bSEARCHING\s+FOR\s+(?:A\s+)?(?:MATCH|GAME)\b|(?:搜[尋寻]|[尋寻]找)\s*(?:[對对][戰战]|[對对]局|比[賽赛])",
+        HudOptions);
 
     private readonly Dictionary<string, DateTimeOffset> _cooldowns = new(StringComparer.OrdinalIgnoreCase);
     private DateTimeOffset? _matchStartUtc;
@@ -70,7 +77,8 @@ public sealed class Overwatch2EventParser
         MatchInfo? started = null;
         MatchResultInfo? ended = null;
 
-        if (VictoryBanner.IsMatch(text))
+        var resultText = string.Join('\n', text.Split('\n').Where(line => !RoundResult.IsMatch(line)));
+        if (VictoryBanner.IsMatch(resultText))
         {
             if ((!_resultBannerConsumed || _matchStartUtc.HasValue) && AllowEvent("matchEnd", timestampUtc, 20))
             {
@@ -82,7 +90,7 @@ public sealed class Overwatch2EventParser
             return new Overwatch2ParsedFrame(started, events, ended);
         }
 
-        if (DefeatBanner.IsMatch(text))
+        if (DefeatBanner.IsMatch(resultText))
         {
             if ((!_resultBannerConsumed || _matchStartUtc.HasValue) && AllowEvent("matchEnd", timestampUtc, 20))
             {
@@ -93,7 +101,7 @@ public sealed class Overwatch2EventParser
             return new Overwatch2ParsedFrame(started, events, ended);
         }
 
-        if (DrawBanner.IsMatch(text))
+        if (DrawBanner.IsMatch(resultText))
         {
             if ((!_resultBannerConsumed || _matchStartUtc.HasValue) && AllowEvent("matchEnd", timestampUtc, 20))
             {
@@ -104,11 +112,24 @@ public sealed class Overwatch2EventParser
             return new Overwatch2ParsedFrame(started, events, ended);
         }
 
-        if (PotgBanner.IsMatch(text) && AllowEvent("potg", timestampUtc, 20))
+        if (PreparationBanner.IsMatch(text))
         {
-            started ??= EnsureMatchStarted(timestampUtc);
-            events.Add(BuildEvent(TimelineEventType.Objective, "全場最佳 (POTG)", timestampUtc));
+            if (_matchStartUtc.HasValue) return new Overwatch2ParsedFrame(null, [], null);
+            _resultBannerConsumed = false;
+            return new Overwatch2ParsedFrame(EnsureMatchStarted(timestampUtc), [], null);
         }
+
+        var playOfTheGame = PotgBanner.IsMatch(text);
+        if (ReturnToQueueBanner.IsMatch(text) || playOfTheGame)
+        {
+            if (!_matchStartUtc.HasValue) return new Overwatch2ParsedFrame(null, [], null);
+            if (playOfTheGame) events.Add(BuildEvent(TimelineEventType.Objective, "全場最佳 (POTG)", timestampUtc));
+            _resultBannerConsumed = true;
+            return new Overwatch2ParsedFrame(null, events, EndMatch(timestampUtc));
+        }
+
+        // Combat banners from the post-match replay can still be visible after the result.
+        if (_resultBannerConsumed) return new Overwatch2ParsedFrame(null, [], null);
 
         if (TeamKillBanner.IsMatch(text) && AllowEvent("teamKill", timestampUtc, 12))
         {
@@ -153,9 +174,10 @@ public sealed class Overwatch2EventParser
 
         foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
-            if (AssistedBanner.IsMatch(line) || EliminationBanner.Match(line) is not { Success: true } elimination ||
-                !AllowEvent("kill_" + string.Concat(DamagePercentageSuffix.Replace(elimination.Groups["target"].Value, "")
-                    .Where(char.IsLetterOrDigit)), timestampUtc, 5)) continue;
+            if (AssistedBanner.IsMatch(line) || EliminationBanner.Match(line) is not { Success: true } elimination) continue;
+            var target = string.Concat(DamagePercentageSuffix.Replace(elimination.Groups["target"].Value, "")
+                .Where(char.IsLetterOrDigit));
+            if (target.Length is 0 or > 45 || !AllowEvent("kill_" + target, timestampUtc, 5)) continue;
             _resultBannerConsumed = false;
             started ??= EnsureMatchStarted(timestampUtc);
             _eliminations++;
@@ -246,6 +268,7 @@ public sealed class Overwatch2Integration : IGameIntegration
 {
     private static readonly IReadOnlyList<NormalizedRect> HudRegions =
     [
+        new NormalizedRect(0.24, 0.045, 0.52, 0.125) { PreserveLines = true, EnhanceHudText = true },
         new NormalizedRect(0.22, 0.16, 0.56, 0.30) { PreserveLines = true },
         new NormalizedRect(0.29, 0.47, 0.42, 0.24)
             { PreserveLines = true, EnhanceHudText = true, DetectOverwatchEliminationBadge = true },

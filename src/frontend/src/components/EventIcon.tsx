@@ -254,10 +254,10 @@ export function getEventVisual(eventType: TimelineEventType, label = '', gameId?
       if (gameId === 'lol') {
         return {
           kind: 'multikill',
-          color: '#22C55E',
-          bgClass: 'bg-emerald-500/15',
-          textClass: 'text-emerald-300',
-          borderClass: 'border-emerald-500/35',
+          color: '#FFD47D',
+          bgClass: 'bg-amber-500/15',
+          textClass: 'text-amber-300',
+          borderClass: 'border-amber-500/40',
         };
       }
       if (label.includes('星') || label.includes('★')) {
@@ -378,13 +378,13 @@ interface EventIconProps {
   gameId?: string;
 }
 
-function leagueMultikillCount(label: string): string {
+export function leagueMultikillCount(label: string): number {
   const count = label.match(/\b([1-9]\d*)\s*(?:連殺|连杀|殺|杀|[- ]?kills?\b|x\b)/i)?.[1];
-  if (count) return count;
-  if (/五|penta/i.test(label)) return '5';
-  if (/四|quadra/i.test(label)) return '4';
-  if (/三|triple/i.test(label)) return '3';
-  return '2';
+  if (count) return Number(count);
+  if (/五|penta/i.test(label)) return 5;
+  if (/四|quadra/i.test(label)) return 4;
+  if (/三|triple/i.test(label)) return 3;
+  return 2;
 }
 
 export function EventIcon({ eventType, label = '', size = 13, className = '', gameId }: EventIconProps) {

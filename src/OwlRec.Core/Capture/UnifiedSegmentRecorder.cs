@@ -536,6 +536,11 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         return (actualStart, duration, events);
     }
 
+    internal IDisposable PinBufferFrom(DateTimeOffset startUtc) => _ringBuffer.PinFrom(startUtc);
+
+    internal bool HasGameBuffer(string gameId) => !string.IsNullOrEmpty(_sessionBufferDir) &&
+        string.Equals(_currentGameId, gameId, StringComparison.OrdinalIgnoreCase);
+
     internal async Task<bool> BeginBufferedMatchAsync(string gameId, DateTimeOffset startUtc)
     {
         await _lifecycleGate.WaitAsync();
@@ -891,12 +896,12 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         var nextInputIdx = 1;
         if (!string.IsNullOrEmpty(sysPipe))
         {
-            args.Add($"-f s16le -ar {WasapiAudioPipeMixer.SampleRate} -ac {WasapiAudioPipeMixer.Channels} -i \"{sysPipe}\"");
+            args.Add($"-probesize 32 -analyzeduration 0 -f s16le -ar {WasapiAudioPipeMixer.SampleRate} -ac {WasapiAudioPipeMixer.Channels} -i \"{sysPipe}\"");
             audioInputs.Add((nextInputIdx++, "遊戲音訊"));
         }
         if (!string.IsNullOrEmpty(micPipe))
         {
-            args.Add($"-f s16le -ar {WasapiAudioPipeMixer.SampleRate} -ac {WasapiAudioPipeMixer.Channels} -i \"{micPipe}\"");
+            args.Add($"-probesize 32 -analyzeduration 0 -f s16le -ar {WasapiAudioPipeMixer.SampleRate} -ac {WasapiAudioPipeMixer.Channels} -i \"{micPipe}\"");
             audioInputs.Add((nextInputIdx++, "麥克風"));
         }
 

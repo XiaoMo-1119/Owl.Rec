@@ -1,4 +1,5 @@
 using OwlRec.Core.Capture;
+using OwlRec.Core.Games;
 using OwlRec.Core.Models;
 using OwlRec.Core.Storage;
 using Xunit;
@@ -62,6 +63,31 @@ public sealed class RingBufferManagerTests : IDisposable
         Assert.EndsWith("seg_00000002.ts", files[0]);
         Assert.EndsWith("seg_00000003.ts", files[1]);
         Assert.Equal(t0.AddSeconds(2), firstStart);
+    }
+
+    [Fact]
+    public void MergedHighlightKeepsItsEarliestVideoUntilExport()
+    {
+        var ring = new RingBufferManager();
+        var coalescer = new EventCoalescer(ring.PinFrom) { PreRollSeconds = 12, PostRollSeconds = 8 };
+        var start = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var file = Path.Combine(_tempDir, "old-segment.ts");
+        File.WriteAllBytes(file, [1, 2, 3]);
+        ring.RegisterActiveSegment(1, file, start);
+        ring.FinalizeAll(start.AddSeconds(2));
+
+        for (var seconds = 12; seconds < 105; seconds += 7)
+        {
+            coalescer.PushEvent(new DetectedGameEvent(
+                "overwatch2", TimelineEventType.Kill, "Elimination", start.AddSeconds(seconds)));
+        }
+
+        Assert.Empty(ring.PruneExpiredSegments(start.AddSeconds(105), TimeSpan.FromSeconds(60)));
+        var highlight = Assert.IsType<CoalescedHighlightWindow>(coalescer.FlushNow());
+        Assert.Equal(start, highlight.StartUtc);
+        Assert.Equal(file, Assert.Single(ring.GetSegmentsForRange(highlight.StartUtc, highlight.EndUtc).FilePaths));
+        highlight.BufferPin!.Dispose();
+        Assert.Single(ring.PruneExpiredSegments(start.AddSeconds(105), TimeSpan.FromSeconds(60)));
     }
 
     [Fact]

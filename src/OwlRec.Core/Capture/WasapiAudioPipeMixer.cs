@@ -26,6 +26,11 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
     private static readonly string[] DiscordProcessNames = ["Discord", "DiscordPTB", "DiscordCanary"];
 
     private readonly List<IAsyncDisposable> _pipelines = [];
+    private readonly object _systemGate = new();
+    private readonly CancellationTokenSource _refreshCts = new();
+    private readonly Dictionary<int, AudioSourceStream> _processSources = [];
+    private Task? _refreshTask;
+    private bool _reportedUnavailableProcess;
     private PacedPipeWriter? _systemWriter;
     private AudioSettings? _systemSettings;
     private PacedPipeWriter? _micWriter;
@@ -181,6 +186,7 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
             var mixed = settings.TrackMode == AudioTrackMode.SingleMixed;
             _systemWriter = new PacedPipeWriter(pipeName, CreateSystemAudioSources(settings), mixed ? mic : null);
             _pipelines.Add(_systemWriter);
+            _refreshTask = Task.Run(() => RefreshProcessSourcesAsync(_refreshCts.Token));
             SystemPipePath = $@"\\.\pipe\{pipeName}";
             if (mixed)
             {
@@ -236,24 +242,49 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
 
     internal void ApplySystemAudioSettings(AudioSettings settings)
     {
-        if (_systemWriter is not { } writer || _systemSettings is not { } previous ||
-            (previous.CaptureSystemAudio == settings.CaptureSystemAudio &&
-             previous.CaptureGameAudioOnly == settings.CaptureGameAudioOnly &&
-             previous.CaptureGameAndDiscordAudio == settings.CaptureGameAndDiscordAudio)) return;
+        lock (_systemGate)
+        {
+            if (_disposed || _systemWriter is not { } writer || _systemSettings is not { } previous ||
+                (previous.CaptureSystemAudio == settings.CaptureSystemAudio &&
+                 previous.CaptureGameAudioOnly == settings.CaptureGameAudioOnly &&
+                 previous.CaptureGameAndDiscordAudio == settings.CaptureGameAndDiscordAudio &&
+                 previous.SystemDeviceId == settings.SystemDeviceId &&
+                 previous.SystemVolume == settings.SystemVolume)) return;
 
-        // Drop the old playback buffer before opening the new source. Keep the same
-        // pipe so the video, existing replay segments, and microphone continue.
-        writer.ReplaceSystemSources([]);
-        _systemSettings = settings;
-        if (settings.CaptureSystemAudio) writer.ReplaceSystemSources(CreateSystemAudioSources(settings));
+            // Drop the old playback buffer before opening new sources on the same pipe.
+            writer.ReplaceSystemSources([]);
+            _processSources.Clear();
+            _reportedUnavailableProcess = false;
+            _systemSettings = settings;
+            if (settings.CaptureSystemAudio) writer.ReplaceSystemSources(CreateSystemAudioSources(settings));
+        }
     }
+
+    private async Task RefreshProcessSourcesAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                lock (_systemGate)
+                {
+                    if (_disposed) return;
+                    if (_systemSettings is { CaptureSystemAudio: true } settings && UsesSelectedProcesses(settings))
+                        _systemWriter?.ReplaceSystemSources(CreateSystemAudioSources(settings));
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    private static bool UsesSelectedProcesses(AudioSettings settings) =>
+        settings.CaptureGameAudioOnly || settings.CaptureGameAndDiscordAudio;
 
     private List<AudioSourceStream> CreateSystemAudioSources(AudioSettings settings)
     {
         var volume = (float)settings.SystemVolume;
-        var isolateGame = settings.CaptureGameAudioOnly || settings.CaptureGameAndDiscordAudio;
-
-        if (!isolateGame)
+        if (!UsesSelectedProcesses(settings))
         {
             var device = AudioSourceStream.TryCreateDeviceLoopback(settings.SystemDeviceId, volume);
             return device is null ? [] : [device];
@@ -264,13 +295,18 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
             : [];
         if (_targetProcessId is int gamePid && gamePid > 0 && !processIds.Contains(gamePid)) processIds.Insert(0, gamePid);
 
-        var sources = new List<AudioSourceStream>(processIds.Count);
+        foreach (var pid in _processSources.Keys.ToArray())
+        {
+            if (!processIds.Contains(pid) || !_processSources[pid].IsActive) _processSources.Remove(pid);
+        }
+
         foreach (var pid in processIds)
         {
+            if (_processSources.ContainsKey(pid)) continue;
             if (ProcessLoopbackCapture.TryCreate(pid, trace) is not { } capture) continue;
             try
             {
-                sources.Add(AudioSourceStream.FromCapture(capture, volume));
+                _processSources.Add(pid, AudioSourceStream.FromCapture(capture, volume));
             }
             catch (Exception ex)
             {
@@ -279,14 +315,23 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
             }
         }
 
-        if (sources.Count < processIds.Count) onIsolationUnavailable?.Invoke();
-        return sources;
+        var sourceUnavailable = _processSources.Count < processIds.Count;
+        if (sourceUnavailable && !_reportedUnavailableProcess) onIsolationUnavailable?.Invoke();
+        _reportedUnavailableProcess = sourceUnavailable;
+        return _processSources.Values.ToList();
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-        _disposed = true;
+        lock (_systemGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _processSources.Clear();
+            _refreshCts.Cancel();
+        }
+        if (_refreshTask is not null) await _refreshTask;
+        _refreshCts.Dispose();
 
         foreach (var pipeline in _pipelines)
         {
@@ -311,6 +356,9 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
         private readonly int _prebufferBytes;
         private readonly byte[] _discardBuffer;
         private bool _primed;
+        private volatile bool _active = true;
+
+        public bool IsActive => _active;
 
         private AudioSourceStream(IWaveIn capture, float volume)
         {
@@ -357,6 +405,7 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
                 }
             };
 
+            _capture.RecordingStopped += (_, _) => _active = false;
             _capture.StartRecording();
         }
 
@@ -478,7 +527,10 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
                 previous = _systemSources;
                 _systemSources = sources;
             }
-            foreach (var source in previous) source.Dispose();
+            foreach (var source in previous)
+            {
+                if (!sources.Contains(source)) source.Dispose();
+            }
         }
 
         public void ReplaceMicrophone(AudioSourceStream? source)
@@ -515,7 +567,11 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
             {
                 tickIndex++;
                 var targetMs = tickIndex * TickMilliseconds;
-                var delayMs = targetMs - sw.ElapsedMilliseconds;
+                var elapsedMs = sw.ElapsedMilliseconds;
+                var delayMs = targetMs - elapsedMs;
+                // FFmpeg sometimes pauses reads while opening or flushing other inputs. Once it
+                // resumes, send current audio instead of generating a backlog of silence frames.
+                if (delayMs < -4 * TickMilliseconds) tickIndex = elapsedMs / TickMilliseconds;
                 if (delayMs > 1)
                 {
                     try

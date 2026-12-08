@@ -220,6 +220,25 @@ public class LorApexOverwatchIntegrationTests
     }
 
     [Fact]
+    public void OverwatchPreparationAndFinalScoreSeparateConsecutiveMatches()
+    {
+        var parser = new Overwatch2EventParser();
+        var start = DateTimeOffset.UtcNow;
+        Assert.Equal(start, parser.ParseHudText("PREPARE TO ATTACK", start).MatchStarted?.TimestampUtc);
+        Assert.Null(parser.ParseHudText("ROUND VICTORY", start.AddMinutes(2)).MatchEnded);
+        Assert.Null(parser.ParseHudText("PREPARE YOUR DEFENSES", start.AddMinutes(3)).MatchStarted);
+
+        var result = parser.ParseHudText("VICTORY!", start.AddMinutes(5)).MatchEnded;
+        Assert.Equal("Win", result?.Metadata?.Result);
+        Assert.Equal(300, result?.GameTimeSeconds);
+        Assert.Empty(parser.ParseHudText("PLAY OF THE GAME\nELIMINATED ANA", start.AddMinutes(5).AddSeconds(3)).NewEvents);
+        Assert.Empty(parser.ParseHudText("ELIMINATED GENJI", start.AddMinutes(5).AddSeconds(8)).NewEvents);
+
+        Assert.NotNull(parser.ParseHudText("準備防守", start.AddMinutes(7)).MatchStarted);
+        Assert.Equal("Lose", parser.ParseHudText("戰敗", start.AddMinutes(12)).MatchEnded?.Metadata?.Result);
+    }
+
+    [Fact]
     public void AppSettings_NormalizesLorApexAndOw2ProfilesAndSupportsAutoEvents()
     {
         Assert.True(GameProfile.SupportsAutoEvents("riot_lor"));

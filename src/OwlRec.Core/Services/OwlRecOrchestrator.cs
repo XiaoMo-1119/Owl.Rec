@@ -35,8 +35,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private readonly MonitorLocator _monitorLocator;
     private readonly UnifiedSegmentRecorder _recorder;
     private readonly GameDetectionManager _gameDetector;
-    private readonly EventCoalescer _coalescer = new();
-    private readonly Queue<CoalescedHighlightWindow> _completedHighlights = new();
+    private readonly EventCoalescer _coalescer;
+    private readonly ConcurrentQueue<CoalescedHighlightWindow> _completedHighlights = new();
     private readonly SemaphoreSlim _opGate = new(1, 1);
 
     private readonly LeagueOfLegendsIntegration _lolIntegration = new();
@@ -131,6 +131,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         _encoderProber = new EncoderProber();
         _monitorLocator = new MonitorLocator();
         _recorder = new UnifiedSegmentRecorder(_paths, _monitorLocator);
+        _coalescer = new EventCoalescer(_recorder.PinBufferFrom);
         _darktideIntegration = new DarktideIntegration(_paths.DarktidePatternsPath);
         _gameDetector = new GameDetectionManager(_monitorLocator, () => _settings);
 
@@ -138,9 +139,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         {
             var (title, detail) = _settings.Language switch
             {
-                "en" => ("Some audio sources are unavailable", "Recording continues. Sources that could not be isolated are silent."),
-                "zh-CN" => ("部分音频来源无法使用", "录制会继续。无法隔离的来源将保持静音。"),
-                _ => ("部分音訊來源無法使用", "錄影會繼續。無法隔離的來源會保持靜音。"),
+                "en" => ("Some audio sources are unavailable", "Recording continues while Owl.Rec retries the selected apps."),
+                "zh-CN" => ("部分音频来源无法使用", "录制会继续，Owl.Rec 会重试捕获所选应用程序的音频。"),
+                _ => ("部分音訊來源無法使用", "錄影會繼續，Owl.Rec 會重試擷取所選程式的音訊。"),
             };
             ToastRequested?.Invoke(new ToastNotificationEvent(title, detail, "info"));
         };
@@ -325,8 +326,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             // A running FFmpeg process keeps its original input, even after settings change.
             var mode = _recorder.CurrentMode;
             var saved = await _recorder.StopAndFinalizeMatchAsync();
-            _coalescer.FlushNow();
-            _completedHighlights.Clear();
+            _coalescer.FlushNow()?.BufferPin?.Dispose();
+            while (_completedHighlights.TryDequeue(out var discarded)) discarded.BufferPin?.Dispose();
             CleanupActiveHighlightSession();
             if (saved is not null)
                 await PersistAndNotifyClipAsync(saved, "已儲存先前的錄影", ct, emitToast: false);
@@ -2177,13 +2178,15 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                         result.TimestampUtc,
                         result.GameTimeSeconds);
 
-                    if (_currentGame?.Profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights)
+                    if (result.GameId != "overwatch2" &&
+                        _currentGame?.Profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights)
                     {
                         return;
                     }
                 }
 
                 await FinalizeMatchAsync(result, keepBufferRunning: true);
+                PublishStatus();
                 return;
             }
 
@@ -2206,7 +2209,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     {
         try
         {
-            await FlushHighlightsAsync(result.GameId == "tft" ? result.TimestampUtc : null);
+            await FlushHighlightsAsync(result.GameId is "tft" or "overwatch2" ? result.TimestampUtc : null);
             if (_currentGame?.Profile.RecordingMode == RecordingMode.FullMatch && _recorder.MatchStartUtc.HasValue && !_isManualRecording)
             {
                 var endUtc = keepBufferRunning || result.GameId == "tft" ? result.TimestampUtc : (DateTimeOffset?)null;
@@ -2341,6 +2344,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
 
             if (profile.RecordingMode != RecordingMode.ManualOnly && !ev.SuppressNotification &&
+                (ev.GameId != "overwatch2" || profile.RecordingMode != RecordingMode.ReplayBufferAndHighlights) &&
                 (ev.GameId != "lol" || DateTimeOffset.UtcNow - ev.TimestampUtc <= TimeSpan.FromSeconds(3)))
             {
                 try
@@ -2369,7 +2373,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         await DrainCompletedHighlightsAsync();
         if (_coalescer.FlushNow() is not { } pending) return;
         if (matchEnd is { } end && pending.EndUtc > end) pending.EndUtc = end;
-        if (pending.EndUtc > pending.StartUtc) await HandleCoalescedHighlightAsync(pending);
+        await HandleCoalescedHighlightAsync(pending);
     }
 
     private async Task DrainCompletedHighlightsAsync()
@@ -2379,7 +2383,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private async Task HandleCoalescedHighlightAsync(CoalescedHighlightWindow window)
     {
-        if (!_recorder.IsRunning && !(window.GameId == "tft" && IsCurrentGame("tft"))) return;
+        using var pin = window.BufferPin;
+        if (!IsCurrentGame(window.GameId) || !_recorder.HasGameBuffer(window.GameId) ||
+            window.EndUtc <= window.StartUtc) return;
 
         var gameName = _currentGame?.Profile.DisplayName ?? window.GameId;
         var summary = string.Join(" · ", window.Events.Select(e => e.Label).Distinct().Take(3));
@@ -2391,16 +2397,34 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         var isManualBookmarkOnly = window.Events.Count > 0 &&
                                    window.Events.All(e => e.EventType == TimelineEventType.Bookmark);
 
-        await AppendWindowToMatchSessionAsync(
-            window.StartUtc,
-            window.EndUtc,
-            window.GameId,
-            gameName,
-            window.Events,
-            window.LatestMetadata,
-            summary,
-            CancellationToken.None,
-            isAutoEvent: !isManualBookmarkOnly);
+        try
+        {
+            var clip = await AppendWindowToMatchSessionAsync(
+                window.StartUtc,
+                window.EndUtc,
+                window.GameId,
+                gameName,
+                window.Events,
+                window.LatestMetadata,
+                summary,
+                CancellationToken.None,
+                isAutoEvent: !isManualBookmarkOnly);
+
+            if (clip is null && window.GameId == "overwatch2")
+            {
+                var detail = _settings.Language switch
+                {
+                    "en" => "There was no video in the recording buffer for this highlight.",
+                    "zh-CN" => "录制缓冲区中没有这段精彩时刻的画面。",
+                    _ => "錄影緩衝區中沒有這段精華的畫面。",
+                };
+                ReportRecordingError(new InvalidOperationException(detail));
+            }
+        }
+        catch (Exception ex)
+        {
+            ReportRecordingError(ex);
+        }
     }
 
     private void StartNewHighlightSession(string gameId, string gameName, ClipMetadata? initialMeta, DateTimeOffset? matchStartUtc = null)
@@ -2469,24 +2493,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             : (actualStart - session.MatchStartUtc).TotalSeconds);
         var resolvedGameEnd = resolvedGameStart + partDuration;
 
-        session.LatestGameTimeSeconds = Math.Max(session.LatestGameTimeSeconds, resolvedGameEnd);
-
-        session.PartPaths.Add(partPath);
-        session.TotalDurationSeconds += partDuration;
-        session.Chapters.Add(new HighlightChapter(
-            Guid.NewGuid().ToString("N"),
-            summaryLabel,
-            offsetBase,
-            offsetBase + partDuration,
-            resolvedGameStart,
-            resolvedGameEnd,
-            actualStart));
-
-        if (metadataSnapshot is not null)
-        {
-            session.LatestMetadata = metadataSnapshot;
-        }
-
         var gameSubDir = Path.Combine(_settings.OutputDirectory, SanitizeFileName(gameName));
         Directory.CreateDirectory(gameSubDir);
 
@@ -2498,22 +2504,35 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
         var exporter = new ClipExporter(_ffmpegLocation.FfmpegPath, _ffmpegLocation.FfprobePath);
         var stagingMp4 = session.OutputMp4Path + ".staging.mp4";
-        await exporter.AppendHighlightToSessionMp4Async(session.PartPaths, stagingMp4, ct);
-
         var finalMp4 = session.OutputMp4Path;
         try
         {
-            File.Move(stagingMp4, finalMp4, overwrite: true);
+            await exporter.AppendHighlightToSessionMp4Async([.. session.PartPaths, partPath], stagingMp4, ct,
+                EncoderProber.IsHevcEncoder(_recorder.ActiveEncoder));
+            try
+            {
+                File.Move(stagingMp4, finalMp4, overwrite: true);
+            }
+            catch (IOException) when (File.Exists(finalMp4))
+            {
+                // A player may still have the current output open.
+                finalMp4 = Path.Combine(gameSubDir, $"{SanitizeFileName(gameId)}_{session.SessionId[..6]}_v{partIndex}.mp4");
+                File.Move(stagingMp4, finalMp4, overwrite: true);
+                session.OutputMp4Path = finalMp4;
+            }
         }
-        catch
+        finally
         {
-            // If existing match file is open in a player, write to a sibling versioned path cleanly.
-            finalMp4 = Path.Combine(
-                gameSubDir,
-                $"{SanitizeFileName(gameId)}_{session.SessionId[..6]}_v{partIndex}.mp4");
-            File.Move(stagingMp4, finalMp4, overwrite: true);
-            session.OutputMp4Path = finalMp4;
+            try { File.Delete(stagingMp4); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
+
+        session.PartPaths.Add(partPath);
+        session.LatestGameTimeSeconds = Math.Max(session.LatestGameTimeSeconds, resolvedGameEnd);
+        session.LatestMetadata = metadataSnapshot ?? session.LatestMetadata;
+        session.TotalDurationSeconds += partDuration;
+        session.Chapters.Add(new HighlightChapter(
+            Guid.NewGuid().ToString("N"), summaryLabel, offsetBase, offsetBase + partDuration,
+            resolvedGameStart, resolvedGameEnd, actualStart));
 
         var totalProbedDuration = await exporter.ProbeDurationSecondsAsync(finalMp4, ct);
         if (totalProbedDuration > 0)
@@ -2521,8 +2540,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             session.TotalDurationSeconds = totalProbedDuration;
         }
 
-        var clipId = session.ClipId ?? Guid.NewGuid().ToString("N");
-        session.ClipId = clipId;
+        var clipId = session.ClipId ?? session.SessionId;
 
         foreach (var ev in localEvents)
         {
@@ -2539,7 +2557,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         {
             session.ThumbnailPath = Path.Combine(_paths.ThumbnailsDir, $"{clipId}.jpg");
             var thumbSeek = session.AllEvents.Count > 0 ? Math.Max(0.5, session.AllEvents[0].OffsetSeconds) : 1.0;
-            await exporter.GenerateThumbnailAsync(finalMp4, session.ThumbnailPath, thumbSeek, ct);
+            try { await exporter.GenerateThumbnailAsync(finalMp4, session.ThumbnailPath, thumbSeek, ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                System.Diagnostics.Debug.WriteLine(ex);
+                session.ThumbnailPath = string.Empty;
+            }
         }
 
         var meta = session.LatestMetadata ?? new ClipMetadata();
@@ -2561,7 +2584,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         var title = $"{gameName}{champTag} 對局精華";
         var fileSize = new FileInfo(finalMp4).Length;
 
-        if (partIndex == 1)
+        if (session.ClipId is null && await _clipRepo.GetClipByIdAsync(clipId, ct) is null)
         {
             var clip = new ClipRecord
             {
@@ -2580,7 +2603,15 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 Events = session.AllEvents.ToList()
             };
 
-            await PersistAndNotifyClipAsync(clip, $"已新增對局精華：{summaryLabel}", ct, isAutoEvent: isAutoEvent, emitToast: !isAutoEvent);
+            var savedToast = _settings.Language switch
+            {
+                "en" => "Highlight saved",
+                "zh-CN" => "已保存对局精彩时刻",
+                _ => "已儲存對局精華",
+            };
+            await PersistAndNotifyClipAsync(clip, savedToast, ct, isAutoEvent: isAutoEvent,
+                emitToast: !isAutoEvent || gameId == "overwatch2");
+            session.ClipId = clipId;
             return clip;
         }
         else
@@ -2599,6 +2630,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             var updated = await _clipRepo.GetClipByIdAsync(clipId, ct);
             if (updated is not null)
             {
+                session.ClipId = clipId;
                 ClipUpdated?.Invoke(updated);
                 if (!isAutoEvent)
                 {

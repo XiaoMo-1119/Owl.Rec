@@ -11,12 +11,13 @@ public sealed class CoalescedHighlightWindow
     public double? GameEndSeconds { get; set; }
     public List<TimelineEvent> Events { get; } = [];
     public ClipMetadata? LatestMetadata { get; set; }
+    internal IDisposable? BufferPin { get; set; }
 }
 
 /// <summary>
 /// Merges nearby auto-highlight events (e.g. Kill -> Double Kill -> Triple Kill) into one cohesive highlight window.
 /// </summary>
-public sealed class EventCoalescer
+public sealed class EventCoalescer(Func<DateTimeOffset, IDisposable>? pinFrom = null)
 {
     private readonly object _gate = new();
     private CoalescedHighlightWindow? _pending;
@@ -60,6 +61,7 @@ public sealed class EventCoalescer
                     GameId = gameEvent.GameId,
                     StartUtc = start,
                     EndUtc = end,
+                    BufferPin = pinFrom?.Invoke(start),
                     GameStartSeconds = gameEvent.GameTimeSeconds.HasValue
                         ? Math.Max(0, gameEvent.GameTimeSeconds.Value - preRoll)
                         : null,
@@ -76,6 +78,9 @@ public sealed class EventCoalescer
                 if (minimumPreRollSeconds > 0 && start < _pending.StartUtc)
                 {
                     _pending.StartUtc = start;
+                    var previousPin = _pending.BufferPin;
+                    _pending.BufferPin = pinFrom?.Invoke(start);
+                    previousPin?.Dispose();
                     if (gameEvent.GameTimeSeconds is { } gameTime)
                         _pending.GameStartSeconds = Math.Max(0, gameTime - preRoll);
                 }
@@ -121,6 +126,7 @@ public sealed class EventCoalescer
                     GameId = gameEvent.GameId,
                     StartUtc = start,
                     EndUtc = end,
+                    BufferPin = pinFrom?.Invoke(start),
                     GameStartSeconds = gameEvent.GameTimeSeconds.HasValue
                         ? Math.Max(0, gameEvent.GameTimeSeconds.Value - preRoll)
                         : null,
