@@ -60,10 +60,16 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Cannot stage the updates payload." }
     & git -C $tempRepo commit -m $CommitMessage | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Cannot commit the updates payload." }
+    $publishedCommit = (& git -C $tempRepo rev-parse HEAD).Trim();
+    if ($LASTEXITCODE -ne 0) { throw "Cannot read the committed updates SHA." }
     & git -C $tempRepo push origin $BranchName
 
     if ($LASTEXITCODE -ne 0) {
         throw "推送 $BranchName 分支失敗。"
+    }
+    $confirmed = & git -C $tempRepo ls-remote --exit-code --heads origin "refs/heads/$BranchName"
+    if ($LASTEXITCODE -ne 0 -or ($confirmed -split "\s+")[0] -ne $publishedCommit) {
+        throw "The verified updates commit is not at the head of the remote branch."
     }
     Write-Host "[Owl.Rec] 已推送增量更新分支 '$BranchName' (v$appVersion)" -ForegroundColor Green
 }

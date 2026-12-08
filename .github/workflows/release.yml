@@ -9,8 +9,13 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: owlrec-public-release
+  cancel-in-progress: false
+
 jobs:
   build-and-release:
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
 
     steps:
@@ -43,10 +48,39 @@ jobs:
         shell: pwsh
         run: dotnet test tests/OwlRec.Core.Tests -c Release --verbosity normal
 
-      - name: Upload GitHub Release assets
-        uses: softprops/action-gh-release@v2
+      - name: Verify all release channels came from one build
+        shell: pwsh
+        run: ./scripts/verify-release-payload.ps1 -Tag $env:GITHUB_REF_NAME
+
+      - name: Retain verified artifacts before publishing
+        uses: actions/upload-artifact@v4
         with:
-          generate_release_notes: true
-          files: |
+          name: owlrec-release-${{ github.ref_name }}
+          if-no-files-found: error
+          path: |
             dist/releases/Owl.Rec-*-Setup.exe
             dist/releases/Owl.Rec-*-patch.zip
+            dist/updates-payload/
+
+      - name: Stage draft, publish updates branch, then publish Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $ver = $tag.Substring(1)
+          $existing = gh release view $tag --json isDraft 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            throw "Release $tag already exists; refusing to overwrite assets. Recover from the verified workflow artifact if necessary."
+          }
+          gh release create $tag "dist/releases/Owl.Rec-v$ver-Setup.exe" "dist/releases/Owl.Rec-v$ver-patch.zip" --verify-tag --draft --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw "Could not stage the release and its assets." }
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git --hostname github.com
+          if ($LASTEXITCODE -ne 0) { throw "Could not configure authentication for updates branch." }
+          ./scripts/publish-delta-branch.ps1 -CommitMessage "chore(updates): publish $tag from $env:GITHUB_SHA"
+
+          gh release edit $tag --draft=false
+          if ($LASTEXITCODE -ne 0) { throw "The verified updates branch was published, but the GitHub release remains a draft." }
