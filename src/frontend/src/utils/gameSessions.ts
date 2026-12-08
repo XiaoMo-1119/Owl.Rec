@@ -3,7 +3,14 @@ import { mergeMatchRanges, segmentAt, videoTimeAt, type MatchSegment, type Match
 
 export function gameSessionKey(clip: ClipRecord): string | undefined {
   const session = clip.metadata?.gameSessionId;
-  return session && clip.clipType !== 'TrimmedExport' ? `${clip.gameId}:${session}` : undefined;
+  if (!session || clip.clipType === 'TrimmedExport') return undefined;
+
+  if (clip.gameId === 'tft') {
+    const matchStart = timestamp(clip.metadata?.matchStartedAtUtc);
+    return matchStart == null ? undefined : `${clip.gameId}:${session}:${matchStart}`;
+  }
+
+  return `${clip.gameId}:${session}`;
 }
 
 export interface LibraryEntry {

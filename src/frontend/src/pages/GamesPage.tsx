@@ -536,10 +536,9 @@ export function GamesPage({
                 </button>
                 <button
                   onClick={() => void handleOpenLibraryScan('Riot')}
-                  className="w-full px-3 py-2 text-left text-xs text-[#E8E8E8] hover:bg-white/[0.08] hover:text-white flex items-center justify-between cursor-pointer"
+                  className="w-full px-3 py-2 text-left text-xs text-[#E8E8E8] hover:bg-white/[0.08] hover:text-white font-semibold cursor-pointer"
                 >
-                  <span className="font-semibold">Riot</span>
-                  <span className="text-[10px] font-mono-stats text-[#FFD47D]">LoL / TFT / VAL / LoR</span>
+                  {t('games.scanRiot')}
                 </button>
               </div>,
               document.body

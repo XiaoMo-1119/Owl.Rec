@@ -264,6 +264,7 @@ const DICT = {
     // Games Page
     'games.title': '遊戲錄製規則',
     'games.scanSteam': '掃描遊戲',
+    'games.scanRiot': 'Riot Games',
     'games.addCustom': '新增遊戲 (.exe)',
     'games.autoFullscreen': '自動偵測全螢幕前景遊戲',
     'games.autoFullscreenDesc': '首次偵測時選擇模式，或套用通用規則。',
@@ -759,6 +760,7 @@ const DICT = {
 
     'games.title': '游戏录制规则',
     'games.scanSteam': '扫描游戏',
+    'games.scanRiot': 'Riot Games',
     'games.addCustom': '添加游戏 (.exe)',
     'games.autoFullscreen': '自动检测全屏前台游戏',
     'games.autoFullscreenDesc': '首次检测时选择模式，或应用通用规则。',
@@ -1253,6 +1255,7 @@ const DICT = {
 
     'games.title': 'Game Integrations & Rules',
     'games.scanSteam': 'Scan Games',
+    'games.scanRiot': 'Riot Games',
     'games.addCustom': 'Add Game (.exe)',
     'games.autoFullscreen': 'Auto-detect fullscreen foreground games',
     'games.autoFullscreenDesc': 'Choose a mode on first detection or use the generic rules.',
