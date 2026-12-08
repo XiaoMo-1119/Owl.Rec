@@ -7,6 +7,37 @@ namespace OwlRec.Core.Tests;
 public sealed class TftAugmentReviewTests
 {
     [Fact]
+    public async Task MovesLegacyPackageToPluginsAndRemovesCatalogAndImages()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"owlrec_plugin_{Guid.NewGuid():N}");
+        var previousDirectory = Path.Combine(root, "AppData", "tft-augments");
+        var currentDirectory = Path.Combine(root, "Install", "Plugins", "tft-augments");
+        var previous = Path.Combine(previousDirectory, "catalog.json");
+        var current = Path.Combine(currentDirectory, "catalog.json");
+        var oldIcon = Path.Combine(previousDirectory, "icons", "example.png");
+        var newIcon = Path.Combine(currentDirectory, "icons", "example.png");
+        var catalog = new TftAugmentCatalog(current, previous);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(oldIcon)!);
+            await File.WriteAllTextAsync(previous, "[]");
+            await File.WriteAllBytesAsync(oldIcon, [1, 2, 3]);
+            await catalog.MigrateAsync(default);
+            Assert.True(catalog.IsInstalled);
+            Assert.True(File.Exists(newIcon));
+            Assert.False(Directory.Exists(previousDirectory));
+
+            await catalog.RemoveAsync();
+            Assert.False(Directory.Exists(currentDirectory));
+            Assert.Null(await catalog.EnsureIconAsync("example.png"));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void KeepsEachSlotAndOnlyConfirmsStableRerollsAndAnObservedSelection()
     {
         var tracker = new TftAugmentRoundTracker("2-1", 1);

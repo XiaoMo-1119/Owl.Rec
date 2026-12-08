@@ -391,6 +391,7 @@ function MainApp() {
           clip.title,
           clip.gameName,
           clip.metadata?.championName ?? '',
+          clip.metadata?.characterName ?? '',
           clip.metadata?.missionName ?? '',
           clip.metadata?.gameMode ?? '',
           clip.metadata?.result ?? '',

@@ -23,7 +23,8 @@ import { GameIcon } from '../components/GameIcon';
 import { VideoPlayer } from '../components/VideoPlayer';
 import { useI18n } from '../i18n';
 import type { ClipRecord } from '../types/models';
-import { useChampionIconUrl } from '../utils/championIcons';
+import { getCharacterDisplayName } from '../utils/characterPortraits';
+import { ClipPortrait } from '../components/ClipPortrait';
 import { formatEventLabel, selectionNames, withoutDuplicateTftStages } from '../utils/eventLabels';
 import { useGameSessionPlayback } from '../utils/useGameSessionPlayback';
 import { buildHighlightReel, selectionRanges, buildMatchTimeline, gameTimeAt, matchEventTime, segmentAt, videoTimeAt, type MatchSegment } from '../utils/matchTimeline';
@@ -458,7 +459,7 @@ export function ClipDetailPage({
   const handleRetryLoad = () => refreshClipStatus(true);
   const handleMediaErrorVerify = () => refreshClipStatus(false);
 
-  const champIconUrl = useChampionIconUrl(clip.metadata?.championId, clip.metadata?.championName);
+  const characterName = getCharacterDisplayName(clip.gameId, clip.metadata?.characterName, language);
   const videoSrc = session?.src ??
     `${mediaServerBaseUrl}/media/${clip.id}?v=${encodeURIComponent(clip.filePath)}_${Math.round(clip.fileSizeBytes)}_${retryTick}`;
 
@@ -475,12 +476,8 @@ export function ClipDetailPage({
             {t('clip.back')}
           </button>
 
-          {clip.gameId === 'lol' && champIconUrl && (
-            <img
-              src={champIconUrl}
-              alt={clip.metadata?.championName ?? 'Champion'}
-              className="w-8 h-8 rounded object-cover shrink-0 bg-[#0D0F10]"
-            />
+          {(clip.gameId === 'lol' || clip.gameId === 'riot_valorant' || clip.gameId === 'apex_legends') && (
+            <ClipPortrait clip={clip} className="w-8 h-8 shrink-0" gameIconSize={21} />
           )}
 
           {editingTitle ? (
@@ -549,6 +546,8 @@ export function ClipDetailPage({
         <div className="flex-1 min-w-0 p-5 flex flex-col gap-3.5 overflow-y-auto">
           <VideoPlayer
             src={videoSrc}
+            microphoneSrc={(mediaClip.metadata?.audioTrackCount ?? 0) >= 2
+              ? videoSrc.replace('/media/', '/microphone/') : undefined}
             videoRef={videoRef}
             duration={playerDuration}
             currentTime={playerTime}
@@ -736,6 +735,12 @@ export function ClipDetailPage({
                 <>
                   <span className="text-[#9B9C9E]">{t('clip.encoder')}</span>
                   <span className="text-[#A6B0F2] text-right font-mono-stats">{clip.metadata.encoderUsed}</span>
+                </>
+              )}
+              {characterName && (
+                <>
+                  <span className="text-[#9B9C9E]">{t('clip.character')}</span>
+                  <span className="text-right text-white">{characterName}</span>
                 </>
               )}
               {clip.metadata?.championName && (

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
@@ -13,6 +14,8 @@ namespace OwlRec.Core.Games;
 public readonly record struct NormalizedRect(double X, double Y, double Width, double Height)
 {
     public bool PreserveLines { get; init; }
+    public bool EnhanceHudText { get; init; }
+    public bool DetectOverwatchEliminationBadge { get; init; }
 }
 
 /// <summary>
@@ -25,6 +28,9 @@ internal sealed class ScreenHudOcrScanner : IDisposable
     private const uint SRCCOPY = 0x00CC0020;
     private const uint BI_RGB = 0;
     private const uint DIB_RGB_COLORS = 0;
+    private static readonly Regex OverwatchBadgeText = new(
+        @"^(?:(?<name>[\p{L}\p{N}_#-]{2,32})\s+(?:100|\d{1,2})%?|(?:100|\d{1,2})%?\s+(?<name>[\p{L}\p{N}_#-]{2,32}))$",
+        RegexOptions.CultureInvariant);
 
     private readonly ulong[] _lastRegionHashes;
     private readonly string[] _lastRegionTexts;
@@ -162,7 +168,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
             }
 
             _lastRegionHashes[i] = activeHash;
-            var recognized = await RecognizeWithEnhancementAsync(bgra, w, h, region.PreserveLines, ct);
+            var recognized = await RecognizeWithEnhancementAsync(bgra, w, h, region, ct);
             _lastRegionTexts[i] = recognized;
             if (!string.IsNullOrWhiteSpace(recognized))
             {
@@ -224,7 +230,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
         }
     }
 
-    private async Task<string> RecognizeWithEnhancementAsync(byte[] bgra, int width, int height, bool preserveLines, CancellationToken ct)
+    private async Task<string> RecognizeWithEnhancementAsync(byte[] bgra, int width, int height, NormalizedRect region, CancellationToken ct)
     {
         var ocrBgra = bgra;
         var ocrW = width;
@@ -244,16 +250,16 @@ internal sealed class ScreenHudOcrScanner : IDisposable
             ocrBgra = Upscale2xBgra(bgra, width, height);
         }
 
-        var text = await RecognizeBgraAsync(ocrBgra, ocrW, ocrH, preserveLines, ct);
-        if (CountNonWhitespace(text) >= 2 && (height >= 120 || ContainsDigitOrLetter(text)))
+        var text = await RecognizeBgraAsync(ocrBgra, ocrW, ocrH, region.PreserveLines, ct, region.DetectOverwatchEliminationBadge);
+        if (!region.EnhanceHudText && CountNonWhitespace(text) >= 2 && (height >= 120 || ContainsDigitOrLetter(text)))
         {
             return text;
         }
 
         // Fallback high-contrast pass for translucent bright/gold/red HUD text over complex scenes.
         var contrastBgra = BuildHighContrastHudBgra(ocrBgra);
-        var contrastText = await RecognizeBgraAsync(contrastBgra, ocrW, ocrH, preserveLines, ct);
-        if (string.IsNullOrWhiteSpace(contrastText)) return text;
+        var contrastText = await RecognizeBgraAsync(contrastBgra, ocrW, ocrH, region.PreserveLines, ct);
+        if (string.IsNullOrWhiteSpace(contrastText) || contrastText == text) return text;
         if (string.IsNullOrWhiteSpace(text)) return contrastText;
         return $"{text}\n{contrastText}";
     }
@@ -298,7 +304,8 @@ internal sealed class ScreenHudOcrScanner : IDisposable
         return dst;
     }
 
-    private async Task<string> RecognizeBgraAsync(byte[] bgra, int width, int height, bool preserveLines, CancellationToken ct)
+    private async Task<string> RecognizeBgraAsync(byte[] bgra, int width, int height, bool preserveLines, CancellationToken ct,
+        bool detectOverwatchBadge = false)
     {
         try
         {
@@ -319,6 +326,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
                 if (!string.IsNullOrWhiteSpace(primaryText))
                 {
                     sb.AppendLine(primaryText);
+                    if (detectOverwatchBadge) AppendOverwatchEliminations(sb, result, bgra, width, height);
                 }
             }
 
@@ -330,6 +338,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
                     !string.Equals(enText, primaryText, StringComparison.OrdinalIgnoreCase))
                 {
                     sb.AppendLine(enText);
+                    if (detectOverwatchBadge) AppendOverwatchEliminations(sb, enResult, bgra, width, height);
                 }
             }
 
@@ -342,6 +351,38 @@ internal sealed class ScreenHudOcrScanner : IDisposable
         catch
         {
             return string.Empty;
+        }
+    }
+
+    private static void AppendOverwatchEliminations(StringBuilder text, OcrResult result, byte[] bgra, int width, int height)
+    {
+        foreach (var line in result.Lines)
+        {
+            var badge = OverwatchBadgeText.Match(line.Text.Trim());
+            if (!badge.Success || line.Words.Count < 2) continue;
+            var numbers = line.Words.Where(word => word.Text.TrimEnd('%').All(char.IsDigit)).ToArray();
+            if (numbers.Length != 1) continue;
+            var box = numbers[0].BoundingRect;
+
+            // The damage percentage is rendered on a red plate. Require red backing
+            // under the number, so name/percentage text elsewhere is not a kill.
+            var left = Math.Clamp((int)Math.Floor(box.X), 0, width);
+            var right = Math.Clamp((int)Math.Ceiling(box.Right), 0, width);
+            var top = Math.Clamp((int)Math.Floor(box.Y), 0, height);
+            var bottom = Math.Clamp((int)Math.Ceiling(box.Bottom), 0, height);
+            var total = (right - left) * (bottom - top);
+            if (total == 0) continue;
+
+            var red = 0;
+            for (var y = top; y < bottom; y++)
+            for (var x = left; x < right; x++)
+            {
+                var offset = (y * width + x) * 4;
+                var r = bgra[offset + 2];
+                if (r >= 110 && r - bgra[offset + 1] >= 40 && r - bgra[offset] >= 26) red++;
+            }
+            if (red >= total * 0.30)
+                text.Append("ELIMINATED ").AppendLine(badge.Groups["name"].Value);
         }
     }
 

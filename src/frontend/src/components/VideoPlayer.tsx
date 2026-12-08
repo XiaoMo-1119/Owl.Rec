@@ -18,6 +18,7 @@ import { useI18n } from '../i18n';
 
 interface VideoPlayerProps {
   src: string;
+  microphoneSrc?: string;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   duration: number;
   currentTime: number;
@@ -37,6 +38,7 @@ const SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4];
 
 export function VideoPlayer({
   src,
+  microphoneSrc,
   videoRef,
   duration,
   currentTime,
@@ -53,6 +55,7 @@ export function VideoPlayer({
 }: VideoPlayerProps) {
   const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
+  const microphoneRef = useRef<HTMLAudioElement>(null);
   const progressRef = useRef<HTMLDivElement>(null);
   const hideTimerRef = useRef<number | null>(null);
   const autoVerifiedSrcRef = useRef<string | null>(null);
@@ -73,6 +76,34 @@ export function VideoPlayer({
   }, [src, fileMissing]);
 
   useEffect(() => { timeUpdateRef.current = onTimeUpdate; }, [onTimeUpdate]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    const mic = microphoneRef.current;
+    if (!video || !mic || !microphoneSrc) return;
+
+    const sync = () => {
+      mic.volume = video.volume;
+      mic.muted = video.muted;
+      mic.playbackRate = video.playbackRate;
+      if (!mic.readyState) return;
+      if (Math.abs(mic.currentTime - video.currentTime) > 0.12) mic.currentTime = video.currentTime;
+      if (video.paused || video.seeking || video.ended || video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) mic.pause();
+      else if (mic.paused && !mic.ended) void mic.play().catch(() => {});
+    };
+    const pause = () => mic.pause();
+    const events = ['playing', 'pause', 'seeking', 'seeked', 'ratechange', 'volumechange', 'timeupdate', 'ended'];
+    for (const event of events) video.addEventListener(event, sync);
+    video.addEventListener('waiting', pause);
+    mic.addEventListener('canplay', sync);
+    sync();
+    return () => {
+      pause();
+      for (const event of events) video.removeEventListener(event, sync);
+      video.removeEventListener('waiting', pause);
+      mic.removeEventListener('canplay', sync);
+    };
+  }, [microphoneSrc, videoRef]);
 
   useEffect(() => {
     if (!playing || !trackPlaybackBounds) return;
@@ -214,6 +245,9 @@ export function VideoPlayer({
         onTimeUpdate={(e) => onTimeUpdate(e.currentTarget.currentTime)}
         className={`w-full h-full object-contain cursor-pointer ${isFullscreen ? 'max-h-screen' : 'max-h-[560px]'}`}
       />
+      {!fileMissing && microphoneSrc && (
+        <audio ref={microphoneRef} src={microphoneSrc} preload="metadata" />
+      )}
 
       {showMissingOverlay && (
         <div

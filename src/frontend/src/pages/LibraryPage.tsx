@@ -22,11 +22,12 @@ import {
 } from 'lucide-react';
 import { formatBytes, formatDuration } from '../api/bridge';
 import { EventIcon, getEventVisual } from '../components/EventIcon';
+import { ClipPortrait } from '../components/ClipPortrait';
 import { FavoriteDeleteConfirmModal } from '../components/FavoriteDeleteConfirmModal';
 import { GameIcon } from '../components/GameIcon';
 import { useI18n } from '../i18n';
 import type { ClipRecord, DownloadProgress, GameProfile, RecorderStatusSnapshot, TimelineEvent } from '../types/models';
-import { useChampionIconUrl } from '../utils/championIcons';
+import { getCharacterDisplayName } from '../utils/characterPortraits';
 import { getClipTypeLabel } from '../utils/clipTypeLabel';
 import { groupGameSessionClips, type LibraryEntry } from '../utils/gameSessions';
 import { formatEventLabel } from '../utils/eventLabels';
@@ -107,24 +108,6 @@ function groupClipEvents(events: TimelineEvent[]) {
     else groups.set(key, { sample: event, count: 1 });
   }
   return Array.from(groups.values());
-}
-
-function MatchPortrait({ clip }: { clip: ClipRecord }) {
-  const champion = clip.gameId === 'lol' ? clip.metadata : undefined;
-  const url = useChampionIconUrl(champion?.championId, champion?.championName);
-  const [failedUrl, setFailedUrl] = useState<string>();
-  if (url && url !== failedUrl) {
-    return (
-      <img src={url} alt={champion?.championName || clip.gameName} onError={() => setFailedUrl(url)}
-        className="match-portrait rounded object-cover bg-[#0D0F10]" />
-    );
-  }
-  return (
-    <span className="match-portrait flex items-center justify-center rounded bg-[#0D0F10] border border-white/10 shadow"
-      title={clip.gameName}>
-      <GameIcon gameId={clip.gameId} size={34} />
-    </span>
-  );
 }
 
 function MatchRow({
@@ -240,7 +223,7 @@ function MatchRow({
           )}
         </div>
 
-        <MatchPortrait clip={clip} />
+        <ClipPortrait clip={clip} className="match-portrait" gameIconSize={34} />
 
         {/* Match Info */}
         <div className="min-w-0 flex-1 space-y-1 overflow-hidden">
@@ -263,9 +246,9 @@ function MatchRow({
             <span className={`match-type shrink-0 px-1.5 py-px rounded bg-white/[0.06] text-[10px] font-semibold ${typeTextColor[clip.clipType]}`}>
               {typeText}
             </span>
-            {clip.metadata?.championName && (
+            {(clip.metadata?.championName || clip.metadata?.characterName) && (
               <span className="truncate px-1.5 py-px rounded bg-[#0D0F10]/80 border border-white/[0.08] text-[#E8E8E8] text-[10px] font-semibold">
-                {clip.metadata.championName}
+                {clip.metadata.championName ?? getCharacterDisplayName(clip.gameId, clip.metadata.characterName, language)}
               </span>
             )}
             <span className="match-time shrink-0 text-[#9B9C9E] font-mono-stats">{relTime}</span>

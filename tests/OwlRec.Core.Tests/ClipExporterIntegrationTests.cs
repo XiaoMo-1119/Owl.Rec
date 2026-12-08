@@ -86,6 +86,12 @@ public sealed class ClipExporterIntegrationTests : IDisposable
         await installed.ExportSelectionAsync(dual, dualOut, [new VideoRange(0.4, 1.5)], null, "libx264");
         Assert.Equal(2, await installed.CountAudioStreamsAsync(dualOut, default));
         Assert.InRange(await installed.ProbeDurationSecondsAsync(dualOut), 1.05, 1.18);
+        var micPreview = Path.Combine(_tempDir, "microphone.m4a");
+        await installed.ExtractMicrophonePreviewAsync(dual, micPreview, default);
+        Assert.Equal(1, await installed.CountAudioStreamsAsync(micPreview, default));
+        var dualDiscord = Path.Combine(_tempDir, "dual-discord.mp4");
+        await installed.ExportForDiscordAsync(dual, dualDiscord, 0, 1.5, 10, "libx264");
+        Assert.Equal(1, await installed.CountAudioStreamsAsync(dualDiscord, default));
 
         // Stitch two highlight parts into a single match highlight MP4
         var stitchedMp4 = Path.Combine(_tempDir, "stitched_match.mp4");

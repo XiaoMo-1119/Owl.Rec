@@ -40,8 +40,9 @@ export function TftAugmentSettings({ enabled, onEnable }: {
     setBusy(true);
     setFailed(false);
     try {
-      if (installed) await onEnable(false);
-      setInstalled(await (installed ? api.removeTftAugmentCatalog() : api.installTftAugmentCatalog()));
+      const next = await (installed ? api.removeTftAugmentCatalog() : api.installTftAugmentCatalog());
+      setInstalled(next);
+      if (installed && !next) await onEnable(false);
     } catch {
       setFailed(true);
     } finally {
@@ -53,6 +54,7 @@ export function TftAugmentSettings({ enabled, onEnable }: {
     <section className="space-y-2 border-t border-white/[0.08] pt-3">
       <h3 className="text-xs font-semibold text-white">{t('tftAugment.title')}</h3>
       <p className="text-[11px] text-[#9B9C9E]">{t('tftAugment.detail')}</p>
+      <p className="text-[11px] text-[#9B9C9E]">{t('tftAugment.location')}</p>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" className={buttonClass} disabled={busy || (installed == null && !failed)} onClick={() => void manage()}>
           {t(busy ? 'tftAugment.working' : installed ? 'tftAugment.remove' : 'tftAugment.install')}

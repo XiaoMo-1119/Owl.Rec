@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Windows;
+using OwlRec.Core.Services;
 using OwlRec.Core.Storage;
 
 namespace OwlRec.App;
@@ -9,9 +10,24 @@ public partial class App : System.Windows.Application
     private static readonly IntPtr HWND_BROADCAST = new(0xffff);
     private Mutex? _instanceMutex;
 
-    protected override void OnStartup(StartupEventArgs e)
+    protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        if (e.Args is [var operation] && operation is "--install-tft-plugin" or "--remove-tft-plugin")
+        {
+            try
+            {
+                await OwlRecOrchestrator.ManageInstalledTftPluginAsync(operation == "--install-tft-plugin");
+                Shutdown(0);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine(ex);
+                Shutdown(1);
+            }
+            return;
+        }
 
         var paths = new AppPaths();
         _instanceMutex = new Mutex(true, "Global\\OwlRec_SingleInstance_Mutex", out var createdNew);

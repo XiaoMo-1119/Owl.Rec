@@ -32,12 +32,14 @@ public sealed class Overwatch2EventParser
 
     // Checked BEFORE EliminationBanner so "ELIMINATED BY <enemy>" never falsely registers as a kill.
     private static readonly Regex DeathBanner = new(
-        @"\bELIMINATED\s+BY\b|\bKILL\s+CAM\b|被.+[消擊击][滅灭殺杀]|[擊击][殺杀][鏡镜][頭头]|[陣阵]亡回放",
+        @"\bELIMINATED\s+BY\b|\bKILL\s*CAM\b|被[^\r\n]{0,80}(?:消[滅灭]|[擊击][殺杀])|(?:消[滅灭]|[擊击][殺杀])[鏡镜][頭头]|[陣阵]亡回放",
         HudOptions);
 
-    private static readonly Regex EliminationBanner = new(@"\bELIMINATED\b|消[滅灭]", HudOptions);
-    private static readonly Regex SavedBanner = new(@"\bSAVED\b|拯救", HudOptions);
-    private static readonly Regex AssistedBanner = new(@"\bASSISTED\b|助攻", HudOptions);
+    private static readonly Regex EliminationBanner = new(
+        @"(?:\bELIMINATED\b|(?<!協助|协助)(?:消\s*[滅灭]|[擊击]\s*[殺杀]))(?<target>[^\r\n]*)", HudOptions);
+    private static readonly Regex DamagePercentageSuffix = new(@"\s+(?:100|\d{1,2})%?\s*$", HudOptions);
+    private static readonly Regex SavedBanner = new(@"\bSAVED\b|拯救|救援", HudOptions);
+    private static readonly Regex AssistedBanner = new(@"\bASSIST(?:ED)?\b|助攻|[協协]助\s*(?:消[滅灭]|[擊击][殺杀])", HudOptions);
     private static readonly Regex WorkshopMatchStart = new(@"\bMATCH\s+START(?:ED)?\b|對局開始|对局开始", HudOptions);
 
     private readonly Dictionary<string, DateTimeOffset> _cooldowns = new(StringComparer.OrdinalIgnoreCase);
@@ -149,8 +151,11 @@ public sealed class Overwatch2EventParser
             return new Overwatch2ParsedFrame(started, events, ended);
         }
 
-        if (EliminationBanner.IsMatch(text) && AllowEvent("kill", timestampUtc, 6))
+        foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
+            if (AssistedBanner.IsMatch(line) || EliminationBanner.Match(line) is not { Success: true } elimination ||
+                !AllowEvent("kill_" + string.Concat(DamagePercentageSuffix.Replace(elimination.Groups["target"].Value, "")
+                    .Where(char.IsLetterOrDigit)), timestampUtc, 5)) continue;
             _resultBannerConsumed = false;
             started ??= EnsureMatchStarted(timestampUtc);
             _eliminations++;
@@ -196,6 +201,7 @@ public sealed class Overwatch2EventParser
         _eliminations = 0;
         _deaths = 0;
         _assists = 0;
+        _cooldowns.Clear();
 
         return new MatchResultInfo(Id, Name, title, meta, now, meta.MatchDurationSeconds);
     }
@@ -240,13 +246,15 @@ public sealed class Overwatch2Integration : IGameIntegration
 {
     private static readonly IReadOnlyList<NormalizedRect> HudRegions =
     [
-        new NormalizedRect(0.22, 0.14, 0.56, 0.32), // Center announcer (Team Kill / Multikill / Victory / Defeat / POTG)
-        new NormalizedRect(0.26, 0.56, 0.48, 0.26)  // Lower-center elimination & save banners
+        new NormalizedRect(0.22, 0.16, 0.56, 0.30) { PreserveLines = true },
+        new NormalizedRect(0.29, 0.47, 0.42, 0.24)
+            { PreserveLines = true, EnhanceHudText = true, DetectOverwatchEliminationBadge = true },
+        new NormalizedRect(0.19, 0.71, 0.62, 0.21) { PreserveLines = true },
     ];
 
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly RiotMonitoringTask _monitor = new();
-    private readonly ScreenHudOcrScanner _ocr = new(regionCount: 2);
+    private readonly ScreenHudOcrScanner _ocr = new(regionCount: HudRegions.Count);
     private Overwatch2EventParser _parser = new();
     private bool _disposed;
 
@@ -325,11 +333,8 @@ public sealed class Overwatch2Integration : IGameIntegration
                 }
 
                 var hudTexts = await _ocr.ScanProcessRegionsAsync(processId, HudRegions, ct);
-                foreach (var hudText in hudTexts)
-                {
-                    var frame = _parser.ParseHudText(hudText, DateTimeOffset.UtcNow);
-                    EmitFrame(frame, ref matchEmitStart);
-                }
+                var hudFrame = _parser.ParseHudText(string.Join('\n', hudTexts), DateTimeOffset.UtcNow);
+                EmitFrame(hudFrame, ref matchEmitStart);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
 

@@ -43,6 +43,7 @@ export interface HighlightChapter {
 export interface ClipMetadata {
   recordingMode?: RecordingMode | null;
   championName?: string | null;
+  characterName?: string | null;
   championId?: string | null;
   kills?: number | null;
   deaths?: number | null;

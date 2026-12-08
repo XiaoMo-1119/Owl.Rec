@@ -62,6 +62,9 @@ public sealed class ApexEventParser
     private string? _mapName;
     private string? _playlist;
     private string? _localPlayerName;
+    private readonly Dictionary<string, string> _selectedLegends = new(StringComparer.OrdinalIgnoreCase);
+    private string? _hudNameCandidate;
+    internal string? CharacterName { get; private set; }
 
     public ApexParsedFrame ParseLiveApiJsonLine(string jsonLine, DateTimeOffset timestampUtc)
     {
@@ -84,6 +87,7 @@ public sealed class ApexEventParser
             if (RiotLocalClient.Text(details, "localPlayerName") is { Length: > 0 } localName)
             {
                 _localPlayerName = localName;
+                if (_selectedLegends.TryGetValue(localName, out var knownLegend)) CharacterName = knownLegend;
             }
             if (RiotLocalClient.Text(details, "map") is { Length: > 0 } map)
             {
@@ -98,16 +102,18 @@ public sealed class ApexEventParser
             MatchInfo? started = null;
             MatchResultInfo? ended = null;
 
-            switch (category.ToLowerInvariant())
+            var eventType = category.ToLowerInvariant();
+            if (eventType != "observerswitched")
             {
-                case "init":
-                case "observerswitched":
-                    if (ExtractPlayerName(details, "player", "targetPlayerName") is { Length: > 0 } observedName)
-                    {
-                        _localPlayerName = observedName;
-                    }
-                    break;
+                // LiveAPI includes the current character in Player snapshots, even if selection was missed.
+                ObserveLegend(RiotLocalClient.Property(details, "player"), details, eventType == "characterselected");
+                ObserveLegend(RiotLocalClient.Property(details, "attacker"), default);
+                ObserveLegend(RiotLocalClient.Property(details, "victim"), default);
+                ObserveLegend(RiotLocalClient.Property(details, "assistant"), default);
+            }
 
+            switch (eventType)
+            {
                 case "matchsetup":
                 case "matchstatestart":
                     _resultBannerConsumed = false;
@@ -342,6 +348,9 @@ public sealed class ApexEventParser
         _assists = 0;
         _mapName = null;
         _playlist = null;
+        CharacterName = null;
+        _selectedLegends.Clear();
+        _hudNameCandidate = null;
 
         return new MatchResultInfo(Id, Name, title, meta, now, meta.MatchDurationSeconds);
     }
@@ -399,6 +408,48 @@ public sealed class ApexEventParser
         !string.IsNullOrWhiteSpace(_localPlayerName) &&
         string.Equals(candidate, _localPlayerName, StringComparison.OrdinalIgnoreCase);
 
+    private void ObserveLegend(JsonElement player, JsonElement details, bool confirmedSelection = false)
+    {
+        var playerName = RiotLocalClient.Text(player, "name") ?? RiotLocalClient.Text(details, "playerName");
+        if (string.IsNullOrWhiteSpace(playerName)) return;
+
+        if (RiotLocalClient.Property(player, "isLocal").ValueKind == JsonValueKind.True ||
+            RiotLocalClient.Property(player, "is_local").ValueKind == JsonValueKind.True ||
+            (confirmedSelection && RiotLocalClient.Property(details, "is_local").ValueKind == JsonValueKind.True))
+        {
+            _localPlayerName = playerName;
+            CharacterName = _selectedLegends.GetValueOrDefault(playerName);
+        }
+
+        var character = RiotLocalClient.Text(player, "character") ??
+            RiotLocalClient.Text(player, "legendName") ?? RiotLocalClient.Text(details, "legendName");
+        if (character?.Trim() is not { Length: > 0 and <= 64 } legend) return;
+
+        // A confirmed selection supersedes snapshots that may have been queued earlier.
+        if (confirmedSelection) _selectedLegends[playerName] = legend;
+        else _selectedLegends.TryAdd(playerName, legend);
+        if (IsSelf(playerName)) CharacterName = _selectedLegends[playerName];
+    }
+
+    internal void ObserveOwnHudName(string text)
+    {
+        if (_localPlayerName is not null || _selectedLegends.Count == 0) return;
+        var candidates = text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Where(name => _selectedLegends.ContainsKey(name)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (candidates.Length != 1)
+        {
+            _hudNameCandidate = null;
+            return;
+        }
+        var name = candidates[0];
+        if (string.Equals(_hudNameCandidate, name, StringComparison.OrdinalIgnoreCase))
+        {
+            _localPlayerName = name;
+            CharacterName = _selectedLegends[name];
+        }
+        _hudNameCandidate = name;
+    }
+
     private static string? ExtractPlayerName(JsonElement obj, string nestedProp, string flatProp)
     {
         if (RiotLocalClient.Text(obj, flatProp) is { Length: > 0 } flat) return flat;
@@ -409,6 +460,7 @@ public sealed class ApexEventParser
     private ClipMetadata BuildMetadata(DateTimeOffset now) => new()
     {
         GameMode = _playlist,
+        CharacterName = CharacterName,
         MissionName = _mapName,
         Kills = _kills > 0 ? _kills : null,
         Deaths = _deaths > 0 ? _deaths : null,
@@ -425,19 +477,23 @@ public sealed class ApexEventParser
 
 public sealed class ApexLegendsIntegration : IGameIntegration
 {
+    private static readonly Regex SpectatorBanner = new(@"\bSPECTAT(?:ING|OR)\b|[觀观][戰战]中",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly IReadOnlyList<NormalizedRect> HudRegions =
     [
         new NormalizedRect(0.18, 0.12, 0.64, 0.36), // Center-upper/mid banner (Champion / Squad Eliminated / Kill Leader)
-        new NormalizedRect(0.22, 0.52, 0.56, 0.30)  // Center-lower combat feed (Knocked Down / Eliminated / Squad Wiped / Assist)
+        new NormalizedRect(0.22, 0.52, 0.56, 0.30), // Center-lower combat feed
+        new NormalizedRect(0.04, 0.890, 0.23, 0.063) { PreserveLines = true }, // Local player's bottom squad card
     ];
 
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly RiotMonitoringTask _monitor = new();
-    private readonly ScreenHudOcrScanner _ocr = new(regionCount: 2);
+    private readonly ScreenHudOcrScanner _ocr = new(regionCount: HudRegions.Count);
     private ApexEventParser _parser = new();
     private bool _disposed;
 
     public string GameId => ApexEventParser.Id;
+    internal string? CharacterName => _parser.CharacterName;
     public event Action<MatchInfo>? MatchStarted;
     public event Action<MatchResultInfo>? MatchEnded;
     public event Action<DetectedGameEvent>? GameEventDetected;
@@ -511,10 +567,17 @@ public sealed class ApexLegendsIntegration : IGameIntegration
                     }, ct);
                 }
 
-                var hudTexts = await _ocr.ScanProcessRegionsAsync(processId, HudRegions, ct);
-                foreach (var hudText in hudTexts)
+                var hudTexts = await _ocr.ScanProcessRegionsIndexedAsync(processId, HudRegions, ct);
+                var spectating = hudTexts.Any(item => SpectatorBanner.IsMatch(item.Text));
+                foreach (var (index, text, unchanged) in hudTexts)
                 {
-                    var frame = _parser.ParseHudText(hudText, DateTimeOffset.UtcNow);
+                    if (index == 2)
+                    {
+                        _parser.ObserveOwnHudName(spectating ? string.Empty : text);
+                        continue;
+                    }
+                    if (unchanged) continue;
+                    var frame = _parser.ParseHudText(text, DateTimeOffset.UtcNow);
                     EmitFrame(frame, ref matchEmitStart);
                 }
             }

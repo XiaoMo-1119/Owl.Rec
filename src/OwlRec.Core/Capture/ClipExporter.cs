@@ -37,6 +37,11 @@ public sealed class ClipExporter
         return ConcatFilesLosslessAsync(mp4Parts, outputMp4Path, isHevc, ct);
     }
 
+    internal Task ExtractMicrophonePreviewAsync(string inputPath, string outputPath, CancellationToken ct) =>
+        RunFfmpegAsync(
+            $"-y -hide_banner -loglevel error -copyts -start_at_zero -i \"{inputPath}\" -map 0:a:1 -c:a copy -movflags +faststart \"{outputPath}\"",
+            0, null, ct);
+
     private async Task ConcatFilesLosslessAsync(
         IReadOnlyList<string> files,
         string outputMp4Path,
@@ -256,8 +261,9 @@ public sealed class ClipExporter
 
         // Decode only the selected windows. Rebase each stream before concatenating so no
         // duplicate frames or keyframe pre-roll from the source enter the shared file.
-        var audioCount = await CountAudioStreamsAsync(inputPath, ct);
-        if (targetSizeMb.HasValue) audioCount = Math.Min(1, audioCount);
+        var sourceAudioCount = await CountAudioStreamsAsync(inputPath, ct);
+        var mixAudio = targetSizeMb.HasValue && sourceAudioCount > 1;
+        var audioCount = mixAudio ? 1 : sourceAudioCount;
         var inputs = new StringBuilder();
         var filters = new StringBuilder();
         var joined = new StringBuilder();
@@ -269,6 +275,13 @@ public sealed class ClipExporter
             inputs.Append($"-threads 2 -ss {start} -t {length} -i \"{inputPath}\" ");
             filters.Append($"[{i}:v:0]setpts=PTS-STARTPTS[v{i}];");
             joined.Append($"[v{i}]");
+            if (mixAudio)
+            {
+                for (int a = 0; a < sourceAudioCount; a++) filters.Append($"[{i}:a:{a}]");
+                filters.Append($"amix=inputs={sourceAudioCount}:duration=longest,asetpts=PTS-STARTPTS[a{i}_0];");
+                joined.Append($"[a{i}_0]");
+                continue;
+            }
             for (int a = 0; a < audioCount; a++)
             {
                 filters.Append($"[{i}:a:{a}]asetpts=PTS-STARTPTS[a{i}_{a}];");
@@ -518,7 +531,14 @@ public sealed class ClipExporter
                         inputs += " -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=48000";
                     var audioMaps = string.Join(' ', Enumerable.Range(0, audioTracks).Select(track =>
                         track < inputTracks ? $"-map 0:a:{track}" : "-map 1:a:0"));
-                    var audio = audioTracks == 0 ? "-an" : $"-af apad -c:a aac -ar 48000 -ac 2 -b:a {audioKbps}k";
+                    var audioFilter = "-af apad";
+                    if (targetSizeMb.HasValue && audioTracks == 1 && inputTracks > 1)
+                    {
+                        inputs += " -filter_complex \"[0:a:0][0:a:1]amix=inputs=2:duration=longest,apad[mix]\"";
+                        audioMaps = "-map \"[mix]\"";
+                        audioFilter = string.Empty;
+                    }
+                    var audio = audioTracks == 0 ? "-an" : $"{audioFilter} -c:a aac -ar 48000 -ac 2 -b:a {audioKbps}k";
                     args = $"-y -hide_banner -loglevel error {inputs} -map 0:v:0 {audioMaps} " +
                         $"-vf \"{vf}\" -c:v {enc} {encPreset} -b:v {videoKbps}k -maxrate {(int)(videoKbps * 1.15)}k -bufsize {videoKbps * 2}k " +
                         $"{audio} -t {durStr} -f mpegts -progress pipe:1 \"{partPath}\"";

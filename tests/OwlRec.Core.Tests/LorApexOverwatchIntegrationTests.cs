@@ -133,6 +133,57 @@ public class LorApexOverwatchIntegrationTests
     }
 
     [Fact]
+    public void ApexCharacterSelectionRequiresTheLocalPlayer()
+    {
+        var parser = new ApexEventParser();
+        var now = DateTimeOffset.UtcNow;
+        parser.ParseLiveApiJsonLine("""{"category":"matchSetup","localPlayerName":"Self"}""", now);
+        parser.ParseLiveApiJsonLine("""{"category":"characterSelected","player":{"name":"Teammate","character":"Lifeline"}}""", now);
+        Assert.Null(parser.CharacterName);
+        parser.ParseLiveApiJsonLine("""{"category":"observerSwitched","targetPlayerName":"Teammate"}""", now);
+        Assert.Null(parser.CharacterName);
+        parser.ParseLiveApiJsonLine("""{"category":"characterSelected","player":{"name":"Self","character":"Wraith"}}""", now);
+        Assert.Equal("Wraith", parser.EndMatch(now.AddMinutes(1))?.Metadata?.CharacterName);
+        Assert.Null(parser.CharacterName);
+    }
+
+    [Fact]
+    public void ApexCanRecoverOwnLegendFromLiveApiSnapshots()
+    {
+        var parser = new ApexEventParser();
+        var now = DateTimeOffset.UtcNow;
+        parser.ParseLiveApiJsonLine("""
+            {"category":"matchSetup"}
+            """, now);
+        parser.ParseLiveApiJsonLine("""
+            {"category":"observerSwitched","player":{"name":"Self","character":"Lifeline"}}
+            """, now);
+        parser.ParseLiveApiJsonLine("""
+            {"category":"playerKilled","attacker":{"name":"Self","character":"Wraith"},"victim":{"name":"Other","character":"Pathfinder"}}
+            """, now);
+        parser.ObserveOwnHudName("Other\nSelf");
+        Assert.Null(parser.CharacterName);
+        parser.ObserveOwnHudName("Self");
+        Assert.Null(parser.CharacterName);
+        parser.ObserveOwnHudName("Self");
+        Assert.Equal("Wraith", parser.EndMatch(now.AddMinutes(1))?.Metadata?.CharacterName);
+    }
+
+    [Fact]
+    public void OverwatchHudFindsDistinctEliminationsWithoutCountingAssistsOrKillCamAsKills()
+    {
+        var parser = new Overwatch2EventParser();
+        var now = DateTimeOffset.UtcNow;
+        Assert.Contains(parser.ParseHudText("擊殺 TRACER", now).NewEvents, ev => ev.EventType == TimelineEventType.Kill);
+        Assert.Contains(parser.ParseHudText("ELIMINATED GENJI", now.AddSeconds(1)).NewEvents, ev => ev.EventType == TimelineEventType.Kill);
+        Assert.Empty(parser.ParseHudText("ELIMINATED GENJI", now.AddSeconds(2)).NewEvents);
+        var assist = Assert.Single(parser.ParseHudText("協助擊殺 MERCY", now.AddSeconds(3)).NewEvents);
+        Assert.Equal(TimelineEventType.Assist, assist.EventType);
+        Assert.Equal(TimelineEventType.Death,
+            Assert.Single(parser.ParseHudText("KILLCAM\nELIMINATED SOLDIER", now.AddSeconds(4)).NewEvents).EventType);
+    }
+
+    [Fact]
     public void Overwatch2EventParser_ParsesWorkshopLogsAndHudOcrSafely()
     {
         var parser = new Overwatch2EventParser();

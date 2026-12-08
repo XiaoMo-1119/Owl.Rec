@@ -21,11 +21,17 @@ public sealed class ValorantEventParser
     private const RegexOptions LogOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private static readonly Regex MapLoad = new(@"\bLogLoad:\s*LoadMap\b\s*:?\s*['""]?([\w/.-]+)", LogOptions);
     private static readonly Regex MatchEnd = new(@"\b(?:Transitioning\s+to\s+MainMenu|PREGAME|Match\s+Ended)\b", LogOptions);
+    private static readonly Regex AgentLockPath = new(
+        @"/pregame/v1/matches/[a-f0-9-]+/lock/(?<agent>[a-f0-9-]{36})\b", LogOptions);
+    private static readonly Regex AgentLockStatus = new(
+        @"\b(?:HTTP/\d(?:\.\d)?|(?:response(?:\s*code)?|status(?:\s*code)?))\s*[:=]?\s*(?<status>[1-5]\d\d)\b", LogOptions);
 
     private DateTimeOffset? _matchStartUtc;
     private bool _presenceInGame;
     private string? _map;
     private string? _queue;
+    private string? _pendingAgent;
+    internal string? CharacterName { get; private set; }
     private (int? Ally, int? Enemy) _score;
 
     public static bool TryParseLockfileContent(string content, out string port, out string password, out string protocol)
@@ -103,7 +109,7 @@ public sealed class ValorantEventParser
                 try
                 {
                     using var payload = JsonDocument.Parse(Convert.FromBase64String(encoded));
-                    if (ParsePresence(payload.RootElement, timestampUtc) is { } frame) return frame;
+                    if (ParsePresence(payload.RootElement, timestampUtc, !string.IsNullOrWhiteSpace(selfPuuid)) is { } frame) return frame;
                 }
                 catch (JsonException) { }
                 catch (FormatException) { }
@@ -113,7 +119,7 @@ public sealed class ValorantEventParser
         return null;
     }
 
-    private ValorantParsedFrame? ParsePresence(JsonElement payload, DateTimeOffset timestampUtc)
+    private ValorantParsedFrame? ParsePresence(JsonElement payload, DateTimeOffset timestampUtc, bool isSelf)
     {
         var match = RiotLocalClient.Property(payload, "matchPresenceData");
         var party = RiotLocalClient.Property(payload, "partyPresenceData");
@@ -133,12 +139,21 @@ public sealed class ValorantEventParser
             if (_matchStartUtc.HasValue && (string.IsNullOrWhiteSpace(map) || GetFriendlyMapName(map) == _map))
                 UpdateScore(ally, enemy);
 
-            return new ValorantParsedFrame(null, [], EndMatch(timestampUtc));
+            var ended = EndMatch(timestampUtc);
+            if (state == "MENUS") _pendingAgent = null;
+            return new ValorantParsedFrame(null, [], ended);
         }
 
         // An unchanged INGAME presence can linger after the log reports a match end.
         if (_presenceInGame && !_matchStartUtc.HasValue) return new ValorantParsedFrame(null, [], null);
         _presenceInGame = true;
+        if (isSelf)
+        {
+            var agent = ValorantAgentNames.Resolve(
+                RiotLocalClient.Text(match, "agentId") ?? RiotLocalClient.Text(match, "characterId")
+                ?? RiotLocalClient.Text(match, "agent") ?? RiotLocalClient.Text(payload, "agent"));
+            if (agent is not null) CharacterName = agent;
+        }
 
         if (!string.IsNullOrWhiteSpace(map)) _map = GetFriendlyMapName(map);
         if (!string.IsNullOrWhiteSpace(queue)) _queue = queue;
@@ -174,6 +189,7 @@ public sealed class ValorantEventParser
 
     public DetectedGameEvent? ParseShooterLogLine(string line, DateTimeOffset timestampUtc)
     {
+        if (line.Contains("/pregame/v1/", StringComparison.OrdinalIgnoreCase)) return null;
         var mapLoad = MapLoad.Match(line);
         if (mapLoad.Success)
         {
@@ -187,6 +203,16 @@ public sealed class ValorantEventParser
             : null;
     }
 
+    internal void ObserveAgentLock(string line)
+    {
+        var path = AgentLockPath.Match(line);
+        if (!path.Success || ValorantAgentNames.Resolve(path.Groups["agent"].Value) is not { } agent) return;
+        var status = AgentLockStatus.Match(line);
+        if (!status.Success || status.Groups["status"].Value[0] != '2') return;
+        if (_matchStartUtc.HasValue) CharacterName ??= agent;
+        else _pendingAgent = agent;
+    }
+
     internal MatchInfo? StartMatchFromLog(string map, DateTimeOffset timestampUtc)
     {
         if (_matchStartUtc.HasValue) return null;
@@ -198,6 +224,8 @@ public sealed class ValorantEventParser
     private MatchInfo? StartMatch(DateTimeOffset now)
     {
         if (_matchStartUtc.HasValue) return null;
+        CharacterName ??= _pendingAgent;
+        _pendingAgent = null;
         _matchStartUtc = now;
         return new MatchInfo(Id, Name, GetTitle(), GetMetadata(now), now, 0);
     }
@@ -217,6 +245,7 @@ public sealed class ValorantEventParser
         _matchStartUtc = null;
         _map = null;
         _queue = null;
+        CharacterName = null;
         _score = default;
         return new MatchResultInfo(Id, Name, title, metadata, now, metadata.MatchDurationSeconds);
     }
@@ -233,6 +262,7 @@ public sealed class ValorantEventParser
     private ClipMetadata GetMetadata(DateTimeOffset now) => new()
     {
         GameMode = _queue,
+        CharacterName = CharacterName,
         MissionName = _map ?? GetFriendlyMapName(null),
         Kills = _score.Ally,
         Deaths = _score.Enemy,
@@ -255,6 +285,7 @@ public sealed class ValorantIntegration : IGameIntegration
     private string? _selfPuuid;
 
     public string GameId => ValorantEventParser.Id;
+    internal string? CharacterName => _parser.CharacterName;
     public event Action<MatchInfo>? MatchStarted;
     public event Action<MatchResultInfo>? MatchEnded;
     public event Action<DetectedGameEvent>? GameEventDetected;
@@ -301,6 +332,7 @@ public sealed class ValorantIntegration : IGameIntegration
             if (presence is not null) Publish(presence);
             await tail.ReadNewLinesAsync(new FileInfo(log), line =>
             {
+                _parser.ObserveAgentLock(line);
                 if (presence is not null) return;
                 if (_parser.ParseShooterLogLine(line, DateTimeOffset.UtcNow) is not { } logEvent) return;
 

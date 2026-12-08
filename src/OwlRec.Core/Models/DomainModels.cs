@@ -122,6 +122,7 @@ public sealed class ClipMetadata
 {
     public RecordingMode? RecordingMode { get; set; }
     public string? ChampionName { get; set; }
+    public string? CharacterName { get; set; }
     public string? ChampionId { get; set; }
     public int? Kills { get; set; }
     public int? Deaths { get; set; }

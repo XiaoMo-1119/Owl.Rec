@@ -13,7 +13,8 @@ namespace OwlRec.Core.Capture;
 /// and paces fixed 20ms frames (padding silence zeros when WASAPI callbacks pause) into Windows Named Pipes.
 /// In SingleMixed mode, mixes system + mic in C# into ONE Named Pipe so FFmpeg requires zero audio filtergraph.
 /// </summary>
-public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? onIsolationUnavailable = null) : IAsyncDisposable
+public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? onIsolationUnavailable = null,
+    Action? onMicrophoneUnavailable = null) : IAsyncDisposable
 {
     public const int SampleRate = 48000;
     public const int Channels = 2;
@@ -27,6 +28,8 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
     private readonly List<IAsyncDisposable> _pipelines = [];
     private PacedPipeWriter? _systemWriter;
     private AudioSettings? _systemSettings;
+    private PacedPipeWriter? _micWriter;
+    private AudioSettings? _micSettings;
     private int? _targetProcessId;
     private bool _timerPeriodAcquired;
     private bool _disposed;
@@ -139,7 +142,8 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
             string? defaultCaptureId = null;
 
             try { defaultRenderId = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia).ID; } catch { }
-            try { defaultCaptureId = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications).ID; } catch { }
+            using var defaultCapture = FindDefaultMicrophone(enumerator);
+            defaultCaptureId = defaultCapture?.ID;
 
             foreach (var dev in enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
             {
@@ -167,9 +171,8 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
             _timerPeriodAcquired = true;
         }
 
-        var mic = settings.CaptureMicrophone
-            ? AudioSourceStream.TryCreateMicrophone(settings.MicrophoneDeviceId, (float)settings.MicrophoneVolume)
-            : null;
+        var mic = OpenMicrophone(settings);
+        _micSettings = settings;
         if (settings.CaptureSystemAudio)
         {
             _targetProcessId = targetProcessId;
@@ -179,15 +182,56 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
             _systemWriter = new PacedPipeWriter(pipeName, CreateSystemAudioSources(settings), mixed ? mic : null);
             _pipelines.Add(_systemWriter);
             SystemPipePath = $@"\\.\pipe\{pipeName}";
-            if (mixed) return;
+            if (mixed)
+            {
+                _micWriter = _systemWriter;
+                return;
+            }
         }
 
-        if (mic is not null)
+        if (settings.CaptureMicrophone)
         {
             var pipeName = $"owlrec_mic_{Guid.NewGuid():N}";
-            _pipelines.Add(new PacedPipeWriter(pipeName, [], mic));
+            _micWriter = new PacedPipeWriter(pipeName, [], mic);
+            _pipelines.Add(_micWriter);
             MicPipePath = $@"\\.\pipe\{pipeName}";
         }
+    }
+
+    internal void ApplyMicrophoneSettings(AudioSettings settings)
+    {
+        if (_micWriter is not { } writer || _micSettings is not { } previous ||
+            (previous.CaptureMicrophone == settings.CaptureMicrophone &&
+             previous.MicrophoneDeviceId == settings.MicrophoneDeviceId &&
+             previous.MicrophoneVolume == settings.MicrophoneVolume)) return;
+
+        writer.ReplaceMicrophone(null);
+        _micSettings = settings;
+        writer.ReplaceMicrophone(OpenMicrophone(settings));
+    }
+
+    private AudioSourceStream? OpenMicrophone(AudioSettings settings)
+    {
+        if (!settings.CaptureMicrophone) return null;
+        var source = AudioSourceStream.TryCreateMicrophone(settings.MicrophoneDeviceId,
+            (float)settings.MicrophoneVolume, trace);
+        if (source is null) onMicrophoneUnavailable?.Invoke();
+        return source;
+    }
+
+    private static MMDevice? FindDefaultMicrophone(MMDeviceEnumerator enumerator)
+    {
+        foreach (var role in new[] { Role.Multimedia, Role.Communications, Role.Console })
+        {
+            try
+            {
+                var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, role);
+                if (device.State == DeviceState.Active) return device;
+                device.Dispose();
+            }
+            catch (COMException) { }
+        }
+        return null;
     }
 
     internal void ApplySystemAudioSettings(AudioSettings settings)
@@ -338,19 +382,23 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
             }
         }
 
-        public static AudioSourceStream? TryCreateMicrophone(string deviceId, float volume)
+        public static AudioSourceStream? TryCreateMicrophone(string deviceId, float volume, Action<string>? trace)
         {
+            WasapiCapture? capture = null;
             try
             {
                 using var enumerator = new MMDeviceEnumerator();
                 var device = !string.IsNullOrWhiteSpace(deviceId)
-                    ? TryGetDevice(enumerator, deviceId) ?? enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications)
-                    : enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications);
-
-                return new AudioSourceStream(new WasapiCapture(device), volume);
+                    ? TryGetDevice(enumerator, deviceId) ?? FindDefaultMicrophone(enumerator)
+                    : FindDefaultMicrophone(enumerator);
+                if (device is null) return null;
+                capture = new WasapiCapture(device);
+                return new AudioSourceStream(capture, volume);
             }
-            catch
+            catch (Exception ex)
             {
+                capture?.Dispose();
+                trace?.Invoke($"Microphone capture failed: 0x{ex.HResult:X8}");
                 return null;
             }
         }
@@ -402,7 +450,7 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
     private sealed class PacedPipeWriter : IAsyncDisposable
     {
         private List<AudioSourceStream> _systemSources;
-        private readonly AudioSourceStream? _micSource;
+        private AudioSourceStream? _micSource;
         private readonly object _sourcesGate = new();
         private readonly NamedPipeServerStream _pipeServer;
         private readonly CancellationTokenSource _cts = new();
@@ -431,6 +479,17 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
                 _systemSources = sources;
             }
             foreach (var source in previous) source.Dispose();
+        }
+
+        public void ReplaceMicrophone(AudioSourceStream? source)
+        {
+            AudioSourceStream? previous;
+            lock (_sourcesGate)
+            {
+                previous = _micSource;
+                _micSource = source;
+            }
+            previous?.Dispose();
         }
 
         private async Task PumpLoopAsync()
@@ -475,8 +534,8 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
                 lock (_sourcesGate)
                 {
                     foreach (var source in _systemSources) Mix(source);
+                    if (_micSource is not null) Mix(_micSource);
                 }
-                if (_micSource is not null) Mix(_micSource);
 
                 if (maxRead > 0)
                 {
@@ -515,6 +574,7 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
         {
             _cts.Cancel();
             ReplaceSystemSources([]);
+            ReplaceMicrophone(null);
             try { _pipeServer.Dispose(); } catch { }
 
             try
@@ -526,7 +586,6 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
                 // Ignore timeout on shutdown.
             }
 
-            _micSource?.Dispose();
             _cts.Dispose();
         }
     }

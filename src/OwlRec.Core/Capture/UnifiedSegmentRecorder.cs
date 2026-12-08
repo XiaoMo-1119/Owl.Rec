@@ -55,10 +55,12 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     {
         _settings = settings;
         _audioMixer?.ApplySystemAudioSettings(settings.Audio);
+        _audioMixer?.ApplyMicrophoneSettings(settings.Audio);
     }
 
     public event Action<string>? RecorderError;
     public event Action? AudioIsolationUnavailable;
+    public event Action? MicrophoneUnavailable;
 
     public UnifiedSegmentRecorder(AppPaths paths, MonitorLocator monitorLocator)
     {
@@ -197,7 +199,8 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             _wgcCapture.CaptureStopped += msg => RecorderError?.Invoke(msg);
         }
 
-        _audioMixer = new WasapiAudioPipeMixer(WriteDiagnosticLog, () => AudioIsolationUnavailable?.Invoke());
+        _audioMixer = new WasapiAudioPipeMixer(WriteDiagnosticLog,
+            () => AudioIsolationUnavailable?.Invoke(), () => MicrophoneUnavailable?.Invoke());
         _audioMixer.Start(settings.Audio, resolvedPid);
 
         var monitorIndex = settings.CaptureSource == CaptureSourceMode.SpecificMonitorDxgi
@@ -431,10 +434,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         await exporter.GenerateThumbnailAsync(mp4Path, thumbPath, thumbSeek, ct);
 
         var fileInfo = new FileInfo(mp4Path);
-        var audioTrackCount = _settings.Audio.CaptureSystemAudio && _settings.Audio.CaptureMicrophone &&
-                              _settings.Audio.TrackMode == AudioTrackMode.DualTrack
-            ? 2
-            : (_settings.Audio.CaptureSystemAudio || _settings.Audio.CaptureMicrophone ? 1 : 0);
+        var audioTrackCount = await exporter.CountAudioStreamsAsync(mp4Path, ct);
 
         metadata = metadata?.Copy() ?? new ClipMetadata();
         metadata.RecordedAtUtc = actualStart;

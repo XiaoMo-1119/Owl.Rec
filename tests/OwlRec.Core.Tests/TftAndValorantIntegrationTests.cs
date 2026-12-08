@@ -514,6 +514,22 @@ public class TftAndValorantIntegrationTests
     }
 
     [Fact]
+    public void ValorantRoleUsesSuccessfulLocalLockAndClearsForTheNextMatch()
+    {
+        var parser = new ValorantEventParser();
+        var now = DateTimeOffset.UtcNow;
+        const string url = "/pregame/v1/matches/3a65129a-1111-2222-3333-1e10f565aabb/lock/add6443a-41bd-e414-f6ad-e58d267f4e95";
+        parser.ObserveAgentLock($"{url} status: 403");
+        Assert.Null(parser.StartMatchFromLog("Haven", now)?.Metadata?.CharacterName);
+        parser.EndMatch(now.AddSeconds(30));
+        parser.ObserveAgentLock($"Response Code: 200 POST {url}");
+        Assert.Null(parser.ParseShooterLogLine($"{url} status: 200", now));
+        Assert.Equal("Jett", parser.StartMatchFromLog("Haven", now.AddMinutes(1))?.Metadata?.CharacterName);
+        Assert.Equal("Jett", parser.EndMatch(now.AddMinutes(2))?.Metadata?.CharacterName);
+        Assert.Null(parser.StartMatchFromLog("Ascent", now.AddMinutes(3))?.Metadata?.CharacterName);
+    }
+
+    [Fact]
     public void ValorantEventParser_ParsesLockfilePresenceRoundsOvertimeAndMatchEnd()
     {
         Assert.True(ValorantEventParser.TryParseLockfileContent("Riot Client:1234:54321:secretpass:https", out var port, out var pass, out var proto));

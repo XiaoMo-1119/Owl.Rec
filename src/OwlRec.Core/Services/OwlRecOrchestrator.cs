@@ -95,6 +95,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     }
 
     public AppPaths Paths => _paths;
+
+    public Task ExtractMicrophonePreviewAsync(ClipRecord clip, string outputPath, CancellationToken ct) =>
+        new ClipExporter(_ffmpegLocation.FfmpegPath, _ffmpegLocation.FfprobePath)
+            .ExtractMicrophonePreviewAsync(clip.FilePath, outputPath, ct);
     public AppSettings CurrentSettings => _settings;
     public EditorProjectStore EditorProjects => _editorProjectStore;
     public SqliteClipRepository Repository => _clipRepo;
@@ -121,7 +125,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         _settings = _settingsStore.Load();
         _editorProjectStore = new EditorProjectStore(_paths);
         _clipRepo = new SqliteClipRepository(_paths.DatabasePath);
-        _tftAugmentCatalog = new TftAugmentCatalog(_paths.TftAugmentCatalogPath);
+        _tftAugmentCatalog = new TftAugmentCatalog(_paths.TftAugmentCatalogPath, _paths.LegacyTftAugmentCatalogPath);
         _quotaCleaner = new StorageQuotaCleaner(_clipRepo);
         _ffmpegProvisioner = new FfmpegProvisioner(_paths);
         _encoderProber = new EncoderProber();
@@ -146,6 +150,16 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             ToastRequested?.Invoke(new ToastNotificationEvent("錄影發生錯誤", msg, "error"));
             PublishStatus();
         };
+        _recorder.MicrophoneUnavailable += () =>
+        {
+            var title = _settings.Language switch
+            {
+                "en" => "Microphone unavailable",
+                "zh-CN" => "无法使用麦克风",
+                _ => "無法使用麥克風",
+            };
+            ToastRequested?.Invoke(new ToastNotificationEvent(title, string.Empty, "info"));
+        };
 
         _gameDetector.GameStarted += OnGameStarted;
         _gameDetector.GameExited += OnGameExited;
@@ -158,6 +172,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
+        try { await _tftAugmentCatalog.MigrateAsync(ct); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine(ex);
+        }
         var localPrograms = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Programs");
@@ -2207,6 +2226,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     var mergedMeta = result.Metadata ?? new ClipMetadata();
                     mergedMeta.GameMode ??= existing.Metadata?.GameMode;
                     mergedMeta.MissionName ??= existing.Metadata?.MissionName;
+                    mergedMeta.CharacterName ??= existing.Metadata?.CharacterName;
                     mergedMeta.SessionId = session.SessionId;
                     mergedMeta.GameSessionId = existing.Metadata?.GameSessionId;
                     mergedMeta.GameSessionRecordingMode = existing.Metadata?.GameSessionRecordingMode;
@@ -2287,7 +2307,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             var profile = _currentGame?.Profile;
             if (profile is null || !IsCurrentGame(ev.GameId) ||
                 profile.RecordingMode == RecordingMode.Disabled ||
-                (profile.RecordingMode == RecordingMode.ManualOnly && ev.GameId != "lol") ||
+                (profile.RecordingMode == RecordingMode.ManualOnly && ev.GameId is not ("lol" or "overwatch2")) ||
                 !profile.IsEventEnabled(ev.EventType))
             {
                 return;
@@ -2535,10 +2555,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         meta.EncoderUsed = _recorder.ActiveEncoder;
         meta.Resolution = _settings.Resolution.ToString();
         meta.Fps = _settings.Fps;
-        meta.AudioTrackCount = _settings.Audio.CaptureSystemAudio && _settings.Audio.CaptureMicrophone &&
-                               _settings.Audio.TrackMode == AudioTrackMode.DualTrack
-            ? 2
-            : (_settings.Audio.CaptureSystemAudio || _settings.Audio.CaptureMicrophone ? 1 : 0);
+        meta.AudioTrackCount = await exporter.CountAudioStreamsAsync(finalMp4, ct);
 
         var champTag = !string.IsNullOrWhiteSpace(meta.ChampionName) ? $" · {meta.ChampionName}" : string.Empty;
         var title = $"{gameName}{champTag} 對局精華";
@@ -2630,6 +2647,15 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         if (clip.ClipType != ClipType.TrimmedExport && clip.Metadata is { } metadata)
         {
             ApplyGameSessionMetadata(metadata, clip.GameId);
+            if (IsCurrentGame(clip.GameId))
+            {
+                metadata.CharacterName ??= clip.GameId switch
+                {
+                    "riot_valorant" => _valorantIntegration.CharacterName,
+                    "apex_legends" => _apexIntegration.CharacterName,
+                    _ => null,
+                };
+            }
             if (clip.ClipType is ClipType.ManualReplay or ClipType.FullMatch &&
                 clip.GameId == "lol" && IsCurrentGame("lol") && metadata.MatchStartedAtUtc.HasValue)
                 metadata.ApplyLeagueMatchStats(_lolIntegration.LatestMetadata);
@@ -2718,7 +2744,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public async Task InstallTftAugmentCatalogAsync()
     {
-        await _tftAugmentCatalog.InstallAsync();
+        try { await _tftAugmentCatalog.InstallAsync(); }
+        catch (UnauthorizedAccessException) { await RunElevatedTftPluginOperationAsync(install: true); }
+        _tftAugmentCatalog.RemoveLegacyFiles();
         _tftCatalogLookupCache = null;
     }
 
@@ -2728,7 +2756,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         try
         {
             _tftReviewCts?.Cancel();
-            await _tftAugmentCatalog.RemoveAsync();
+            try { await _tftAugmentCatalog.RemoveAsync(); }
+            catch (UnauthorizedAccessException) { await RunElevatedTftPluginOperationAsync(install: false); }
+            _tftAugmentCatalog.RemoveLegacyFiles();
             _tftCatalogLookupCache = null;
         }
         finally
@@ -2737,11 +2767,36 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
+    private static async Task RunElevatedTftPluginOperationAsync(bool install)
+    {
+        var executable = Path.Combine(AppContext.BaseDirectory, "OwlRec.exe");
+        if (!string.Equals(Environment.ProcessPath, executable, StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException("Owl.Rec could not open the plugin directory.");
+
+        using var process = Process.Start(new ProcessStartInfo(executable,
+            install ? "--install-tft-plugin" : "--remove-tft-plugin")
+        {
+            UseShellExecute = true,
+            Verb = "runas",
+            WindowStyle = ProcessWindowStyle.Hidden,
+        }) ?? throw new InvalidOperationException("Could not start the TFT plugin installer.");
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0) throw new IOException("Could not change the TFT plugin files.");
+    }
+
+    public static Task ManageInstalledTftPluginAsync(bool install)
+    {
+        // This process uses only the fixed installation path and CDN. It never reads the
+        // caller's settings, command-line paths or user-writable legacy cache while elevated.
+        var catalog = new TftAugmentCatalog(new AppPaths().TftAugmentCatalogPath);
+        return install ? catalog.InstallAsync() : catalog.RemoveAsync();
+    }
+
     public TftAugmentReviewProgress? GetTftAugmentReviewProgress(string clipId) =>
         _tftReviewProgress.TryGetValue(clipId, out var progress) ? progress : null;
 
     public Task<string?> EnsureTftAugmentIconAsync(string imageFile, CancellationToken ct = default) =>
-        _tftAugmentCatalog.EnsureIconAsync(imageFile, _paths.TftAugmentIconsDir, ct);
+        _tftAugmentCatalog.EnsureIconAsync(imageFile, ct);
 
     public async Task<TftAugmentReview?> GetEnrichedTftAugmentReviewAsync(string clipId, CancellationToken ct = default)
     {

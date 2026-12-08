@@ -1,6 +1,8 @@
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using OwlRec.Core.Models;
 using OwlRec.Core.Services;
@@ -15,6 +17,7 @@ public sealed class LocalMediaServer : IAsyncDisposable
     private readonly GameIconExtractor _iconExtractor;
     private readonly HttpListener _listener = new();
     private readonly CancellationTokenSource _cts = new();
+    private readonly SemaphoreSlim _microphonePreviewGate = new(1, 1);
     private Task? _acceptTask;
 
     public int Port { get; private set; }
@@ -83,6 +86,21 @@ public sealed class LocalMediaServer : IAsyncDisposable
             }
 
             var path = req.Url?.AbsolutePath ?? "/";
+
+            if (req.HttpMethod == "GET" && path.StartsWith("/microphone/", StringComparison.OrdinalIgnoreCase))
+            {
+                var clip = await _repo.GetClipByIdAsync(path["/microphone/".Length..].Trim('/'), ct);
+                var audioPath = clip is not null && File.Exists(clip.FilePath)
+                    ? await GetMicrophonePreviewAsync(clip, ct) : null;
+                if (audioPath is null)
+                {
+                    res.StatusCode = 404;
+                    res.Close();
+                    return;
+                }
+                await StreamVideoWithRangesAsync(req, res, audioPath, ct, "audio/mp4");
+                return;
+            }
 
             if (req.HttpMethod == "GET" && path.StartsWith("/media/", StringComparison.OrdinalIgnoreCase))
             {
@@ -219,16 +237,56 @@ public sealed class LocalMediaServer : IAsyncDisposable
         }
     }
 
+    private async Task<string?> GetMicrophonePreviewAsync(ClipRecord clip, CancellationToken ct)
+    {
+        if (clip.Metadata?.AudioTrackCount is not >= 2) return null;
+        var file = new FileInfo(clip.FilePath);
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            $"{file.FullName}\n{file.Length}\n{file.LastWriteTimeUtc.Ticks}")));
+        var directory = Path.Combine(_orchestrator.Paths.DataRoot, "microphone-preview");
+        var path = Path.Combine(directory, key + ".m4a");
+
+        await _microphonePreviewGate.WaitAsync(ct);
+        try
+        {
+            if (File.Exists(path)) return path;
+            Directory.CreateDirectory(directory);
+            foreach (var old in new DirectoryInfo(directory).EnumerateFiles("*.m4a"))
+            {
+                if (old.LastWriteTimeUtc >= DateTime.UtcNow.AddDays(-1)) continue;
+                try { old.Delete(); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+            var staging = Path.Combine(directory, key + ".tmp.m4a");
+            try
+            {
+                await _orchestrator.ExtractMicrophonePreviewAsync(clip, staging, ct);
+                File.Move(staging, path, overwrite: true);
+                return path;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                System.Diagnostics.Debug.WriteLine(ex);
+                return null;
+            }
+            finally { File.Delete(staging); }
+        }
+        finally
+        {
+            _microphonePreviewGate.Release();
+        }
+    }
+
     private static async Task StreamVideoWithRangesAsync(
         HttpListenerRequest req,
         HttpListenerResponse res,
         string filePath,
-        CancellationToken ct)
+        CancellationToken ct,
+        string contentType = "video/mp4")
     {
         var fi = new FileInfo(filePath);
         var totalLength = fi.Length;
 
-        res.ContentType = "video/mp4";
+        res.ContentType = contentType;
         res.Headers["Accept-Ranges"] = "bytes";
 
         long start = 0;

@@ -10,8 +10,8 @@ public sealed class AppPaths
     public string ThumbnailsDir => Path.Combine(DataRoot, "thumbnails");
     public string GameIconsDir => Path.Combine(DataRoot, "game_icons");
     public string UpdatesDir => Path.Combine(DataRoot, "updates");
-    internal string TftAugmentCatalogPath => Path.Combine(DataRoot, "tft-augments", "catalog-19.1.json");
-    public string TftAugmentIconsDir => Path.Combine(DataRoot, "tft-augments", "icons");
+    internal string TftAugmentCatalogPath => Path.Combine(AppContext.BaseDirectory, "Plugins", "tft-augments", "catalog-19.1.json");
+    internal string LegacyTftAugmentCatalogPath => Path.Combine(DataRoot, "tft-augments", "catalog-19.1.json");
     public string BundledFfmpegDir { get; }
     public string UserFfmpegDir => BundledFfmpegDir;
     public string WebView2DataDir => Path.Combine(DataRoot, "WebView2");
