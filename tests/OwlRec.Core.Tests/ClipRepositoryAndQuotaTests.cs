@@ -31,6 +31,10 @@ public sealed class ClipRepositoryAndQuotaTests : IDisposable
         Assert.Null(await _repo.NextTftAugmentReviewAsync(CancellationToken.None));
         Assert.Equal("Card A", Assert.Single((await _repo.GetTftAugmentReviewAsync(clip.Id))!.Rounds).Selected?.Name);
 
+        await _repo.RequeueTftAugmentReviewAsync(clip.Id);
+        Assert.Equal("Queued", (await _repo.GetTftAugmentReviewAsync(clip.Id))?.State);
+        Assert.Equal(clip.Id, await _repo.NextTftAugmentReviewAsync(CancellationToken.None));
+
         Assert.True(await _repo.DeleteClipAsync(clip.Id));
         Assert.Null(await _repo.GetTftAugmentReviewAsync(clip.Id));
     }

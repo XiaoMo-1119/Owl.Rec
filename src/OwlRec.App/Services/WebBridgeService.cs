@@ -80,7 +80,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.0";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.9.1";
     }
 
     public void Attach(CoreWebView2 webView)
@@ -392,6 +392,9 @@ public sealed class WebBridgeService
 
             case "tft-augments:review":
                 return await _orchestrator.Repository.GetTftAugmentReviewAsync(GetString(p, "clipId"));
+
+            case "tft-augments:reanalyze":
+                return await _orchestrator.ReanalyzeTftAugmentReviewAsync(GetString(p, "clipId"));
 
             case "settings:save":
             {

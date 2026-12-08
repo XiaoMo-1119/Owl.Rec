@@ -251,6 +251,7 @@ export const api = {
   installTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:install'),
   removeTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:remove'),
   getTftAugmentReview: (clipId: string) => bridge.invoke<TftAugmentReview | null>('tft-augments:review', { clipId }),
+  reanalyzeTftAugmentReview: (clipId: string) => bridge.invoke<boolean>('tft-augments:reanalyze', { clipId }),
   renameClip: (clipId: string, title: string) => bridge.invoke<ClipRecord>('clips:rename', { clipId, title }),
   toggleFavorite: (clipId: string, isFavorite: boolean) =>
     bridge.invoke('clips:toggleFavorite', { clipId, isFavorite }),

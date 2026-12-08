@@ -292,6 +292,19 @@ public sealed class SqliteClipRepository
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
+    internal async Task RequeueTftAugmentReviewAsync(string clipId, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO tft_augment_reviews (clip_id, result_json)
+            SELECT id, NULL FROM clips WHERE id = $id AND game_id = 'tft' AND deleted_at_utc IS NULL
+            ON CONFLICT(clip_id) DO UPDATE SET result_json = NULL;
+            """;
+        cmd.Parameters.AddWithValue("$id", clipId);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
     internal async Task<string?> NextTftAugmentReviewAsync(CancellationToken ct)
     {
         await using var conn = OpenConnection();

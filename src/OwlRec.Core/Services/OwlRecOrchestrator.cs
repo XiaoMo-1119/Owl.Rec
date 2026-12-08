@@ -2297,7 +2297,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights)
             {
                 var reviewAugment = ev.GameId == "tft" && ev.EventType == TimelineEventType.Objective &&
-                    TftAugmentReviewActive && TftAugmentReviewer.StageOf(ev.Label) is not null;
+                    TftAugmentReviewActive && TftAugmentReviewer.IsAugmentEvent(ev.Label);
                 if (reviewAugment)
                     _recorder.MinimumHighlightRoll = (TftAugmentReviewer.PreRollSeconds, TftAugmentReviewer.PostRollSeconds);
                 _coalescer.PushEvent(ev with { GameTimeSeconds = effectiveGameTime },
@@ -2732,6 +2732,15 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         catch (Exception ex) { Debug.WriteLine(ex); }
     }
 
+    public async Task<bool> ReanalyzeTftAugmentReviewAsync(string clipId)
+    {
+        if (!TftAugmentReviewActive || !_ffmpegLocation.IsReady) return false;
+        await _clipRepo.RequeueTftAugmentReviewAsync(clipId);
+        _nextTftReviewCheckUtc = DateTimeOffset.MinValue;
+        TftAugmentReviewUpdated?.Invoke(clipId);
+        return true;
+    }
+
     private void StartQueuedTftReview(CancellationToken shutdown)
     {
         if (!TftAugmentReviewActive || !_ffmpegLocation.IsReady || _tftReviewTask is { IsCompleted: false } ||
@@ -2766,6 +2775,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
             ct.ThrowIfCancellationRequested();
             await _clipRepo.SaveTftAugmentReviewAsync(id, result, ct);
+            _nextTftReviewCheckUtc = DateTimeOffset.MinValue;
             TftAugmentReviewUpdated?.Invoke(id);
         }
         catch (Exception ex)

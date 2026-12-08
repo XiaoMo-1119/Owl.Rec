@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using OwlRec.Core.Models;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
@@ -11,27 +12,84 @@ internal static class TftAugmentReviewer
 {
     internal const int PreRollSeconds = 25;
     internal const int PostRollSeconds = 70;
+    private const int ScanPostRollSeconds = 95;
     private const int SampleRate = 6;
-    private const int CropX = 224;
-    private const int CropY = 102;
-    private const int CropWidth = 832;
-    private const int CropHeight = 300;
+    private const int CropX = 300;
+    private const int CropY = 132;
+    private const int CropWidth = 1320;
+    private const int CropHeight = 492;
     private static readonly string[] Stages = ["2-1", "3-2", "4-2"];
+    private static readonly (int Stage, int Round)[] StandardStageTuples = [(2, 1), (3, 2), (4, 2)];
+    private static readonly Regex StageMarkerRegex = new(@"\bStage\s+([1-8])-([1-7])\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    internal static string? StageOf(string label) =>
-        Stages.FirstOrDefault(stage => label == $"增幅裝置 (Stage {stage})");
+    internal sealed record Anchor(string Stage, double EventOffsetSeconds, double ScanStart, double ScanEnd, bool IsExplicit);
+
+    internal sealed class CardCatalog
+    {
+        private readonly HashSet<string> _allKeys;
+
+        internal CardCatalog(
+            Dictionary<string, TftAugmentCatalog.Card> exact,
+            Dictionary<string, int> baseNameCounts,
+            HashSet<string> allKeys)
+        {
+            Exact = exact;
+            BaseNameCounts = baseNameCounts;
+            _allKeys = allKeys;
+        }
+
+        internal Dictionary<string, TftAugmentCatalog.Card> Exact { get; }
+        internal Dictionary<string, int> BaseNameCounts { get; }
+
+        internal string StripTierSuffix(string key) => StripTierSuffix(key, _allKeys);
+
+        internal static string StripTierSuffix(string key, HashSet<string> allKeys)
+        {
+            var trimmed = key.TrimEnd('+');
+            foreach (var suffix in new[] { "iii", "ii", "i" })
+            {
+                if (trimmed.Length - suffix.Length >= 2 &&
+                    trimmed.EndsWith(suffix, StringComparison.Ordinal))
+                {
+                    var stem = trimmed[..^suffix.Length];
+                    if (HasTierSibling(stem, allKeys))
+                    {
+                        return stem;
+                    }
+                }
+            }
+            return trimmed;
+        }
+
+        private static bool HasTierSibling(string stem, HashSet<string> allKeys)
+        {
+            if (allKeys.Contains(stem)) return true;
+            var variants = 0;
+            foreach (var suffix in new[] { "i", "ii", "iii" })
+            {
+                if (allKeys.Contains(stem + suffix)) variants++;
+            }
+            return variants >= 2;
+        }
+    }
+
+    internal static string? StageOf(string label)
+    {
+        foreach (var stage in Stages)
+        {
+            if (label == $"增幅裝置 (Stage {stage})" || label == $"Stage {stage}")
+                return stage;
+        }
+        return null;
+    }
+
+    internal static bool IsAugmentEvent(string label) => StageOf(label) is not null || label == "增幅裝置";
 
     internal static async Task<TftAugmentReview> AnalyzeAsync(
         ClipRecord clip, string ffmpeg, TftAugmentCatalog.Card[] cards, CancellationToken ct)
     {
-        var anchors = clip.Events
-            .Where(e => e.EventType == TimelineEventType.Objective)
-            .Select(e => (Stage: StageOf(e.Label), e.OffsetSeconds))
-            .Where(e => e.Stage is not null)
-            .OrderBy(e => e.OffsetSeconds)
-            .DistinctBy(e => e.Stage)
-            .ToArray();
-        if (anchors.Length == 0) return new("Ready", []);
+        var anchors = BuildAnchors(clip);
+        if (anchors.Count == 0) return new("Ready", []);
 
         var engines = OcrEngine.AvailableRecognizerLanguages
             .Select(language => (Language: language, Key: LanguageKey(language.LanguageTag)))
@@ -39,68 +97,285 @@ internal static class TftAugmentReviewer
             .GroupBy(entry => entry.Key!)
             .Select(group => (Locale: group.Key, Engine: OcrEngine.TryCreateFromLanguage(group.First().Language)))
             .Where(entry => entry.Engine is not null)
-            .Select(entry => (entry.Locale, Engine: entry.Engine!)).ToArray();
+            .Select(entry => (entry.Locale, Engine: entry.Engine!))
+            .ToArray();
         if (engines.Length == 0) return new("OcrUnavailable", []);
 
-        var names = cards.GroupBy(card => card.Locale).ToDictionary(group => group.Key,
-            group => group.Select(card => (Key: TftAugmentCatalog.Normalize(card.Name), Card: card))
-                .Where(item => item.Key.Length > 0)
-                .GroupBy(item => item.Key)
-                .Where(items => items.Select(item => item.Card.Name).Distinct().Count() == 1)
-                .ToDictionary(items => items.Key, items =>
-                {
-                    var first = items.First().Card;
-                    if (items.Select(item => item.Card.Id).Distinct().Count() == 1) return first;
-                    // Different tiers can have the same localized title and different effects.
-                    return first with { Id = $"name:{items.Key}", Description = null };
-                }));
+        var catalogs = cards
+            .GroupBy(card => card.Locale)
+            .ToDictionary(group => group.Key, group => BuildCatalog(group));
+
         var rounds = new List<TftAugmentRound>();
-        foreach (var (stage, offset) in anchors)
+        foreach (var anchor in anchors)
         {
             ct.ThrowIfCancellationRequested();
-            var chapter = clip.Metadata?.Chapters.FirstOrDefault(ch => ch.StartSeconds <= offset && offset < ch.EndSeconds);
-            var start = Math.Max(chapter?.StartSeconds ?? 0, offset - PreRollSeconds);
-            var end = Math.Min(chapter?.EndSeconds ?? clip.DurationSeconds, offset + PostRollSeconds);
-            var tracker = new TftAugmentRoundTracker(stage!, offset);
-            if (end > start)
+            var tracker = new TftAugmentRoundTracker(anchor.Stage, anchor.EventOffsetSeconds);
+            if (anchor.ScanEnd > anchor.ScanStart)
             {
-                await ReadFramesAsync(clip.FilePath, ffmpeg, start, end, engines, names, tracker, ct);
+                await ReadFramesAsync(
+                    clip.FilePath, ffmpeg, anchor.ScanStart, anchor.ScanEnd, engines, catalogs, tracker, ct);
             }
-            rounds.Add(tracker.GetResult());
+            tracker.FinalizeSelection();
+            var result = tracker.GetResult();
+            if (anchor.IsExplicit ||
+                result.Selected is not null ||
+                result.Slots.Any(slot => slot.Initial is not null || slot.Replacements.Count > 0))
+            {
+                rounds.Add(result);
+            }
         }
         return new("Ready", rounds);
+    }
+
+    internal static IReadOnlyList<Anchor> BuildAnchors(ClipRecord clip)
+    {
+        var anchors = new List<Anchor>();
+        var seenStages = new HashSet<string>(StringComparer.Ordinal);
+        var chapters = clip.Metadata?.Chapters ?? [];
+
+        (double Start, double End) GetBounds(double offset)
+        {
+            var chapter = chapters.FirstOrDefault(ch => ch.StartSeconds <= offset && offset < ch.EndSeconds);
+            return (chapter?.StartSeconds ?? 0, chapter?.EndSeconds ?? clip.DurationSeconds);
+        }
+
+        // Pass 1: explicit augment stage markers (2-1, 3-2, 4-2).
+        foreach (var ev in clip.Events
+                     .Where(e => e.EventType == TimelineEventType.Objective && StageOf(e.Label) is not null)
+                     .OrderBy(e => e.OffsetSeconds))
+        {
+            var stage = StageOf(ev.Label)!;
+            if (!seenStages.Add(stage)) continue;
+            var (chStart, chEnd) = GetBounds(ev.OffsetSeconds);
+            anchors.Add(new Anchor(
+                stage,
+                ev.OffsetSeconds,
+                Math.Max(chStart, ev.OffsetSeconds - PreRollSeconds),
+                Math.Min(chEnd, ev.OffsetSeconds + ScanPostRollSeconds),
+                IsExplicit: true));
+        }
+
+        var stageMarkers = clip.Events
+            .Select(e =>
+            {
+                var m = StageMarkerRegex.Match(e.Label);
+                return m.Success
+                    ? (Stage: int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture),
+                       Round: int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture),
+                       e.OffsetSeconds)
+                    : ((int Stage, int Round, double OffsetSeconds)?)null;
+            })
+            .Where(item => item.HasValue)
+            .Select(item => item!.Value)
+            .OrderBy(item => item.OffsetSeconds)
+            .ToArray();
+
+        // Pass 2: generic "增幅裝置" events not already covered by an explicit anchor.
+        foreach (var ev in clip.Events
+                     .Where(e => e.EventType == TimelineEventType.Objective && e.Label == "增幅裝置")
+                     .OrderBy(e => e.OffsetSeconds))
+        {
+            if (anchors.Any(a => Math.Abs(a.EventOffsetSeconds - ev.OffsetSeconds) <= 45)) continue;
+
+            var prevStage = stageMarkers
+                .Select(m => ((int Stage, int Round, double OffsetSeconds)?)m)
+                .LastOrDefault(m => m!.Value.OffsetSeconds <= ev.OffsetSeconds);
+            var nextStage = stageMarkers
+                .Select(m => ((int Stage, int Round, double OffsetSeconds)?)m)
+                .FirstOrDefault(m => m!.Value.OffsetSeconds > ev.OffsetSeconds);
+            var matchingStandard = StandardStageTuples
+                .Where(tuple => !seenStages.Contains($"{tuple.Stage}-{tuple.Round}"))
+                .Where(tuple =>
+                    (prevStage is null || CompareStage((prevStage.Value.Stage, prevStage.Value.Round), tuple) < 0) &&
+                    (nextStage is null || CompareStage(tuple, (nextStage.Value.Stage, nextStage.Value.Round)) < 0))
+                .ToArray();
+
+            var stageLabel = matchingStandard.Length == 1
+                ? $"{matchingStandard[0].Stage}-{matchingStandard[0].Round}"
+                : "增幅裝置";
+            if (matchingStandard.Length == 1)
+            {
+                seenStages.Add(stageLabel);
+            }
+
+            var (chStart, chEnd) = GetBounds(ev.OffsetSeconds);
+            anchors.Add(new Anchor(
+                stageLabel,
+                ev.OffsetSeconds,
+                Math.Max(chStart, ev.OffsetSeconds - PreRollSeconds),
+                Math.Min(chEnd, ev.OffsetSeconds + ScanPostRollSeconds),
+                IsExplicit: false));
+        }
+
+        // Pass 3: recover missing standard augment rounds using neighboring stage markers.
+        for (var i = 0; i < StandardStageTuples.Length; i++)
+        {
+            var target = StandardStageTuples[i];
+            var stageName = $"{target.Stage}-{target.Round}";
+            if (seenStages.Contains(stageName)) continue;
+
+            var prev = stageMarkers.LastOrDefault(m => CompareStage((m.Stage, m.Round), target) < 0);
+            var next = stageMarkers.FirstOrDefault(m => CompareStage((m.Stage, m.Round), target) > 0);
+            var expectedPrev = i switch { 0 => (1, 4), 1 => (3, 1), _ => (4, 1) };
+            var expectedNext = i switch { 0 => (2, 2), 1 => (3, 3), _ => (4, 3) };
+
+            if (prev != default && next != default && next.OffsetSeconds > prev.OffsetSeconds)
+            {
+                var (prevStart, prevEnd) = GetBounds(prev.OffsetSeconds);
+                var (nextStart, _) = GetBounds(next.OffsetSeconds);
+                if (Math.Abs(prevStart - nextStart) < 0.01 && next.OffsetSeconds - prev.OffsetSeconds <= 240)
+                {
+                    var center = (prev.OffsetSeconds + next.OffsetSeconds) / 2.0;
+                    if (!anchors.Any(a => Math.Abs(a.EventOffsetSeconds - center) <= 45))
+                    {
+                        seenStages.Add(stageName);
+                        anchors.Add(new Anchor(
+                            stageName,
+                            prev.OffsetSeconds,
+                            Math.Max(prevStart, prev.OffsetSeconds),
+                            Math.Min(prevEnd, next.OffsetSeconds),
+                            IsExplicit: false));
+                        continue;
+                    }
+                }
+            }
+
+            if (prev != default && (prev.Stage, prev.Round) == expectedPrev)
+            {
+                var (chStart, chEnd) = GetBounds(prev.OffsetSeconds);
+                if (chEnd - prev.OffsetSeconds >= 30)
+                {
+                    var scanStart = Math.Max(chStart, prev.OffsetSeconds + 10);
+                    var scanEnd = Math.Min(chEnd, prev.OffsetSeconds + 140);
+                    if (scanEnd > scanStart && !anchors.Any(a => a.ScanStart < scanEnd && scanStart < a.ScanEnd))
+                    {
+                        seenStages.Add(stageName);
+                        anchors.Add(new Anchor(stageName, prev.OffsetSeconds + 25, scanStart, scanEnd, IsExplicit: false));
+                        continue;
+                    }
+                }
+            }
+
+            if (next != default && (next.Stage, next.Round) == expectedNext)
+            {
+                var (chStart, chEnd) = GetBounds(next.OffsetSeconds);
+                if (next.OffsetSeconds - chStart >= 20)
+                {
+                    var scanStart = Math.Max(chStart, next.OffsetSeconds - 120);
+                    var scanEnd = Math.Min(chEnd, next.OffsetSeconds + 15);
+                    if (scanEnd > scanStart && !anchors.Any(a => a.ScanStart < scanEnd && scanStart < a.ScanEnd))
+                    {
+                        seenStages.Add(stageName);
+                        anchors.Add(new Anchor(stageName, Math.Max(chStart, next.OffsetSeconds - 45), scanStart, scanEnd, IsExplicit: false));
+                    }
+                }
+            }
+        }
+
+        return anchors.OrderBy(a => a.ScanStart).ThenBy(a => a.EventOffsetSeconds).ToArray();
+    }
+
+    private static int CompareStage((int Stage, int Round) a, (int Stage, int Round) b) =>
+        a.Stage != b.Stage ? a.Stage.CompareTo(b.Stage) : a.Round.CompareTo(b.Round);
+
+    internal static CardCatalog BuildCatalog(IEnumerable<TftAugmentCatalog.Card> cards)
+    {
+        var exact = new Dictionary<string, TftAugmentCatalog.Card>(StringComparer.Ordinal);
+        foreach (var group in cards
+                     .Select(card => (Key: TftAugmentCatalog.Normalize(card.Name), Card: card))
+                     .Where(item => item.Key.Length > 0)
+                     .GroupBy(item => item.Key))
+        {
+            var distinctIds = group.Select(item => item.Card.Id).Distinct().Count();
+            if (distinctIds == 1)
+            {
+                exact[group.Key] = group.First().Card;
+            }
+            else
+            {
+                var representative = group
+                    .Select(item => item.Card)
+                    .OrderBy(card => card.Name.Length)
+                    .ThenBy(card => card.Name, StringComparer.Ordinal)
+                    .First();
+                exact[group.Key] = representative with { Id = $"name:{group.Key}", Description = null };
+            }
+        }
+
+        var allKeys = exact.Keys.ToHashSet(StringComparer.Ordinal);
+        var baseIdSets = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var (key, card) in exact)
+        {
+            var stem = CardCatalog.StripTierSuffix(key, allKeys);
+            if (!baseIdSets.TryGetValue(stem, out var ids))
+            {
+                ids = new HashSet<string>(StringComparer.Ordinal);
+                baseIdSets[stem] = ids;
+            }
+            ids.Add(card.Id);
+        }
+
+        var baseNameCounts = baseIdSets.ToDictionary(pair => pair.Key, pair => pair.Value.Count, StringComparer.Ordinal);
+        return new CardCatalog(exact, baseNameCounts, allKeys);
     }
 
     private static string? LanguageKey(string tag)
     {
         if (tag.StartsWith("en", StringComparison.OrdinalIgnoreCase)) return "en_US";
         if (tag.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+        {
             return tag.Contains("Hant", StringComparison.OrdinalIgnoreCase) ||
                 tag.EndsWith("-TW", StringComparison.OrdinalIgnoreCase) ||
                 tag.EndsWith("-HK", StringComparison.OrdinalIgnoreCase) ||
                 tag.EndsWith("-MO", StringComparison.OrdinalIgnoreCase)
                     ? "zh_TW" : "zh_CN";
+        }
         return null;
     }
 
-    private static async Task ReadFramesAsync(string file, string ffmpeg, double start, double end,
-        (string Locale, OcrEngine Engine)[] engines, Dictionary<string, Dictionary<string, TftAugmentCatalog.Card>> names,
-        TftAugmentRoundTracker tracker, CancellationToken ct)
+    private static string? SiblingChineseLocale(string locale) => locale switch
+    {
+        "zh_TW" => "zh_CN",
+        "zh_CN" => "zh_TW",
+        _ => null
+    };
+
+    private static async Task ReadFramesAsync(
+        string file,
+        string ffmpeg,
+        double start,
+        double end,
+        (string Locale, OcrEngine Engine)[] engines,
+        Dictionary<string, CardCatalog> catalogs,
+        TftAugmentRoundTracker tracker,
+        CancellationToken ct)
     {
         var psi = new ProcessStartInfo(ffmpeg)
         {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
         };
-        foreach (var arg in new[] {
+        var vf =
+            $"fps={SampleRate},scale=w='trunc(iw*1080/ih/2)*2':h=1080:flags=lanczos," +
+            "crop=w='min(iw,1920)':h=1080:x='(iw-ow)/2':y=0," +
+            "pad=w=1920:h=1080:x='(ow-iw)/2':y=0," +
+            $"crop={CropWidth}:{CropHeight}:{CropX}:{CropY},format=gray";
+
+        foreach (var arg in new[]
+        {
             "-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "2",
             "-ss", start.ToString(CultureInfo.InvariantCulture), "-i", file,
             "-t", (end - start).ToString(CultureInfo.InvariantCulture),
             "-map", "0:v:0", "-filter_threads", "1",
-            "-vf", $"fps={SampleRate},scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,crop={CropWidth}:{CropHeight}:{CropX}:{CropY},format=gray",
-            "-an", "-sn", "-threads", "1", "-f", "rawvideo", "pipe:1" })
+            "-vf", vf,
+            "-an", "-sn", "-threads", "1", "-f", "rawvideo", "pipe:1"
+        })
         {
             psi.ArgumentList.Add(arg);
         }
+
         using var process = Process.Start(psi) ?? throw new IOException("Could not start FFmpeg.");
         try { process.PriorityClass = ProcessPriorityClass.BelowNormal; }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
@@ -110,49 +385,146 @@ internal static class TftAugmentReviewer
             var frame = new byte[CropWidth * CropHeight];
             var frameIndex = 0;
             (string Locale, OcrEngine Engine)? selectedEngine = null;
+            string? selectedCatalogLocale = null;
             var icons = new (TftAugmentCatalog.Card Card, float[] Pixels)?[3];
+            var iconStableFrames = new int[3];
+            var lastSlotCardIds = new string?[3];
+
             while (await ReadFrameAsync(process.StandardOutput.BaseStream, frame, ct))
             {
-                var offset = start + (double)frameIndex++ / SampleRate;
+                var offset = start + (double)frameIndex / SampleRate;
+                var currentFrameIndex = frameIndex++;
                 var visible = false;
+
                 if (selectedEngine is { } current)
                 {
-                    visible = IsHeading(await RecognizeAsync(current.Engine, frame, 541, 108, 198, 51, ct));
+                    visible = await IsHeadingVisibleAsync(current.Engine, frame, ct);
                 }
                 else
                 {
                     foreach (var engine in engines)
                     {
-                        if (!IsHeading(await RecognizeAsync(engine.Engine, frame, 541, 108, 198, 51, ct))) continue;
+                        if (!await IsHeadingVisibleAsync(engine.Engine, frame, ct)) continue;
                         selectedEngine = engine;
+                        selectedCatalogLocale = engine.Locale;
                         visible = true;
                         break;
                     }
                 }
 
-                if (selectedEngine is not { } active || !names.TryGetValue(active.Locale, out var catalog)) continue;
+                // Fallback probe when heading OCR misses (e.g. shimmer/overlay) before an offer is active.
+                if (!visible && !tracker.CanObserveSelection(offset) && currentFrameIndex % 3 == 0)
+                {
+                    var probeResult = await ProbeVisibleCardsAsync(
+                        frame, engines, selectedEngine, selectedCatalogLocale, catalogs, ct);
+                    if (probeResult is { } hit)
+                    {
+                        selectedEngine = hit.Engine;
+                        selectedCatalogLocale = hit.CatalogLocale;
+                        tracker.ObserveOptions(hit.Slots, offset);
+                        CaptureSlotIcons(frame, hit.Slots, icons, iconStableFrames, lastSlotCardIds);
+                        continue;
+                    }
+                }
+
+                if (selectedEngine is not { } active) continue;
+
+                var activeCatalogLocale = selectedCatalogLocale ?? active.Locale;
+                if (!catalogs.TryGetValue(activeCatalogLocale, out var catalog))
+                {
+                    if (SiblingChineseLocale(activeCatalogLocale) is not { } sibling ||
+                        !catalogs.TryGetValue(sibling, out catalog))
+                    {
+                        continue;
+                    }
+                    activeCatalogLocale = sibling;
+                    selectedCatalogLocale = sibling;
+                }
+
                 if (!visible && tracker.SelectionSettled(offset)) return;
+
                 if (visible)
                 {
+                    var slotLines = new IReadOnlyList<string>[3];
                     var slots = new TftAugmentCatalog.Card?[3];
                     for (var slot = 0; slot < slots.Length; slot++)
                     {
-                        var text = await RecognizeAsync(active.Engine, frame, 251 + slot * 288, 346, 202, 38, ct);
-                        slots[slot] = MatchCard(text, catalog);
-                        if (slots[slot] is { } card && icons[slot]?.Card.Id != card.Id)
-                            icons[slot] = (card, ReadIcon(frame, 352 + slot * 288, 278, 82));
+                        var lines = await RecognizeLinesAsync(
+                            active.Engine, frame, 354 + slot * 432, 504, 348, 84, highContrast: false, ct);
+                        var card = MatchCardLines(lines, catalog);
+                        if (card is null)
+                        {
+                            var hcLines = await RecognizeLinesAsync(
+                                active.Engine, frame, 354 + slot * 432, 504, 348, 84, highContrast: true, ct);
+                            if (hcLines.Count > 0)
+                            {
+                                lines = hcLines;
+                                card = MatchCardLines(lines, catalog);
+                            }
+                        }
+                        slotLines[slot] = lines;
+                        slots[slot] = card;
                     }
+
+                    // Cross-locale Chinese fallback (e.g. Windows OCR is zh-CN while game client is zh-TW or vice versa).
+                    if (slots.All(s => s is null) &&
+                        SiblingChineseLocale(activeCatalogLocale) is { } altLocale &&
+                        catalogs.TryGetValue(altLocale, out var altCatalog))
+                    {
+                        var altSlots = new TftAugmentCatalog.Card?[3];
+                        for (var slot = 0; slot < 3; slot++)
+                        {
+                            altSlots[slot] = MatchCardLines(slotLines[slot], altCatalog);
+                        }
+                        if (altSlots.Count(s => s is not null) > 0)
+                        {
+                            slots = altSlots;
+                            selectedCatalogLocale = altLocale;
+                        }
+                    }
+
                     tracker.ObserveOptions(slots, offset);
+                    CaptureSlotIcons(frame, slots, icons, iconStableFrames, lastSlotCardIds);
                 }
                 else if (tracker.CanObserveSelection(offset))
                 {
-                    // The chosen card moves to the center and remains visible while the other cards fade.
-                    var left = MatchCard(await RecognizeAsync(active.Engine, frame, 251, 346, 202, 38, ct), catalog);
-                    var right = MatchCard(await RecognizeAsync(active.Engine, frame, 827, 346, 202, 38, ct), catalog);
-                    if (left is null && right is null)
+                    var confirmingSlots = new TftAugmentCatalog.Card?[3];
+                    for (var slot = 0; slot < confirmingSlots.Length; slot++)
                     {
-                        var center = MatchCard(await RecognizeAsync(active.Engine, frame, 513, 335, 254, 59, ct), catalog);
-                        tracker.TrySelect(center ?? FindRemainingIcon(frame, icons), offset);
+                        var lines = await RecognizeLinesAsync(
+                            active.Engine, frame, 336 + slot * 432, 492, 384, 104, highContrast: false, ct);
+                        var card = MatchCardLines(lines, catalog);
+                        if (card is null)
+                        {
+                            var hcLines = await RecognizeLinesAsync(
+                                active.Engine, frame, 336 + slot * 432, 492, 384, 104, highContrast: true, ct);
+                            card = MatchCardLines(hcLines, catalog);
+                        }
+                        confirmingSlots[slot] = card;
+                    }
+
+                    var matchedCount = confirmingSlots.Count(c => c is not null);
+                    if (matchedCount >= 2)
+                    {
+                        tracker.ObserveOptions(confirmingSlots, offset);
+                        CaptureSlotIcons(frame, confirmingSlots, icons, iconStableFrames, lastSlotCardIds);
+                    }
+                    else if (matchedCount == 1)
+                    {
+                        var slotIdx = Array.FindIndex(confirmingSlots, c => c is not null);
+                        var card = confirmingSlots[slotIdx]!;
+                        if (tracker.IsActiveCandidate(card, slotIdx, offset))
+                        {
+                            tracker.ObserveSelectionEvidence(card, offset, fromText: true, score: 1.0);
+                        }
+                    }
+                    else
+                    {
+                        var iconHit = FindRemainingIcon(frame, icons);
+                        if (iconHit is { } hit)
+                        {
+                            tracker.ObserveSelectionEvidence(hit.Card, offset, fromText: false, score: hit.Score);
+                        }
                     }
                 }
             }
@@ -171,67 +543,409 @@ internal static class TftAugmentReviewer
         }
     }
 
+    private static async Task<((string Locale, OcrEngine Engine) Engine, string CatalogLocale, TftAugmentCatalog.Card?[] Slots)?>
+        ProbeVisibleCardsAsync(
+            byte[] frame,
+            (string Locale, OcrEngine Engine)[] engines,
+            (string Locale, OcrEngine Engine)? lockedEngine,
+            string? lockedCatalogLocale,
+            Dictionary<string, CardCatalog> catalogs,
+            CancellationToken ct)
+    {
+        var candidateEngines = lockedEngine is { } current ? new[] { current } : engines;
+        foreach (var engine in candidateEngines)
+        {
+            var candidateLocales = new List<string>(2);
+            if (lockedCatalogLocale is not null)
+            {
+                candidateLocales.Add(lockedCatalogLocale);
+            }
+            else
+            {
+                candidateLocales.Add(engine.Locale);
+                if (SiblingChineseLocale(engine.Locale) is { } sib)
+                {
+                    candidateLocales.Add(sib);
+                }
+            }
+
+            var slotLines = new IReadOnlyList<string>[3];
+            for (var slot = 0; slot < 3; slot++)
+            {
+                slotLines[slot] = await RecognizeLinesAsync(
+                    engine.Engine, frame, 354 + slot * 432, 504, 348, 84, highContrast: false, ct);
+            }
+
+            foreach (var locale in candidateLocales)
+            {
+                if (!catalogs.TryGetValue(locale, out var catalog)) continue;
+                var slots = new TftAugmentCatalog.Card?[3];
+                for (var slot = 0; slot < 3; slot++)
+                {
+                    slots[slot] = MatchCardLines(slotLines[slot], catalog);
+                }
+                if (slots.Count(s => s is not null) == 1)
+                {
+                    for (var slot = 0; slot < 3; slot++)
+                    {
+                        if (slots[slot] is not null) continue;
+                        var hcLines = await RecognizeLinesAsync(
+                            engine.Engine, frame, 354 + slot * 432, 504, 348, 84, highContrast: true, ct);
+                        slots[slot] = MatchCardLines(hcLines, catalog);
+                    }
+                }
+                if (slots.Count(s => s is not null) >= 2)
+                {
+                    return (engine, locale, slots);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static void CaptureSlotIcons(
+        byte[] frame,
+        TftAugmentCatalog.Card?[] slots,
+        (TftAugmentCatalog.Card Card, float[] Pixels)?[] icons,
+        int[] iconStableFrames,
+        string?[] lastSlotCardIds)
+    {
+        for (var slot = 0; slot < slots.Length; slot++)
+        {
+            if (slots[slot] is not { } card)
+            {
+                lastSlotCardIds[slot] = null;
+                iconStableFrames[slot] = 0;
+                continue;
+            }
+
+            if (lastSlotCardIds[slot] == card.Id)
+            {
+                iconStableFrames[slot]++;
+            }
+            else
+            {
+                lastSlotCardIds[slot] = card.Id;
+                iconStableFrames[slot] = 1;
+            }
+
+            if (icons[slot]?.Card.Id != card.Id || iconStableFrames[slot] <= 3)
+            {
+                icons[slot] = (card, ReadIcon(frame, 528 + slot * 432, 417, 123));
+            }
+        }
+    }
+
     private static async Task<bool> ReadFrameAsync(Stream stream, byte[] frame, CancellationToken ct) =>
         await stream.ReadAtLeastAsync(frame, frame.Length, false, ct) == frame.Length;
 
-    private static bool IsHeading(string text) =>
-        TftAugmentCatalog.Normalize(text) is "選一個" or "选一个" or "chooseone" or "chooseanaugment" or "selectanaugment";
+    private static async Task<bool> IsHeadingVisibleAsync(OcrEngine engine, byte[] frame, CancellationToken ct)
+    {
+        var lines = await RecognizeLinesAsync(engine, frame, 690, 148, 540, 96, highContrast: false, ct);
+        if (MatchesHeadingLines(lines)) return true;
 
-    private static async Task<string> RecognizeAsync(OcrEngine engine, byte[] frame, int x, int y, int width, int height,
-        CancellationToken ct)
+        var hcLines = await RecognizeLinesAsync(engine, frame, 690, 148, 540, 96, highContrast: true, ct);
+        return MatchesHeadingLines(hcLines);
+    }
+
+    private static bool MatchesHeadingLines(IReadOnlyList<string> lines)
+    {
+        if (lines.Count == 0) return false;
+        if (IsHeading(string.Concat(lines))) return true;
+        foreach (var line in lines)
+        {
+            if (IsHeading(line)) return true;
+        }
+        return false;
+    }
+
+    internal static bool IsHeading(string text)
+    {
+        var normalized = TftAugmentCatalog.Normalize(text);
+        if (normalized.Length == 0) return false;
+
+        string[] exactOrSubstring =
+        [
+            "選一個", "选一个", "選擇一個", "选择一个", "選擇增幅", "选择强化",
+            "chooseone", "chooseanaugment", "selectanaugment", "chooseaugment"
+        ];
+        foreach (var token in exactOrSubstring)
+        {
+            if (normalized.Contains(token, StringComparison.Ordinal)) return true;
+        }
+
+        string[] fuzzyTargets = ["選一個", "选一个", "chooseone"];
+        foreach (var target in fuzzyTargets)
+        {
+            if (Math.Abs(normalized.Length - target.Length) <= 1 &&
+                BoundedLevenshtein(normalized, target, 1) <= 1)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static async Task<IReadOnlyList<string>> RecognizeLinesAsync(
+        OcrEngine engine, byte[] frame, int x, int y, int width, int height, bool highContrast, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var pixels = new byte[width * height * 4];
-        var pitch = width * 2;
-        for (var row = 0; row < height; row++)
+        var dstW = width * 2;
+        var dstH = height * 2;
+        var pixels = new byte[dstW * dstH];
+
+        // 2x bilinear upscale within ROI bounds.
+        for (var dy = 0; dy < dstH; dy++)
         {
-            var sourceOffset = (y - CropY + row) * CropWidth + x - CropX;
-            var destOffset = row * pitch * 2;
-            for (var column = 0; column < width; column++)
+            var fy = Math.Clamp((dy + 0.5) * 0.5 - 0.5, 0, height - 1);
+            var y0 = (int)Math.Floor(fy);
+            var y1 = Math.Min(y0 + 1, height - 1);
+            var wy = fy - y0;
+
+            var srcRow0 = (y - CropY + y0) * CropWidth + (x - CropX);
+            var srcRow1 = (y - CropY + y1) * CropWidth + (x - CropX);
+            var dstRow = dy * dstW;
+
+            for (var dx = 0; dx < dstW; dx++)
             {
-                var value = frame[sourceOffset + column];
-                var index = destOffset + column * 2;
-                pixels[index] = pixels[index + 1] = value;
+                var fx = Math.Clamp((dx + 0.5) * 0.5 - 0.5, 0, width - 1);
+                var x0 = (int)Math.Floor(fx);
+                var x1 = Math.Min(x0 + 1, width - 1);
+                var wx = fx - x0;
+
+                var p00 = frame[srcRow0 + x0];
+                var p10 = frame[srcRow0 + x1];
+                var p01 = frame[srcRow1 + x0];
+                var p11 = frame[srcRow1 + x1];
+
+                var top = p00 + (p10 - p00) * wx;
+                var bottom = p01 + (p11 - p01) * wx;
+                pixels[dstRow + dx] = (byte)Math.Clamp(Math.Round(top + (bottom - top) * wy), 0, 255);
             }
-            pixels.AsSpan(destOffset, pitch).CopyTo(pixels.AsSpan(destOffset + pitch, pitch));
         }
-        using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(
-            CryptographicBuffer.CreateFromByteArray(pixels), BitmapPixelFormat.Gray8, width * 2, height * 2);
-        return (await engine.RecognizeAsync(bitmap).AsTask(ct)).Text;
-    }
 
-    private static TftAugmentCatalog.Card? MatchCard(string text, Dictionary<string, TftAugmentCatalog.Card> catalog)
-    {
-        var key = TftAugmentCatalog.Normalize(text);
-        if (catalog.TryGetValue(key, out var exact)) return exact;
-        if (key.Length < 4) return null;
-        // Accept one substituted OCR character only when it identifies a unique card.
-        TftAugmentCatalog.Card? match = null;
-        foreach (var (candidate, card) in catalog)
+        if (highContrast)
         {
-            if (candidate.Length != key.Length) continue;
-            var differences = 0;
-            for (var i = 0; i < key.Length && differences <= 1; i++)
-                if (candidate[i] != key[i]) differences++;
-            if (differences != 1) continue;
-            if (match is not null && match.Id != card.Id) return null;
-            match = card;
+            ApplyInvertedHighContrast(pixels);
         }
-        return match;
+
+        using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(
+            CryptographicBuffer.CreateFromByteArray(pixels), BitmapPixelFormat.Gray8, dstW, dstH);
+        var result = await engine.RecognizeAsync(bitmap).AsTask(ct);
+        if (result.Lines.Count == 0) return [];
+
+        var lines = new List<string>(result.Lines.Count);
+        foreach (var line in result.Lines)
+        {
+            if (!string.IsNullOrWhiteSpace(line.Text))
+            {
+                lines.Add(line.Text);
+            }
+        }
+        return lines;
     }
 
-    private static TftAugmentCatalog.Card? FindRemainingIcon(byte[] frame, (TftAugmentCatalog.Card Card, float[] Pixels)?[] icons)
+    private static void ApplyInvertedHighContrast(byte[] pixels)
+    {
+        var histogram = new int[256];
+        double sum = 0;
+        for (var i = 0; i < pixels.Length; i++)
+        {
+            var v = pixels[i];
+            histogram[v]++;
+            sum += v;
+        }
+
+        var count = pixels.Length;
+        var mean = sum / count;
+        double variance = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var diff = pixels[i] - mean;
+            variance += diff * diff;
+        }
+        var std = Math.Sqrt(variance / count);
+
+        var p95Target = (int)(count * 0.95);
+        var cumulative = 0;
+        var p95 = 255;
+        for (var v = 0; v < 256; v++)
+        {
+            cumulative += histogram[v];
+            if (cumulative >= p95Target)
+            {
+                p95 = v;
+                break;
+            }
+        }
+
+        var low = Math.Clamp(mean + 0.35 * std, 85, 168);
+        var high = Math.Clamp(Math.Max(low + 42, p95), low + 42, 255);
+        var range = high - low;
+
+        for (var i = 0; i < count; i++)
+        {
+            var t = Math.Clamp((pixels[i] - low) / range, 0.0, 1.0);
+            pixels[i] = (byte)Math.Clamp(Math.Round(255.0 * (1.0 - t)), 0, 255);
+        }
+    }
+
+    internal static TftAugmentCatalog.Card? MatchCardLines(IReadOnlyList<string> lines, CardCatalog catalog)
+    {
+        if (lines.Count == 0) return null;
+
+        var candidates = new List<string>(lines.Count + 2);
+        void AddCandidate(string raw)
+        {
+            var key = TftAugmentCatalog.Normalize(raw);
+            if (key.Length > 0 && !candidates.Contains(key, StringComparer.Ordinal))
+            {
+                candidates.Add(key);
+            }
+        }
+
+        AddCandidate(string.Concat(lines));
+        if (lines.Count >= 2)
+        {
+            AddCandidate($"{lines[0]} {lines[1]}");
+        }
+        AddCandidate(lines[0]);
+        for (var i = 1; i < lines.Count; i++)
+        {
+            AddCandidate(lines[i]);
+        }
+
+        if (candidates.Count == 0) return null;
+
+        // 1. Exact matches across all candidate lines first.
+        foreach (var key in candidates)
+        {
+            if (catalog.Exact.TryGetValue(key, out var exact)) return exact;
+        }
+
+        // 2. Trailing Roman numeral / digit confusables (e.g. "11"/"ll" -> "ii", "111" -> "iii").
+        foreach (var key in candidates)
+        {
+            if (NormalizeTrailingTierConfusables(key) is { } fixedKey &&
+                fixedKey != key &&
+                catalog.Exact.TryGetValue(fixedKey, out var tierCard))
+            {
+                return tierCard;
+            }
+        }
+
+        // 3. Bounded Levenshtein matching.
+        foreach (var key in candidates)
+        {
+            var maxDist = key.Length switch
+            {
+                <= 2 => 0,
+                <= 7 => 1,
+                _ => 2
+            };
+            if (maxDist == 0) continue;
+
+            var keyStem = catalog.StripTierSuffix(key);
+            var bestDist = int.MaxValue;
+            TftAugmentCatalog.Card? bestCard = null;
+            var ambiguous = false;
+
+            foreach (var (candidate, card) in catalog.Exact)
+            {
+                if (Math.Abs(candidate.Length - key.Length) > maxDist) continue;
+                var dist = BoundedLevenshtein(key, candidate, maxDist);
+                if (dist > maxDist) continue;
+                if (dist == 2 && (candidate.Length < 8 || dist * 4 > candidate.Length)) continue;
+
+                var candidateStem = catalog.StripTierSuffix(candidate);
+                if (dist > 0 &&
+                    candidateStem == keyStem &&
+                    catalog.BaseNameCounts.GetValueOrDefault(candidateStem) > 1)
+                {
+                    continue;
+                }
+
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    bestCard = card;
+                    ambiguous = false;
+                }
+                else if (dist == bestDist && bestCard is not null && bestCard.Id != card.Id)
+                {
+                    ambiguous = true;
+                }
+            }
+
+            if (!ambiguous && bestCard is not null)
+            {
+                return bestCard;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? NormalizeTrailingTierConfusables(string key)
+    {
+        if (key.Length < 4) return null;
+        var suffixStart = key.Length;
+        while (suffixStart > 0 && key.Length - suffixStart < 3 && key[suffixStart - 1] is '1' or 'l' or 'i')
+        {
+            suffixStart--;
+        }
+        var suffixLen = key.Length - suffixStart;
+        if (suffixLen == 0 || suffixStart < 3) return null;
+
+        var suffix = key[suffixStart..];
+        if (!suffix.Contains('1') && !suffix.Contains('l')) return null;
+
+        return string.Concat(key.AsSpan(0, suffixStart), new string('i', suffixLen));
+    }
+
+    private static int BoundedLevenshtein(string a, string b, int maxDist)
+    {
+        var n = a.Length;
+        var m = b.Length;
+        if (Math.Abs(n - m) > maxDist) return maxDist + 1;
+        if (n == 0) return m;
+        if (m == 0) return n;
+
+        var prev = new int[m + 1];
+        var curr = new int[m + 1];
+        for (var j = 0; j <= m; j++) prev[j] = j;
+
+        for (var i = 1; i <= n; i++)
+        {
+            curr[0] = i;
+            var rowMin = curr[0];
+            var ca = a[i - 1];
+            for (var j = 1; j <= m; j++)
+            {
+                var cost = ca == b[j - 1] ? 0 : 1;
+                var val = Math.Min(Math.Min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+                curr[j] = val;
+                if (val < rowMin) rowMin = val;
+            }
+            if (rowMin > maxDist) return maxDist + 1;
+            (prev, curr) = (curr, prev);
+        }
+
+        return prev[m];
+    }
+
+    private static (TftAugmentCatalog.Card Card, double Score)? FindRemainingIcon(
+        byte[] frame, (TftAugmentCatalog.Card Card, float[] Pixels)?[] icons)
     {
         if (icons.Count(icon => icon is not null) < 2) return null;
         var scores = new double[3];
         for (var position = 0; position < 3; position++)
         {
-            // The confirming card grows briefly as the other cards disappear.
-            foreach (var y in new[] { 264, 272, 280, 288 })
+            foreach (var y in new[] { 396, 408, 420, 432 })
             {
-                foreach (var size in new[] { 82, 92, 102 })
+                foreach (var size in new[] { 123, 138, 153 })
                 {
-                    var observed = ReadIcon(frame, 352 + position * 288, y, size);
+                    var observed = ReadIcon(frame, 528 + position * 432, y, size);
                     for (var slot = 0; slot < icons.Length; slot++)
                     {
                         if ((slot != position && position != 1) || icons[slot] is not { } registered) continue;
@@ -244,8 +958,8 @@ internal static class TftAugmentReviewer
             }
         }
         var rank = Enumerable.Range(0, 3).OrderByDescending(i => scores[i]).ToArray();
-        return scores[rank[0]] >= 0.31 && scores[rank[0]] - scores[rank[1]] >= 0.08
-            ? icons[rank[0]]?.Card
+        return scores[rank[0]] >= 0.34 && scores[rank[0]] - scores[rank[1]] >= 0.08 && icons[rank[0]] is { } winner
+            ? (winner.Card, scores[rank[0]])
             : null;
     }
 
@@ -253,15 +967,32 @@ internal static class TftAugmentReviewer
     {
         const int grid = 18;
         var pixels = new float[grid * grid];
-        for (var y = 0; y < grid; y++)
+        var left = centerX - size / 2;
+        var top = centerY - size / 2;
+
+        for (var gy = 0; gy < grid; gy++)
         {
-            for (var x = 0; x < grid; x++)
+            var yStart = Math.Clamp(top + gy * size / grid - CropY, 0, CropHeight - 1);
+            var yEnd = Math.Clamp(top + (gy + 1) * size / grid - CropY, yStart + 1, CropHeight);
+            for (var gx = 0; gx < grid; gx++)
             {
-                var ix = centerX - size / 2 + x * size / grid - CropX;
-                var iy = centerY - size / 2 + y * size / grid - CropY;
-                pixels[y * grid + x] = frame[iy * CropWidth + ix];
+                var xStart = Math.Clamp(left + gx * size / grid - CropX, 0, CropWidth - 1);
+                var xEnd = Math.Clamp(left + (gx + 1) * size / grid - CropX, xStart + 1, CropWidth);
+                var sum = 0;
+                var samples = 0;
+                for (var py = yStart; py < yEnd; py++)
+                {
+                    var rowOffset = py * CropWidth;
+                    for (var px = xStart; px < xEnd; px++)
+                    {
+                        sum += frame[rowOffset + px];
+                        samples++;
+                    }
+                }
+                pixels[gy * grid + gx] = samples > 0 ? (float)sum / samples : 0f;
             }
         }
+
         var mean = pixels.Average();
         var sumSquares = 0f;
         for (var i = 0; i < pixels.Length; i++)
@@ -278,40 +1009,155 @@ internal static class TftAugmentReviewer
 internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
 {
     private readonly List<(string Id, TftAugmentChoice Choice)>[] _slots = [[], [], []];
-    private readonly (string? Id, int Confirmations, double Time)[] _pending = new (string?, int, double)[3];
+    private readonly (TftAugmentCatalog.Card? Card, int Confirmations, double FirstSeen, double LastSeen, int Misses)[] _pending =
+        new (TftAugmentCatalog.Card?, int, double, double, int)[3];
+    private readonly Dictionary<string, (TftAugmentCatalog.Card Card, int Count, double BestScore, double FirstTime)> _iconVotes =
+        new(StringComparer.Ordinal);
     private TftAugmentChoice? _selected;
     private double? _lastOfferFrame;
 
     internal void ObserveOptions(IReadOnlyList<TftAugmentCatalog.Card?> slots, double time)
     {
         _lastOfferFrame = time;
-        if (slots.Count(slot => slot is not null) >= 2) _selected = null;
+        if (slots.Count(slot => slot is not null) >= 2)
+        {
+            _selected = null;
+            _iconVotes.Clear();
+        }
+
         for (var i = 0; i < _slots.Length; i++)
         {
             var card = slots[i];
+            var pending = _pending[i];
             if (card is null)
             {
-                _pending[i] = default;
+                if (pending.Card is not null)
+                {
+                    var misses = pending.Misses + 1;
+                    _pending[i] = misses > 2 || time - pending.LastSeen > 0.65
+                        ? default
+                        : pending with { Misses = misses };
+                }
                 continue;
             }
-            var pending = _pending[i];
-            _pending[i] = pending.Id == card.Id ? (card.Id, pending.Confirmations + 1, pending.Time) : (card.Id, 1, time);
+
+            if (pending.Card?.Id == card.Id)
+            {
+                _pending[i] = (card, pending.Confirmations + 1, pending.FirstSeen, time, 0);
+            }
+            else
+            {
+                _pending[i] = (card, 1, time, time, 0);
+            }
+
             var choices = _slots[i];
-            if (_pending[i].Confirmations == 2 && (choices.Count == 0 || choices[^1].Id != card.Id))
-                choices.Add((card.Id, new(card.Name, card.Description, _pending[i].Time)));
+            if (_pending[i].Confirmations >= 2 && (choices.Count == 0 || choices[^1].Id != card.Id))
+            {
+                choices.Add((card.Id, new(card.Name, card.Description, _pending[i].FirstSeen)));
+            }
         }
     }
 
-    internal bool CanObserveSelection(double time) => _selected is null && time - _lastOfferFrame is > 0 and <= 0.7;
+    internal bool CanObserveSelection(double time) =>
+        _selected is null && _lastOfferFrame is { } last && time - last is > 0 and <= 1.6;
 
-    internal bool SelectionSettled(double time) => time - _selected?.OffsetSeconds >= 0.8;
+    internal bool SelectionSettled(double time) =>
+        _selected is { } picked && time - picked.OffsetSeconds >= 1.8;
+
+    internal bool IsActiveCandidate(TftAugmentCatalog.Card card, int? slotIndex, double time)
+    {
+        for (var i = 0; i < _slots.Length; i++)
+        {
+            if (slotIndex is 0 or 2 && i != slotIndex.Value) continue;
+            var choices = _slots[i];
+            if (choices.Count > 0 && choices[^1].Id == card.Id) return true;
+            var pending = _pending[i];
+            if (pending.Card?.Id == card.Id && pending.Confirmations >= 1 && time - pending.LastSeen <= 1.8)
+                return true;
+        }
+        return false;
+    }
 
     internal bool TrySelect(TftAugmentCatalog.Card? card, double time)
     {
-        if (card is null || !CanObserveSelection(time) ||
-            !_slots.Any(choices => choices.Count > 0 && choices[^1].Id == card.Id)) return false;
+        if (card is null || !CanObserveSelection(time)) return false;
+
+        var matchedSlot = -1;
+        for (var i = 0; i < _slots.Length; i++)
+        {
+            if (_slots[i].Count > 0 && _slots[i][^1].Id == card.Id)
+            {
+                matchedSlot = i;
+                break;
+            }
+        }
+
+        if (matchedSlot < 0)
+        {
+            for (var i = 0; i < _slots.Length; i++)
+            {
+                var pending = _pending[i];
+                if (pending.Card?.Id == card.Id && pending.Confirmations >= 1 && time - pending.LastSeen <= 1.8)
+                {
+                    if (_slots[i].Count == 0 || _slots[i][^1].Id != card.Id)
+                    {
+                        _slots[i].Add((card.Id, new(card.Name, card.Description, pending.FirstSeen)));
+                    }
+                    matchedSlot = i;
+                    break;
+                }
+            }
+        }
+
+        if (matchedSlot < 0) return false;
         _selected = new(card.Name, card.Description, time);
         return true;
+    }
+
+    internal bool ObserveSelectionEvidence(TftAugmentCatalog.Card? card, double time, bool fromText, double score)
+    {
+        if (card is null || !CanObserveSelection(time)) return false;
+        if (fromText) return TrySelect(card, time);
+        if (!IsActiveCandidate(card, slotIndex: null, time)) return false;
+
+        if (_iconVotes.TryGetValue(card.Id, out var existing))
+        {
+            var updated = (
+                Card: card,
+                Count: existing.Count + 1,
+                BestScore: Math.Max(existing.BestScore, score),
+                FirstTime: existing.FirstTime);
+            _iconVotes[card.Id] = updated;
+            if (score >= 0.44 || (updated.Count >= 2 && updated.BestScore >= 0.34))
+            {
+                return TrySelect(card, updated.FirstTime);
+            }
+        }
+        else
+        {
+            _iconVotes[card.Id] = (card, 1, score, time);
+            if (score >= 0.44)
+            {
+                return TrySelect(card, time);
+            }
+        }
+
+        return false;
+    }
+
+    internal void FinalizeSelection()
+    {
+        if (_selected is not null || _iconVotes.Count == 0) return;
+        var ranked = _iconVotes.Values
+            .OrderByDescending(v => v.Count)
+            .ThenByDescending(v => v.BestScore)
+            .ToArray();
+        var top = ranked[0];
+        if (top.BestScore < 0.36) return;
+        if (ranked.Length >= 2 && top.BestScore - ranked[1].BestScore < 0.06) return;
+
+        var commitTime = Math.Min(top.FirstTime, (_lastOfferFrame ?? top.FirstTime) + 1.6);
+        TrySelect(top.Card, commitTime);
     }
 
     internal TftAugmentRound GetResult() => new(stage, offsetSeconds,

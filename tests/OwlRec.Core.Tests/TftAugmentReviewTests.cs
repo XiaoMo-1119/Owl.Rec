@@ -1,4 +1,5 @@
 using OwlRec.Core.Games;
+using OwlRec.Core.Models;
 using Xunit;
 
 namespace OwlRec.Core.Tests;
@@ -30,5 +31,149 @@ public sealed class TftAugmentReviewTests
         Assert.Empty(round.Slots[1].Replacements);
         Assert.Empty(round.Slots[2].Replacements);
         Assert.Equal("Card D", round.Selected?.Name);
+    }
+
+    [Fact]
+    public void ToleratesBriefOcrFlickerWhileRejectingSingleFrameNoise()
+    {
+        var tracker = new TftAugmentRoundTracker("2-1", 1);
+        var left = new TftAugmentCatalog.Card("a", "Card A", null, "en_US");
+        var center = new TftAugmentCatalog.Card("b", "Card B", null, "en_US");
+        var right = new TftAugmentCatalog.Card("c", "Card C", null, "en_US");
+        var noise = new TftAugmentCatalog.Card("x", "Noise", null, "en_US");
+
+        tracker.ObserveOptions([left, center, right], 1.0);
+        tracker.ObserveOptions([null, center, right], 1.16);
+        tracker.ObserveOptions([left, center, right], 1.33);
+        tracker.ObserveOptions([noise, center, right], 1.50);
+        tracker.ObserveOptions([null, center, right], 1.66);
+
+        var round = tracker.GetResult();
+        Assert.Equal("Card A", round.Slots[0].Initial?.Name);
+        Assert.Equal(1.0, round.Slots[0].Initial?.OffsetSeconds);
+        Assert.Empty(round.Slots[0].Replacements);
+    }
+
+    [Fact]
+    public void PromotesPendingCardOnImmediatePickAfterReroll()
+    {
+        var tracker = new TftAugmentRoundTracker("3-2", 5);
+        var left = new TftAugmentCatalog.Card("a", "Card A", null, "en_US");
+        var center = new TftAugmentCatalog.Card("b", "Card B", null, "en_US");
+        var right = new TftAugmentCatalog.Card("c", "Card C", null, "en_US");
+        var rerolled = new TftAugmentCatalog.Card("d", "Fast Pick", null, "en_US");
+
+        tracker.ObserveOptions([left, center, right], 5.0);
+        tracker.ObserveOptions([left, center, right], 5.2);
+        tracker.ObserveOptions([left, center, rerolled], 6.0);
+
+        Assert.True(tracker.TrySelect(rerolled, 6.3));
+        var round = tracker.GetResult();
+        Assert.Equal("Card C", round.Slots[2].Initial?.Name);
+        Assert.Equal("Fast Pick", Assert.Single(round.Slots[2].Replacements).Name);
+        Assert.Equal("Fast Pick", round.Selected?.Name);
+    }
+
+    [Fact]
+    public void RequiresConsistentIconVotesAndClearsTentativeSelectionWhenOfferReappears()
+    {
+        var tracker = new TftAugmentRoundTracker("4-2", 10);
+        var left = new TftAugmentCatalog.Card("a", "Card A", null, "en_US");
+        var center = new TftAugmentCatalog.Card("b", "Card B", null, "en_US");
+        var right = new TftAugmentCatalog.Card("c", "Card C", null, "en_US");
+
+        tracker.ObserveOptions([left, center, right], 10.0);
+        tracker.ObserveOptions([left, center, right], 10.2);
+
+        // Weak single-frame icon hit does not commit immediately.
+        Assert.False(tracker.ObserveSelectionEvidence(left, 10.4, fromText: false, score: 0.36));
+        Assert.Null(tracker.GetResult().Selected);
+
+        // Re-opening/returning augment cards clears prior icon votes.
+        tracker.ObserveOptions([left, center, right], 10.6);
+
+        // Two consistent icon frames for right slot confirm selection.
+        Assert.False(tracker.ObserveSelectionEvidence(right, 10.8, fromText: false, score: 0.37));
+        Assert.True(tracker.ObserveSelectionEvidence(right, 11.0, fromText: false, score: 0.38));
+        Assert.Equal("Card C", tracker.GetResult().Selected?.Name);
+    }
+
+    [Fact]
+    public void MatchesChineseShortFuzzyMultiLineRomanAndCollidingCatalogCards()
+    {
+        var cards = new[]
+        {
+            new TftAugmentCatalog.Card("trade", "貿易區", "Desc", "zh_TW"),
+            new TftAugmentCatalog.Card("invest0", "投資", "Desc 0", "zh_TW"),
+            new TftAugmentCatalog.Card("invest1", "投資+", "Desc 1", "zh_TW"),
+            new TftAugmentCatalog.Card("invest2", "投資++", "Desc 2", "zh_TW"),
+            new TftAugmentCatalog.Card("uplink1", "Cybernetic Uplink I", "Desc 1", "en_US"),
+            new TftAugmentCatalog.Card("uplink2", "Cybernetic Uplink II", "Desc 2", "en_US"),
+            new TftAugmentCatalog.Card("uplink3", "Cybernetic Uplink III", "Desc 3", "en_US"),
+            new TftAugmentCatalog.Card("dup1", "Pumping Up!", "Desc A", "en_US"),
+            new TftAugmentCatalog.Card("dup2", "Pumping Up", "Desc B", "en_US"),
+            new TftAugmentCatalog.Card("long", "Prismatic Ticket", "Desc", "en_US")
+        };
+
+        var twCatalog = TftAugmentReviewer.BuildCatalog(cards.Where(c => c.Locale == "zh_TW"));
+        var enCatalog = TftAugmentReviewer.BuildCatalog(cards.Where(c => c.Locale == "en_US"));
+
+        // 3-char Chinese fuzzy match (1-char OCR substitution) + multi-line title with description noise.
+        Assert.Equal("trade", TftAugmentReviewer.MatchCardLines(["貿昜區", "每回合獲得免費刷新"], twCatalog)?.Id);
+
+        // Tier ambiguity guard: exact matches work, fuzzy guess between tier variants is rejected.
+        Assert.Equal("invest1", TftAugmentReviewer.MatchCardLines(["投資+"], twCatalog)?.Id);
+        Assert.Null(TftAugmentReviewer.MatchCardLines(["Cybernetic Uplink"], enCatalog));
+
+        // Roman numeral confusables ("11" / "ll" -> "II").
+        Assert.Equal("uplink2", TftAugmentReviewer.MatchCardLines(["Cybernetic Uplink 11"], enCatalog)?.Id);
+        Assert.Equal("uplink2", TftAugmentReviewer.MatchCardLines(["Cybernetic Uplink ll"], enCatalog)?.Id);
+
+        // 1-char insertion/deletion and longer 2-edit OCR tolerance.
+        Assert.Equal("long", TftAugmentReviewer.MatchCardLines(["Prismatic Tickt"], enCatalog)?.Id);
+        Assert.Equal("long", TftAugmentReviewer.MatchCardLines(["Prsmatic Tickt"], enCatalog)?.Id);
+
+        // Colliding normalized names ("Pumping Up!" vs "Pumping Up") are retained instead of dropped.
+        var dupMatch = TftAugmentReviewer.MatchCardLines(["Pumping Up"], enCatalog);
+        Assert.NotNull(dupMatch);
+        Assert.Equal("name:pumpingup", dupMatch!.Id);
+    }
+
+    [Fact]
+    public void RecognizesHeadingVariants()
+    {
+        Assert.True(TftAugmentReviewer.IsHeading("選一個"));
+        Assert.True(TftAugmentReviewer.IsHeading("選 一個!"));
+        Assert.True(TftAugmentReviewer.IsHeading("选一个"));
+        Assert.True(TftAugmentReviewer.IsHeading("選擇增幅裝置"));
+        Assert.True(TftAugmentReviewer.IsHeading("Choose One"));
+        Assert.True(TftAugmentReviewer.IsHeading("Cho0se One"));
+        Assert.False(TftAugmentReviewer.IsHeading("Stage 2-1"));
+    }
+
+    [Fact]
+    public void DiscoversExplicitGenericAndNeighborInterpolatedAnchors()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var clip = new ClipRecord
+        {
+            GameId = "tft",
+            DurationSeconds = 500,
+            Events =
+            [
+                new TimelineEvent("1", "c", TimelineEventType.Objective, "增幅裝置 (Stage 2-1)", 60, now),
+                new TimelineEvent("2", "c", TimelineEventType.Objective, "Stage 3-1", 180, now),
+                new TimelineEvent("3", "c", TimelineEventType.Objective, "Stage 3-3", 260, now),
+                new TimelineEvent("4", "c", TimelineEventType.Objective, "Stage 4-1", 320, now),
+                new TimelineEvent("5", "c", TimelineEventType.Objective, "增幅裝置", 360, now),
+                new TimelineEvent("6", "c", TimelineEventType.Objective, "Stage 4-3", 410, now)
+            ]
+        };
+
+        var anchors = TftAugmentReviewer.BuildAnchors(clip);
+        Assert.Equal(3, anchors.Count);
+        Assert.Contains(anchors, a => a.Stage == "2-1" && a.IsExplicit);
+        Assert.Contains(anchors, a => a.Stage == "3-2" && !a.IsExplicit && a.ScanStart == 180 && a.ScanEnd == 260);
+        Assert.Contains(anchors, a => a.Stage == "4-2" && !a.IsExplicit && Math.Abs(a.EventOffsetSeconds - 360) < 0.01);
     }
 }
