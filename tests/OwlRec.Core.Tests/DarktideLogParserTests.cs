@@ -5,6 +5,34 @@ namespace OwlRec.Core.Tests;
 
 public sealed class DarktideLogParserTests
 {
+    [Fact]
+    public void ResolvesOnlyTheSelectedLocalCharactersClass()
+    {
+        const string self = "b01f3648-e1b2-43ee-9131-15bc0adc2139";
+        const string other = "a494cdd5-917d-456f-a1e1-317c04ffbe54";
+        const string settings = """
+            known_characters = {
+              { archetype = "psyker", character_id = "a494cdd5-917d-456f-a1e1-317c04ffbe54" },
+              { character_id = "b01f3648-e1b2-43ee-9131-15bc0adc2139", archetype = "dauntless" },
+              { character_id = "b01f3648-e1b2-43ee-9131-15bc0adc2139", archetype = "dauntless" },
+            }
+            """;
+        var character = new DarktideLocalCharacter();
+        character.ObserveLogLine($"[Party] Starting the game with selected character {other}");
+        Assert.Null(character.SelectedId);
+        character.ObserveLogLine($"[Lua] INFO [StateMainMenu] Starting the game with selected character {self}");
+        Assert.Equal(self, character.SelectedId);
+        Assert.Equal("dauntless", DarktideLocalCharacter.FindArchetype(settings, character.SelectedId!));
+        Assert.Null(DarktideLocalCharacter.FindArchetype(settings +
+            $"{{ character_id = \"{self}\", archetype = \"ogryn\" }}", self));
+        Assert.Null(DarktideLocalCharacter.FindArchetype($"{{ character_id = \"{self}\" }} {{ archetype = \"psyker\" }}", self));
+
+        character.ObserveLogLine($"[StateMainMenu] Rejoining the game with selected character {other}");
+        Assert.Equal("psyker", DarktideLocalCharacter.FindArchetype(settings, character.SelectedId!));
+        character.Reset();
+        Assert.Null(character.SelectedId);
+    }
+
     [Theory]
     [InlineData("true", "Win")]
     [InlineData("false", "Lose")]

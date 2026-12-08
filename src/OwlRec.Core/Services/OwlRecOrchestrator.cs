@@ -3197,6 +3197,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 {
                     "riot_valorant" => _valorantIntegration.CharacterName,
                     "apex_legends" => _apexIntegration.CharacterName,
+                    "darktide" when clip.ClipType == ClipType.ManualReplay || metadata.RecordingMode == RecordingMode.ManualOnly
+                        => _darktideIntegration.CurrentArchetype,
                     _ => null,
                 };
             }

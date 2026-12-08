@@ -3,6 +3,7 @@ import { AlertTriangle } from 'lucide-react';
 import { version as buildVersion } from '../package.json';
 import { useSelectionExports } from './utils/useSelectionExports';
 import { withExportCounts } from './utils/eventLabels';
+import { getCharacterDisplayName } from './utils/characterPortraits';
 import { api, bridge } from './api/bridge';
 import { CloseConfirmModal } from './components/CloseConfirmModal';
 import { DisclaimerModal } from './components/DisclaimerModal';
@@ -427,6 +428,7 @@ function MainApp() {
           clip.gameName,
           clip.metadata?.championName ?? '',
           clip.metadata?.characterName ?? '',
+          getCharacterDisplayName(clip.gameId, clip.metadata?.characterName, settings?.language ?? 'zh-TW') ?? '',
           clip.metadata?.missionName ?? '',
           clip.metadata?.gameMode ?? '',
           clip.metadata?.result ?? '',
@@ -439,7 +441,7 @@ function MainApp() {
 
       return true;
     });
-  }, [allKnownClips, trashedClips, selectedGame, selectedType, searchQuery]);
+  }, [allKnownClips, trashedClips, selectedGame, selectedType, searchQuery, settings?.language]);
 
   const handleSaveSettings = useCallback(
     async (nextOrUpdater: AppSettings | ((prev: AppSettings) => AppSettings)) => {

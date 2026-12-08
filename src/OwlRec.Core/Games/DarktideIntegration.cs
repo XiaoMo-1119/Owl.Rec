@@ -194,15 +194,27 @@ public sealed class DarktideIntegration : IGameIntegration
 {
     private readonly DarktidePatternConfig _config;
     private readonly DarktideLogParser _parser;
+    private readonly DarktideLocalCharacter _character = new();
     private readonly List<DarktideDiagnosticEntry> _diagnostics = [];
     private readonly object _diagGate = new();
 
     private CancellationTokenSource? _cts;
     private Task? _tailTask;
     private string? _activeLogFile;
+    private sealed record MissionCharacter(string? Id, string? Archetype = null);
+    private volatile MissionCharacter? _missionCharacter;
 
     public string GameId => "darktide";
     public string? ActiveLogFile => _activeLogFile;
+    internal string? CurrentArchetype => _missionCharacter is { } mission
+        ? ResolveMissionArchetype(mission)
+        : DarktideLocalCharacter.ReadArchetype(CharacterSettingsPath, _character.SelectedId);
+
+    private static string CharacterSettingsPath =>
+        Path.Combine(Path.GetDirectoryName(GetDefaultConsoleLogsDirectory())!, "user_settings.config");
+
+    private static string? ResolveMissionArchetype(MissionCharacter? mission) =>
+        mission?.Archetype ?? DarktideLocalCharacter.ReadArchetype(CharacterSettingsPath, mission?.Id);
 
     public event Action<MatchInfo>? MatchStarted;
     public event Action<MatchResultInfo>? MatchEnded;
@@ -258,6 +270,8 @@ public sealed class DarktideIntegration : IGameIntegration
         using var process = Process.GetProcessById(processId);
         var startedUtc = process.StartTime.ToUniversalTime();
         _parser.Reset();
+        _character.Reset();
+        _missionCharacter = null;
         _activeLogFile = null;
         _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var token = _cts.Token;
@@ -284,6 +298,7 @@ public sealed class DarktideIntegration : IGameIntegration
             var meta = new ClipMetadata
             {
                 MissionName = _parser.CurrentMissionName,
+                CharacterName = CurrentArchetype,
                 Outcome = _parser.LastOutcome,
                 Result = _parser.LastOutcome
             };
@@ -325,8 +340,11 @@ public sealed class DarktideIntegration : IGameIntegration
                         string? line;
                         while ((line = await sr.ReadLineAsync(ct)) is not null)
                         {
+                            _character.ObserveLogLine(line);
                             var outcome = _parser.ProcessLine(line);
+                            if (outcome.IsMissionStart) _missionCharacter = new(_character.SelectedId);
                             if (!bootstrap) HandleParsedLine(line, outcome);
+                            if (outcome.IsMissionEnd) _missionCharacter = null;
                         }
                         offset = fs.Position;
                         if (bootstrap)
@@ -374,7 +392,9 @@ public sealed class DarktideIntegration : IGameIntegration
 
         if (outcome.IsMissionStart)
         {
-            var meta = new ClipMetadata { MissionName = outcome.MissionName };
+            var archetype = ResolveMissionArchetype(_missionCharacter);
+            if (_missionCharacter is { } mission) _missionCharacter = mission with { Archetype = archetype };
+            var meta = new ClipMetadata { MissionName = outcome.MissionName, CharacterName = archetype };
             MatchStarted?.Invoke(new MatchInfo(GameId, "戰鎚 40K：黑潮", BuildTitle(meta), meta, now));
         }
         else if (outcome.IsMissionEnd)
@@ -382,6 +402,7 @@ public sealed class DarktideIntegration : IGameIntegration
             var meta = new ClipMetadata
             {
                 MissionName = outcome.MissionName,
+                CharacterName = ResolveMissionArchetype(_missionCharacter),
                 Outcome = outcome.Outcome,
                 Result = outcome.Outcome
             };

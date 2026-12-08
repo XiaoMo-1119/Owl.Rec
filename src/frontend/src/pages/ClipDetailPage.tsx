@@ -476,7 +476,7 @@ export function ClipDetailPage({
             {t('clip.back')}
           </button>
 
-          {(clip.gameId === 'lol' || clip.gameId === 'riot_valorant' || clip.gameId === 'apex_legends') && (
+          {(clip.gameId === 'lol' || clip.gameId === 'riot_valorant' || clip.gameId === 'apex_legends' || clip.gameId === 'darktide') && (
             <ClipPortrait clip={clip} className="w-8 h-8 shrink-0" gameIconSize={21} />
           )}
 
@@ -739,7 +739,7 @@ export function ClipDetailPage({
               )}
               {characterName && (
                 <>
-                  <span className="text-[#9B9C9E]">{t('clip.character')}</span>
+                  <span className="text-[#9B9C9E]">{t(clip.gameId === 'darktide' ? 'clip.characterClass' : 'clip.character')}</span>
                   <span className="text-right text-white">{characterName}</span>
                 </>
               )}
