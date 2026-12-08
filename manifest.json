@@ -1,5 +1,5 @@
 {
-  "version": "2.8.5",
+  "version": "2.8.6",
   "baseUrl": "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/payload/",
   "files": [
     {
@@ -215,22 +215,22 @@
     {
       "path": "OwlRec.Core.dll",
       "size": 692224,
-      "sha256": "5F686A594B8095768F704D3980049AE4CA505F6F9A2B6ACEF2C316A754B5B565"
+      "sha256": "FD790348574B435105A57071517D51C964D0DBE4B8B457675D7B5A4A9B0BBA22"
     },
     {
       "path": "OwlRec.deps.json",
       "size": 52721,
-      "sha256": "34F779A32693387F534CAA9497FFBB013E97BD6F2E4B7B16CCF0CE051EFDABE5"
+      "sha256": "DA6A1B7EC338AD2F5508DC4A76B2ABDBDA4B4070EAE63B34E9E8F674FC108349"
     },
     {
       "path": "OwlRec.dll",
       "size": 332800,
-      "sha256": "959899623C1FE0E6E51C2006870048450B9F378C49CD61CBA9A98C1C1AF4293F"
+      "sha256": "C4100BB4D15D1984DBF922BDBB70A899D1B5C73561162A575ECD64D80B149D4F"
     },
     {
       "path": "OwlRec.exe",
       "size": 224256,
-      "sha256": "A7120771301B863D859D686ED7D6036FFFFDFAAB83B58D178A1584814C2F4B49"
+      "sha256": "A07E6C49B3CBC402F3874DAA7261610E48DC6B752E7A93E73145BAF39FC75B0F"
     },
     {
       "path": "OwlRec.runtimeconfig.json",
@@ -1370,7 +1370,7 @@
     {
       "path": "wwwroot/index.html",
       "size": 1012,
-      "sha256": "4520CEEF115192E144670D62BD3F701E539C2E524B079414D9D5C9A9E909CBDE"
+      "sha256": "E1394523AD889EFFB31A994745BA97EDE86F32467448667BF54A0A8499812C27"
     },
     {
       "path": "wwwroot/owlrec-logo.png",
@@ -1378,14 +1378,14 @@
       "sha256": "93EE7622B008677A610BFE63ACE41ABB37648DE7FADE0731D58192548B6F7D98"
     },
     {
-      "path": "wwwroot/assets/index-cCJTkDqa.js",
-      "size": 593900,
-      "sha256": "6C2C98C51173DF57EBADD70DC5BF13676BECC1A102EC222AFD77B6718E5606E7"
-    },
-    {
       "path": "wwwroot/assets/index-CQFn8ojg.css",
       "size": 94637,
       "sha256": "D28AD00C5D4EBBFE3FBC851FD431988A7304FF48606E7BBD03557539A43E374F"
+    },
+    {
+      "path": "wwwroot/assets/index-CXFpushd.js",
+      "size": 593955,
+      "sha256": "4D152F827F3E512DC04F634448B3736BED344B8761C4B420139DF95EB42E595E"
     },
     {
       "path": "zh-Hans/Microsoft.VisualBasic.Forms.resources.dll",
