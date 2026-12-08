@@ -172,7 +172,7 @@ public sealed class LeagueEventParser
                                 2 => "雙殺",
                                 3 => "三殺",
                                 4 => "四殺",
-                                >= 5 => "五殺 PENTA",
+                                5 => "五殺 PENTA",
                                 _ => $"{streak} 連殺"
                             };
                             newEvents.Add(new DetectedGameEvent("lol", TimelineEventType.Multikill, label, eventTimestamp, metadata, eventGameTime));

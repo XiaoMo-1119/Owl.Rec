@@ -297,14 +297,14 @@ function MatchRow({
         {/* Event Icons Cluster */}
         <div className="match-events" title={eventSummary}>
           {groupedEvents.slice(0, 8).map(({ sample, count }, index) => {
-            const visual = getEventVisual(sample.eventType, sample.label);
+            const visual = getEventVisual(sample.eventType, sample.label, clip.gameId);
             return (
               <span
                 key={`${sample.id}_${sample.eventType}`}
                 className={`match-event inline-flex items-center justify-center gap-0.5 rounded border text-[10px] font-mono-stats ${visual.bgClass} ${visual.textClass} ${visual.borderClass}`}
                 title={eventLabels[index]}
               >
-                <EventIcon eventType={sample.eventType} label={sample.label} size={11} />
+                <EventIcon eventType={sample.eventType} label={sample.label} size={11} gameId={clip.gameId} />
                 {count > 99 ? '99+' : count > 1 ? `x${count}` : visual.badgeText ?? ''}
               </span>
             );

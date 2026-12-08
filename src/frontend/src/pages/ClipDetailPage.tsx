@@ -579,6 +579,7 @@ export function ClipDetailPage({
           />
 
           <EventTimeline
+            gameId={clip.gameId}
             duration={playerDuration}
             currentTime={playerTime}
             trimStart={session ? session.trim?.start ?? 0 : trimStart}
@@ -809,7 +810,7 @@ export function ClipDetailPage({
                   const gameTime = visibleMatchTimeline ? matchEventTime(visibleMatchTimeline, ev) : undefined;
                   const segment = visibleMatchTimeline && gameTime != null ? segmentAt(visibleMatchTimeline, gameTime) : undefined;
                   if (visibleMatchTimeline && !segment) return null;
-                  const visual = getEventVisual(ev.eventType, ev.label);
+                  const visual = getEventVisual(ev.eventType, ev.label, clip.gameId);
                   return (
                     <button
                       key={ev.id}
@@ -820,7 +821,7 @@ export function ClipDetailPage({
                       className="btn-press dpm-glass w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md hover:bg-white/[0.07] text-left cursor-pointer"
                     >
                       <span className={`inline-flex items-center gap-1.5 text-xs font-medium min-w-0 ${visual.textClass}`}>
-                        <EventIcon eventType={ev.eventType} label={ev.label} size={13} />
+                        <EventIcon eventType={ev.eventType} label={ev.label} size={13} gameId={clip.gameId} />
                         <span className="text-white truncate">{formatEventLabel(ev.label, language)}</span>
                       </span>
                       <span className="text-[11px] font-mono-stats text-[#82DBF7]">

@@ -130,6 +130,16 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         _darktideIntegration = new DarktideIntegration(_paths.DarktidePatternsPath);
         _gameDetector = new GameDetectionManager(_monitorLocator, () => _settings);
 
+        _recorder.AudioIsolationUnavailable += () =>
+        {
+            var (title, detail) = _settings.Language switch
+            {
+                "en" => ("Some audio sources are unavailable", "Recording continues. Sources that could not be isolated are silent."),
+                "zh-CN" => ("部分音频来源无法使用", "录制会继续。无法隔离的来源将保持静音。"),
+                _ => ("部分音訊來源無法使用", "錄影會繼續。無法隔離的來源會保持靜音。"),
+            };
+            ToastRequested?.Invoke(new ToastNotificationEvent(title, detail, "info"));
+        };
         _recorder.RecorderError += msg =>
         {
             _lastError = msg;

@@ -284,8 +284,29 @@ public class SettingsAndAudioTests
     [Fact]
     public void ProcessLoopbackCapture_ComStructSizesMatchWin64Abi()
     {
-        Assert.Equal(16, Marshal.SizeOf<ProcessLoopbackCapture.AUDIOCLIENT_ACTIVATION_PARAMS>());
+        Assert.Equal(12, Marshal.SizeOf<ProcessLoopbackCapture.AUDIOCLIENT_ACTIVATION_PARAMS>());
         Assert.Equal(24, Marshal.SizeOf<ProcessLoopbackCapture.PROPVARIANT>());
+    }
+
+    [Fact]
+    public async Task GameOnlyAudio_WithoutTargetWritesSilence()
+    {
+        await using var mixer = new WasapiAudioPipeMixer();
+        mixer.Start(new AudioSettings
+        {
+            CaptureSystemAudio = true,
+            CaptureGameAudioOnly = true,
+            CaptureMicrophone = false,
+        });
+
+        Assert.NotNull(mixer.SystemPipePath);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var pipe = new System.IO.Pipes.NamedPipeClientStream(".", Path.GetFileName(mixer.SystemPipePath),
+            System.IO.Pipes.PipeDirection.In, System.IO.Pipes.PipeOptions.Asynchronous);
+        await pipe.ConnectAsync(timeout.Token);
+        var pcm = new byte[3840];
+        await pipe.ReadExactlyAsync(pcm, timeout.Token);
+        Assert.All(pcm, sample => Assert.Equal((byte)0, sample));
     }
 
     [Fact]

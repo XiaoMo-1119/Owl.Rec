@@ -8,6 +8,7 @@ import { matchEventTime, segmentAt, type MatchSegment, type MatchTimeline } from
 import { EventIcon, getEventVisual } from './EventIcon';
 
 interface EventTimelineProps {
+  gameId?: string;
   duration: number;
   currentTime: number;
   trimStart: number;
@@ -41,6 +42,7 @@ function formatRulerTick(seconds: number): string {
 }
 
 export function EventTimeline({
+  gameId,
   duration,
   currentTime,
   trimStart,
@@ -370,10 +372,12 @@ export function EventTimeline({
             const time = eventPosition(ev);
             if (time == null) return null;
             const leftPct = toPercent(time);
-            const visual = getEventVisual(ev.eventType, ev.label);
+            const visual = getEventVisual(ev.eventType, ev.label, gameId);
             return (
               <button
                 key={ev.id}
+                type="button"
+                aria-label={formatEventLabel(ev.label, language)}
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -382,9 +386,11 @@ export function EventTimeline({
                 onMouseEnter={() => handleMarkerEnter(ev)}
                 onMouseLeave={handleMarkerLeave}
                 style={{ left: `${leftPct}%`, color: visual.color }}
-                className="btn-press group/ev absolute top-1/2 -ml-2.5 -mt-2.5 w-5 h-5 rounded flex items-center justify-center bg-[#131619]/90 hover:bg-[#1E232B] border border-white/[0.12] shadow cursor-pointer z-25"
+                className={`absolute top-1/2 -ml-2.5 -mt-2.5 w-5 h-5 rounded flex items-center justify-center cursor-pointer z-25 ${
+                  gameId === 'lol' ? 'hover:z-30' : 'btn-press bg-[#131619]/90 hover:bg-[#1E232B] border border-white/[0.12] shadow'
+                }`}
               >
-                <EventIcon eventType={ev.eventType} label={ev.label} size={12} />
+                <EventIcon eventType={ev.eventType} label={ev.label} size={12} gameId={gameId} />
               </button>
             );
           })}
@@ -397,8 +403,8 @@ export function EventTimeline({
                 instantTooltip ? 'duration-0' : 'transition-opacity duration-100'
               }`}
             >
-              <span style={{ color: getEventVisual(hoveredEvent.eventType, hoveredEvent.label).color }} className="shrink-0">
-                <EventIcon eventType={hoveredEvent.eventType} label={hoveredEvent.label} size={12} />
+              <span style={{ color: getEventVisual(hoveredEvent.eventType, hoveredEvent.label, gameId).color }} className="shrink-0">
+                <EventIcon eventType={hoveredEvent.eventType} label={hoveredEvent.label} size={12} gameId={gameId} />
               </span>
               <span className="truncate">{formatEventLabel(hoveredEvent.label, language)}</span>
               <span className="font-mono-stats text-[#82DBF7] shrink-0">

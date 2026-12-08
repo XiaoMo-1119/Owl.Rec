@@ -13,7 +13,7 @@ namespace OwlRec.Core.Capture;
 /// and paces fixed 20ms frames (padding silence zeros when WASAPI callbacks pause) into Windows Named Pipes.
 /// In SingleMixed mode, mixes system + mic in C# into ONE Named Pipe so FFmpeg requires zero audio filtergraph.
 /// </summary>
-public sealed class WasapiAudioPipeMixer : IAsyncDisposable
+public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? onIsolationUnavailable = null) : IAsyncDisposable
 {
     public const int SampleRate = 48000;
     public const int Channels = 2;
@@ -25,6 +25,9 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
     private static readonly string[] DiscordProcessNames = ["Discord", "DiscordPTB", "DiscordCanary"];
 
     private readonly List<IAsyncDisposable> _pipelines = [];
+    private PacedPipeWriter? _systemWriter;
+    private AudioSettings? _systemSettings;
+    private int? _targetProcessId;
     private bool _timerPeriodAcquired;
     private bool _disposed;
 
@@ -164,105 +167,76 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
             _timerPeriodAcquired = true;
         }
 
-        if (settings.TrackMode == AudioTrackMode.SingleMixed &&
-            settings.CaptureSystemAudio &&
-            settings.CaptureMicrophone)
-        {
-            var sysSources = TryCreateSystemAudioSources(settings, targetProcessId);
-            var micSrc = AudioSourceStream.TryCreateMicrophone(settings.MicrophoneDeviceId, (float)settings.MicrophoneVolume);
-
-            if (sysSources.Count > 0 && micSrc is not null)
-            {
-                var pipeName = $"owlrec_mix_{Guid.NewGuid():N}";
-                var mixedSources = new List<AudioSourceStream>(sysSources.Count + 1);
-                mixedSources.AddRange(sysSources);
-                mixedSources.Add(micSrc);
-                var mixedPipe = new PacedPipeWriter(pipeName, mixedSources);
-                _pipelines.Add(mixedPipe);
-                SystemPipePath = $@"\\.\pipe\{pipeName}";
-                MicPipePath = null;
-                return;
-            }
-
-            // Graceful fallback if only one side initialized cleanly
-            if (sysSources.Count > 0)
-            {
-                var pipeName = $"owlrec_sys_{Guid.NewGuid():N}";
-                _pipelines.Add(new PacedPipeWriter(pipeName, sysSources));
-                SystemPipePath = $@"\\.\pipe\{pipeName}";
-                MicPipePath = null;
-                return;
-            }
-
-            if (micSrc is not null)
-            {
-                var pipeName = $"owlrec_mic_{Guid.NewGuid():N}";
-                _pipelines.Add(new PacedPipeWriter(pipeName, [micSrc]));
-                SystemPipePath = null;
-                MicPipePath = $@"\\.\pipe\{pipeName}";
-                return;
-            }
-
-            return;
-        }
-
+        var mic = settings.CaptureMicrophone
+            ? AudioSourceStream.TryCreateMicrophone(settings.MicrophoneDeviceId, (float)settings.MicrophoneVolume)
+            : null;
         if (settings.CaptureSystemAudio)
         {
-            var sysSources = TryCreateSystemAudioSources(settings, targetProcessId);
-            if (sysSources.Count > 0)
-            {
-                var pipeName = $"owlrec_sys_{Guid.NewGuid():N}";
-                _pipelines.Add(new PacedPipeWriter(pipeName, sysSources));
-                SystemPipePath = $@"\\.\pipe\{pipeName}";
-            }
+            _targetProcessId = targetProcessId;
+            _systemSettings = settings;
+            var pipeName = $"owlrec_sys_{Guid.NewGuid():N}";
+            var mixed = settings.TrackMode == AudioTrackMode.SingleMixed;
+            _systemWriter = new PacedPipeWriter(pipeName, CreateSystemAudioSources(settings), mixed ? mic : null);
+            _pipelines.Add(_systemWriter);
+            SystemPipePath = $@"\\.\pipe\{pipeName}";
+            if (mixed) return;
         }
 
-        if (settings.CaptureMicrophone)
+        if (mic is not null)
         {
-            var micSrc = AudioSourceStream.TryCreateMicrophone(settings.MicrophoneDeviceId, (float)settings.MicrophoneVolume);
-            if (micSrc is not null)
-            {
-                var pipeName = $"owlrec_mic_{Guid.NewGuid():N}";
-                _pipelines.Add(new PacedPipeWriter(pipeName, [micSrc]));
-                MicPipePath = $@"\\.\pipe\{pipeName}";
-            }
+            var pipeName = $"owlrec_mic_{Guid.NewGuid():N}";
+            _pipelines.Add(new PacedPipeWriter(pipeName, [], mic));
+            MicPipePath = $@"\\.\pipe\{pipeName}";
         }
     }
 
-    private static List<AudioSourceStream> TryCreateSystemAudioSources(AudioSettings settings, int? targetProcessId)
+    internal void ApplySystemAudioSettings(AudioSettings settings)
+    {
+        if (_systemWriter is not { } writer || _systemSettings is not { } previous ||
+            (previous.CaptureSystemAudio == settings.CaptureSystemAudio &&
+             previous.CaptureGameAudioOnly == settings.CaptureGameAudioOnly &&
+             previous.CaptureGameAndDiscordAudio == settings.CaptureGameAndDiscordAudio)) return;
+
+        // Drop the old playback buffer before opening the new source. Keep the same
+        // pipe so the video, existing replay segments, and microphone continue.
+        writer.ReplaceSystemSources([]);
+        _systemSettings = settings;
+        if (settings.CaptureSystemAudio) writer.ReplaceSystemSources(CreateSystemAudioSources(settings));
+    }
+
+    private List<AudioSourceStream> CreateSystemAudioSources(AudioSettings settings)
     {
         var volume = (float)settings.SystemVolume;
         var isolateGame = settings.CaptureGameAudioOnly || settings.CaptureGameAndDiscordAudio;
 
-        if (isolateGame && targetProcessId is > 0)
+        if (!isolateGame)
         {
-            var gameLoopback = ProcessLoopbackCapture.TryCreate(targetProcessId.Value);
-            if (gameLoopback is not null)
+            var device = AudioSourceStream.TryCreateDeviceLoopback(settings.SystemDeviceId, volume);
+            return device is null ? [] : [device];
+        }
+
+        var processIds = settings.CaptureGameAndDiscordAudio
+            ? ResolveRootProcessIdsByNames(DiscordProcessNames)
+            : [];
+        if (_targetProcessId is int gamePid && gamePid > 0 && !processIds.Contains(gamePid)) processIds.Insert(0, gamePid);
+
+        var sources = new List<AudioSourceStream>(processIds.Count);
+        foreach (var pid in processIds)
+        {
+            if (ProcessLoopbackCapture.TryCreate(pid, trace) is not { } capture) continue;
+            try
             {
-                var sources = new List<AudioSourceStream>
-                {
-                    AudioSourceStream.FromCapture(gameLoopback, volume)
-                };
-
-                if (settings.CaptureGameAndDiscordAudio)
-                {
-                    foreach (var discordPid in ResolveRootProcessIdsByNames(DiscordProcessNames))
-                    {
-                        if (discordPid == targetProcessId.Value) continue;
-                        var discordLoopback = ProcessLoopbackCapture.TryCreate(discordPid);
-                        if (discordLoopback is not null)
-                        {
-                            sources.Add(AudioSourceStream.FromCapture(discordLoopback, volume));
-                        }
-                    }
-                }
-
-                return sources;
+                sources.Add(AudioSourceStream.FromCapture(capture, volume));
+            }
+            catch (Exception ex)
+            {
+                capture.Dispose();
+                trace?.Invoke($"Process audio start failed for PID {pid}: 0x{ex.HResult:X8}");
             }
         }
 
-        var fallback = AudioSourceStream.TryCreateDeviceLoopback(settings.SystemDeviceId, volume);
-        return fallback is not null ? [fallback] : [];
+        if (sources.Count < processIds.Count) onIsolationUnavailable?.Invoke();
+        return sources;
     }
 
     public async ValueTask DisposeAsync()
@@ -427,14 +401,17 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
 
     private sealed class PacedPipeWriter : IAsyncDisposable
     {
-        private readonly List<AudioSourceStream> _sources;
+        private List<AudioSourceStream> _systemSources;
+        private readonly AudioSourceStream? _micSource;
+        private readonly object _sourcesGate = new();
         private readonly NamedPipeServerStream _pipeServer;
         private readonly CancellationTokenSource _cts = new();
         private readonly Task _pumpTask;
 
-        public PacedPipeWriter(string pipeName, List<AudioSourceStream> sources)
+        public PacedPipeWriter(string pipeName, List<AudioSourceStream> systemSources, AudioSourceStream? micSource)
         {
-            _sources = sources;
+            _systemSources = systemSources;
+            _micSource = micSource;
             _pipeServer = new NamedPipeServerStream(
                 pipeName,
                 PipeDirection.Out,
@@ -443,6 +420,17 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
                 PipeOptions.Asynchronous);
 
             _pumpTask = Task.Factory.StartNew(PumpLoopAsync, TaskCreationOptions.LongRunning).Unwrap();
+        }
+
+        public void ReplaceSystemSources(List<AudioSourceStream> sources)
+        {
+            List<AudioSourceStream> previous;
+            lock (_sourcesGate)
+            {
+                previous = _systemSources;
+                _systemSources = sources;
+            }
+            foreach (var source in previous) source.Dispose();
         }
 
         private async Task PumpLoopAsync()
@@ -484,15 +472,11 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
                 Array.Clear(mixBuf);
                 var maxRead = 0;
 
-                foreach (var src in _sources)
+                lock (_sourcesGate)
                 {
-                    var read = src.ReadScaledSamples(srcBuf, SamplesPerFrame);
-                    if (read > maxRead) maxRead = read;
-                    for (var i = 0; i < read; i++)
-                    {
-                        mixBuf[i] += srcBuf[i];
-                    }
+                    foreach (var source in _systemSources) Mix(source);
                 }
+                if (_micSource is not null) Mix(_micSource);
 
                 if (maxRead > 0)
                 {
@@ -517,16 +501,20 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
                 {
                     break;
                 }
+
+                void Mix(AudioSourceStream source)
+                {
+                    var read = source.ReadScaledSamples(srcBuf, SamplesPerFrame);
+                    maxRead = Math.Max(maxRead, read);
+                    for (var i = 0; i < read; i++) mixBuf[i] += srcBuf[i];
+                }
             }
         }
 
         public async ValueTask DisposeAsync()
         {
             _cts.Cancel();
-            foreach (var src in _sources)
-            {
-                src.Dispose();
-            }
+            ReplaceSystemSources([]);
             try { _pipeServer.Dispose(); } catch { }
 
             try
@@ -538,6 +526,7 @@ public sealed class WasapiAudioPipeMixer : IAsyncDisposable
                 // Ignore timeout on shutdown.
             }
 
+            _micSource?.Dispose();
             _cts.Dispose();
         }
     }

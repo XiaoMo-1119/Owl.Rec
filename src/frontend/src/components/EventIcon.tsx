@@ -62,7 +62,7 @@ export interface EventVisual {
     | 'custom';
 }
 
-export function getEventVisual(eventType: TimelineEventType, label = ''): EventVisual {
+export function getEventVisual(eventType: TimelineEventType, label = '', gameId?: string): EventVisual {
   const lower = label.toLowerCase();
 
   // TFT & Match Objective specialization
@@ -251,6 +251,15 @@ export function getEventVisual(eventType: TimelineEventType, label = ''): EventV
         borderClass: 'border-emerald-500/35',
       };
     case 'Multikill': {
+      if (gameId === 'lol') {
+        return {
+          kind: 'multikill',
+          color: '#22C55E',
+          bgClass: 'bg-emerald-500/15',
+          textClass: 'text-emerald-300',
+          borderClass: 'border-emerald-500/35',
+        };
+      }
       if (label.includes('星') || label.includes('★')) {
         const starBadge = label.includes('三') || label.includes('3') ? '3★' : '2★';
         return {
@@ -366,10 +375,29 @@ interface EventIconProps {
   label?: string;
   size?: number;
   className?: string;
+  gameId?: string;
 }
 
-export function EventIcon({ eventType, label = '', size = 13, className = '' }: EventIconProps) {
-  const visual = getEventVisual(eventType, label);
+function leagueMultikillCount(label: string): string {
+  const count = label.match(/\b([1-9]\d*)\s*(?:連殺|连杀|殺|杀|[- ]?kills?\b|x\b)/i)?.[1];
+  if (count) return count;
+  if (/五|penta/i.test(label)) return '5';
+  if (/四|quadra/i.test(label)) return '4';
+  if (/三|triple/i.test(label)) return '3';
+  return '2';
+}
+
+export function EventIcon({ eventType, label = '', size = 13, className = '', gameId }: EventIconProps) {
+  const visual = getEventVisual(eventType, label, gameId);
+
+  if (visual.kind === 'multikill' && gameId === 'lol') {
+    return (
+      <span aria-hidden="true" style={{ width: size, height: size, fontSize: size }}
+        className={`inline-flex shrink-0 items-center justify-center font-mono-stats font-bold leading-none ${className}`}>
+        {leagueMultikillCount(label)}
+      </span>
+    );
+  }
 
   if (visual.kind === 'dragon') {
     return (

@@ -51,9 +51,14 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     internal (int PreRoll, int PostRoll) MinimumHighlightRoll { get; set; }
     public double CurrentBufferedSeconds => IsRunning ? _ringBuffer.GetCurrentBufferedSeconds(DateTimeOffset.UtcNow) : 0;
 
-    public void UpdateLiveSettings(AppSettings settings) => _settings = settings;
+    public void UpdateLiveSettings(AppSettings settings)
+    {
+        _settings = settings;
+        _audioMixer?.ApplySystemAudioSettings(settings.Audio);
+    }
 
     public event Action<string>? RecorderError;
+    public event Action? AudioIsolationUnavailable;
 
     public UnifiedSegmentRecorder(AppPaths paths, MonitorLocator monitorLocator)
     {
@@ -192,7 +197,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             _wgcCapture.CaptureStopped += msg => RecorderError?.Invoke(msg);
         }
 
-        _audioMixer = new WasapiAudioPipeMixer();
+        _audioMixer = new WasapiAudioPipeMixer(WriteDiagnosticLog, () => AudioIsolationUnavailable?.Invoke());
         _audioMixer.Start(settings.Audio, resolvedPid);
 
         var monitorIndex = settings.CaptureSource == CaptureSourceMode.SpecificMonitorDxgi
