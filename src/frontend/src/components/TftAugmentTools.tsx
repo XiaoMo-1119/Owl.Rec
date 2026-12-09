@@ -227,6 +227,31 @@ interface RerollStep {
   isLastInSlot: boolean;
 }
 
+export function getPickedAugmentSlot(round: TftAugmentReview['rounds'][number]): number | null {
+  if (!round.selected) return null;
+  const stableId = (choice: TftAugmentChoice) => {
+    const id = typeof choice.catalogId === 'string' ? choice.catalogId.trim() : '';
+    return id && !id.startsWith('name:') ? id : null;
+  };
+  const final = round.slots.flatMap(slot => {
+    const choice = slot.replacements.at(-1) ?? slot.initial;
+    return choice ? [{ slot: slot.slot, choice }] : [];
+  });
+  const id = stableId(round.selected);
+  if (id) {
+    const exact = final.filter(entry => stableId(entry.choice) === id);
+    if (exact.length) return exact.length === 1 ? exact[0].slot : null;
+    if (round.slots.some(slot => slot.replacements.length > 0 &&
+      [slot.initial, ...slot.replacements.slice(0, -1)].some(prior => prior && stableId(prior) === id))) return null;
+  }
+  // Older recordings may not have IDs. Never infer a slot from an ambiguous title,
+  // borrowed artwork/category, or the timestamp of a rerolled-away offer.
+  const name = round.selected.name.trim();
+  const named = name ? final.filter(entry => entry.choice.name.trim() === name) : [];
+  if (named.length !== 1 || (id && stableId(named[0].choice))) return null;
+  return named[0].slot;
+}
+
 function buildRoundMetrics(round: TftAugmentReview['rounds'][number]) {
   const rawRerolls = round.slots.flatMap((slot) =>
     slot.replacements.map((choice, idx) => ({
@@ -254,14 +279,7 @@ function buildRoundMetrics(round: TftAugmentReview['rounds'][number]) {
     }
   }
 
-  const pickedSlot = round.selected
-    ? round.slots.find((slot) => {
-        const finalChoice = slot.replacements.at(-1) ?? slot.initial;
-        return finalChoice?.name === round.selected?.name;
-      })?.slot ?? null
-    : null;
-
-  return { rerolls, stepBySlotAndIndex, pickedSlot };
+  return { rerolls, stepBySlotAndIndex, pickedSlot: getPickedAugmentSlot(round) };
 }
 
 function CategoryBadge({
