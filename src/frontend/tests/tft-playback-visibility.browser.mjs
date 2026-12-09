@@ -98,7 +98,7 @@ try {
       reviewScroll:(${side})?.scrollTop??0, toolsScroll:(${tools})?.scrollTop??0, sideHeight:(${side})?.clientHeight??0 };
   })()`);
   const frame = async (minimum, controls = true) => {
-    const f = await read();
+    const f = await until(async () => { const frame = await read(); return frame.ready >= 2 && frame; }, 'video frame decoded after layout settles');
     assert.ok(f.height >= minimum && f.videoHeight >= minimum - 2 && f.visible && f.ready >= 2, JSON.stringify(f));
     assert.ok(f.top + f.height <= f.viewport + 1, JSON.stringify(f));
     assert.deepEqual([f.frameScroll, f.dockScroll, f.bodyScroll], [0,0,0]);
@@ -169,7 +169,10 @@ try {
   const replayTimeline = query('tft-replay-timeline');
   const tabs = "document.querySelector('.review-side-nav')";
   const key = async (key, code = key, windowsVirtualKeyCode = 0) => {
-    for (const type of ['keyDown','keyUp']) await cdp('Input.dispatchKeyEvent', {type,key,code,windowsVirtualKeyCode});
+    const text = key === 'Enter' ? '\r' : key === ' ' ? ' ' : undefined;
+    for (const type of ['keyDown','keyUp']) await cdp('Input.dispatchKeyEvent', {
+      type,key,code,windowsVirtualKeyCode, ...(type==='keyDown' && text ? {text,unmodifiedText:text} : {}),
+    });
   };
   const capture = async name => {
     const dir = process.env.OWLREC_REVIEW_SCREENSHOTS;
@@ -246,6 +249,123 @@ try {
   assert.ok(await js(`[...document.querySelectorAll('.review-file-actions button,.review-discord-row button')].length===4 &&
     [...document.querySelectorAll('.review-file-actions button,.review-discord-row button')].every(b=>b.disabled)`));
   console.log('PASS: review/export tabs, keyboard, four native export requests, history, shared card alignment, below-timeline clip facts and ordinary playback at three widths.');
+
+  const selector = (attribute, value) => `document.querySelector('[${attribute}="${value}"]')`;
+  const point = target => js(`(() => {
+    const el=${target}; if (!el) return null;
+    el.scrollIntoView({block:'nearest',inline:'nearest'});
+    const {left,top,width,height}=el.getBoundingClientRect();
+    const x=left+width/2, y=top+height/2;
+    return {x,y,hits:el.contains(document.elementFromPoint(x,y))};
+  })()`);
+  const pointer = async target => {
+    const p = await until(async () => { const p = await point(target); return p?.hits && p; }, `visible hit target: ${target}`);
+    const { x, y } = p;
+    await cdp('Input.dispatchMouseEvent', {type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});
+    await cdp('Input.dispatchMouseEvent', {type:'mouseReleased',x,y,button:'left',buttons:0,clickCount:1});
+  };
+  const sought = async (time, label) => {
+    const readState = () => js(`(() => { const v=document.querySelector('video'); return {
+      time:v.currentTime,seeking:v.seeking,paused:v.paused,focus:document.activeElement.outerHTML.slice(0,180),
+    }; })()`);
+    try {
+      await until(async () => { const state=await readState(); return !state.seeking && state.paused && Math.abs(state.time-time)<.035; }, label);
+    } catch(error) { throw new Error(`${error.message}: ${JSON.stringify(await readState())}`,{cause:error}); }
+  };
+  const seekStage = selector('data-event-jump','stage-three');
+  const picker = selector('data-event-cluster','stage-three');
+  const shelf = query('tft-replay-event-lane');
+  const popup = query('tft-replay-event-details');
+  const jumpPath = `${fixture}?plugin=ready&progress=ready&language=en&timeline=jump&exportProof`;
+  for (const [width,height] of [[1420,780],[510,660]]) {
+    await resize(width,height);
+    await cdp('Page.navigate', {url:jumpPath});
+    await until(() => js(`location.href===${JSON.stringify(jumpPath)} && ${ready} && !!(${picker})`), 'new decoded replay and grouped stage');
+    assert.match(await js(`(${seekStage}).getAttribute('aria-label')`), /Video 00:10 · Match 02:30$/);
+    assert.ok(await js(`(() => {
+      const lane=${shelf}, box=lane.closest('section').getBoundingClientRect();
+      const boxes=[...lane.querySelectorAll('button')].map(el=>el.getBoundingClientRect()).sort((a,b)=>a.left-b.left);
+      return boxes.every((r,i)=>r.left>=box.left-1 && r.right<=box.right+1 && (i===0 || boxes[i-1].right<=r.left+1));
+    })()`), 'centered direct and picker hit targets neither overlap nor clip at either edge');
+    await pointer(seekStage);
+    await sought(12, 'direct grouped stage click at file 12, not compressed 10');
+    assert.equal(await js(`!!(${popup})`),false,'primary click must not open a chooser');
+    await js(`(${selector('data-event-jump','stage-two')}).focus(); true`);
+    await key('Enter','Enter',13);
+    await sought(2,'Enter selects direct stage 2-1');
+    await js(`(${seekStage}).focus(); true`);
+    await key(' ','Space',32);
+    await sought(12,'Space seeks the grouped stage, without toggling video playback');
+    await pointer(picker);
+    await until(() => js(`!!(${popup}) && (${popup}).contains(document.activeElement)`), 'separate event picker');
+    await sought(12,'opening the picker does not seek');
+    await pointer(selector('data-event-choice','near-stage-three'));
+    await sought(12.2,'choosing the augment uses its own different instant');
+    assert.equal(await js(`!(${popup}) && document.activeElement===(${picker})`),true);
+    await key('Enter','Enter',13);
+    await until(() => js(`!!(${popup})`),'picker opens by keyboard');
+    await key('Tab','Tab',9);
+    assert.equal(await js(`document.activeElement.dataset.eventChoice`),'near-stage-three');
+    await key('Escape','Escape',27);
+    assert.equal(await js(`!(${popup}) && document.activeElement===(${picker})`),true);
+    const allMarkerIds = new Set(await js(`[...(${shelf}).querySelectorAll('[data-event-jump]')].map(b=>b.dataset.eventJump)`));
+    const pickers = await js(`[...(${shelf}).querySelectorAll('[data-event-cluster]')].map(b=>b.dataset.eventCluster)`);
+    const groupsByChoice = new Map();
+    for (const id of pickers) {
+      await pointer(selector('data-event-cluster',id));
+      await until(() => js(`!!(${popup})`), 'group menu for recorded IDs');
+      for (const choice of await js(`[...(${popup}).querySelectorAll('[data-event-choice]')].map(b=>b.dataset.eventChoice)`)) {
+        allMarkerIds.add(choice);
+        groupsByChoice.set(choice,id);
+      }
+      await key('Escape','Escape',27);
+    }
+    assert.deepEqual([...allMarkerIds].sort(), ['stage-two','stage-three','near-stage-two','near-stage-three',
+      'valid-start-of-slice','offset-only','last-bookmark','last-augment'].sort(), 'all and only events with recorded frames stay selectable');
+    const seekId = async id => {
+      const jump = selector('data-event-jump',id);
+      if (await js(`!!(${jump})`)) await pointer(jump);
+      else {
+        await pointer(selector('data-event-cluster',groupsByChoice.get(id)));
+        await pointer(selector('data-event-choice',id));
+      }
+    };
+    await seekId('valid-start-of-slice');
+    await sought(7,'exact opening of second chapter maps across physical and match gaps');
+    await seekId('offset-only');
+    await sought(13.2,'legacy event with no match timestamp uses verified file offset');
+    await seekId('last-augment');
+    await sought(16.95,'last selectable event still seeks within the final source slice');
+    if (width===1420) {
+      const dir = process.env.OWLREC_REVIEW_SCREENSHOTS;
+      if (dir) {
+        await pointer(picker);
+        const shot = await cdp('Page.captureScreenshot',{format:'png'});
+        await writeFile(join(dir,'04-tft-timeline-event-picker.png'),Buffer.from(shot.data,'base64'));
+        await key('Escape','Escape',27);
+      }
+      await button('Trim Clip');
+      const trimHandle = "document.querySelector('[title=\"Drag to set trim start\"]')";
+      const start = await until(async () => { const p = await point(trimHandle); return p?.hits && p; }, 'visible trim handle');
+      const {x,y}=start;
+      await cdp('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});
+      await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',x:x+75,y,buttons:1});
+      await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',x:x+75,y,button:'left',buttons:0,clickCount:1});
+      assert.equal(await js(`!(${replayTimeline}) && parseFloat((${trimHandle}).style.left)>0`),true,'trim handle still edits without the compact rail');
+      await button('Save Trim');
+      await until(() => js(`JSON.parse(document.documentElement.dataset.exportCalls ?? '[]').some(x=>x.args.ranges[0].startSeconds>0)`),'trim save keeps edited source ranges');
+    }
+  }
+  await cdp('Page.navigate',{url:`${jumpPath}&fileMissing=true`});
+  await until(() => js(`location.search.includes('fileMissing=true') && !!(${picker})`),'missing media still lists markers');
+  assert.ok(await js(`[...(${shelf}).querySelectorAll('button')].every(b=>b.disabled)`));
+  assert.equal(await js(`!!(${popup})`),false);
+  await cdp('Page.navigate',{url:`${jumpPath}&game=generic`});
+  await until(() => js(`location.search.includes('game=generic') && ${ready}`),'ordinary generic clip');
+  assert.equal(await js(`!!(${replayTimeline}) || !!document.querySelector('[data-event-jump],[data-event-cluster]')`),false);
+  await pointer("document.querySelector('button[aria-label=\"Ordinary bookmark\"]')");
+  await sought(3,'generic event timeline seeks exactly as before');
+  console.log('PASS: real pointer and Enter/Space quick jumps, distinct secondary events, keyboard focus restoration, physical/clock gap rejection, narrow edge collisions, unavailable media, trim drag/export, and unchanged ordinary playback.');
 } finally {
   socket?.close();
   for (const process of children) process.kill();

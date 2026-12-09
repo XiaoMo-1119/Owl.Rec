@@ -139,6 +139,29 @@ export function buildHighlightReel(timeline: MatchTimeline, events: TimelineEven
   return { playback, chapters, events: mappedEvents };
 }
 
+/** TFT's clickable rail uses only recorded frames, even when the stored game
+ * clock and physical offset disagree. A slice end is exclusive: its synthetic
+ * reel position may already refer to the start of the next recorded round. */
+export function mapTftReplayEvents(slices: readonly MatchSlice[], events: readonly TimelineEvent[]) {
+  return events.flatMap(event => {
+    const matchTime = event.gameTimeSeconds;
+    const slice = matchTime == null
+      ? slices.find(part => event.offsetSeconds >= part.videoStart && event.offsetSeconds < part.videoEnd)
+      : slices.find(part => matchTime >= part.gameStart && matchTime < part.gameEnd);
+    if (!slice) return [];
+    const sourceOffset = matchTime == null ? event.offsetSeconds : videoTimeAt(slice, matchTime);
+    if (sourceOffset >= slice.videoEnd) return [];
+    return [{
+      sourceOffset,
+      event: {
+        ...event,
+        gameTimeSeconds: matchTime ?? gameTimeAt(slice, sourceOffset),
+        offsetSeconds: slice.playbackStart + (sourceOffset - slice.videoStart),
+      },
+    }];
+  });
+}
+
 export interface VideoRange {
   startSeconds: number;
   endSeconds: number;
