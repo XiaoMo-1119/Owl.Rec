@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using OwlRec.Plugin.TftAugments;
 using Xunit;
 
@@ -63,6 +64,107 @@ public sealed class TftSmitchPlannerPresentationTests
             Directory.Delete(Path.Combine(root, "cache"));
             Directory.Delete(root);
         }
+    }
+
+    [Fact]
+    public void RecallWindowLoadsPackagedAndUserArtWithoutPreparationOrHttp()
+    {
+        OnSta(() =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            var program = Path.Combine(root, "app");
+            Directory.CreateDirectory(program);
+            var marker = Path.Combine(program, "owlrec-install-layout.v1");
+            File.WriteAllText(marker, "fixture");
+            var plugin = Path.Combine(root, "Plugins", "tft-augments");
+            Assert.Equal(plugin, TftSmitchPlannerPortraits.ResolvePluginRoot(program));
+            Assert.Equal(Path.Combine(root, "flat", "Plugins", "tft-augments"),
+                TftSmitchPlannerPortraits.ResolvePluginRoot(Path.Combine(root, "flat")));
+            var cache = Path.Combine(root, "cache");
+            var packaged = Path.Combine(plugin, "champ-icons", "DA_Kayn19_Splash.png");
+            var square = Path.Combine(cache, "board-portraits-16.24.1", "DA_Sett19.png");
+            var trait = Path.Combine(cache, "trait-icons", "DA_Heartsteel19.png");
+            try
+            {
+                foreach (var file in new[] { packaged, square, trait }) Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                WritePng(packaged, 256, 152, Colors.DarkCyan);
+                WritePng(square, 64, 64, Colors.DarkOrange);
+                WritePng(trait, 32, 32, Colors.Lavender);
+                var reader = new TftSmitchPlannerPortraits(plugin, cache);
+                Assert.Equal("DA_RnB19.png", TftSmitchPlannerPortraits.GetFileForTrait("RAndB"));
+                Assert.Null(TftSmitchPlannerPortraits.GetFileForTrait("HeartSteel"));
+                Assert.Null(reader.Find("Kayn"));
+                Assert.Null(reader.FindTrait("Heartsteel"));
+                var start = new DateTimeOffset(2026, 12, 9, 0, 0, 0, TimeSpan.Zero);
+                var rules = TftSmitchPlannerBundledRules.At(start)!;
+                Assert.All(rules.Traits, rule => Assert.NotNull(TftSmitchPlannerPortraits.GetFileForTrait(rule.Key)));
+                var kayn = rules.Units.Single(u => u.Key == "Kayn");
+                var sett = rules.Units.Single(u => u.Key == "Sett");
+                var ezreal = rules.Units.Single(u => u.Key == "Ezreal");
+                var heart = rules.Traits.Single(t => t.Key == "Heartsteel");
+                var front = rules.Traits.Single(t => t.Key == "Frontman");
+                var evidence = new[] { new TftPlanTraitChange(heart, 2, 3, false), new TftPlanTraitChange(front, 2, 2, false) };
+                TftPlanOption MakeOption(TftPlanUnit add, int count) =>
+                    new([add], [add], [], [heart, front]) { TraitChanges = [evidence[0], evidence[1] with { AfterCount = count }] };
+                var value = new TftPlanSearch([MakeOption(kayn, 2), MakeOption(sett, 3), MakeOption(ezreal, 2)], false, false);
+                var view = new TftSmitchPlannerWindow(reader, () => false, isRecall: true);
+                var selection = -1;
+                try
+                {
+                    view.Populate(0, "readyLocal", value, 0, key => TftSmitchPlannerExtension.Text(key, 0), index => selection = index);
+                    var surface = (FrameworkElement)view.Content;
+                    Layout(surface, 530, (int)view.MeasurePopupHeight(530, 800));
+                    PumpUntil(() => Descendants(surface).OfType<Image>().Any(i => i.Name != "OwlRecMark" && i.Source is not null));
+                    Assert.NotNull(reader.Find("Kayn"));
+                    Assert.NotNull(reader.Find("Sett"));
+                    Assert.NotNull(reader.FindTrait("Heartsteel"));
+                    Assert.Equal(152, reader.Find("Kayn")!.PixelWidth);
+                    Assert.True(reader.Find("Kayn")!.IsFrozen);
+                    Assert.Equal(64, reader.Find("Sett")!.PixelWidth);
+                    Assert.Equal(32, reader.FindTrait("Heartsteel")!.PixelWidth);
+                    Layout(surface, 530, (int)view.MeasurePopupHeight(530, 800));
+                    var controls = Descendants(surface).ToArray();
+                    Assert.Contains(controls.OfType<TextBlock>(), t => t.Text == "擇一上場");
+                    var alternatives = controls.OfType<RadioButton>().OrderBy(c => AutomationProperties.GetAutomationId(c)).ToArray();
+                    Assert.Equal(3, alternatives.Length);
+                    Assert.Equal(UnitName(kayn), AutomationProperties.GetName(alternatives[0]));
+                    Assert.DoesNotContain("2 → 3", AutomationProperties.GetHelpText(alternatives[0]));
+                    Assert.Contains("2 → 3", AutomationProperties.GetHelpText(alternatives[1]));
+                    Assert.Equal(3, controls.OfType<Image>().Where(image => image.Name != "OwlRecMark")
+                        .Select(image => image.Source).OfType<BitmapSource>().Distinct().Count());
+                    Assert.Contains(controls.OfType<TextBlock>(), text => text.Text == UnitName(ezreal) && text.ActualHeight > 0);
+                    Assert.Null(reader.Find("Ezreal")); // readable fallback, not a substitute portrait
+                    Assert.False(Directory.Exists(Path.Combine(cache, "planner-portraits-16.23.1")));
+                    alternatives[1].IsChecked = true;
+                    Layout(surface, 530, (int)view.MeasurePopupHeight(530, 800));
+                    Assert.Equal(1, selection);
+                    Assert.Contains(Descendants(surface).OfType<FrameworkElement>(), badge =>
+                        (AutomationProperties.GetName(badge) ?? "").Contains("2 → 3", StringComparison.Ordinal));
+                }
+                finally { view.Close(); }
+            }
+            finally
+            {
+                foreach (var path in new[] { packaged, square, trait, marker }) File.Delete(path);
+                foreach (var dir in new[] { Path.GetDirectoryName(packaged)!, plugin, Path.GetDirectoryName(plugin)!,
+                    Path.GetDirectoryName(trait)!, Path.GetDirectoryName(square)!, cache, program, root })
+                    if (Directory.Exists(dir)) Directory.Delete(dir);
+            }
+        });
+
+        static string UnitName(TftPlanUnit unit) => unit.Chinese;
+    }
+
+    private static void PumpUntil(Func<bool> ready)
+    {
+        var frame = new DispatcherFrame();
+        var start = System.Diagnostics.Stopwatch.StartNew();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(10) };
+        timer.Tick += (_, _) => { if (ready() || start.Elapsed > TimeSpan.FromSeconds(2)) frame.Continue = false; };
+        timer.Start();
+        Dispatcher.PushFrame(frame);
+        timer.Stop();
+        Assert.True(ready(), "Both portrait and trait art should refresh on first local recall.");
     }
 
     [Theory]
@@ -147,8 +249,9 @@ public sealed class TftSmitchPlannerPresentationTests
                 Layout(root, width, (int)view.MeasurePopupHeight(width, 800));
                 var elements = Descendants(root).ToArray();
                 var title = elements.OfType<TextBlock>().Single(text => text.Text == Localize("title"));
-                var status = elements.OfType<TextBlock>().Single(text => text.Text == Localize("ready"));
-                var name = elements.OfType<TextBlock>().Single(text => AutomationProperties.GetName(text) == "Nunu & Willump");
+                var status = elements.OfType<TextBlock>().Single(text => text.Text == Localize("battleConditionShort"));
+                var name = elements.OfType<TextBlock>().Single(text => text.ActualHeight > 0 &&
+                    AutomationProperties.GetName(text) == "Nunu & Willump");
                 var close = elements.OfType<Button>().Single(button => AutomationProperties.GetName(button) == Localize("close"));
                 var titleRight = title.TransformToAncestor(root).Transform(new Point(title.ActualWidth, 0)).X;
                 var closeLeft = close.TransformToAncestor(root).Transform(new Point()).X;
@@ -156,7 +259,7 @@ public sealed class TftSmitchPlannerPresentationTests
                 Assert.Equal(TextWrapping.Wrap, title.TextWrapping);
                 Assert.Equal(TextTrimming.None, title.TextTrimming);
                 Assert.Equal(TextWrapping.Wrap, name.TextWrapping);
-                Assert.True(title.FontSize > name.FontSize && name.FontSize > status.FontSize);
+                Assert.True(title.FontSize > name.FontSize && name.FontSize >= status.FontSize);
             }
             finally { view.Close(); }
         });
