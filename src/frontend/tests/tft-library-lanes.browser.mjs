@@ -314,7 +314,7 @@ try {
     const { data } = await cdp('Page.captureScreenshot',{format:'png'});
     await writeFile(join(screenshots,'library-frontman-effect-narrow.png'),Buffer.from(data,'base64'));
   }
-  await cdp('Emulation.setDeviceMetricsOverride',{width:350,height:392,deviceScaleFactor:1,mobile:false});
+  await cdp('Emulation.setDeviceMetricsOverride',{width:375,height:392,deviceScaleFactor:1,mobile:false});
   await load(true, '&details=all-effects');
   await inspectVisibleTrait('K/DA');
   await eventually(() => evaluate(() => !!document.querySelector('[role=tooltip] [data-testid=tft-trait-hotfix]')),
@@ -331,14 +331,14 @@ try {
   }), 'clamped star tooltip does not claim an observed unit tier');
   if (screenshots) {
     const { data } = await cdp('Page.captureScreenshot',{format:'png'});
-    await writeFile(join(screenshots,'library-kda-350.png'),Buffer.from(data,'base64'));
+    await writeFile(join(screenshots,'library-kda-375.png'),Buffer.from(data,'base64'));
   }
   await key('End',35);
   assert.ok(await evaluate(() => document.activeElement.getAttribute('aria-label').startsWith('K/DA') &&
     document.querySelector('[role=tooltip]').scrollTop > 0), 'keyboard can reach the bottom while retaining the anchor');
   if (screenshots) {
     const { data } = await cdp('Page.captureScreenshot',{format:'png'});
-    await writeFile(join(screenshots,'library-kda-350-bottom.png'),Buffer.from(data,'base64'));
+    await writeFile(join(screenshots,'library-kda-375-bottom.png'),Buffer.from(data,'base64'));
   }
   await key('Escape',27);
   await eventually(async () => !(await tooltipText()), 'long tooltip still dismisses with Escape');
