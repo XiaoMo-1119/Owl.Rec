@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Download, Loader2, RefreshCw } from 'lucide-react';
 import { TftGameMark } from './GameIcon';
 import { PluginSettingsControl } from './PluginSettingsControl';
@@ -6,7 +6,8 @@ import { api, bridge } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { TftPluginInstallProgress, TftPluginStatus, TftReviewToolUpdateStatus } from '../types/models';
 import { canUseTftFeatures, isTftPluginInstalled } from '../utils/tftPluginAvailability';
-import { createTftReviewToolUpdates, isTftReviewToolUpdateBusy } from '../utils/tftReviewToolUpdates';
+import { isTftReviewToolUpdateBusy } from '../utils/tftReviewToolUpdates';
+import { useReadableUpdateStatus, type TftReviewToolUpdates } from '../utils/useTftReviewToolUpdates';
 import { parseTftReferenceDataStatus, type TftReferenceDataStatus } from '../utils/tftReferenceDataStatus';
 
 const buttonClass = 'rounded-md border px-2.5 py-1.5 text-xs disabled:opacity-45';
@@ -30,14 +31,15 @@ function TftReferenceDataRow() {
     return () => { closed = true; offStatus(); offResume(); };
   }, []);
 
-  const state = summary?.state ?? (summary === undefined ? 'loading' : 'unknown');
+  const shown = useReadableUpdateStatus(summary, summary?.state === 'checking');
+  const state = shown?.state ?? (shown === undefined ? 'loading' : 'unknown');
   return (
     <div data-testid="tft-reference-data-status" className="space-y-1 border-t border-white/10 pt-3">
       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
         <h3 className="font-semibold text-[#E8E8E8]">{t('settings.tftData.title')}</h3>
-        {!!summary?.revisions.length && (
+        {!!shown?.revisions.length && (
           <ul className="flex min-w-0 flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-[#B6C1D2]">
-            {summary.revisions.map(({setNumber, gamePatch, revision}) => (
+            {shown.revisions.map(({setNumber, gamePatch, revision}) => (
               <li key={`${setNumber}:${gamePatch}`} data-testid="tft-reference-data-version">
                 {t('settings.tftData.version', { set: setNumber, patch: gamePatch, revision })}
               </li>
@@ -45,10 +47,10 @@ function TftReferenceDataRow() {
           </ul>
         )}
       </div>
-      <p role="status" className={`text-[11px] leading-relaxed ${state === 'deferred' || state === 'unavailable'
+      <p role="status" aria-atomic="true" className={`text-[11px] leading-relaxed ${state === 'deferred' || state === 'unavailable'
         ? 'text-[#FFD47D]' : 'text-[#CDCECF]'}`}>
         {t(`settings.tftData.status.${state}`)}
-        {summary?.hasFallbackScopes ? ` ${t('settings.tftData.fallback')}` : ''}
+        {shown?.hasFallbackScopes ? ` ${t('settings.tftData.fallback')}` : ''}
       </p>
       <p className="text-[11px] leading-relaxed text-[#9B9C9E]">{t('settings.tftData.shared')}</p>
     </div>
@@ -65,16 +67,16 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
   const { t } = useI18n();
   const state = status?.state;
   const busy = isTftReviewToolUpdateBusy(state);
+  const displayed = useReadableUpdateStatus(status, busy);
+  const shownState = displayed?.state;
   const available = state === 'available';
   const staged = state === 'restartRequired' || state === 'restartTftRequired';
   const waiting = state === 'notInstalled';
-  const action = state === 'checking' ? 'checking'
-    : state === 'installing' ? 'installing'
-      : available ? 'apply'
-        : state === 'restartTftRequired' ? 'restartTft' : staged ? 'staged' : 'check';
-  const statusKey = waiting ? 'unavailable' : state === 'idle' || !state ? 'initial'
-    : state === 'hostUpdateRequired' && status?.compatibleHostVersion && status.hostVersion !== status.compatibleHostVersion
-      ? 'requiresExactHost' : state;
+  const action = available || state === 'installing' ? 'apply'
+    : state === 'restartTftRequired' ? 'restartTft' : staged ? 'staged' : 'check';
+  const statusKey = shownState === 'notInstalled' ? 'unavailable' : shownState === 'idle' || !shownState ? 'initial'
+    : shownState === 'hostUpdateRequired' && displayed?.compatibleHostVersion && displayed.hostVersion !== displayed.compatibleHostVersion
+      ? 'requiresExactHost' : shownState;
   const Icon = busy ? Loader2 : available ? Download : RefreshCw;
   return (
     <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2.5 border-t border-white/10 pt-3">
@@ -92,9 +94,9 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
               Owl.Rec {status.hostVersion}
             </span>}
           </div>
-          <p className={`text-[11px] leading-relaxed ${state === 'error' || state === 'updateRejected' || state === 'repairRequired' || state === 'hostUpdateRequired' || state === 'standardLaunchRequired' || state === 'restartTftRequired'
-            ? 'text-[#FFD47D]' : available ? 'text-[#82DBF7]' : 'text-[#CDCECF]'}`} role="status">
-            {t(`settings.tftUpdate.status.${statusKey}`, { version: status?.availableVersion ?? '', host: status?.compatibleHostVersion ?? '' })}
+          <p className={`text-[11px] leading-relaxed ${shownState === 'error' || shownState === 'updateRejected' || shownState === 'repairRequired' || shownState === 'hostUpdateRequired' || shownState === 'standardLaunchRequired' || shownState === 'restartTftRequired'
+            ? 'text-[#FFD47D]' : shownState === 'available' ? 'text-[#82DBF7]' : 'text-[#CDCECF]'}`} role="status" aria-atomic="true">
+            {t(`settings.tftUpdate.status.${statusKey}`, { version: displayed?.availableVersion ?? '', host: displayed?.compatibleHostVersion ?? '' })}
           </p>
           <p className="text-[11px] leading-relaxed text-[#9B9C9E]">{t(status?.independentUpdatesSupported === false
             ? 'settings.tftUpdate.hostOnlyNote' : 'settings.tftUpdate.note')}</p>
@@ -104,6 +106,7 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
       <button
         type="button"
         data-testid="tft-review-tool-update"
+        aria-busy={busy}
         className={`btn-press ${buttonClass} inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5
           focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#82DBF7] disabled:cursor-default
           ${available ? accentButton : neutralButton}`}
@@ -117,10 +120,11 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
   );
 }
 
-export function TftPluginManager({ pluginStatus, onRefreshPluginStatus, children }: {
+export function TftPluginManager({ pluginStatus, onRefreshPluginStatus, tftUpdates, children }: {
   children: ReactNode;
   pluginStatus: TftPluginStatus;
   onRefreshPluginStatus: () => void;
+  tftUpdates: TftReviewToolUpdates;
 }) {
   const { t } = useI18n();
   const installed = isTftPluginInstalled(pluginStatus);
@@ -129,26 +133,10 @@ export function TftPluginManager({ pluginStatus, onRefreshPluginStatus, children
   const [operation, setOperation] = useState<'install' | 'remove' | null>(null);
   const [failed, setFailed] = useState(false);
   const [installProgress, setInstallProgress] = useState<TftPluginInstallProgress | null>(null);
-  const [update, setUpdate] = useState<TftReviewToolUpdateStatus | null>(null);
-  const updateController = useRef<ReturnType<typeof createTftReviewToolUpdates> | null>(null);
+  const { status: update, invoke } = tftUpdates;
   const updating = isTftReviewToolUpdateBusy(update?.state);
   const canRepair = updateRequired && (update?.state === 'unavailable' || update?.state === 'error');
   const canInstall = pluginStatus === 'missing' || canRepair;
-
-  useEffect(() => {
-    setUpdate(null);
-    if (!installed) return;
-    const controller = createTftReviewToolUpdates(api.getTftReviewToolUpdateStatus, api.checkTftReviewToolUpdate,
-      api.applyTftReviewToolUpdate, setUpdate);
-    updateController.current = controller;
-    const off = bridge.on('tft-augments:update-statusChanged', controller.receive);
-    void controller.readCached();
-    return () => {
-      controller.close();
-      updateController.current = null;
-      off();
-    };
-  }, [installed]);
 
   useEffect(() => {
     let disposed = false;
@@ -237,7 +225,7 @@ export function TftPluginManager({ pluginStatus, onRefreshPluginStatus, children
         </div>
         {installed && <TftReviewToolUpdateRow status={update} verifiedReady={pluginStatus === 'ready'} blocked={operation !== null}
           showReferenceStatus={pluginStatus === 'ready' && operation !== 'remove'}
-          onAction={action => { if (!operation) void updateController.current?.invoke(action); }} />}
+          onAction={action => { if (!operation) invoke(action); }} />}
         {operation === 'install' && installProgress && (
           <div className="space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-3 py-2">
             <div className="flex items-center justify-between gap-2 text-[11px] text-[#CDCECF]">

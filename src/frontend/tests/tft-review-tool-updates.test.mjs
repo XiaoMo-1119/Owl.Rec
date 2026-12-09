@@ -74,6 +74,23 @@ test('active progress messages do not suppress a final request reply', async () 
   assert.equal(state(), 'upToDate');
 });
 
+test('apply coalesces its signed recheck and publishes one stable progress state before staging', async () => {
+  const network = deferred();
+  const { controller, changes, calls } = harness(undefined, undefined, () => network.promise);
+  controller.receive(status('available', '1.0.0-beta'));
+  const applying = controller.invoke('apply');
+  controller.receive(status('checking'));
+  controller.receive(status('available', '1.0.0-beta'));
+  controller.receive(status('installing', '1.0.0-beta'));
+  await controller.invoke('apply');
+  assert.deepEqual(changes.map(x => x.state), ['available', 'installing']);
+  controller.receive(status('restartRequired', '1.0.0-beta'));
+  network.resolve(status('checking'));
+  await applying;
+  assert.deepEqual(changes.map(x => x.state), ['available', 'installing', 'restartRequired']);
+  assert.deepEqual(calls, ['apply']);
+});
+
 test('Settings Check can repair the current host package without exposing a separate Apply action', async () => {
   const outcomes = ['waitingForIdle', 'standardLaunchRequired', 'captureUnavailable', 'hostCompatible'];
   const { controller, calls, state } = harness(undefined, async () => status(outcomes.shift()));
@@ -98,7 +115,7 @@ test('unsupported or malformed host data is not treated as an authentic or avail
   assert.deepEqual(calls, ['cache', 'check']);
 });
 
-test('network failures can be retried and closing Settings discards in-flight replies', async () => {
+test('network failures can be retried and closing the controller discards in-flight replies', async () => {
   const { controller, changes, state } = harness(undefined, async () => { throw new Error('offline'); });
   await controller.invoke('check');
   assert.equal(state(), 'error');
