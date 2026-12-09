@@ -14,7 +14,9 @@ let fromHost: ((event: { data: unknown }) => void) | undefined;
 let updateState = (params.get('update') ?? 'idle') as TftReviewToolUpdateState;
 const updatePayload = () => ({
   state: installed ? updateState : 'notInstalled',
-  installedVersion: installed ? '2.10.3' : null,
+  // An older host can emit a stale label with an unverified state; Settings
+  // may show it only after the independent UI readiness event.
+  installedVersion: installed ? params.get('reportedVersion') ?? '2.10.3' : null,
   availableVersion: ['available', 'installing', 'restartRequired', 'hostUpdateRequired'].includes(updateState) ? '2.10.4' : null,
 });
 const pushUpdate = () => fromHost?.({ data: { event: 'tft-augments:update-statusChanged', payload: updatePayload() } });

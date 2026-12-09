@@ -110,6 +110,11 @@ internal sealed class TftReviewToolUpdater(
 
     internal void SetStartupModule(TrustedModule? module) => _startup = module;
     internal void SetBaseModuleLoaded() => _baseLoadedVersion = catalog.DistributionVersion;
+    internal void SetModuleUnloaded()
+    {
+        _startup = null;
+        _baseLoadedVersion = null;
+    }
 
     internal async Task<TftReviewToolUpdateStatus> CheckAsync(CancellationToken ct)
     {

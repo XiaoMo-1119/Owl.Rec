@@ -210,7 +210,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             new TftAugmentCatalog(_paths.TftAugmentCatalogPath, _paths.LegacyTftAugmentCatalogPath, _paths.TftCacheDir);
         _tftReviewToolUpdater = reviewToolUpdater ?? new TftReviewToolUpdater(_tftAugmentCatalog, AppContext.BaseDirectory);
         _tftHostRefreshProcessIdle = tftHostRefreshProcessIdle ?? TftStandaloneLobbyEvidence.IsRefreshIdle;
-        _tftReviewToolUpdater.Changed += status => TftReviewToolUpdateStatusChanged?.Invoke(status);
+        _tftReviewToolUpdater.Changed += status => TftReviewToolUpdateStatusChanged?.Invoke(VisibleTftUpdateStatus(status));
         _quotaCleaner = new StorageQuotaCleaner(_clipRepo);
         _ffmpegProvisioner = new FfmpegProvisioner(_paths);
         _encoderProber = new EncoderProber();
@@ -3425,8 +3425,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     _coalescer.Tick(DateTimeOffset.UtcNow);
                     await DrainCompletedHighlightsAsync();
                     await UpdatePendingMatchClipsAsync(ct);
-                    if (Volatile.Read(ref _tftPluginLifetime) is not null && !HasTftReviewToolPackageFiles)
-                        await DeactivateTftPluginAsync();
+                    if (Volatile.Read(ref _tftPluginLifetime) is not null && !ObserveActiveTftPackage())
+                    {
+                        // Let an already-running capture finish. An unverifiable module is
+                        // no longer advertised or selected for new work, but never tears down a match.
+                        if (TryGetTftHostRefreshScope(out _)) await DeactivateTftPluginAsync();
+                    }
                     StartInstalledTftPluginRefresh(ct);
                     StartReviewToolUpdateCheck(ct);
                     StartTftBoardArtBackfill();
@@ -3478,12 +3482,41 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         (_tftAugmentCatalog.IsExplicitlyInstalled && _startupReviewToolModule is { } module &&
          File.Exists(module.DllPath) && File.Exists(module.ManifestPath));
 
-    private TftPluginLifetime? GetTftPluginLifetime() => HasTftReviewToolPackageFiles
+    private TftPluginLifetime? GetTftPluginLifetime() => _tftPluginLoader.LoadedPackageUsable
         ? Volatile.Read(ref _tftPluginLifetime) : null;
     private bool TftLiveFeaturesEnabled => _settings.TftAugmentReviewEnabled && GetTftPluginLifetime()?.SupportsLive == true;
+    private int _tftAvailabilityAnnounced;
+
+    private bool ObserveActiveTftPackage(bool verifyBytes = false)
+    {
+        if (Volatile.Read(ref _tftPluginLifetime) is null) return false;
+        if (!TftAugmentCatalogInstalled) _tftPluginLoader.InvalidateLoadedPackage();
+        var valid = verifyBytes
+            ? _tftPluginLoader.TryGetVerifiedLoadedAnalyzer(_tftAugmentCatalog.DistributionVersion) is not null
+            : _tftPluginLoader.HasCurrentLoadedPackage();
+        if (!valid) AnnounceUnverifiedTftPackage();
+        return valid;
+    }
+
+    private void AnnounceUnverifiedTftPackage()
+    {
+        if (Interlocked.Exchange(ref _tftAvailabilityAnnounced, 0) == 0) return;
+        _tftReviewToolUpdater.SetModuleUnloaded();
+        TftPluginAvailabilityChanged?.Invoke(false);
+        _tftReviewToolUpdater.ReportHostStatus("repairRequired");
+    }
 
     private ITftAugmentAnalyzer? LoadVerifiedTftAnalyzer(string? requiredVersion = null)
     {
+        if (Volatile.Read(ref _tftPluginLifetime) is not null)
+        {
+            // Never switch an assembly behind an existing lifetime. Reverify the exact
+            // loaded pair, including its pinned bytes, instead of reselecting another path.
+            if (!TftAugmentCatalogInstalled) _tftPluginLoader.InvalidateLoadedPackage();
+            var verified = _tftPluginLoader.TryGetVerifiedLoadedAnalyzer(requiredVersion ?? _tftAugmentCatalog.DistributionVersion);
+            if (verified is null && !_tftPluginLoader.LoadedPackageUsable) AnnounceUnverifiedTftPackage();
+            return verified;
+        }
         if (!HasTftReviewToolPackageFiles || !_tftAugmentCatalog.CanLoadDistributionModule) return null;
         if (_startupReviewToolModule is { } module)
         {
@@ -3510,7 +3543,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         if (Volatile.Read(ref _tftPluginLifetime) is not null) return;
         if (LoadVerifiedTftAnalyzer() is not { } analyzer) return;
         Volatile.Write(ref _tftPluginLifetime, new TftPluginLifetime(analyzer));
-        TftPluginAvailabilityChanged?.Invoke(true);
+        if (Interlocked.Exchange(ref _tftAvailabilityAnnounced, 1) == 0) TftPluginAvailabilityChanged?.Invoke(true);
     }
 
     private ITftCaptureExtras? CreateTftCaptureExtras() =>
@@ -3541,7 +3574,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     {
         var previous = Interlocked.Exchange(ref _tftPluginLifetime, null);
         var drain = previous?.Close();
-        if (previous is not null) TftPluginAvailabilityChanged?.Invoke(false);
+        _tftReviewToolUpdater.SetModuleUnloaded();
+        if (Interlocked.Exchange(ref _tftAvailabilityAnnounced, 0) != 0) TftPluginAvailabilityChanged?.Invoke(false);
         _tftReviewCts?.Cancel();
         await StopTftLiveIntegrationAsync(keepBasicCapture: true);
         if (_tftReviewTask is { } reviewTask)
@@ -4146,20 +4180,40 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
-    public TftReviewToolUpdateStatus GetTftReviewToolUpdateStatus() => _tftReviewToolUpdater.Status;
-
-    public Task<TftReviewToolUpdateStatus> CheckTftReviewToolUpdateAsync()
+    private TftReviewToolUpdateStatus VisibleTftUpdateStatus(TftReviewToolUpdateStatus status)
     {
-        var shutdown = _tickCts?.Token ?? CancellationToken.None;
-        if (!TftPluginFeaturesAvailable || NeedsInstalledTftCaptureExtras()) return RefreshInstalledTftPluginAsync(shutdown);
-        // No production signer is provisioned in ordinary builds. A verified
-        // working Helper is still compatible; don't claim we queried that feed.
-        return _tftReviewToolUpdater.CanCheckAutomatically ? _tftReviewToolUpdater.CheckAsync(shutdown) :
-            Task.FromResult(_tftReviewToolUpdater.ReportHostStatus("hostCompatible"));
+        if (!TftAugmentCatalogInstalled) return new("notInstalled", null, null);
+        if (TftPluginFeaturesAvailable) return status;
+        var unavailable = status.State is "checking" or "waitingForIdle" or "error" or "unavailable" or "standardLaunchRequired"
+            ? status.State
+            : TryGetTftHostRefreshScope(out _) ? "repairRequired" : "waitingForIdle";
+        return new(unavailable, null, null);
     }
 
-    public Task<TftReviewToolUpdateStatus> ApplyTftReviewToolUpdateAsync() =>
-        _tftReviewToolUpdater.ApplyAsync(_tftPackageGate, _tickCts?.Token ?? CancellationToken.None);
+    private TftReviewToolUpdateStatus ReportTftHostStatus(string state) =>
+        VisibleTftUpdateStatus(_tftReviewToolUpdater.ReportHostStatus(state));
+
+    public TftReviewToolUpdateStatus GetTftReviewToolUpdateStatus()
+    {
+        ObserveActiveTftPackage(verifyBytes: true);
+        return VisibleTftUpdateStatus(_tftReviewToolUpdater.Status);
+    }
+
+    public async Task<TftReviewToolUpdateStatus> CheckTftReviewToolUpdateAsync()
+    {
+        var shutdown = _tickCts?.Token ?? CancellationToken.None;
+        if (!ObserveActiveTftPackage(verifyBytes: true) || NeedsInstalledTftCaptureExtras())
+            return await RefreshInstalledTftPluginAsync(shutdown);
+        // No production signer is provisioned in ordinary builds. A verified
+        // working Helper is still compatible; don't claim we queried that feed.
+        return _tftReviewToolUpdater.CanCheckAutomatically ? VisibleTftUpdateStatus(await _tftReviewToolUpdater.CheckAsync(shutdown)) :
+            ReportTftHostStatus("hostCompatible");
+    }
+
+    public async Task<TftReviewToolUpdateStatus> ApplyTftReviewToolUpdateAsync() =>
+        ObserveActiveTftPackage(verifyBytes: true)
+            ? VisibleTftUpdateStatus(await _tftReviewToolUpdater.ApplyAsync(_tftPackageGate, _tickCts?.Token ?? CancellationToken.None))
+            : VisibleTftUpdateStatus(_tftReviewToolUpdater.Status);
 
     private void StartReviewToolUpdateCheck(CancellationToken shutdown)
     {
@@ -4209,16 +4263,16 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     {
         try
         {
-            if (!TftAugmentCatalogInstalled) return _tftReviewToolUpdater.ReportHostStatus("notInstalled");
-            var packageAvailable = TftPluginFeaturesAvailable;
+            if (!TftAugmentCatalogInstalled) return ReportTftHostStatus("notInstalled");
+            var packageAvailable = ObserveActiveTftPackage();
             if (packageAvailable && !NeedsInstalledTftCaptureExtras())
-                return _tftReviewToolUpdater.ReportHostStatus("hostCompatible");
-            if (!TryGetTftHostRefreshScope(out _)) return _tftReviewToolUpdater.ReportHostStatus("waitingForIdle");
+                return ReportTftHostStatus("hostCompatible");
+            if (!TryGetTftHostRefreshScope(out _)) return ReportTftHostStatus("waitingForIdle");
             if (!packageAvailable && _tftAugmentCatalog.ShouldRefreshInstalledModule)
             {
-                _tftReviewToolUpdater.ReportHostStatus("checking");
+                ReportTftHostStatus("checking");
                 if (!await _tftAugmentCatalog.RefreshInstalledModuleAsync(shutdown))
-                    return _tftReviewToolUpdater.ReportHostStatus("error");
+                    return ReportTftHostStatus("error");
             }
 
             // Downloads and disk staging never hold recording or install controls.
@@ -4227,29 +4281,31 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             try
             {
                 if (!await _tftPackageGate.WaitAsync(0, shutdown))
-                    return _tftReviewToolUpdater.ReportHostStatus("waitingForIdle");
+                    return ReportTftHostStatus("waitingForIdle");
                 try
                 {
                     // The game may have entered or left a match during the file download.
                     if (!TryGetTftHostRefreshScope(out var lobby))
-                        return _tftReviewToolUpdater.ReportHostStatus("waitingForIdle");
+                        return ReportTftHostStatus("waitingForIdle");
+                    if (Volatile.Read(ref _tftPluginLifetime) is not null && !ObserveActiveTftPackage())
+                        await DeactivateTftPluginAsync();
                     ActivateInstalledTftPlugin();
                     if (lobby is not null && TftPluginFeaturesAvailable && NeedsInstalledTftCaptureExtras() &&
                         _activeIntegration is TeamfightTacticsIntegration capture &&
                         !await capture.TryEnableCaptureExtrasAsync(CreateTftCaptureExtras, shutdown))
-                        return _tftReviewToolUpdater.ReportHostStatus("captureUnavailable");
+                        return ReportTftHostStatus("captureUnavailable");
                 }
                 finally { _tftPackageGate.Release(); }
             }
             finally { _opGate.Release(); }
-            return _tftReviewToolUpdater.ReportHostStatus(TftPluginFeaturesAvailable ? "hostCompatible" :
+            return ReportTftHostStatus(TftPluginFeaturesAvailable ? "hostCompatible" :
                 !_tftAugmentCatalog.HostRefreshMayUseUserCache ? "standardLaunchRequired" : "unavailable");
         }
-        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { return _tftReviewToolUpdater.Status; }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { return VisibleTftUpdateStatus(_tftReviewToolUpdater.Status); }
         catch (Exception ex)
         {
             Debug.WriteLine($"Couldn't activate refreshed TFT Helper: {ex.Message}");
-            return _tftReviewToolUpdater.ReportHostStatus("error");
+            return ReportTftHostStatus("error");
         }
     }
 

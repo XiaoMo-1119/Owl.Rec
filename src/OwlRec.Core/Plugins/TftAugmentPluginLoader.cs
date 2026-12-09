@@ -22,10 +22,65 @@ internal sealed class TftAugmentPluginLoader
     private (string Path, DateTime LastWriteUtc, long Length, string ManifestPath, DateTime ManifestUtc, long ManifestLength)? _loadedKey;
     private string? _loadedVersion;
     private string? _loadedSha256;
+    private bool _loadedPackageUsable;
     private (string TrustedPath, string AppVersion)? _presentationKey;
     private TftOptionalUiPackage? _presentation;
 
     public ITftAugmentAnalyzer? TryLoad(string dllPath, string? manifestPath = null) => TryLoad(dllPath, manifestPath, null);
+
+    // Presence of any package, such as the older Program Files fallback, does not
+    // prove that the particular package this lifetime verified is still installed.
+    internal bool HasCurrentLoadedPackage()
+    {
+        lock (_gate) return LoadedPackageMatchesSnapshot();
+    }
+
+    // Recording/analysis availability readers use the last bounded verification,
+    // not a filesystem read on every event, frame or WebView asset request.
+    internal bool LoadedPackageUsable => Volatile.Read(ref _loadedPackageUsable);
+
+    internal void InvalidateLoadedPackage()
+    {
+        lock (_gate) Volatile.Write(ref _loadedPackageUsable, false);
+    }
+
+    internal ITftAugmentAnalyzer? TryGetVerifiedLoadedAnalyzer(string? requiredVersion)
+    {
+        lock (_gate)
+        {
+            if (!LoadedPackageMatchesSnapshot() || !VersionMatches(_loadedVersion, requiredVersion) || _loadedKey is not { } key)
+                return null;
+            try
+            {
+                var bytes = TftAugmentCatalog.ReadModuleFileBounded(key.Path, TftAugmentCatalog.MaxModuleSize);
+                var sha = Convert.ToHexString(SHA256.HashData(bytes));
+                if (ShaMatches(sha, _loadedSha256) && VerifyManifest(bytes, key.ManifestPath, Path.GetFileName(key.Path), sha, out var version) &&
+                    VersionMatches(version, _loadedVersion) && LoadedPackageMatchesSnapshot()) return _analyzer;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            { Debug.WriteLine($"The active TFT Helper package could not be verified: {ex.Message}"); }
+            Volatile.Write(ref _loadedPackageUsable, false);
+            return null;
+        }
+    }
+
+    private bool LoadedPackageMatchesSnapshot()
+    {
+        if (!_loadedPackageUsable || _analyzer is null || _loadedKey is not { } key) return false;
+        try
+        {
+            var dll = new FileInfo(key.Path);
+            var manifest = new FileInfo(key.ManifestPath);
+            if (dll.Exists && manifest.Exists && dll.Length == key.Length && manifest.Length == key.ManifestLength &&
+                dll.LastWriteTimeUtc == key.LastWriteUtc && manifest.LastWriteTimeUtc == key.ManifestUtc &&
+                !dll.Attributes.HasFlag(FileAttributes.ReparsePoint) && !manifest.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                !TftAugmentCatalog.IsLinked(Path.GetDirectoryName(key.Path)!)) return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { Debug.WriteLine($"The active TFT Helper files are no longer accessible: {ex.Message}"); }
+        Volatile.Write(ref _loadedPackageUsable, false);
+        return false;
+    }
 
     internal ITftAugmentAnalyzer? TryLoad(string dllPath, string? manifestPath, string? requiredVersion, string? requiredSha256 = null)
     {
@@ -57,7 +112,7 @@ internal sealed class TftAugmentPluginLoader
 
             lock (_gate)
             {
-                if (_analyzer is not null && _loadedKey == key)
+                if (_loadedPackageUsable && _analyzer is not null && _loadedKey == key)
                 {
                     return VersionMatches(_loadedVersion, requiredVersion) &&
                         ShaMatches(_loadedSha256, requiredSha256) ? _analyzer : null;
@@ -90,6 +145,7 @@ internal sealed class TftAugmentPluginLoader
                 _loadedKey = key;
                 _loadedVersion = manifestVersion;
                 _loadedSha256 = actualSha;
+                Volatile.Write(ref _loadedPackageUsable, true);
                 return instance;
             }
         }
@@ -187,6 +243,7 @@ internal sealed class TftAugmentPluginLoader
         _loadedKey = null;
         _loadedVersion = null;
         _loadedSha256 = null;
+        Volatile.Write(ref _loadedPackageUsable, false);
         _presentationKey = null;
         _presentation = null;
         if (_context is { } ctx)
