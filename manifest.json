@@ -1,5 +1,5 @@
 {
-  "version": "2.10.22",
+  "version": "2.10.23",
   "baseUrl": "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/payload/",
   "files": [
     {
@@ -200,27 +200,27 @@
     {
       "path": "owlrec-managed-dlls.txt",
       "size": 28699,
-      "sha256": "9A0DE587494B93EA513F84169F48ACB2DE9F383AA86CBC4D188F86A40EB24862"
+      "sha256": "F995DACD1D3DFB0B9DE5616366818E33F873D8B3430C0853253A1E0ECF3512A9"
     },
     {
       "path": "OwlRec.Core.dll",
-      "size": 1361408,
-      "sha256": "91AA2572EEAC964EAECEF91A8B93D265EFA734BCF631B41E5FB419C059E29588"
+      "size": 1377792,
+      "sha256": "A015BC7C04B7410498CFEB80E1FE7E14A907B09B47EBF70A358D0D95FA049AFA"
     },
     {
       "path": "OwlRec.deps.json",
       "size": 51276,
-      "sha256": "4EA3F20E453E681BCAF80E4509D743D5708EFA55CC7CFCED970FA42F288F4CA3"
+      "sha256": "2EB5849E4D17154EDDD65B1008D24BAF440D9A84C2118B6408826EC16D4C0191"
     },
     {
       "path": "OwlRec.dll",
-      "size": 396800,
-      "sha256": "3DD15813104575F690C55BA1841FEB841B2C20CB21AA907EAB5266D72D1B5D72"
+      "size": 397824,
+      "sha256": "3C2780E25957A609AC1E32A649B1DF5D7E1F276C9808E21D5596CEA24F482447"
     },
     {
       "path": "OwlRec.exe",
       "size": 224768,
-      "sha256": "0BBE54F2666684095DA6304952CC9BEC19556CAF9C28858A8192A29413FE325A"
+      "sha256": "2D455953CFD1A8B562D9310302AE551D6A2E7B7296A3CEFD06F2D3B870F31301"
     },
     {
       "path": "OwlRec.runtimeconfig.json",
@@ -1275,7 +1275,7 @@
     {
       "path": "tft-helper.sha256",
       "size": 65,
-      "sha256": "CBC874E4438E6EDD6C46C0ED50B00A093691F481A19D3E07098ED28F85A76144"
+      "sha256": "088B1CB532F1F0AE12BC1805CC21651EC4AFA748FFB4CAE7CD05D06A71C70F82"
     },
     {
       "path": "UIAutomationClient.dll",
@@ -1365,7 +1365,7 @@
     {
       "path": "wwwroot/index.html",
       "size": 1012,
-      "sha256": "ED94DFA895A98C9C981E89FFD2E95B988E65B94DB1B9A6763B02BAE9049D2640"
+      "sha256": "2F4AED7AD458603D745E8B33063B618C8C34607CCCD9A386FF491976EB44F50F"
     },
     {
       "path": "wwwroot/owlrec-logo.png",
@@ -1375,22 +1375,22 @@
     {
       "path": "wwwroot/tft-ui-manifest.json",
       "size": 532,
-      "sha256": "ADB00C9E4C852483CBCD3AC2004620AA15C1713ABFB92F79E2C65E9057D19075"
+      "sha256": "E408BEEB27CDDB906C10013281C8A0B2B95688DE1871AD53378628D18CB4C029"
     },
     {
-      "path": "wwwroot/assets/dices-Bim7nWOd.js",
+      "path": "wwwroot/assets/dices-B9zGqIYX.js",
       "size": 1284,
-      "sha256": "32F4596635359EFB8DBD7937AA481FC7B24768541B951AA36F743394A4DF55CE"
+      "sha256": "34337A08D59C300AA9F416343D6F80A718269A93839891BB4F7AE0C2B25108A2"
     },
     {
-      "path": "wwwroot/assets/index-CZqkZYEk.css",
-      "size": 117464,
-      "sha256": "FC3E239DD3F7BE6440E18684DF05C91B84000717176D07B1198DD47F56F35185"
+      "path": "wwwroot/assets/index-BSZCbZGp.css",
+      "size": 121064,
+      "sha256": "5E619F1B8B487C72CA58CE61C54013A878D2C21374779C5AA0FC144D90E7EEFC"
     },
     {
-      "path": "wwwroot/assets/index-DB-RJFDJ.js",
-      "size": 741962,
-      "sha256": "83AECF64DA8BA9E0885B5E71B5A866766CB86BFA517D8DF3C2C0742FA823F152"
+      "path": "wwwroot/assets/index-NGNJtFW2.js",
+      "size": 764646,
+      "sha256": "B18713B87F50A44EA89BD319DFC7E4268478D32DF305D7A58745970A934049AC"
     },
     {
       "path": "zh-Hans/Microsoft.VisualBasic.Forms.resources.dll",
