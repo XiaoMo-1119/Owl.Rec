@@ -37,8 +37,30 @@ internal static partial class TftShopReviewer
 
     internal readonly record struct FrameEconomy(int? Gold, int? Level, (int Cur, int Max)? Xp);
 
-    private static async Task<FrameEconomy> ReadFrameEconomyAsync(byte[] frame, OcrEngine engine, CancellationToken ct) =>
-        new(await OcrGoldAsync(frame, engine, ct), await OcrLevelAsync(frame, engine, ct), await OcrXpAsync(frame, engine, ct));
+    private static async Task<FrameEconomy> ReadFrameEconomyAsync(byte[] frame, OcrEngine engine, CancellationToken ct,
+        HudRecoveryBudget budget, double offset, OcrEngine? numericEngine)
+    {
+        var gold = await OcrGoldAsync(frame, engine, ct);
+        var level = await OcrLevelAsync(frame, engine, ct);
+        var xp = await OcrXpAsync(frame, engine, ct);
+        // Do not borrow the last known balance or guess a missing slash. Retry only
+        // the exact same decoded frame; successful first-pass readings are untouched.
+        try
+        {
+            if (gold is null && budget.Spend(offset))
+                gold = ParseStandaloneGold(await OcrGoldLargeAsync(frame, engine, ct));
+            if (xp is null && numericEngine is not null && !ReferenceEquals(engine, numericEngine) && budget.Spend(offset))
+            {
+                var text = await OcrCropUpscaled2xAsync(frame, LevelX, LevelY, XpX + XpW - LevelX, LevelH, numericEngine, ct);
+                xp = ParseStandaloneXp(text);
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.Runtime.InteropServices.ExternalException)
+        {
+            // An optional retry cannot fail the ordinary HUD analysis.
+        }
+        return new(gold, level, xp);
+    }
 
     // A single decoded frame is held by the scanner until all its consumers
     // finish. Match the engine by instance and memoize only completed reads.
