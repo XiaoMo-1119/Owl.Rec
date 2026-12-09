@@ -3,7 +3,7 @@ import { useState } from 'react';
 import '../src/styles/theme.css';
 import { I18nProvider } from '../src/i18n';
 import { SettingsPage } from '../src/pages/SettingsPage';
-import type { AppLanguage, AppSettings, RecorderStatusSnapshot } from '../src/types/models';
+import type { AppLanguage, AppSettings, RecorderStatusSnapshot, TftReviewToolUpdateState } from '../src/types/models';
 import { useTftPluginStatus } from '../src/utils/useTftPluginStatus';
 
 const params = new URLSearchParams(window.location.search);
@@ -11,11 +11,25 @@ const language = (params.get('language') ?? 'zh-TW') as AppLanguage;
 let installed = params.get('plugin') !== 'missing';
 let uiAvailable = params.get('plugin') === 'ready';
 let fromHost: ((event: { data: unknown }) => void) | undefined;
+let updateState = (params.get('update') ?? 'idle') as TftReviewToolUpdateState;
+const updatePayload = () => ({
+  state: installed ? updateState : 'notInstalled',
+  installedVersion: installed ? '2.10.3' : null,
+  availableVersion: ['available', 'installing', 'restartRequired', 'hostUpdateRequired'].includes(updateState) ? '2.10.4' : null,
+});
+const pushUpdate = () => fromHost?.({ data: { event: 'tft-augments:update-statusChanged', payload: updatePayload() } });
+window.addEventListener('fixture:tftBackgroundUpdate', () => {
+  if (!installed) return;
+  updateState = 'available';
+  pushUpdate();
+});
 window.chrome ??= {};
 window.chrome.webview = {
   addEventListener(_name, listener) { fromHost = listener; },
   postMessage(payload) {
     const { id, method, params: args } = payload as { id: string; method: string; params?: { url: string; begin: boolean; shortcut: string } };
+    const requests = JSON.parse(document.documentElement.dataset.requests ?? '[]') as string[];
+    document.documentElement.dataset.requests = JSON.stringify([...requests, method]);
     let result: unknown = null;
     switch (method) {
       case 'tft-augments:status': result = installed; break;
@@ -33,6 +47,21 @@ window.chrome.webview = {
         result = installed;
         fromHost?.({ data: { event: 'tft-augments:statusChanged', payload: { installed, uiAvailable } } });
         break;
+      case 'tft-augments:update-status':
+        result = updatePayload();
+        break;
+      case 'tft-augments:check-update':
+      case 'tft-augments:apply-update': {
+        const applying = method === 'tft-augments:apply-update';
+        updateState = applying ? 'installing' : 'checking';
+        pushUpdate();
+        window.setTimeout(() => {
+          updateState = applying ? 'restartRequired' : (params.get('check') ?? 'upToDate') as TftReviewToolUpdateState;
+          pushUpdate();
+          fromHost?.({ data: { id, result: updatePayload() } });
+        }, 400);
+        return;
+      }
       case 'tft-augments:desktopPlannerStatus':
         result = { label: 'Desktop planner (fixture)', hint: 'Fixture', shortcutConflict: false };
         break;

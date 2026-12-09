@@ -20,7 +20,7 @@ window.chrome.webview = {
     if (method !== 'tft-augments:featureIntro') return;
     document.documentElement.dataset.introRequests = String(Number(document.documentElement.dataset.introRequests ?? 0) + 1);
     const result = JSON.stringify({ id: 'tft', locales: {
-      'zh-TW': { title: 'TFT 輔助的新功能（測試）', items: [{ title: '覆盤空間更大', body: '兩個陣容來源可並排查看。' }] }
+      'zh-TW': { title: '覆盤工具的新功能（測試）', items: [{ title: '覆盤空間更大', body: '兩個陣容來源可並排查看。' }] }
     } });
     queueMicrotask(() => host?.({ data: { id, result } }));
   },

@@ -14,6 +14,7 @@ import type {
   TftAugmentReview,
   TftAugmentReviewProgress,
   TftLibraryTraits,
+  TftReviewToolUpdateStatus,
   StorageMigrationResult,
   UpdateCheckResult,
 } from '../types/models';
@@ -259,6 +260,9 @@ export const api = {
   >('tft-augments:validateDesktopPlannerShortcut', { shortcut }),
   getTftAugmentStatus: () => bridge.invoke<boolean>('tft-augments:status'),
   getTftOptionalUiStatus: () => bridge.invoke<boolean>('tft-augments:uiStatus'),
+  getTftReviewToolUpdateStatus: () => bridge.invoke<TftReviewToolUpdateStatus>('tft-augments:update-status'),
+  checkTftReviewToolUpdate: () => bridge.invoke<TftReviewToolUpdateStatus>('tft-augments:check-update'),
+  applyTftReviewToolUpdate: () => bridge.invoke<TftReviewToolUpdateStatus>('tft-augments:apply-update'),
   getTftFeatureIntro: () => bridge.invoke<string | null>('tft-augments:featureIntro'),
   installTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:install'),
   removeTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:remove'),

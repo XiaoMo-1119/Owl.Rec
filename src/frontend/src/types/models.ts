@@ -314,6 +314,15 @@ export interface TftLibraryTraits {
 
 export type TftPluginStatus = 'checking' | 'ready' | 'missing' | 'unknown' | 'updateRequired' | 'uiUnknown';
 
+export type TftReviewToolUpdateState = 'idle' | 'notInstalled' | 'checking' | 'upToDate' | 'available' | 'installing'
+  | 'restartRequired' | 'hostUpdateRequired' | 'unavailable' | 'error';
+
+export interface TftReviewToolUpdateStatus {
+  state: TftReviewToolUpdateState;
+  installedVersion: string | null;
+  availableVersion: string | null;
+}
+
 export type TftCompProvider = 'chokomkp' | 'tftacademy';
 export type TftCompSource = TftCompProvider | 'both';
 export type TftCompCatalogStatus = 'live' | 'cached' | 'stale' | 'unavailable' | 'notAnalyzed';

@@ -10,7 +10,7 @@ import {
   Scissors,
   Info,
   Lock,
-  Puzzle,
+  ScanSearch,
 } from 'lucide-react';
 import { formatBytes } from '../api/bridge';
 import { useI18n } from '../i18n';
@@ -235,7 +235,7 @@ export function Sidebar({
               className={navBtnClass(activeTab === 'settings-tft') + (tftPluginStatus !== 'ready' ? ' opacity-65 hover:opacity-100 focus-visible:opacity-100' : '')}
             >
               {tftPluginStatus === 'ready'
-                ? <Puzzle aria-hidden="true" className={`w-4 h-4 shrink-0 ${activeTab === 'settings-tft' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`} />
+                ? <ScanSearch aria-hidden="true" className={`w-4 h-4 shrink-0 ${activeTab === 'settings-tft' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`} />
                 : <Lock aria-hidden="true" className="w-4 h-4 shrink-0 text-[#9B9C9E]" />}
               {!collapsed && <span className="truncate">{t('nav.tft')}</span>}
             </button>

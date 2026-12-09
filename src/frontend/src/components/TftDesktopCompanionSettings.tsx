@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Keyboard, Puzzle } from 'lucide-react';
+import { Keyboard, ScanSearch } from 'lucide-react';
 import { api, bridge } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { TftPlannerPosition } from '../types/models';
@@ -102,7 +102,7 @@ export function TftDesktopCompanionSettings({ shortcut, onShortcut, position, on
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="space-y-1">
           <h2 className="flex items-center gap-1.5 text-[11px] font-bold tracking-[0.08em] text-[#A6B0F2]">
-            <Puzzle aria-hidden="true" className="h-4 w-4" />{state.label}
+            <ScanSearch aria-hidden="true" className="h-4 w-4" />{state.label}
           </h2>
           <p className="text-[11px] leading-relaxed text-[#CDCECF]">{state.hint}</p>
         </div>

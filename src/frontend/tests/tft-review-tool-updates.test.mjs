@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createTftReviewToolUpdates } from '../src/utils/tftReviewToolUpdates.ts';
+
+const status = (state, availableVersion = null) => ({ state, installedVersion: '2.10.3', availableVersion });
+const deferred = () => {
+  let resolve;
+  const promise = new Promise(r => { resolve = r; });
+  return { promise, resolve };
+};
+
+function harness(read = async () => status('idle'), check = async () => status('available', '2.10.4'), apply = async () => status('restartRequired', '2.10.4')) {
+  const calls = [];
+  const changes = [];
+  const trace = (name, run) => async () => { calls.push(name); return run(); };
+  const controller = createTftReviewToolUpdates(trace('cache', read), trace('check', check), trace('apply', apply), next => changes.push(next));
+  return { controller, calls, changes, state: () => changes.at(-1)?.state };
+}
+
+test('opening Settings reads local status; neither a cold start nor an available event applies anything', async () => {
+  const { controller, calls, state } = harness();
+  await controller.readCached();
+  assert.equal(state(), 'idle');
+  controller.receive(status('available', '2.10.4'));
+  assert.equal(state(), 'available');
+  assert.deepEqual(calls, ['cache']);
+});
+
+test('only explicit actions can check or download; a compatible update waits for the next launch', async () => {
+  const { controller, calls, state } = harness();
+  await controller.invoke('apply');
+  assert.deepEqual(calls, []);
+  const checking = controller.invoke('check');
+  assert.equal(state(), 'checking');
+  await controller.invoke('check');
+  await checking;
+  assert.equal(state(), 'available');
+  const installing = controller.invoke('apply');
+  assert.equal(state(), 'installing');
+  await controller.invoke('apply');
+  await installing;
+  assert.equal(state(), 'restartRequired');
+  await controller.invoke('check');
+  await controller.invoke('apply');
+  assert.deepEqual(calls, ['check', 'apply']);
+});
+
+test('late cached and check replies never overwrite newer pushed states', async () => {
+  const cached = deferred();
+  const network = deferred();
+  const { controller, state } = harness(() => cached.promise, () => network.promise);
+  const loading = controller.readCached();
+  controller.receive(status('upToDate'));
+  cached.resolve(status('idle'));
+  await loading;
+  assert.equal(state(), 'upToDate');
+  const checking = controller.invoke('check');
+  controller.receive(status('hostUpdateRequired', '2.10.4'));
+  network.resolve(status('available', '2.10.4'));
+  await checking;
+  assert.equal(state(), 'hostUpdateRequired');
+});
+
+test('active progress messages do not suppress a final request reply', async () => {
+  const network = deferred();
+  const { controller, state } = harness(undefined, () => network.promise);
+  const checking = controller.invoke('check');
+  controller.receive(status('checking'));
+  network.resolve(status('upToDate'));
+  await checking;
+  assert.equal(state(), 'upToDate');
+});
+
+test('unsupported or malformed host data is not treated as an authentic or available update', async () => {
+  const { controller, calls, state } = harness(async () => null, async () => status('available', '<invalid>'));
+  await controller.readCached();
+  assert.equal(state(), 'unavailable');
+  await controller.invoke('check');
+  await controller.invoke('apply');
+  assert.equal(state(), 'unavailable');
+  assert.deepEqual(calls, ['cache', 'check']);
+  controller.receive(status('notInstalled'));
+  await controller.invoke('check');
+  assert.deepEqual(calls, ['cache', 'check']);
+});
+
+test('network failures can be retried and closing Settings discards in-flight replies', async () => {
+  const { controller, changes, state } = harness(undefined, async () => { throw new Error('offline'); });
+  await controller.invoke('check');
+  assert.equal(state(), 'error');
+  const checking = controller.invoke('check');
+  assert.equal(state(), 'checking');
+  const observed = changes.length;
+  controller.close();
+  await checking;
+  controller.receive(status('available', '2.10.4'));
+  assert.equal(changes.length, observed);
+});
