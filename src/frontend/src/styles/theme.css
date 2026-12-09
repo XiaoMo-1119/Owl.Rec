@@ -123,26 +123,24 @@
 }
 
 @layer utilities {
-  /* Measure the row itself so sidebar width and UI zoom don't shift its columns. */
-  .match-row {
-    container-type: inline-size;
+  /* One column contract for all recording rows. Widths change by container, never by content. */
+  .match-row { container-type: inline-size; }
+  .match-content {
+    --match-info-width: 216px;
+    --match-stats-width: 88px;
+    --match-details-width: 226px;
+    --match-time-width: 66px;
+    gap: 14px;
   }
-
-  .match-portrait {
-    width: 46px;
-    height: 46px;
-    flex: none;
-  }
-
-
-  .match-stats {
-    width: 88px;
-    flex: none;
-  }
+  .match-portrait { width: 46px; height: 46px; flex: none; }
+  .match-info { flex: 0 0 var(--match-info-width); width: var(--match-info-width); }
+  .match-recording { grid-template-columns: minmax(0, 1fr) var(--match-time-width); }
+  .match-stats { flex: 0 0 var(--match-stats-width); width: var(--match-stats-width); }
+  .match-details { flex: 0 0 var(--match-details-width); width: var(--match-details-width); min-width: 0; }
+  .match-actions { flex: 0 0 84px; width: 84px; }
 
   .match-events {
     display: grid;
-    flex: none;
     grid-template-columns: repeat(4, 46px);
     grid-auto-rows: 21px;
     gap: 4px;
@@ -151,52 +149,69 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* TFT replaces the legacy glyphs in the same responsive-width slot. */
-  .match-tft-summary-slot { width: 196px; flex: none; }
-
   .match-more { display: none; }
   .match-events:has(.has-overflow) .match-event:nth-child(8) { display: none; }
   .match-more.has-overflow { display: flex; }
 
-  @container (width < 940px) {
-    .match-row .match-content { gap: 8px; padding-inline: 8px; }
-    .match-row .match-time { display: none; }
+  @container (width < 1080px) {
+    .match-content {
+      --match-info-width: 178px;
+      --match-details-width: 146px;
+      --match-time-width: 60px;
+      gap: 8px;
+      padding-inline: 8px;
+    }
     .match-events { grid-template-columns: repeat(3, 46px); }
-    .match-tft-summary-slot { width: 146px; }
     .match-events:has(.match-event:nth-child(7)) .match-event:nth-child(n+6) { display: none; }
     .match-events:has(.match-event:nth-child(7)) .match-more { display: flex; }
   }
 
-  @container (width < 815px) {
+  @container (width < 950px) {
+    .match-row .match-expiry { display: none; }
+  }
+
+  @container (width < 850px) {
+    .match-content {
+      --match-info-width: 168px;
+      --match-stats-width: 76px;
+      --match-details-width: 96px;
+    }
     .match-events { grid-template-columns: repeat(2, 46px); }
-    .match-tft-summary-slot { width: 96px; }
     .match-events:has(.match-event:nth-child(5)) .match-event:nth-child(n+4) { display: none; }
     .match-events:has(.match-event:nth-child(5)) .match-more { display: flex; }
     .match-row .match-thumb { width: 82px; height: 48px; }
-    .match-row .match-arrow, .match-row .match-expiry { display: none; }
-    .match-stats { width: 76px; }
+    .match-row .match-arrow { display: none; }
   }
 
   @container (width < 675px) {
+    .match-content { --match-info-width: 144px; --match-details-width: 46px; --match-time-width: 52px; }
     .match-row .match-size { display: none; }
     .match-events { grid-template-columns: 46px; }
-    .match-tft-summary-slot { width: 46px; }
     .match-events:has(.match-event:nth-child(3)) .match-event:nth-child(n+2) { display: none; }
     .match-events:has(.match-event:nth-child(3)) .match-more { display: flex; }
   }
 
   @container (width < 560px) {
     .match-row .match-thumb { display: none; }
-    .match-row .match-content { gap: 5px; }
+    .match-content { gap: 5px; }
   }
 
   @container (width < 450px) {
-    .match-row .match-events { grid-template-columns: 24px; }
-    .match-tft-summary-slot { width: 24px; }
+    .match-content {
+      --match-info-width: 124px;
+      --match-stats-width: 60px;
+      --match-details-width: 26px;
+      --match-time-width: 45px;
+    }
+    .match-events { grid-template-columns: 26px; }
     .match-row .match-event { display: none; }
     .match-events:has(.match-event) .match-more { display: flex; }
-    .match-row .match-stats { width: 60px; }
     .match-row .match-stats > span { font-size: 10px; }
+  }
+
+  @container (width < 380px) {
+    .match-row .match-portrait { display: none; }
+    .match-content { --match-info-width: 114px; }
   }
 }
 
