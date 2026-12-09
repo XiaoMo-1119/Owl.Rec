@@ -22,8 +22,9 @@ const gap = 6;
 
 function countFitting(row: HTMLElement | null, available: number) {
   if (!row) return 0;
-  const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
-  let width = 0;
+  const style = getComputedStyle(row);
+  const gap = Number.parseFloat(style.columnGap) || 0;
+  let width = Number.parseFloat(style.paddingInlineStart) || 0;
   let count = 0;
   for (const chip of row.children) {
     width += chip.getBoundingClientRect().width + (count ? gap : 0);
@@ -55,9 +56,8 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
   const screenSummaryId = id + '-text';
   const total = units.length + traits.length;
   const narrowTrait = traits.length > 0 && visible.traits === 0 && visible.available >= 24;
-  const narrowUnit = units.length > 0 && visible.units === 0 && visible.available >= 26;
   const visibleTraits = narrowTrait ? 1 : visible.traits;
-  const visibleUnits = narrowUnit ? 1 : visible.units;
+  const visibleUnits = visible.units;
   const hidden = Math.max(0, traits.length - visibleTraits) + Math.max(0, units.length - visibleUnits);
   const activeTrait = traits.find(trait => trait.apiName === activeTraitId);
   const reference = activeTrait ? getTftTraitReference(activeTrait.apiName, language, traitSetNumber) : null;
@@ -156,9 +156,9 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
   const traitPills = (items: readonly TftFinalTrait[], measure = false, condensedMaxWidth?: number) => items.map(trait =>
     <TftObservedTraitBadge key={trait.apiName} trait={trait} compact mediaServerBaseUrl={mediaServerBaseUrl}
       measure={measure} condensedMaxWidth={condensedMaxWidth} />);
-  const unitPills = (items: readonly TftBoardUnit[], measure = false, condensedMaxWidth?: number) => items.map((unit, index) =>
+  const unitPills = (items: readonly TftBoardUnit[], measure = false) => items.map((unit, index) =>
     <TftCompactUnit key={`${unit.championId}:${index}`} unit={unit} setNumber={setNumber} mediaServerBaseUrl={mediaServerBaseUrl}
-      measure={measure} condensedMaxWidth={condensedMaxWidth} />);
+      measure={measure} />);
 
   const title = t('library.tftSummaryTitle');
   const accessibleParts = [
@@ -172,19 +172,19 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
   ];
 
   return (
-    <div ref={wrapper} className="relative flex min-w-0 items-center gap-1.5"
+    <div ref={wrapper} className="relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1.5"
       data-testid="tft-library-summary">
       {/* Measure natural chip widths, not a fixed count per breakpoint. */}
       <div aria-hidden="true" className="pointer-events-none invisible absolute h-0 w-0 overflow-hidden">
         <div ref={traitMeasure} className="flex w-max gap-1">{traitPills(traits, true)}</div>
-        <div ref={unitMeasure} className="flex w-max gap-1">{unitPills(units, true)}</div>
+        <div ref={unitMeasure} className="flex w-max gap-1 pl-1.5">{unitPills(units, true)}</div>
       </div>
-      <div aria-hidden="true" className="min-w-0 space-y-1 overflow-hidden">
-        {visibleTraits > 0 && <div data-testid="tft-visible-traits" className="flex gap-1">
+      <div aria-hidden="true" className="grid min-w-0 gap-1 overflow-hidden">
+        {visibleTraits > 0 && <div data-testid="tft-visible-traits" className="flex min-h-6 items-center gap-1">
           {traitPills(traits.slice(0, visibleTraits), false, narrowTrait ? visible.available : undefined)}
         </div>}
-        {visibleUnits > 0 && <div data-testid="tft-visible-units" className="flex gap-1">
-          {unitPills(units.slice(0, visibleUnits), false, narrowUnit ? visible.available : undefined)}
+        {visibleUnits > 0 && <div data-testid="tft-visible-units" className="flex min-h-6 items-center gap-1 pl-1.5">
+          {unitPills(units.slice(0, visibleUnits))}
         </div>}
       </div>
       <span id={screenSummaryId} className="sr-only">{accessibleParts.join('; ')}</span>

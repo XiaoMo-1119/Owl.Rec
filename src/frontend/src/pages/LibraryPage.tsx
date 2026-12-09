@@ -256,10 +256,10 @@ function MatchRow({
         <ClipPortrait clip={clip} className="match-portrait" gameIconSize={34} />
 
         {/* Match Info */}
-        <div className={`min-w-0 space-y-1 ${clipMetaOverflow} ${hasTftSummary
-          ? 'w-fit max-w-[clamp(6.5rem,21cqw,13rem)] shrink-0 @max-[32rem]:max-w-[clamp(4rem,27cqw,7rem)]'
+        <div className={`min-w-0 ${isTft ? 'grid content-center gap-1' : 'space-y-1'} ${clipMetaOverflow} ${hasTftSummary
+          ? 'w-[clamp(6.5rem,21cqw,13rem)] shrink-0 @max-[32rem]:w-[clamp(6.75rem,31cqw,8.5rem)]'
           : 'flex-1'}`}>
-          <div className="flex items-center gap-2">
+          <div className={`flex items-center gap-2 ${isTft ? 'leading-[18px]' : ''}`}>
             <span className="text-[13px] font-bold text-white truncate" title={displayTitle}>{displayTitle}</span>
             {clip.isFavorite && <Star className="w-3.5 h-3.5 text-[#FFD47D] fill-current shrink-0" />}
             {clip.fileMissing && (
@@ -270,7 +270,7 @@ function MatchRow({
             )}
           </div>
           <div className="relative">
-            <div className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px]">
+            <div className={`flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px] ${isTft ? 'leading-4' : ''}`}>
               <span className="match-game inline-flex min-w-0 items-center gap-1 text-[#CDCECF] font-medium">
                 <GameIcon gameId={clip.gameId} size={13} />
                 <span className="truncate">{clip.gameName}</span>
@@ -282,13 +282,13 @@ function MatchRow({
 
               {!isTft && <span className="match-time shrink-0 text-[#9B9C9E] font-mono-stats">{relTime}</span>}
             </div>
-            {isTft && (
-              <time dateTime={clip.createdAtUtc} data-testid="tft-library-recorded-time"
-                className="block mt-px truncate text-[11px] leading-[14px] text-[#9B9C9E] font-mono-stats [contain:inline-size]">
-                {relTime}
-              </time>
-            )}
           </div>
+          {isTft && (
+            <time dateTime={clip.createdAtUtc} data-testid="tft-library-recorded-time"
+              className="block truncate text-[11px] leading-[14px] text-[#9B9C9E] font-mono-stats [contain:inline-size]">
+              {relTime}
+            </time>
+          )}
         </div>
 
         {hasTftSummary && (
