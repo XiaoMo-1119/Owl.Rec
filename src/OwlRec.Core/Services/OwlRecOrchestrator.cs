@@ -74,6 +74,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private (string Id, DateTimeOffset StartedAtUtc)? _gameSession;
     private ActiveGameProcess? _pendingModePromptGame;
     private MatchHighlightSession? _activeHighlightSession;
+    private readonly TftLocalMatchCapture _tftLocalMatchCapture = new();
     private readonly List<string> _clipsWaitingForMatchDuration = [];
     private readonly Dictionary<string, (double Duration, ClipMetadata? LeagueStats)> _pendingMatchUpdates = [];
     private CancellationTokenSource? _tickCts;
@@ -2482,6 +2483,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 }
             }
 
+            if (result is not null) await SaveCompletedTftLocalMatchLinksAsync(result);
+
             void CaptureResult(MatchResultInfo end) => result = end;
         }
         catch (Exception ex)
@@ -2496,6 +2499,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 {
                     CleanupActiveHighlightSession();
                     _recorder.GameMatchClock = null;
+                    _tftLocalMatchCapture.Clear();
                     _clipsWaitingForMatchDuration.Clear();
                     _currentGame = null;
                     _gameSession = null;
@@ -2653,6 +2657,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             {
                 _recorder.GameMatchClock = new(info.GameId, matchStartUtc);
                 _clipsWaitingForMatchDuration.Clear();
+                if (info.GameId == "tft") _tftLocalMatchCapture.Begin(matchStartUtc);
             }
             PauseTftReviewForActiveMatch();
             var startLabel = GetMatchStartLabel(info);
@@ -2794,11 +2799,24 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
         finally
         {
-            if (!IsTftReviewPausedByActiveMatch)
+            try
             {
-                ResumeTftReviewWhenIdle();
+                if (!IsTftReviewPausedByActiveMatch) ResumeTftReviewWhenIdle();
+                await SaveCompletedTftLocalMatchLinksAsync(result);
             }
-            _opGate.Release();
+            finally { _opGate.Release(); }
+        }
+    }
+
+    private async Task SaveCompletedTftLocalMatchLinksAsync(MatchResultInfo result)
+    {
+        if (result.GameId != "tft" || !IsCurrentGame("tft") ||
+            _tftLocalMatchCapture.TakeCompleted(result) is not { } completed) return;
+
+        try { await _clipRepo.SaveTftLocalMatchLinksAsync(completed.ClipIds, completed.Link); }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine("Private TFT match link could not be saved; media recording was kept.");
         }
     }
 
@@ -3273,6 +3291,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (updated is not null)
             {
                 session.ClipId = clipId;
+                _tftLocalMatchCapture.Track(updated, session.MatchStartUtc);
                 ClipUpdated?.Invoke(updated);
                 if (!isAutoEvent)
                 {
@@ -3337,6 +3356,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 metadata.ApplyLeagueMatchStats(_lolIntegration.LatestMetadata);
         }
         await _clipRepo.InsertClipAsync(clip, ct);
+        _tftLocalMatchCapture.Track(clip, _activeHighlightSession?.MatchStartUtc);
         if (clip.ClipType is ClipType.ManualReplay or ClipType.FullMatch &&
             clip.Metadata is { RecordingStartGameSeconds: not null, MatchDurationSeconds: null })
         {

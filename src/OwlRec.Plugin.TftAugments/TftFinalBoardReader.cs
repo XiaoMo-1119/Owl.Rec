@@ -19,10 +19,15 @@ internal static class TftFinalBoardReader
                 return null; // Never present a truncated roster as the final board.
             units.Add(new TftBoardUnit(name, stars, ReadItems(piece)));
         }
+        return new TftFinalBoard(units, ReadSetNumber(setCoreName));
+    }
+
+    internal static int? ReadSetNumber(string? setCoreName)
+    {
         const string prefix = "TFTSet";
-        int? set = setCoreName?.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) == true &&
-                   int.TryParse(setCoreName.AsSpan(prefix.Length), out var n) && n > 0 ? n : null;
-        return new TftFinalBoard(units, set);
+        return setCoreName?.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) == true &&
+               int.TryParse(setCoreName.AsSpan(prefix.Length), System.Globalization.NumberStyles.None,
+                   System.Globalization.CultureInfo.InvariantCulture, out var n) && n > 0 ? n : null;
     }
 
     private static string[]? ReadItems(JsonElement piece)

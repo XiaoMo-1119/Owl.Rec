@@ -80,6 +80,16 @@ public sealed class SqliteClipRepository
                 clip_id TEXT PRIMARY KEY REFERENCES clips(id) ON DELETE CASCADE,
                 result_json TEXT NULL
             );
+
+            -- Private native linkage. Not joined into the serialized clips or review read models.
+            CREATE TABLE IF NOT EXISTS tft_local_match_links (
+                clip_id TEXT PRIMARY KEY REFERENCES clips(id) ON DELETE CASCADE,
+                riot_game_id INTEGER NOT NULL CHECK(riot_game_id > 0),
+                queue_id INTEGER NOT NULL CHECK(queue_id > 0),
+                platform TEXT NULL,
+                set_number INTEGER NULL CHECK(set_number IS NULL OR set_number > 0),
+                confirmed_from_stats INTEGER NOT NULL CHECK(confirmed_from_stats IN (0, 1))
+            );
             """;
         cmd.ExecuteNonQuery();
 
@@ -273,6 +283,58 @@ public sealed class SqliteClipRepository
         }
 
         await tx.CommitAsync(ct);
+    }
+
+    internal async Task SaveTftLocalMatchLinksAsync(IReadOnlyList<string> clipIds, TftLocalMatchLink link,
+        CancellationToken ct = default)
+    {
+        // No platform is authoritative in the observed standalone payload. Do not
+        // accept an inferred shard or persist an official ID until it is verified.
+        if (clipIds.Count == 0 || link is not { GameId: > 0, QueueId: > 0, Platform: null } ||
+            link.SetNumber is <= 0 || !link.ConfirmedFromStats && link.SetNumber is not null)
+            return;
+
+        await using var conn = OpenConnection();
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT OR IGNORE INTO tft_local_match_links(clip_id, riot_game_id, queue_id, set_number, confirmed_from_stats)
+            SELECT id, $gameId, $queue, $set, $confirmed FROM clips
+            WHERE id = $id AND game_id = 'tft' AND deleted_at_utc IS NULL
+              AND clip_type IN ('AutoHighlight', 'FullMatch', 'ManualReplay');
+            """;
+        cmd.Parameters.AddWithValue("$gameId", link.GameId);
+        cmd.Parameters.AddWithValue("$queue", link.QueueId);
+        cmd.Parameters.AddWithValue("$set", (object?)link.SetNumber ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$confirmed", link.ConfirmedFromStats ? 1 : 0);
+        var idParam = cmd.Parameters.Add("$id", SqliteType.Text);
+        foreach (var id in clipIds)
+        {
+            idParam.Value = id;
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        await tx.CommitAsync(ct);
+    }
+
+    internal async Task<TftLocalMatchLink?> GetTftLocalMatchLinkAsync(string clipId, CancellationToken ct = default,
+        bool includeProvisional = false)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT m.riot_game_id, m.queue_id, m.platform, m.set_number, m.confirmed_from_stats FROM tft_local_match_links AS m
+            JOIN clips AS c ON c.id = m.clip_id
+            WHERE m.clip_id = $id AND c.game_id = 'tft' AND c.deleted_at_utc IS NULL
+              AND (m.confirmed_from_stats = 1 OR $includeProvisional = 1)
+              AND c.clip_type IN ('AutoHighlight', 'FullMatch', 'ManualReplay');
+            """;
+        cmd.Parameters.AddWithValue("$id", clipId);
+        cmd.Parameters.AddWithValue("$includeProvisional", includeProvisional ? 1 : 0);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? new TftLocalMatchLink(reader.GetInt64(0), reader.GetInt32(1),
+            reader.IsDBNull(2) ? null : reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetInt32(3),
+            reader.GetInt32(4) == 1) : null;
     }
 
     public async Task<List<ClipRecord>> GetClipsAsync(ClipQueryFilter? filter = null, CancellationToken ct = default)

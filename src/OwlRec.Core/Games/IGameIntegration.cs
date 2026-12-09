@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using OwlRec.Core.Models;
 
 namespace OwlRec.Core.Games;
@@ -18,7 +19,11 @@ public sealed record MatchResultInfo(
     ClipMetadata? Metadata,
     DateTimeOffset TimestampUtc,
     double? GameTimeSeconds = null
-);
+)
+{
+    [JsonIgnore]
+    public TftLocalMatchObservation? TftLocalMatch { get; init; }
+}
 
 public sealed record DetectedGameEvent(
     string GameId,
