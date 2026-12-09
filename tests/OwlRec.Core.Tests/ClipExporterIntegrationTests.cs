@@ -86,12 +86,18 @@ public sealed class ClipExporterIntegrationTests : IDisposable
         await installed.ExportSelectionAsync(dual, dualOut, [new VideoRange(0.4, 1.5)], null, "libx264");
         Assert.Equal(2, await installed.CountAudioStreamsAsync(dualOut, default));
         Assert.InRange(await installed.ProbeDurationSecondsAsync(dualOut), 1.05, 1.18);
+        Assert.Equal((await installed.ProbeDurationSecondsAsync(dualOut), 2),
+            await installed.ProbeExportMediaAsync(dualOut, default));
+        Assert.Equal((await exporter.ProbeDurationSecondsAsync(dualOut), 2),
+            await exporter.ProbeExportMediaAsync(dualOut, default));
         var micPreview = Path.Combine(_tempDir, "microphone.m4a");
         await installed.ExtractMicrophonePreviewAsync(dual, micPreview, default);
         Assert.Equal(1, await installed.CountAudioStreamsAsync(micPreview, default));
         var dualDiscord = Path.Combine(_tempDir, "dual-discord.mp4");
         await installed.ExportForDiscordAsync(dual, dualDiscord, 0, 1.5, 10, "libx264");
         Assert.Equal(1, await installed.CountAudioStreamsAsync(dualDiscord, default));
+        Assert.Equal((await exporter.ProbeDurationSecondsAsync(dualDiscord), 1),
+            await exporter.ProbeExportMediaAsync(dualDiscord, default));
 
         // Stitch two highlight parts into a single match highlight MP4
         var stitchedMp4 = Path.Combine(_tempDir, "stitched_match.mp4");
@@ -120,6 +126,8 @@ public sealed class ClipExporterIntegrationTests : IDisposable
             [new VideoRange(0.2, 0.55), new VideoRange(1.1, 1.65)], null, "libx264");
         Assert.InRange(await exporter.ProbeDurationSecondsAsync(silentSelection), 0.85, 0.99);
         Assert.False(await exporter.HasAudioStreamAsync(silentSelection));
+        Assert.Equal((await exporter.ProbeDurationSecondsAsync(silentSelection), 0),
+            await exporter.ProbeExportMediaAsync(silentSelection, default));
 
         var montageOut = Path.Combine(_tempDir, "montage_out.mp4");
         await exporter.ExportMontageAsync(
@@ -166,6 +174,49 @@ public sealed class ClipExporterIntegrationTests : IDisposable
             sessionOut, 1280, 720, 30, null, "libx264", sessionAudioTracks: 2);
         Assert.InRange(await exporter.ProbeDurationSecondsAsync(sessionOut), 1.70, 1.90);
         Assert.Equal(2, await exporter.CountAudioStreamsAsync(sessionOut, default));
+    }
+
+    [Fact]
+    public async Task ExportAudioProbeIsLocalAndNeverReusesStaleOrInconclusiveEvidence()
+    {
+        var file = Path.Combine(_tempDir, "fixture.mp4");
+        await File.WriteAllTextAsync(file, "One synthetic stream");
+        var calls = 0;
+        var rangeResult = 1;
+        var cache = new ExportAudioProbeCache<int>((_, _) =>
+        {
+            calls++;
+            return Task.FromResult(rangeResult);
+        }, n => n > 0);
+        Assert.Equal(1, await cache.GetAsync(file, default));
+        Assert.Equal(1, await cache.GetAsync(file, default));
+        Assert.Equal(1, calls); // none of the later same-file cuts launches the audio probe again
+
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cache.GetAsync(file, canceled.Token));
+        Assert.Equal(1, calls);
+
+        await File.AppendAllTextAsync(file, " + new track");
+        rangeResult = 2;
+        Assert.Equal(2, await cache.GetAsync(file, default));
+        Assert.Equal(2, calls);
+
+        await File.AppendAllTextAsync(file, " + changed again");
+        rangeResult = 0; // an older custom FFmpeg may return an unknown audio count as zero
+        Assert.Equal(0, await cache.GetAsync(file, default));
+        Assert.Equal(0, await cache.GetAsync(file, default));
+        Assert.Equal(4, calls);
+
+        var changedDuringProbe = new ExportAudioProbeCache<bool>(async (path, ct) =>
+        {
+            await File.AppendAllTextAsync(path, ".", ct);
+            ++calls;
+            return true;
+        }, present => present);
+        Assert.True(await changedDuringProbe.GetAsync(file, default));
+        Assert.True(await changedDuringProbe.GetAsync(file, default));
+        Assert.Equal(6, calls);
     }
 
     public void Dispose()

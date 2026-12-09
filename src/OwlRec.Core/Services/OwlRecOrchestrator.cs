@@ -1715,7 +1715,10 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                 var input = sessionSelection ? parts[0].Clip.FilePath : source.FilePath;
                 await exporter.ExportSelectionAsync(input, path, ranges, targetSizeMb, encoder, progress, ct);
             }
-            output.DurationSeconds = await exporter.ProbeDurationSecondsAsync(path, ct);
+            var exportedMedia = clipboardOnly
+                ? (DurationSeconds: await exporter.ProbeDurationSecondsAsync(path, ct), AudioTracks: 0)
+                : await exporter.ProbeExportMediaAsync(path, ct);
+            output.DurationSeconds = exportedMedia.DurationSeconds;
             if (output.DurationSeconds <= 0) throw new InvalidOperationException("片段沒有可播放的畫面。");
             output.FileSizeBytes = new FileInfo(path).Length;
             if (clipboardOnly) return output;
@@ -1725,7 +1728,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             output.Metadata ??= new ClipMetadata();
             output.Metadata.EncoderUsed = encoder;
             output.Metadata.ShareTargetMb = targetSizeMb;
-            output.Metadata.AudioTrackCount = await exporter.CountAudioStreamsAsync(path, ct);
+            output.Metadata.AudioTrackCount = exportedMedia.AudioTracks;
         }
         catch
         {
