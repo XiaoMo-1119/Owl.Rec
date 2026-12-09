@@ -115,6 +115,7 @@ internal static partial class TftShopReviewer
         public double? FirstMatchingVisualOffset { get; init; }
         public bool[]? InitialOccupancy { get; init; }
         public bool StartsNewShopObservation { get; init; }
+        public bool NeedsOpeningShopConfirmation { get; set; }
         public IReadOnlyList<ObservedSlot>? RecoveredDisplaySlots { get; set; }
         public HashSet<int>? RereadConflicts { get; set; }
         public ObservedSlot?[] Slots { get; } = new ObservedSlot?[5];
@@ -283,6 +284,8 @@ internal static partial class TftShopReviewer
             bool[]? pendingOccupied = null;
             double pendingVisualOffset = 0;
             var needShopAnchor = false;
+            var triedQuickAnchor = false;
+            var stageOpeningReadUntil = double.NegativeInfinity;
             string? preferredLocale = null;
             var lastReportedPct = -1;
 
@@ -324,6 +327,9 @@ internal static partial class TftShopReviewer
                     pendingSigs = null;
                     pendingOccupied = null;
                     needShopAnchor = true;
+                    triedQuickAnchor = false;
+                    stageOpeningReadUntil = boundary.HasFlag(ShopBoundary.Stage)
+                        ? offsetSeconds + 1.5 : double.NegativeInfinity;
                     lastGoldXpSig = null;
                     if (boundary.HasFlag(ShopBoundary.ClipCut))
                     {
@@ -332,7 +338,10 @@ internal static partial class TftShopReviewer
                     }
                 }
 
-                if (!IsShopBarLikelyOpen(buffer))
+                var regularShopBar = IsShopBarLikelyOpen(buffer);
+                var brightOpeningShop = !regularShopBar && needShopAnchor && !triedQuickAnchor &&
+                    offsetSeconds <= stageOpeningReadUntil && IsShopBarLikelyOpen(buffer, allowBrightOpeningHud: true);
+                if (!regularShopBar && !brightOpeningShop)
                 {
                     reread?.Complete();
                     reread = null;
@@ -364,7 +373,7 @@ internal static partial class TftShopReviewer
                 PerFrameEconomyRead<OcrEngine>? economy = null;
                 Task<FrameEconomy> ReadHud(OcrEngine engine, CancellationToken token) =>
                     ReadFrameEconomyAsync(buffer, engine, token, hudRecovery, offsetSeconds, numericEngine);
-                if (occupiedCount >= 2 && priceProbe?.FindCandidate(offsetSeconds) is double priceButton)
+                if (regularShopBar && occupiedCount >= 2 && priceProbe?.FindCandidate(offsetSeconds) is double priceButton)
                 {
                     economy = new(ReadHud);
                     await priceProbe.TryReadAsync(offsetSeconds, priceButton, buffer,
@@ -405,9 +414,10 @@ internal static partial class TftShopReviewer
                     // Case A: Same shop, 1+ slots were purchased (became empty dark slots)
                     if (emptiedSlots > 0 && refilledSlots == 0 && changedOccupied == 0)
                     {
-                        if (collectLuck) active.LastMatchingVisualOffset = offsetSeconds;
                         pendingSigs = null;
                         pendingOccupied = null;
+                        if (active.NeedsOpeningShopConfirmation) continue;
+                        if (collectLuck) active.LastMatchingVisualOffset = offsetSeconds;
                         for (var s = 0; s < 5; s++)
                         {
                             if (active.Occupied[s] && !occupied[s])
@@ -426,9 +436,12 @@ internal static partial class TftShopReviewer
                     // Case B: Shop cards unchanged — check if Gold / Level / XP changed (e.g. Buy XP!)
                     if (refilledSlots == 0 && changedOccupied < 2)
                     {
-                        if (collectLuck && changedOccupied == 0 &&
+                        if ((collectLuck || active.NeedsOpeningShopConfirmation) && changedOccupied == 0 &&
                             AreShopVisualsStable(active.Occupied, active.Signatures, occupied, sigs))
-                            active.LastMatchingVisualOffset = offsetSeconds;
+                        {
+                            active.NeedsOpeningShopConfirmation = false;
+                            if (collectLuck) active.LastMatchingVisualOffset = offsetSeconds;
+                        }
                         pendingSigs = null;
                         pendingOccupied = null;
 
@@ -489,11 +502,17 @@ internal static partial class TftShopReviewer
                     }
                 }
 
-                if (active is null && needShopAnchor && (pendingSigs is null || pendingOccupied is null ||
+                var quickAnchor = brightOpeningShop;
+                if (quickAnchor)
+                {
+                    // This one early read still needs two recognized cards,
+                    // and cannot prove either a reroll or a fresh HUD debit.
+                    if (occupiedCount < 2) continue;
+                    triedQuickAnchor = true;
+                }
+                else if (active is null && needShopAnchor && (pendingSigs is null || pendingOccupied is null ||
                     !AreShopVisualsStable(pendingOccupied, pendingSigs, occupied, sigs)))
                 {
-                    // A boundary is not proof of a shop. Wait for the same two
-                    // reads used for ordinary visual changes before accepting it.
                     pendingSigs = sigs;
                     pendingOccupied = occupied;
                     pendingVisualOffset = offsetSeconds;
@@ -566,7 +585,7 @@ internal static partial class TftShopReviewer
                 await Task.Delay(15, ct);
 
                 // Require >= 2 recognized valid champions (or >= 1 when <= 2 slots occupied) to reject sell/combat overlays
-                var minRequired = occupiedCount <= 2 ? 1 : 2;
+                var minRequired = quickAnchor || occupiedCount > 2 ? 2 : 1;
                 if (matchedCount < minRequired)
                 {
                     continue;
@@ -606,7 +625,8 @@ internal static partial class TftShopReviewer
                         }
                         for (var s = 0; s < 5; s++)
                         {
-                            if (active.Occupied[s] && !occupied[s] && active.Slots[s] is { } existing)
+                            if (!active.NeedsOpeningShopConfirmation &&
+                                active.Occupied[s] && !occupied[s] && active.Slots[s] is { } existing)
                             {
                                 active.Occupied[s] = false;
                                 active.Slots[s] = existing with { Purchased = true, PurchasedAt = offsetSeconds };
@@ -626,13 +646,14 @@ internal static partial class TftShopReviewer
                     XpCur = xp?.Cur,
                     XpMax = xp?.Max,
                     IsXpOnlyUpdate = false,
-                    GoldIsFresh = gold.HasValue,
-                    XpIsFresh = xp.HasValue,
-                    LastMatchingVisualOffset = collectLuck ? offsetSeconds : null,
-                    FirstMatchingVisualOffset = collectLuck ? firstMatchingVisualOffset : null,
+                    GoldIsFresh = !quickAnchor && gold.HasValue,
+                    XpIsFresh = !quickAnchor && xp.HasValue,
+                    LastMatchingVisualOffset = collectLuck && !quickAnchor ? offsetSeconds : null,
+                    FirstMatchingVisualOffset = collectLuck && !quickAnchor ? firstMatchingVisualOffset : null,
                     ShopLocale = shopLocale,
                     InitialOccupancy = occupied,
-                    StartsNewShopObservation = needShopAnchor
+                    StartsNewShopObservation = needShopAnchor,
+                    NeedsOpeningShopConfirmation = quickAnchor
                 };
                 for (var s = 0; s < 5; s++)
                 {
@@ -759,7 +780,7 @@ internal static partial class TftShopReviewer
         return engines[0];
     }
 
-    private static bool IsShopBarLikelyOpen(byte[] frame)
+    private static bool IsShopBarLikelyOpen(byte[] frame, bool allowBrightOpeningHud = false)
     {
         var darkDividers = 0;
         for (var d = 1; d <= 4; d++)
@@ -792,8 +813,14 @@ internal static partial class TftShopReviewer
                 topCount++;
             }
         }
-        return topCount > 0 && (double)topSum / topCount < 75.0;
+        return topCount > 0 && HasShopBarGeometry(darkDividers, (double)topSum / topCount, allowBrightOpeningHud);
     }
+
+    // This alternative is used only once immediately after a verified Stage;
+    // the scanner still requires independent proof from actual card OCR.
+    internal static bool HasShopBarGeometry(int darkDividers, double topMean, bool allowBrightOpeningHud) =>
+        darkDividers >= 3 && topMean < 75.0 ||
+        allowBrightOpeningHud && darkDividers == 4 && topMean < 92.0;
 
     private static (bool IsOccupied, byte[] Signature) InspectSlotPortrait(byte[] frame, int slotIndex)
     {
@@ -993,9 +1020,12 @@ internal static partial class TftShopReviewer
             foreach (var frame in frames.OrderBy(f => f.OffsetSeconds))
             {
                 var target = buckets[0];
+                // The opening shop was read after an exact observed stage
+                // or cut. Never project it into a stage that has not begun.
+                var lateMarkerAllowance = frame.StartsNewShopObservation ? 0.0 : 2.0;
                 for (var i = 0; i < buckets.Count; i++)
                 {
-                    if (frame.OffsetSeconds >= buckets[i].StartOffset - 2.0)
+                    if (frame.OffsetSeconds >= buckets[i].StartOffset - lateMarkerAllowance)
                     {
                         target = buckets[i];
                     }

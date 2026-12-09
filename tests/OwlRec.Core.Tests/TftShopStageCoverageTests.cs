@@ -40,6 +40,16 @@ public sealed class TftShopStageCoverageTests
         Assert.Equal(Boundary.None, windows.Advance(22));
     }
 
+    [Theory]
+    [InlineData(4, 81, false, false)] // Genuine bright-HUD frames miss the regular threshold.
+    [InlineData(4, 81, true, true)]   // The stage-opening check can see its four dark dividers.
+    [InlineData(3, 81, true, false)]  // A bright overlay without all four dividers is not enough.
+    [InlineData(4, 92, true, false)]
+    [InlineData(3, 70, false, true)]
+    public void BrightHudRequiresTheStageOpeningGateAndAllFourDividers(
+        int dividers, double topMean, bool opening, bool expected) =>
+        Assert.Equal(expected, TftShopReviewer.HasShopBarGeometry(dividers, topMean, opening));
+
     [Fact]
     public void DuplicateGuardKeepsADistinctShopWithTwoRepeatedSlots()
     {
@@ -73,6 +83,23 @@ public sealed class TftShopStageCoverageTests
         Assert.Equal(3, rounds[1].RollCount); // only the three in-window visual refreshes
         Assert.Equal(0, rounds[1].RollGoldSpent);
         Assert.True(rounds[1].IsRollDown);
+    }
+
+    [Fact]
+    public void OpeningShopBeforeMarkerStaysWithTheActualPrecedingStage()
+    {
+        var cards = Slots("Ahri", "Mel").OfType<Slot>().ToArray();
+        var rounds = TftShopReviewer.BuildShopRounds(
+            [
+                new(224, 10, null, cards, StartsNewShopObservation: true),
+                new(226, 15, null, cards, GoldIsFresh: false, StartsNewShopObservation: true)
+            ],
+            [Stage("2-1", 217), Stage("2-2", 225.95)]);
+
+        Assert.Collection(rounds,
+            round => { Assert.Equal("2-1", round.Stage); Assert.Equal(224, Assert.Single(round.Snapshots).OffsetSeconds); },
+            round => { Assert.Equal("2-2", round.Stage); Assert.Equal(226, Assert.Single(round.Snapshots).OffsetSeconds); });
+        Assert.All(rounds, round => { Assert.Equal(0, round.RollCount); Assert.Equal(0, round.RollGoldSpent); });
     }
 
     private static Slot?[] Slots(params string?[] names) => names.Select((name, index) =>
