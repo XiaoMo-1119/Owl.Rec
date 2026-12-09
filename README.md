@@ -200,7 +200,8 @@ Owl.Rec 建置於優秀的開源生態之上：[FFmpeg](https://ffmpeg.org/)、[
     <td align="center" width="160">
       <a href="https://github.com/stevennnccc">
         <img src="docs/images/contributors/stevennnccc.jpg" width="88" height="88" alt=""><br>
-        <b>@stevennnccc</b>
+        <b>@stevennnccc</b><br>
+        <b>聯盟戰棋插件製作</b>
       </a>
     </td>
   </tr>
