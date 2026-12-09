@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { GameIcon } from './GameIcon';
+import { DarktideClassBadge } from './DarktideClassBadge';
 import { useI18n } from '../i18n';
 import type { ClipRecord } from '../types/models';
-import { getCharacterDisplayName, getCharacterPortraitUrl } from '../utils/characterPortraits';
+import { findDarktideClass, getCharacterDisplayName, getCharacterPortraitUrl } from '../utils/characterPortraits';
 import { useChampionIconUrl } from '../utils/championIcons';
 
 interface ClipPortraitProps {
@@ -19,6 +20,10 @@ export function ClipPortrait({ clip, className, gameIconSize }: ClipPortraitProp
   const url = championUrl ?? getCharacterPortraitUrl(clip.gameId, characterName);
   const displayName = champion?.championName ?? getCharacterDisplayName(clip.gameId, characterName, language);
   const [failedUrl, setFailedUrl] = useState<string>();
+
+  if (clip.gameId === 'darktide' && findDarktideClass(characterName)) {
+    return <DarktideClassBadge name={characterName} label={displayName || clip.gameName} className={className} />;
+  }
 
   if (url && url !== failedUrl) {
     return <img src={url} alt={displayName || clip.gameName} onError={() => setFailedUrl(url)}

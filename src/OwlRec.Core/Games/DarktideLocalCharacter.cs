@@ -12,7 +12,7 @@ internal sealed class DarktideLocalCharacter
         MatchOptions);
     private static readonly Regex FlatRecord = new(@"\{(?<fields>[^{}]{1,2048})\}", MatchOptions);
     private static readonly Regex CharacterId = new(@"\bcharacter_id\s*=\s*""(?<id>[a-f0-9-]{36})""", MatchOptions);
-    private static readonly Regex Archetype = new(@"\barchetype\s*=\s*""(?<role>[a-z]+)""", MatchOptions);
+    private static readonly Regex Archetype = new(@"\barchetype\s*=\s*""(?<role>[a-z][a-z _-]{0,40})""", MatchOptions);
 
     private volatile string? _selectedId;
     public string? SelectedId => _selectedId;
@@ -41,6 +41,20 @@ internal sealed class DarktideLocalCharacter
         catch (UnauthorizedAccessException) { return null; }
     }
 
+    internal static string? NormalizeArchetype(string value) =>
+        value.Trim().ToLowerInvariant().Replace('_', ' ').Replace('-', ' ') switch
+        {
+            "veteran" => "veteran",
+            "zealot" => "zealot",
+            "psyker" => "psyker",
+            "ogryn" => "ogryn",
+            "adamant" or "arbites" or "arbitrator" => "adamant",
+            "broker" or "hive scum" => "broker",
+            "cryptic" or "skitarii" or "skitarius" or "skitarii alpha primus" => "cryptic",
+            "dauntless" or "sister novitiate" or "sisters novitiate" => "dauntless",
+            _ => null
+        };
+
     // Some local character rosters record both fields in one settings table. A
     // selection alone provides an ID, so never infer a class from nearby assets.
     internal static string? FindArchetype(string settings, string selectedId)
@@ -52,8 +66,8 @@ internal sealed class DarktideLocalCharacter
             if (!fields.Contains(selectedId, StringComparison.OrdinalIgnoreCase)) continue;
             var id = CharacterId.Match(fields);
             if (!id.Success || !id.Groups["id"].Value.Equals(selectedId, StringComparison.OrdinalIgnoreCase)) continue;
-            var role = Archetype.Match(fields).Groups["role"].Value.ToLowerInvariant();
-            if (role is not ("veteran" or "zealot" or "psyker" or "ogryn" or "adamant" or "broker" or "cryptic" or "dauntless")) continue;
+            var role = NormalizeArchetype(Archetype.Match(fields).Groups["role"].Value);
+            if (role is null) continue;
             if (confirmed is not null && confirmed != role) return null;
             confirmed = role;
         }
