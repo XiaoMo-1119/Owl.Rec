@@ -6,6 +6,7 @@ import { useI18n } from '../i18n';
 import type { TftBoardUnit, TftFinalTrait } from '../types/models';
 import { TftBoardGrid, TftCompactTraitIcon, TftCompactUnit, TftObservedTraitBadge } from './TftBoardVisuals';
 import { TftTraitInfoBadge } from './TftTraitInfoBadge';
+import { TftTraitEffectTable } from './TftTraitEffectTable';
 import { readableTftId, tftBoardUnitName } from './tftBoardAssetPaths';
 import { tftTraitBadgeCount } from './tftReviewPresentation';
 
@@ -172,7 +173,7 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
   ];
 
   return (
-    <div ref={wrapper} className="relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1.5"
+    <div ref={wrapper} className="relative grid min-w-0 grid-cols-[minmax(0,max-content)_auto] items-center justify-start gap-x-1.5"
       data-testid="tft-library-summary">
       {/* Measure natural chip widths, not a fixed count per breakpoint. */}
       <div aria-hidden="true" className="pointer-events-none invisible absolute h-0 w-0 overflow-hidden">
@@ -249,9 +250,12 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
             {activeTrait && <div id={id + '-trait'} role="status" data-testid="tft-library-trait-description"
               className="mt-2 rounded border border-white/10 bg-white/[0.03] px-2 py-1.5 text-[11px] leading-relaxed [overflow-wrap:anywhere]">
               <p className="font-medium text-white">{activeTrait.name}</p>
-              <p className="whitespace-pre-line text-[#C7D1E1]">{reference?.description ?? t('tftTraits.descriptionUnavailable')}</p>
-              {breakpoints.length > 0 && <p className="text-[#AFC0E6]">{t('tftTraits.referenceBreakpoints', { n: breakpoints.join(' / ') })}</p>}
-              {reference && <p className="text-[10px] text-[#A8AFBE]">{t('tftTraits.referenceSource')}</p>}
+              <p className="whitespace-pre-line text-[#C7D1E1]">{reference?.effects?.intro ?? reference?.description ?? t('tftTraits.descriptionUnavailable')}</p>
+              {reference?.effects
+                ? <TftTraitEffectTable effects={reference.effects} trait={activeTrait} recordedSet={traitSetNumber} />
+                : breakpoints.length > 0 && <p className="text-[#AFC0E6]">{t('tftTraits.referenceBreakpoints', { n: breakpoints.join(' / ') })}</p>}
+              {reference && <p className="mt-1 text-[10px] text-[#A8AFBE]">{t(reference.effects ? 'tftTraits.effectReference'
+                : breakpoints.length > 1 ? 'tftTraits.effectNumbersNotVerified' : 'tftTraits.referenceSource')}</p>}
             </div>}
           </div>}
           {units.length > 0 && <div>

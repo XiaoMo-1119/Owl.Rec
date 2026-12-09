@@ -125,11 +125,12 @@ try {
       assert.ok(r.tailEnd <= r.right+1.1, width + ': actions off card');
       if (r.summary == null) continue;
       near(r.summary, mixed.summary, 'common evidence column');
-      near(r.button, mixed.button, 'common overflow column');
       near(r.buttonCenter, r.height / 2, 'overflow centered in card');
       assert.ok(r.tail-r.summaryEnd >= 0 && r.tail-r.summaryEnd <= 16, width + ': unused gutter '+(r.tail-r.summaryEnd));
       const lanes = [r.traits,r.units].filter(Boolean);
       for (const lane of lanes) assert.ok(lane.end <= r.button+1, width + ': clipped chip');
+      near(r.button, (lanes.length > 0 ? Math.max(...lanes.map(lane => lane.end)) : r.summary) + 6,
+        'overflow stays beside visible evidence rather than file actions');
       if (lanes.length > 0) near(lanes.reduce((sum, lane) => sum + lane.center, 0) / lanes.length, r.buttonCenter,
         lanes.length === 1 ? 'single visible rail centered' : 'two rails grouped around center');
       const hidden = r.totalTraits+r.totalUnits-(r.traits?.count||0)-(r.units?.count||0);
@@ -145,7 +146,7 @@ try {
     if (width >= 1115) { assert.ok(mixed.traits.count >= (width >= 1422 ? 6 : 4),'unchoked traits at ' + width); assert.equal(mixed.units.count,9); }
     console.log(JSON.stringify({width,scale,card:mixed.width,traits:mixed.traits?.count??0,units:mixed.units?.count??0,
       centers:{mixed:[mixed.traits?.center,mixed.units?.center],traits:traitOnly.traits?.center,units:boardOnly.units?.center,overflow:mixed.buttonCenter},
-      gutter:mixed.tail-mixed.summaryEnd}));
+      detailsX:mixed.button, fileActionsX:mixed.tail, gutter:mixed.tail-mixed.summaryEnd}));
     assert.ok(await evaluate(() => [...document.querySelectorAll('[data-testid=tft-visible-traits] button')].every(b =>
       !b.innerText.trim() && !b.closest('[aria-hidden=true]') && !b.disabled &&
       Math.abs(b.offsetWidth - 24) < 1 && !!b.getAttribute('aria-label') && !!b.querySelector('img,svg'))), 'icons without visible labels, with accessible names');
@@ -160,7 +161,7 @@ try {
   await eventually(() => evaluate(() => !!document.querySelector('[aria-label^="不世之才"] svg')), 'neutral fallback for absent asset');
   assert.equal(await tooltipText(), undefined, 'no tooltip before inspection');
   await moveToFirstTrait();
-  await eventually(async () => (await tooltipText())?.includes('1 / 3 / 5 / 7'), 'pointer reveals localized verified description and breakpoints');
+  await eventually(async () => (await tooltipText())?.includes('120%'), 'pointer reveals localized verified tier effects');
   assert.match(await tooltipText(), /心鋼之聲[\s\S]+數量：3/);
   assert.ok(await evaluate(() => {
     const bubble = document.querySelector('[role=tooltip]'), rect = bubble.getBoundingClientRect();
@@ -192,15 +193,53 @@ try {
   await evaluate(() => { const b=document.querySelector('[data-testid=tft-library-summary] button[aria-expanded]'); b.focus(); b.click(); });
   await eventually(() => evaluate(() => !!document.querySelector('section[role=region][tabindex="-1"]')), 'keyboard details');
   assert.ok(await evaluate(() => [...document.querySelectorAll('section[role=region] button')].some(b=>b.innerText.includes('心鋼之聲'))), 'expanded trait badges retain labels');
+  await evaluate(() => [...document.querySelectorAll('section[role=region] button')].find(b=>b.innerText.includes('心鋼之聲')).focus());
+  await eventually(() => evaluate(() => document.querySelector('[data-testid=tft-library-trait-description] [data-testid=tft-trait-effects]')?.innerText.includes('120%')),
+    'expanded detail uses the same tier data');
   await key('Escape',27);
   await eventually(() => evaluate(() => !document.querySelector('section[role=region][tabindex="-1"]') && !document.documentElement.dataset.rowOpened), 'dismissed details, clip unopened');
   await load(true, '&art=wrongset');
   await moveToFirstTrait();
   await eventually(async () => (await tooltipText())?.includes('心鋼之聲'), 'old clip still identifies observed trait');
-  assert.doesNotMatch(await tooltipText(), /1 \/ 3 \/ 5 \/ 7|Riot Games/, 'known old set cannot borrow Set 19 description or thresholds');
+  assert.doesNotMatch(await tooltipText(), /120%|19\.1|Riot Games/, 'known old set cannot borrow Set 19 description or tiers');
+  assert.equal(await evaluate(() => !!document.querySelector('[role=tooltip] [data-testid=tft-trait-effects]')), false);
+  await load(true, '&details=tier-effects');
+  await moveToFirstTrait();
+  await eventually(async () => (await tooltipText())?.includes('25%'), 'Frontman shows tier-specific pre/post cast values');
+  const frontman = await evaluate(() => {
+    const tip = document.querySelector('[role=tooltip]');
+    return {
+      rows: [...tip.querySelectorAll('tbody tr')].map(row => [...row.cells].map(cell => cell.innerText)),
+      marked: tip.querySelector('[aria-current=true] th')?.textContent,
+    };
+  });
+  assert.deepEqual(frontman.rows.map(row => row.slice(1)), [['15%', '25%'], ['22%', '40%'], ['35%', '60%']]);
+  assert.match(frontman.marked, /2.*與影片辨識數量相符/);
+  assert.match(await tooltipText(), /100.*生命/);
+  assert.match(await tooltipText(), /參考效果，不是對局實測值/);
+  if (screenshots) {
+    const { data } = await cdp('Page.captureScreenshot',{format:'png'});
+    await writeFile(join(screenshots,'library-frontman-effect.png'),Buffer.from(data,'base64'));
+  }
+  await evaluate(() => document.querySelector('[aria-label^="K/DA"]').focus());
+  await eventually(async () => (await tooltipText())?.includes('分階效果數值未核實'), 'generic mechanics preserved for a trait with no verified values');
+  await load(true, '&details=tier-effects&evidence=deduced&language=en');
+  await cdp('Emulation.setDeviceMetricsOverride',{width:500,height:480,deviceScaleFactor:1,mobile:false});
+  await eventually(() => evaluate(() => document.querySelector('[data-testid=tft-visible-traits]')?.childElementCount === 2), 'narrow trait rail');
+  await moveToFirstTrait();
+  await eventually(async () => (await tooltipText())?.includes('Before first cast'), 'narrow localized table');
+  assert.ok(await evaluate(() => {
+    const tip = document.querySelector('[role=tooltip]');
+    const pos = tip.getBoundingClientRect();
+    return !tip.querySelector('[aria-current=true]') && pos.left >= 0 && pos.top >= 0 && pos.right <= innerWidth && pos.bottom <= innerHeight;
+  }), 'narrow inferred evidence table remains visible and not marked as observed');
+  if (screenshots) {
+    const { data } = await cdp('Page.captureScreenshot',{format:'png'});
+    await writeFile(join(screenshots,'library-frontman-effect-narrow.png'),Buffer.from(data,'base64'));
+  }
   await load(false);
   assert.equal(await evaluate(() => document.querySelectorAll('[data-testid=tft-library-summary],.match-details--fluid').length),0);
-  console.log('PASS: mixed, single-lane, empty, non-TFT, no Helper, exact overflow; icon-only, hover/focus/Tab/Escape, Set 19 and older set descriptions, missing art, expanded labels.');
+  console.log('PASS: mixed, single-lane, empty, non-TFT, no Helper; adjacent overflow, exact counts, icon-only, hover/focus/Tab/Escape, verified tier tables, older set/no-values fallback and expanded labels.');
 } finally {
   ws?.close();
   chrome.kill();

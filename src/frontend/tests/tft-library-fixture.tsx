@@ -76,6 +76,10 @@ if (params.has('lanes')) {
   traits.splice(0, traits.length, ...samples.map(([apiName, name, count, activeStyle]) =>
     ({ apiName, name, count, activeStyle, offsetSeconds: 58, source: 'left_bar', iconFile: apiName + '.png' })));
 }
+if (params.get('details') === 'tier-effects') {
+  traits[0] = { apiName: 'DA_Frontman19', name: '主唱', count: 2, activeStyle: 1, offsetSeconds: 58,
+    source: params.get('evidence') === 'deduced' ? 'deduced' : 'left_bar', iconFile: 'DA_Frontman19.png' };
+}
 if (params.get('traits') === 'unique') {
   traits.unshift(
     { apiName: 'DA_Malzahar19_UniqueTrait', name: '作曲', count: 1, activeStyle: 3, offsetSeconds: 58, source: 'left_bar' },

@@ -138,6 +138,9 @@
   /* Let the summary measure the entire space between stats and file actions,
      not just the fixed event-grid column used by other games. */
   .match-details--fluid { flex: 1 1 0%; width: auto; }
+  @container (width >= 850px) {
+    .match-details--fluid { margin-inline-start: -10px; }
+  }
   .match-actions { flex: 0 0 84px; width: 84px; }
 
   .match-events {
