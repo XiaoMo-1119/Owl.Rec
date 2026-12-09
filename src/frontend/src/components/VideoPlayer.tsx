@@ -286,8 +286,7 @@ export function VideoPlayer({
       onMouseMove={reviewLayout ? undefined : bumpActivity}
       onMouseLeave={reviewLayout ? undefined : () => playing && setControlsVisible(false)}
       className={`group/player ${pinToPlaybackPane ? 'tft-anchored-player' : 'relative'} ${reviewLayout
-        ? `@container/player aspect-video w-full min-h-0 shrink-0 mx-auto ${isFullscreen ? '' : reviewLayout === 'compact'
-          ? 'max-w-[44rem]' : 'max-w-[min(100%,calc((100dvh-7rem)*1.7778))]'}`
+        ? '@container/player aspect-video w-full min-h-0 shrink-0'
         : `flex-1 min-h-[320px] ${pinToPlaybackPane ? '@container/player' : ''}`} rounded-md bg-[#05070D] border border-white/[0.1] overflow-hidden flex items-center justify-center shadow-2xl select-none ${
         isFullscreen ? 'rounded-none border-none' : ''
       }`}
@@ -327,7 +326,7 @@ export function VideoPlayer({
       {showMissingOverlay && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`absolute inset-0 bg-[#06080F]/92 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center z-20 ${pinToPlaybackPane ? 'tft-player-media-message' : ''}`}
+          className={`absolute inset-0 bg-[#06080F]/92 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center z-20 ${compactControlSizing ? 'tft-player-media-message' : ''}`}
         >
           <div className="max-w-md w-full rounded-xl dpm-glass-modal neon-edge-bottom neon-edge-bottom--loss p-5 space-y-3">
             <div className="w-11 h-11 mx-auto rounded-full bg-[#F03A38]/15 border border-[#F03A38]/45 flex items-center justify-center text-[#F03A38]">
