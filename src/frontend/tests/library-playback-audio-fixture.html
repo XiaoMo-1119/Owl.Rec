@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><title>Library playback preference test</title></head>
+<body><div id="root"></div><script type="module">
+// Use the application's real Library -> clip detail navigation. Only host replies and media are fixtures.
+import { api } from '../src/api/bridge';
+const clips = ['Alpha', 'Beta'].map((title, index) => ({
+  id: title, title: 'Playback fixture ' + title, gameId: 'generic', gameName: 'Generic',
+  clipType: 'ManualReplay', filePath: title + '.webm', thumbnailPath: '',
+  createdAtUtc: new Date().toISOString(), durationSeconds: 3, fileSizeBytes: 1000,
+  isFavorite: false, events: [], metadata: { audioTrackCount: index + 1 },
+}));
+const originalBootstrap = api.getBootstrap;
+api.getBootstrap = async () => {
+  const boot = await originalBootstrap();
+  return { ...boot, mediaServerBaseUrl: location.origin, settings: { ...boot.settings, language: 'en' } };
+};
+api.listClips = async filter => ({ clips: filter?.trashOnly ? [] : clips, usedStorageBytes: 2000 });
+api.getClip = async id => clips.find(clip => clip.id === id);
+window.recordingSettingsSaved = 0;
+api.saveSettings = async () => { window.recordingSettingsSaved++; };
+window.audioAtMediaEvent = [];
+for (const event of ['loadedmetadata', 'playing'])
+  document.addEventListener(event, ({target}) => {
+    if (target instanceof HTMLMediaElement)
+      window.audioAtMediaEvent.push([event, target.localName, target.volume, target.muted]);
+  }, true);
+await import('../src/main.tsx');
+</script></body></html>

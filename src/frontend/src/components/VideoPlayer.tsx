@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Maximize2,
@@ -34,6 +34,24 @@ interface VideoPlayerProps {
   onRetryLoad?: () => void;
   onMediaError?: () => void;
   onRemoveMissing?: () => void;
+}
+
+type PlaybackAudio = { volume: number; muted: boolean };
+const AUDIO_KEY = 'owlrec.libraryPlaybackAudio.v1';
+const defaultAudio: PlaybackAudio = { volume: 1, muted: false };
+
+function readPlaybackAudio(): PlaybackAudio {
+  try {
+    const raw = window.localStorage.getItem(AUDIO_KEY);
+    if (raw !== null) {
+      const audio = JSON.parse(raw);
+      if (typeof audio?.volume === 'number' && Number.isFinite(audio.volume) &&
+          audio.volume >= 0 && audio.volume <= 1 && typeof audio.muted === 'boolean') {
+        return { volume: audio.volume, muted: audio.muted };
+      }
+    }
+  } catch { /* Corrupt or unavailable storage must not prevent playback. */ }
+  return defaultAudio;
 }
 
 const SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4];
@@ -131,8 +149,7 @@ export function VideoPlayer({
   const timeUpdateRef = useRef(onTimeUpdate);
 
   const [playing, setPlaying] = useState(false);
-  const [muted, setMuted] = useState(false);
-  const [volume, setVolume] = useState(1);
+  const [{ muted, volume }, setPlaybackAudio] = useState(readPlaybackAudio);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
@@ -143,6 +160,13 @@ export function VideoPlayer({
     setMediaError(false);
     autoVerifiedSrcRef.current = null;
   }, [src, fileMissing]);
+
+  // Apply before playback can start, including a separate microphone track when present.
+  useLayoutEffect(() => {
+    for (const media of [videoRef.current, microphoneRef.current]) {
+      if (media) { media.volume = volume; media.muted = muted; }
+    }
+  }, [volume, muted, videoRef, src, microphoneSrc, fileMissing]);
 
   useEffect(() => { timeUpdateRef.current = onTimeUpdate; }, [onTimeUpdate]);
 
@@ -225,22 +249,13 @@ export function VideoPlayer({
     onSeek(currentTime + deltaSec);
   };
 
-  const toggleMute = () => {
-    const vid = videoRef.current;
-    if (!vid) return;
-    const nextMuted = !vid.muted;
-    vid.muted = nextMuted;
-    setMuted(nextMuted);
+  const rememberAudio = (next: PlaybackAudio) => {
+    setPlaybackAudio(next);
+    // Persist explicit user changes only; opening a clip must never replace a saved level.
+    try { window.localStorage.setItem(AUDIO_KEY, JSON.stringify(next)); } catch { /* Still usable in this player. */ }
   };
-
-  const handleVolumeChange = (nextVol: number) => {
-    const vid = videoRef.current;
-    if (!vid) return;
-    vid.volume = nextVol;
-    vid.muted = nextVol === 0;
-    setVolume(nextVol);
-    setMuted(nextVol === 0);
-  };
+  const toggleMute = () => rememberAudio({ volume, muted: !muted });
+  const handleVolumeChange = (nextVol: number) => rememberAudio({ volume: nextVol, muted: nextVol === 0 });
 
   const handleRateChange = (rate: number) => {
     const vid = videoRef.current;
