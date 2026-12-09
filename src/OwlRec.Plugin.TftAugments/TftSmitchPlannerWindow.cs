@@ -471,7 +471,8 @@ internal sealed class TftSmitchPlannerWindow : Window
         var heading = GoalText(goal);
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
         target.Children.Add(heading);
-        var condition = Text(_text("condition"), Muted);
+        var condition = Text(option.ChangeCount == 0 ? _text("condition") :
+            string.Format(_text("editCount"), option.ChangeCount) + "  ·  " + _text("condition"), Muted);
         condition.Margin = new Thickness(0, 3, 0, 8);
         target.Children.Add(condition);
 
@@ -499,7 +500,25 @@ internal sealed class TftSmitchPlannerWindow : Window
         ArrangeGroups(ActualWidth - 36, force: true);
         _fitActionColumns = width => ArrangeGroups(width);
         swaps.SizeChanged += (_, e) => ArrangeGroups(e.NewSize.Width);
+        if (TftSmitchPlannerEquivalentChoices.Find(_options, _selectionIndex) is { } equivalents)
+        {
+            var names = equivalents.Alternatives.Select(a => string.Format(_text("equivalentOption"), UnitName(a.Unit), a.OptionNumber));
+            var equivalentsLine = Text(string.Format(_text("equivalentReplace"), UnitName(equivalents.Replace), string.Join("  /  ", names)), Ink);
+            var equivalentsHeading = Text(_text("equivalentIncoming"), Indigo, TypeRole.Section);
+            AutomationProperties.SetHeadingLevel(equivalentsHeading, AutomationHeadingLevel.Level3);
+            target.Children.Add(new StackPanel
+            {
+                Margin = new Thickness(1, 1, 1, 8), Children = { equivalentsHeading, equivalentsLine }
+            });
+        }
+        var retained = option.TraitChanges.Where(c => c.ActiveOnBoth)
+            .OrderByDescending(c => c.BeforeCount != c.AfterCount).ThenByDescending(c => c.SharedBySwaps).ToArray();
+        var shared = option.TraitChanges.Where(c => c.SharedBySwaps).ToArray();
+        // Make interchangeability and shared-ingredient reminders visible even when
+        // a small popup needs to scroll through four portraits per side.
+        if (option.ChangeCount > 0) AddComparison(target, "sharedSwapTraits", shared, "sharedSwapNote", limit: 4);
         target.Children.Add(swaps);
+        if (option.ChangeCount > 0) AddComparison(target, "retainedTraits", retained, "retainedHint", limit: 4);
 
         var expand = new Button
         {
@@ -520,6 +539,10 @@ internal sealed class TftSmitchPlannerWindow : Window
                 Background = Card, Child = Text(_language == 2 ? trait.English : trait.Chinese, Ink, TypeRole.Chip)
             });
         details.Children.Add(traits);
+        if (retained.Length > 4) AddComparison(details, "retainedTraits", retained, "retainedHint");
+        if (shared.Length > 4) AddComparison(details, "sharedSwapTraits", shared, "sharedSwapNote");
+        AddComparison(details, "newTraits", option.TraitChanges.Where(c => c.NewlyActive).ToArray());
+        AddComparison(details, "lostTraits", option.TraitChanges.Where(c => c.Lost).ToArray());
         var assumptions = Text(_text("assumptions"), Muted, TypeRole.Caption);
         assumptions.Margin = new Thickness(0, 6, 0, 0);
         details.Children.Add(assumptions);
@@ -542,6 +565,31 @@ internal sealed class TftSmitchPlannerWindow : Window
         target.Children.Add(expand);
         target.Children.Add(details);
         RefreshPortraits();
+    }
+
+    private void AddComparison(StackPanel parent, string title, TftPlanTraitChange[] changes, string? help = null, int limit = int.MaxValue)
+    {
+        if (changes.Length == 0) return;
+        var heading = Text(_text(title), Indigo, TypeRole.Section);
+        heading.Margin = new Thickness(1, 0, 0, 4);
+        AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level3);
+        var chips = new WrapPanel();
+        foreach (var change in changes.Take(limit))
+        {
+            var name = _language == 2 ? change.Trait.English : change.Trait.Chinese;
+            var caption = title == "sharedSwapTraits" || change.BeforeCount is not { } before ? name :
+                before == change.AfterCount ? $"{name}  {before}" : $"{name}  {before} → {change.AfterCount}";
+            var tint = change.Lost ? Bench : title == "sharedSwapTraits" ? Indigo : change.BeforeCount > change.AfterCount ? Bench : Gain;
+            chips.Children.Add(new Border
+            {
+                Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(0, 0, 5, 4), CornerRadius = new CornerRadius(4),
+                Background = Card, Child = Text(caption, tint, TypeRole.Chip)
+            });
+        }
+        if (changes.Length > limit) chips.Children.Add(Text($"+{changes.Length - limit}", Muted, TypeRole.Chip));
+        var block = new StackPanel { Margin = new Thickness(1, 3, 1, 6), Children = { heading, chips } };
+        if (help is not null) block.Children.Add(Text(_text(help), Muted, TypeRole.Caption));
+        parent.Children.Add(block);
     }
 
     private Border UnitGroup(bool add, IReadOnlyList<TftPlanUnit> units)
