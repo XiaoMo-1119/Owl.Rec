@@ -521,7 +521,7 @@ public sealed class Cs2Integration : IGameIntegration
 
             var cfgPath = Path.Combine(cfgDir, "gamestate_integration_owlrec.cfg");
             var desired = $$"""
-                "Owl.Rec CS2 Integration v1"
+                "RecOwl CS2 Integration v1"
                 {
                     "uri"           "http://127.0.0.1:{{GsiPort}}/"
                     "timeout"       "5.0"

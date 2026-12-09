@@ -10,7 +10,7 @@ public sealed class AppPaths
     public string BufferRootDir => Path.Combine(DataRoot, "buffer");
     public string ThumbnailsDir => Path.Combine(DataRoot, "thumbnails");
     public string GameIconsDir => Path.Combine(DataRoot, "game_icons");
-    public string UpdatesDir => Path.Combine(DataRoot, "updates");
+    public string UpdatesDir => Path.Combine(DataRoot, "recowl-updates");
     public string TftCacheDir => Path.Combine(DataRoot, "cache", "tft");
     internal string TftAugmentPluginDir => _tftPluginDirOverride ?? Path.Combine(InstallationLayout.InstallRoot, "Plugins", "tft-augments");
     internal string TftAugmentPluginDllPath => Path.Combine(TftAugmentPluginDir, "OwlRec.Plugin.TftAugments.dll");
@@ -30,12 +30,21 @@ public sealed class AppPaths
     {
         _tftPluginDirOverride = tftPluginDirOverride;
         DataRoot = string.IsNullOrWhiteSpace(dataRootOverride)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OwlRec")
+            ? ResolveDataRoot(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
             : dataRootOverride;
 
         BundledFfmpegDir = string.IsNullOrWhiteSpace(ffmpegDirOverride)
             ? Path.Combine(InstallationLayout.InstallRoot, "tools", "ffmpeg")
             : ffmpegDirOverride;
+    }
+
+    // Do not copy or move a live SQLite/WebView profile. Existing installations keep their data;
+    // fresh profiles use the new product name. Update staging is isolated in either case.
+    internal static string ResolveDataRoot(string localAppData)
+    {
+        var stable = Path.Combine(localAppData, "RecOwl");
+        var beta = Path.Combine(localAppData, "OwlRec");
+        return Directory.Exists(stable) || !Directory.Exists(beta) ? stable : beta;
     }
 
     public void EnsureDirectories()

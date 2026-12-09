@@ -56,7 +56,7 @@ public sealed class TftWebBridgeBoundaryTests
     }
 
     [Theory]
-    [InlineData("https://github.com/XiaoMo-1119/Owl.Rec/releases")]
+    [InlineData("https://github.com/XiaoMo-1119/RecOwl/releases")]
     [InlineData("https://ko-fi.com/owlrec")]
     public void ReleaseAndSupportLinksWorkWithoutTft(string url) =>
         Assert.True(TftBridgePolicy.CanOpenPage(new Uri(url), pluginAvailable: false));

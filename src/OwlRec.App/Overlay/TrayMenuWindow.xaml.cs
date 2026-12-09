@@ -47,9 +47,9 @@ public partial class TrayMenuWindow : Window
 
         OpenText.Text = language switch
         {
-            "zh-CN" => "打开 Owl.Rec",
-            "en" => "Open Owl.Rec",
-            _ => "開啟 Owl.Rec"
+            "zh-CN" => "打开 RecOwl",
+            "en" => "Open RecOwl",
+            _ => "開啟 RecOwl"
         };
         SettingsText.Text = language switch
         {
@@ -77,9 +77,9 @@ public partial class TrayMenuWindow : Window
         };
         ExitText.Text = language switch
         {
-            "zh-CN" => "结束 Owl.Rec",
-            "en" => "Exit Owl.Rec",
-            _ => "結束 Owl.Rec"
+            "zh-CN" => "结束 RecOwl",
+            "en" => "Exit RecOwl",
+            _ => "結束 RecOwl"
         };
     }
 

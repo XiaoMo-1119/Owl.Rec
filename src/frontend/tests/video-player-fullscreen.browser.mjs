@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { createServer as createPortProbe } from 'node:net';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -151,7 +152,12 @@ try {
     '-t', '90', '-c:v', 'libvpx', '-deadline', 'realtime', '-b:v', '35k', '-an', path,
   ], { windowsHide: true });
   const media = await readFile(path);
-  server = await createServer({ root: cwd, logLevel: 'error', server: { host: '127.0.0.1', port: 0 },
+  const probe = createPortProbe();
+  probe.listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const vitePort = probe.address().port;
+  await new Promise((resolve, reject) => probe.close(error => error ? reject(error) : resolve()));
+  server = await createServer({ root: cwd, logLevel: 'error', server: { host: '127.0.0.1', port: vitePort, hmr: false, watch: null },
     plugins: [{ name: 'synthetic-fullscreen-media', configureServer(vite) {
       vite.middlewares.use((req, res, next) => {
         if (req.url !== '/synthetic-fullscreen-video.webm') return next();

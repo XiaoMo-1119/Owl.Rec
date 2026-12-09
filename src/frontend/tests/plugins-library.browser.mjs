@@ -91,6 +91,36 @@ try {
     await js(gear + '.click()');
     await until(() => js(planner + ' !== null'), 'open installed plugin settings');
   };
+  // Actual General settings controls: preserve the old accent colors, native
+  // Space and label activation, and dependent settings' disabled states.
+  await load('tft-settings-fixture.html?section=general&language=en',
+    "document.querySelectorAll('input[type=checkbox]').length >= 7");
+  const switches = 'document.querySelectorAll("input[type=checkbox]")';
+  const startup = switches + '[0]';
+  const tray = switches + '[1]';
+  const shape = await js(`Array.from(${switches}, el => {
+    const cs=getComputedStyle(el), rect=el.getBoundingClientRect();
+    return { w:rect.width,h:rect.height,round:parseFloat(cs.borderRadius),
+      appearance:cs.appearance,thumb:getComputedStyle(el,'::before').content,
+      accent:cs.accentColor,track:cs.backgroundColor,on:el.checked,
+      label:!!el.labels?.length };
+  })`);
+  assert.ok(shape.every(x=>x.w>=1.7*x.h && x.round>=x.h/2 && x.appearance==='none' && x.thumb!=='none' && x.label), JSON.stringify(shape));
+  assert.ok(shape[0].on && shape[0].accent===shape[0].track, JSON.stringify(shape[0]));
+  for (const color of ['rgb(166, 176, 242)','rgb(130, 219, 247)','rgb(255, 212, 125)']) {
+    assert.ok(shape.some(x => x.accent===color), color);
+  }
+  assert.equal(await js(tray+'.disabled'),false);
+  // Using the keyboard should leave a visible focus indicator and switch off;
+  // its dependent tray control must not respond to clicks while disabled.
+  await js(startup+'.focus()');
+  await sendKey(' ', 'Space', 32);
+  await until(()=>js(tray+'.disabled && !'+startup+'.checked'),'Space on startup switch');
+  assert.equal(await js(`getComputedStyle(${startup}).outlineStyle`),'solid');
+  await js(tray+'.click()');
+  assert.equal(await js(tray+'.checked'),false);
+  await js(startup+'.labels[0].click()');
+  await until(()=>js(startup+'.checked && !'+tray+'.disabled'),'label activation');
   for (const [language, title, card, general] of [
     ['zh-TW','插件','聯盟戰棋對局復盤','通用設定'],
     ['zh-CN','插件','云顶之弈对局复盘','通用设置'],
@@ -215,7 +245,7 @@ try {
   const updateControl = "document.querySelector('[data-testid=tft-review-tool-update]')";
   assert.equal(await js(updateControl + '.disabled'), false);
   await js(updateControl + '.click()');
-  await until(() => js('document.body.innerText.includes("compatible with this version of Owl.Rec")'), 'compatible after idle');
+  await until(() => js('document.body.innerText.includes("compatible with this version of RecOwl")'), 'compatible after idle');
   assert.equal(await js('document.body.innerText.includes("Independent updates are not enabled.")'), true);
   await resize(390);
   await load('tft-settings-fixture.html?language=zh-TW&plugin=ready&signedChannel&check=available',
@@ -227,13 +257,13 @@ try {
   await until(() => js(updateControl + '.textContent.includes("更新輔助工具")'), 'signed beta available for exact host');
   assert.equal(await js(updateControl + '.parentElement.querySelector("[role=status]").textContent.includes("1.0.0-beta")'), true);
   await js(updateControl + '.click()');
-  await until(() => js(updateControl + '.disabled && document.body.innerText.includes("從系統匣完全結束 Owl.Rec")'),
-    'independent update waits for real Owl.Rec restart');
+  await until(() => js(updateControl + '.disabled && document.body.innerText.includes("從系統匣完全結束 RecOwl")'),
+    'independent update waits for real RecOwl restart');
   assert.equal(await js('document.body.innerText.includes("主程式相容版")'), true, 'staging is not activation');
   assert.deepEqual(await js(requests + '.filter(m=>m.endsWith("check-update")||m.endsWith("apply-update"))'),
     ['tft-augments:check-update','tft-augments:apply-update']);
   await load('tft-settings-fixture.html?language=en&plugin=ready&signedChannel&activeHelper=1.0.0-beta&update=hostUpdateRequired',
-    'document.body.innerText.includes("matches only Owl.Rec 2.10.19")');
+    'document.body.innerText.includes("matches only RecOwl 2.10.19")');
   assert.equal(await js('document.body.innerText.includes("Helper 1.0.0-beta") && document.querySelector("[data-testid=tft-update-host]").textContent.includes("2.10.17")'), true);
   assert.equal(await js(updateControl + '.textContent.includes("Check for updates")'), true);
   await load('tft-settings-fixture.html?language=en&plugin=missing&signedChannel',
@@ -494,7 +524,7 @@ try {
   console.log('PASS: real App startup, cache recovery on restore, unfocused out-of-flow notification, single workflow, subdued rapid progress, and scope/Helper/dismissal guards.');
   console.log('PASS: shown version/transition notices and installed data revision receipts survive reload without repeat overlays or live-region announcements; Settings remains accurate.');
   console.log('PASS: only a verified in-match deferral asks for TFT restart; Settings localizes the notice and ordinary idle repair remains available.');
-  console.log('PASS: standalone beta and exact host labels; no request until Check, explicit staging, full Owl.Rec exit, no incompatible Apply, and no updater UI for an absent Helper.');
+  console.log('PASS: standalone beta and exact host labels; no request until Check, explicit staging, full RecOwl exit, no incompatible Apply, and no updater UI for an absent Helper.');
   console.log('PASS: Addons navigation and Plugins page in three languages; adjacent mode/dot/time across five widths and all four recording modes.');
 } finally {
   socket?.close();

@@ -14,7 +14,7 @@ internal enum TftReferenceUpdate { Unavailable, Current, Updated, Deferred, Reje
 internal sealed class TftReferenceStore(string root, Func<bool> permitted,
     HttpClient? transport = null, byte[]? testPublicKey = null)
 {
-    internal const string Feed = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/tft-reference-updates/v1/";
+    internal const string Feed = "https://raw.githubusercontent.com/XiaoMo-1119/RecOwl/tft-reference-updates/v1/";
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
     private static readonly Lazy<byte[]?> Key = new(TftReviewToolUpdater.ReadBuiltInTrustKey);
     private readonly SemaphoreSlim _writer = new(1, 1);

@@ -53,6 +53,29 @@ public sealed class ClipExporterIntegrationTests : IDisposable
         await exporter.GenerateThumbnailAsync(mergedMp4, thumbPath, 1.0);
         Assert.True(File.Exists(thumbPath) && new FileInfo(thumbPath).Length > 1000);
 
+        // A successful exit with no frames still needs a beginning-of-file fallback.
+        var beyondEnd = Path.Combine(_tempDir, "past-the-end.jpg");
+        await exporter.GenerateThumbnailAsync(mergedMp4, beyondEnd, 3600);
+        Assert.True(new FileInfo(beyondEnd).Length > 1000);
+
+        var library = new SqliteClipRepository(Path.Combine(_tempDir, "posters.sqlite"));
+        var cache = Path.Combine(_tempDir, "poster-cache");
+        var source = new ClipRecord { FilePath = mergedMp4, DurationSeconds = duration, Title = "Keep user title" };
+        await library.InsertClipAsync(source);
+        Task<string> Repair(string ffmpeg, bool unreadable = false) =>
+            OwlRecOrchestrator.RepairLibraryThumbnailAsync(library, cache, ffmpeg, source.Id, unreadable);
+        Assert.Equal("failed", await Repair(Path.Combine(_tempDir, "absent.exe")));
+        Assert.Equal("ready", await Repair(loc.FfmpegPath));
+        var repaired = (await library.GetClipByIdAsync(source.Id))!;
+        Assert.Equal(source.Title, repaired.Title);
+        Assert.True(new FileInfo(repaired.ThumbnailPath).Length > 1000);
+        Assert.Equal("ready", await Repair(loc.FfmpegPath));
+        Assert.Equal(repaired.ThumbnailPath, (await library.GetClipByIdAsync(source.Id))!.ThumbnailPath);
+        var absent = new ClipRecord { FilePath = Path.Combine(_tempDir, "missing.mp4"), ThumbnailPath = repaired.ThumbnailPath };
+        await library.InsertClipAsync(absent);
+        Assert.Equal("missing", await OwlRecOrchestrator.RepairLibraryThumbnailAsync(library, cache, loc.FfmpegPath, absent.Id, false));
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
         var trimmedMp4 = Path.Combine(_tempDir, "trimmed.mp4");
         await exporter.TrimClipAsync(mergedMp4, trimmedMp4, 1.0, 4.0, lossless: true, encoder: "libx264");
         Assert.True(File.Exists(trimmedMp4));

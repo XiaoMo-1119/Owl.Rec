@@ -849,6 +849,18 @@ public sealed class SqliteClipRepository
         return await cmd.ExecuteNonQueryAsync(ct) == 1;
     }
 
+    internal async Task<bool> AttachLibraryThumbnailAsync(ClipRecord source, string generated, CancellationToken ct)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE clips SET thumbnail_path=$new WHERE id=$id AND file_path=$file AND thumbnail_path=$old;";
+        cmd.Parameters.AddWithValue("$new", generated);
+        cmd.Parameters.AddWithValue("$id", source.Id);
+        cmd.Parameters.AddWithValue("$file", source.FilePath);
+        cmd.Parameters.AddWithValue("$old", source.ThumbnailPath);
+        return await cmd.ExecuteNonQueryAsync(ct) == 1;
+    }
+
     public async Task UpdateClipAfterSessionAppendAsync(
         string clipId,
         string title,

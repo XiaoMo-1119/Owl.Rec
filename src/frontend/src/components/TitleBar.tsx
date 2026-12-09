@@ -94,7 +94,7 @@ export function TitleBar({
               onClick={onStartStandby}
               disabled={!status.ffmpegReady}
               title={`${qualityTooltip} · ${settings.hotkeys.saveReplay}`}
-              className="btn-press dpm-gold-cta h-7 px-2.5 rounded-md flex items-center gap-1.5 text-[11px] font-bold whitespace-nowrap disabled:opacity-40 cursor-pointer"
+              className="btn-press dpm-cyan-cta h-7 px-2.5 rounded-md flex items-center gap-1.5 text-[11px] font-bold whitespace-nowrap disabled:opacity-40 cursor-pointer"
             >
               <Play className="w-3 h-3 fill-current shrink-0" />
               <span>{t('title.startStandby')}</span>

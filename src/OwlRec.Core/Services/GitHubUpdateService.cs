@@ -151,7 +151,7 @@ public sealed class GitHubUpdateService
     {
         var dir = baseDir ?? AppContext.BaseDirectory;
         if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return false;
-        return File.Exists(Path.Combine(dir, "OwlRec.dll")) &&
+        return File.Exists(Path.Combine(dir, "RecOwl.dll")) &&
                File.Exists(Path.Combine(dir, "coreclr.dll"));
     }
 
@@ -223,6 +223,10 @@ public sealed class GitHubUpdateService
         };
     }
 
+    internal static bool IsStableAsset(string name, string tag) =>
+        System.Text.RegularExpressions.Regex.IsMatch(tag, @"^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$") &&
+        (name == $"RecOwl-{tag}-Setup.exe" || (tag != "v1.0.0" && name == $"RecOwl-{tag}-patch.zip") || name == $"RecOwl-{tag}-win-x64.zip");
+
     public static GitHubReleaseAsset? SelectBestWindowsAsset(
         IReadOnlyList<GitHubReleaseAsset> assets,
         bool isInstalledViaSetup)
@@ -256,13 +260,13 @@ public sealed class GitHubUpdateService
         string repo,
         CancellationToken ct = default)
     {
-        var safeRepo = string.IsNullOrWhiteSpace(repo) ? "XiaoMo-1119/Owl.Rec" : repo.Trim().Trim('/');
+        var safeRepo = string.IsNullOrWhiteSpace(repo) ? "XiaoMo-1119/RecOwl" : repo.Trim().Trim('/');
         var apiUrl = $"https://api.github.com/repos/{safeRepo}/releases/latest";
 
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd($"Owl.Rec/{NormalizeVersionString(currentVersion)}");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd($"RecOwl/{NormalizeVersionString(currentVersion)}");
             http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
             using var resp = await http.GetAsync(apiUrl, ct);
@@ -325,8 +329,10 @@ public sealed class GitHubUpdateService
                 }
             }
 
+            // Historic beta releases have numerically larger tags. Require the official stable Setup for this exact tag before selecting any delta, ZIP or executable.
+            assets = assets.Where(a => IsStableAsset(a.Name, tagName)).ToList();
             var latestNorm = NormalizeVersionString(tagName);
-            var hasUpdate = IsNewerVersion(currentVersion, tagName);
+            var hasUpdate = assets.Any(a => a.Name.EndsWith("-Setup.exe", StringComparison.Ordinal)) && IsNewerVersion(currentVersion, tagName);
             var patchZipAsset = assets.FirstOrDefault(a =>
                 a.Name.EndsWith("-patch.zip", StringComparison.OrdinalIgnoreCase))
                 ?? assets.FirstOrDefault(a =>
@@ -347,7 +353,7 @@ public sealed class GitHubUpdateService
                 // Prefer per-file delta (~1-3 MB) first; fall back to -patch.zip (~9-10 MB).
                 // On Program Files installs without direct write access, ApplyStagedUpdateAndRestart
                 // requests UAC elevation only for the file-copy step instead of downloading ~80 MB Setup.exe.
-                var manifestUrl = $"https://raw.githubusercontent.com/{safeRepo}/updates/manifest.json";
+                var manifestUrl = $"https://raw.githubusercontent.com/{safeRepo}/recowl-updates/manifest.json";
                 var deltaProbe = await TryProbeDeltaManifestAsync(http, manifestUrl, latestNorm, setupBytes, ct);
                 if (deltaProbe is not null &&
                     (patchZipAsset is null || deltaProbe.Value.TotalChangedBytes < patchZipAsset.SizeBytes))
@@ -501,14 +507,14 @@ public sealed class GitHubUpdateService
         int limit = 1,
         CancellationToken ct = default)
     {
-        var safeRepo = string.IsNullOrWhiteSpace(repo) ? "XiaoMo-1119/Owl.Rec" : repo.Trim().Trim('/');
+        var safeRepo = string.IsNullOrWhiteSpace(repo) ? "XiaoMo-1119/RecOwl" : repo.Trim().Trim('/');
         var apiUrl = $"https://api.github.com/repos/{safeRepo}/releases?per_page={Math.Clamp(limit, 1, 20)}";
         var entries = new List<ReleaseChangelogEntry>();
 
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("Owl.Rec");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("RecOwl");
             http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
             using var resp = await http.GetAsync(apiUrl, ct);
@@ -632,7 +638,7 @@ public sealed class GitHubUpdateService
         var tmpPath = destPath + ".downloading";
 
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd($"Owl.Rec/{update.CurrentVersion}");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd($"RecOwl/{update.CurrentVersion}");
 
         using var resp = await http.GetAsync(update.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
         resp.EnsureSuccessStatusCode();
@@ -676,7 +682,7 @@ public sealed class GitHubUpdateService
         }
 
         using var http = CreatePinnedHttpClient(TimeSpan.FromMinutes(5));
-        http.DefaultRequestHeaders.UserAgent.ParseAdd($"Owl.Rec/{update.CurrentVersion}");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd($"RecOwl/{update.CurrentVersion}");
 
         progress?.Report(new DownloadProgress(2, 0, null, "正在取得差異檔案清單..."));
         using var manifestResp = await GetWithValidatedRedirectAsync(http, manifestUri, HttpCompletionOption.ResponseContentRead, ct);
@@ -806,7 +812,7 @@ public sealed class GitHubUpdateService
         // If the zip contains a single top-level OWLREC folder, unwrap it.
         var payloadRoot = stagingDir;
         var entries = Directory.GetFileSystemEntries(stagingDir);
-        if (entries.Length == 1 && Directory.Exists(entries[0]) && File.Exists(Path.Combine(entries[0], "OwlRec.exe")))
+        if (entries.Length == 1 && Directory.Exists(entries[0]) && File.Exists(Path.Combine(entries[0], "RecOwl.exe")))
         {
             payloadRoot = entries[0];
         }
@@ -839,7 +845,7 @@ public sealed class GitHubUpdateService
             : StagePatchOrZipUpdate(downloadedPath);
 
         var targetDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var exeToRestart = Path.Combine(targetDir, "OwlRec.exe");
+        var exeToRestart = Path.Combine(targetDir, "RecOwl.exe");
         var runToken = Guid.NewGuid().ToString("N")[..8];
         var backupDir = Path.Combine(_paths.UpdatesDir, $"rollback-{runToken}");
         var psScriptPath = Path.Combine(_paths.UpdatesDir, $"apply-update-{runToken}.ps1");
@@ -979,7 +985,7 @@ public sealed class GitHubUpdateService
                 if ($name -match '\.\.|[.](/|$)|^(Videos|Plugins|tools|Config|wwwroot)/' -or $map.ContainsKey($name)) { return }
                 $map.Add($name, $Matches.hash)
             }
-            if ($map.ContainsKey('OwlRec.dll') -and $map.ContainsKey('OwlRec.Core.dll')) { return $map }
+            if ($map.ContainsKey('RecOwl.dll') -and $map.ContainsKey('OwlRec.Core.dll')) { return $map }
         }
         $oldDlls = $null
         $newDlls = $null
@@ -1090,7 +1096,7 @@ public sealed class GitHubUpdateService
 
         if (deElevateRestart)
         {
-            // Launch restarted OwlRec.exe through explorer.exe so it returns to standard (non-admin) user token.
+            // Launch restarted RecOwl.exe through explorer.exe so it returns to standard (non-admin) user token.
             script.AppendLine("    if (Get-Process -Name 'explorer' -ErrorAction SilentlyContinue) {");
             script.AppendLine("        Start-Process -FilePath 'explorer.exe' -ArgumentList ('\"' + $exeToRestart + '\"')");
             script.AppendLine("        Start-Sleep -Seconds 3");
@@ -1117,7 +1123,7 @@ public sealed class GitHubUpdateService
         script.AppendLine("    Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue");
         script.AppendLine("}");
         script.AppendLine("catch {");
-        script.AppendLine("    Write-Warning (\"Owl.Rec update failed; restoring files: \" + $_.Exception.Message)");
+        script.AppendLine("    Write-Warning (\"RecOwl update failed; restoring files: \" + $_.Exception.Message)");
         script.AppendLine("    $restoreFailed = $false");
         script.AppendLine("    for ($idx = $backedUp.Count - 1; $idx -ge 0; $idx--) {");
         script.AppendLine("        $entry = $backedUp[$idx]");

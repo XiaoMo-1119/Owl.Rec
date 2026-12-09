@@ -3,6 +3,7 @@
 **/obj/
 dist/
 tools/ffmpeg/*.exe
+tools/ffmpeg/LICENSE.txt
 !tools/ffmpeg/.gitkeep
 
 # Frontend

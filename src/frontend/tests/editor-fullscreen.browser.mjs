@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { createServer as createPortProbe } from 'node:net';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -105,7 +106,12 @@ try {
     '-t', '90', '-an', '-c:v', 'libvpx', '-deadline', 'realtime', '-b:v', '80k', file,
   ], { windowsHide: true });
   const media = await readFile(file);
-  server = await createServer({ root: cwd, logLevel: 'error', server: { host: '127.0.0.1', port: 0 },
+  const probe = createPortProbe();
+  probe.listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const vitePort = probe.address().port;
+  await new Promise((resolve, reject) => probe.close(error => error ? reject(error) : resolve()));
+  server = await createServer({ root: cwd, logLevel: 'error', server: { host: '127.0.0.1', port: vitePort, hmr: false, watch: null },
     plugins: [{ name: 'editor-fixture-media', configureServer(vite) {
       vite.middlewares.use((req, res, next) => {
         if (req.url === '/thumb/fixture-editor-video') {

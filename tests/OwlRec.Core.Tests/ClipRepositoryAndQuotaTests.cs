@@ -17,6 +17,23 @@ public sealed class ClipRepositoryAndQuotaTests : IDisposable
     }
 
     [Fact]
+    public async Task PosterRepairOnlyAttachesToTheSameExistingClipAndSource()
+    {
+        var clip = new ClipRecord { FilePath = Path.Combine(_tempDir, "video.mp4"), Title = "Custom title", IsFavorite = true };
+        await _repo.InsertClipAsync(clip);
+        Assert.True(await _repo.AttachLibraryThumbnailAsync(clip, "new-poster.jpg", CancellationToken.None));
+        Assert.False(await _repo.AttachLibraryThumbnailAsync(clip, "racing.jpg", CancellationToken.None));
+        var saved = Assert.IsType<ClipRecord>(await _repo.GetClipByIdAsync(clip.Id));
+        Assert.Equal("new-poster.jpg", saved.ThumbnailPath);
+        Assert.True(saved.IsFavorite);
+        Assert.Equal(clip.Title, saved.Title);
+        saved.FilePath += ".moved";
+        Assert.False(await _repo.AttachLibraryThumbnailAsync(saved, "stale-source.jpg", CancellationToken.None));
+        await _repo.DeleteClipAsync(saved.Id);
+        Assert.False(await _repo.AttachLibraryThumbnailAsync(clip, "gone.jpg", CancellationToken.None));
+    }
+
+    [Fact]
     public async Task KeepsOneAugmentReviewPerClipAndRemovesItWhenTheClipIsDeleted()
     {
         var clip = new ClipRecord { GameId = "tft", FilePath = Path.Combine(_tempDir, "tft.mp4") };

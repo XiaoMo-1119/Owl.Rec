@@ -21,7 +21,7 @@ internal sealed class TftReviewToolUpdater(
     byte[]? trustedPublicKey = null)
 {
     private const string PublicKeyResource = "OwlRec.TftReviewTool.UpdateSpki";
-    internal const string FeedBase = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/tft-review-tool-updates/v2/";
+    internal const string FeedBase = "https://raw.githubusercontent.com/XiaoMo-1119/RecOwl/tft-review-tool-updates/v2/";
     internal const string Channel = "owlrec-tft-review-tool-v2";
     internal const string NativeAbi = "owlrec-tft-helper-native-v1";
     private const string CacheNamespace = "signed-v2";
@@ -78,7 +78,7 @@ internal sealed class TftReviewToolUpdater(
 
     internal bool CanCheckAutomatically => catalog.IsExplicitlyInstalled && ReadTrust() is not null;
 
-    // Same-build recovery is independently pinned by Owl.Rec. It works even
+    // Same-build recovery is independently pinned by RecOwl. It works even
     // on builds that don't ship a public key for the separate signed channel.
     internal TftReviewToolUpdateStatus ReportHostStatus(string state) =>
         state == "hostCompatible" && Volatile.Read(ref _staged) is { } staged

@@ -1,15 +1,15 @@
 ---
-description: Core architectural, anti-cheat, UI, and React state guardrails for the Owl.Rec workspace.
+description: Core architectural, anti-cheat, UI, and React state guardrails for the RecOwl workspace.
 ---
 
-# Owl.Rec Workspace Rules
+# RecOwl Workspace Rules
 
 ## 1. Brand, Repo & Release Invariants
-- Application name is **`Owl.Rec`** (exact dot and casing); locked GitHub repository is **`XiaoMo-1119/Owl.Rec`**.
-- Installer (`installer/Owl.Rec.iss`) uses `PrivilegesRequired=admin` and `DefaultDirName={commonpf32}\Owl.Rec`. Grant `Permissions: users-modify` **only** to `{app}\Videos` and `{app}\tools\ffmpeg` — never grant write permissions on `{app}` binaries.
+- Application name is **`RecOwl`** (exact casing); locked GitHub repository is **`XiaoMo-1119/RecOwl`**.
+- Installer (`installer/RecOwl.iss`) uses `PrivilegesRequired=admin` and `DefaultDirName={commonpf32}\RecOwl`. Grant `Permissions: users-modify` **only** to `{app}\Videos` and `{app}\tools\ffmpeg` — never grant write permissions on `{app}` binaries.
 - Default video storage tracks `<InstallDir>\Videos` dynamically unless `OutputDirectoryIsCustom` is `true`.
 - FFmpeg resolves and downloads strictly inside `<InstallDir>\tools\ffmpeg` (dev-repo root fallback allowed only when `OwlRec.sln` exists).
-- GitHub Releases must attach **both** `Owl.Rec-v<ver>-Setup.exe` and `Owl.Rec-v<ver>-patch.zip`, and update the `updates` delta branch for incremental updates.
+- Stable releases use `recowl-updates`. v1.0.0 publishes only `RecOwl-v1.0.0-Setup.exe`: a full reinstall, never a beta patch. Subsequent stable releases can additionally attach `RecOwl-v<ver>-patch.zip`. Never write stable payloads to the historic beta `updates` branch.
 - Never author legal disclaimers or README prose via Codex; author them directly with Antigravity (Gemini).
 
 ## 2. Anti-Cheat Safety (Strict)

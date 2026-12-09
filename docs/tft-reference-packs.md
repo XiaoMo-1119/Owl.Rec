@@ -5,12 +5,12 @@ and tier tables, champion names and descriptions, and augment names and
 descriptions. It does **not** distribute executables, pictures, OCR algorithms,
 planner rules, or WebView code; those keep their existing release mechanisms.
 It also cannot add an event, infer a final board, change a recorded result, or
-correct a missing timestamp. A version of Owl.Rec that contains the new
+correct a missing timestamp. A version of RecOwl that contains the new
 reference reader is required; earlier hosts cannot enable it via a feed edit.
 
 ### What the installed app does
 
-When the optional Helper is installed, verified and idle, Owl.Rec checks the
+When the optional Helper is installed, verified and idle, RecOwl checks the
 set/patch pairs saved with its recent TFT final boards. The existing Helper
 **Check for updates** button also starts this data check. A given recorded
 scope is normally checked at most once per six hours. Without the Helper,
@@ -18,7 +18,7 @@ or without an explicitly recorded set/patch, no reference feed is queried.
 Local read-only UI requests never cause HTTP requests.
 
 A valid higher revision replaces the data for that scope atomically, without
-restarting Owl.Rec or the game, rerunning OCR, or modifying an old result.
+restarting RecOwl or the game, rerunning OCR, or modifying an old result.
 Open matching views refresh. Invalid downloads leave the previous verified
 copy available; offline playback uses that copy or its normal stock reference.
 Only a choice captured with an exact augment catalog ID can receive new
@@ -34,7 +34,7 @@ their ordinary stock reference instead of silently selecting today's pack.
 A pack is a complete editorial overlay for **one set and one recorded client
 patch**, not the latest catalog for every clip. Keep the exact game-client
 major/minor (e.g. `16.24`) distinct from a TFT marketing patch (e.g. `19.1`),
-a Data Dragon build, and the Owl.Rec version. Do not infer the recording's
+a Data Dragon build, and the RecOwl version. Do not infer the recording's
 patch from its date, filename, set, or currently installed game. Old/unknown
 clips without a matching scope keep the packaged/offline fallback. A missing
 record stays on its normal fallback; no name, item, or event is guessed.
@@ -112,7 +112,7 @@ production and offline stage use the same bounded parser.
 Use .NET SDK 8 or later; the preparer has no NuGet package dependencies.
 Use a reviewed checkout whose pinned public key matches the protected
 host's already-embedded public key. The CLI has **no private-key argument
-or signing command**. Normal Owl.Rec builds do not run it.
+or signing command**. Normal RecOwl builds do not run it.
 
 1. Store a reviewed catalog in an ordinary local directory. Start each new
    exact scope at revision 1; for revision 2 or later obtain the current
@@ -146,14 +146,14 @@ or signing command**. Normal Owl.Rec builds do not run it.
 3. Inspect this tree and test against the target host in an isolated fixture.
    A successful stage **does not enable or publish updates**. If separately
    authorized, publish the three verified files together on the dedicated
-   `tft-reference-updates` branch of `XiaoMo-1119/Owl.Rec`. Recheck the
+   `tft-reference-updates` branch of `XiaoMo-1119/RecOwl`. Recheck the
    predecessor against the remote head immediately before publishing;
    never overwrite an immutable revision or remove old patch scopes. The
    client uses fixed feed paths, never URLs chosen by the payload. No native
-   Helper DLL or Owl.Rec release asset belongs on this feed.
+   Helper DLL or RecOwl release asset belongs on this feed.
 
 Offline staging and rejection smoke test (a process-local ephemeral signer;
-neither the installed Owl.Rec nor any production signer is opened):
+neither the installed RecOwl nor any production signer is opened):
 
 ```text
 dotnet run --project tests/TftReferenceStage.Smoke

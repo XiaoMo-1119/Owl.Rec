@@ -87,7 +87,7 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
 
-                        <!-- Frameless glowing Owl.Rec logo matching main header -->
+                        <!-- Frameless glowing RecOwl logo matching main header -->
                         <Image x:Name="LogoImage"
                                Grid.Column="0"
                                Source="pack://application:,,,/Assets/owlrec-logo.png"
@@ -113,7 +113,7 @@
                                         BorderThickness="1"
                                         VerticalAlignment="Center">
                                     <TextBlock x:Name="BrandBadgeText"
-                                               Text="Owl.Rec"
+                                               Text="RecOwl"
                                                FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI, Meiryo UI"
                                                FontSize="10.5"
                                                FontWeight="Bold"

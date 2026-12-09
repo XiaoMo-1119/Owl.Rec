@@ -10,7 +10,7 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $appProj = Join-Path $repoRoot "src\OwlRec.App\OwlRec.App.csproj"
 $pkgJson = Join-Path $repoRoot "src\frontend\package.json"
 $pkgLock = Join-Path $repoRoot "src\frontend\package-lock.json"
-$issFile = Join-Path $repoRoot "installer\Owl.Rec.iss"
+$issFile = Join-Path $repoRoot "installer\RecOwl.iss"
 $bridgeCs = Join-Path $repoRoot "src\OwlRec.App\Services\WebBridgeService.cs"
 
 [xml]$projXml = Get-Content $appProj
@@ -34,7 +34,7 @@ else {
     $nextVer = "$maj.$min.$pat"
 }
 
-Write-Host "[Owl.Rec] 版本迭代：$currentStr -> $nextVer ($Type)" -ForegroundColor Cyan
+Write-Host "[RecOwl] 版本迭代：$currentStr -> $nextVer ($Type)" -ForegroundColor Cyan
 
 function Update-TextFile([string]$path, [scriptblock]$replacer) {
     if (-not (Test-Path $path)) { return }

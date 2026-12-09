@@ -67,8 +67,8 @@ public class DesktopPlannerShortcutTests
     }
 
     [Theory]
-    [InlineData(true, true, "Owl.Rec", null, false)]
-    [InlineData(true, true, "Owl.Rec", "tft", false)]
+    [InlineData(true, true, "RecOwl", null, false)]
+    [InlineData(true, true, "RecOwl", "tft", false)]
     [InlineData(true, true, "TFTClient-Win64-Shipping", "tft", false)]
     [InlineData(true, false, "chrome", "tft", false)]
     [InlineData(true, false, "League of Legends", "lol", false)]
@@ -82,7 +82,7 @@ public class DesktopPlannerShortcutTests
     }
 
     [Theory]
-    [InlineData(true, "Owl.Rec", "tft")]
+    [InlineData(true, "RecOwl", "tft")]
     [InlineData(false, "chrome", "tft")]
     [InlineData(false, "League of Legends", "lol")]
     public void LosingTftForegroundRequestsRecallDismissalOnce(bool ownProcess, string nextProcess, string activeGame)
@@ -101,7 +101,7 @@ public class DesktopPlannerShortcutTests
     public void OpeningInteractiveSettingsPopupWithoutGameNeverRequestsDismissal()
     {
         var foreground = new DesktopPlannerForegroundTransition();
-        Assert.False(foreground.Update(DesktopForegroundScope.IsPlannerShortcutScope(true, true, "Owl.Rec", null)));
+        Assert.False(foreground.Update(DesktopForegroundScope.IsPlannerShortcutScope(true, true, "RecOwl", null)));
         Assert.False(foreground.Update(DesktopForegroundScope.IsPlannerShortcutScope(true, false, "chrome", null)));
     }
 }

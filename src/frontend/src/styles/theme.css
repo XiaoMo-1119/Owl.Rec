@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./pill-switch.css";
 
 @layer base {
   :root {
@@ -152,6 +153,8 @@
     --match-tail-width: 84px;
     gap: clamp(6px, 0.8cqi, 12px);
   }
+  .match-character { width: 52px; flex: 0 0 52px; }
+  .match-character:has([data-testid="library-character-label"]) .match-portrait { width: 39px; height: 39px; }
   .match-portrait { width: 46px; height: 46px; flex: none; }
   .match-info { flex: 0 0 var(--match-info-width); }
   .match-stats { flex: 0 0 var(--match-stats-width); }
@@ -249,7 +252,10 @@
     .match-score { font-size: 12px; }
   }
   @container library-card (width < 380px) {
-    .match-row .match-portrait { display: none; }
+    .match-content { padding-inline: 2px; gap: 2px; --match-tail-width: 78px; }
+    .match-actions { gap: 0; }
+    .match-row .match-character { width: 30px; flex-basis: 30px; }
+    .match-character .match-portrait { width: 30px; height: 30px; }
   }
 
   /* TFT keeps its chip sizing, not a different lead-in or card grid. */
@@ -371,6 +377,14 @@
   .dpm-gold-cta:hover:not(:disabled) {
     background: #ffe09e;
   }
+
+  .dpm-cyan-cta {
+    background: var(--dpm-cyan);
+    color: #060708;
+    box-shadow: 0 0 14px rgb(130 219 247 / 22%);
+  }
+
+  .dpm-cyan-cta:hover:not(:disabled) { background: #a4e8ff; }
 
   /* Keep button geometry fixed when pressed, including at fractional zoom. */
   .btn-press {

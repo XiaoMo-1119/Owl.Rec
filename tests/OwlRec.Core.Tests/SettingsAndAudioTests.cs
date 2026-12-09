@@ -134,7 +134,7 @@ public class SettingsAndAudioTests
         Assert.Equal(100, s.UiZoomPercent);
         Assert.Equal(CloseWindowBehavior.Ask, s.CloseBehavior);
         Assert.False(s.Audio.CaptureGameAudioOnly);
-        Assert.Equal("XiaoMo-1119/Owl.Rec", s.GitHubRepo);
+        Assert.Equal("XiaoMo-1119/RecOwl", s.GitHubRepo);
         Assert.Equal(13, s.SettingsSchemaVersion);
         Assert.Equal(CaptureSourceMode.GameWindowWgc, s.CaptureSource);
         Assert.False(s.OutputDirectoryIsCustom);
@@ -175,7 +175,7 @@ public class SettingsAndAudioTests
         Assert.Equal(150, s.UiZoomPercent);
         Assert.Equal(144, s.Fps);
         Assert.Equal(80000, s.VideoBitrateKbps);
-        Assert.Equal("XiaoMo-1119/Owl.Rec", s.GitHubRepo);
+        Assert.Equal("XiaoMo-1119/RecOwl", s.GitHubRepo);
         Assert.Equal("F8", s.Hotkeys.SaveReplay);
         Assert.Equal("Ctrl+F4", s.Hotkeys.ToggleRecording);
         Assert.Equal("F9", s.Hotkeys.AddBookmark);
