@@ -131,3 +131,39 @@ test('single-trait effects, star tiers, and Dec 8 changes stay distinct from obs
   assert.equal(effects('DA_KDA19').dec8, true);
   assert.equal(effects('DA_Frontman19').dec8, false);
 });
+// Load the optional review component itself; both the compact panel and standalone
+// view use this slot resolver. No browser, network, user clips or live game needed.
+test('augment picked badges use the final offer identity, not the first same-name row', async () => {
+  const { createServer } = await import('vite');
+  const { fileURLToPath } = await import('node:url');
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const vite = await createServer({ configFile: false, root, logLevel: 'error', appType: 'custom',
+    server: { middlewareMode: true, hmr: false, watch: null } });
+  try {
+    const { getPickedAugmentSlot: picked } = await vite.ssrLoadModule('/src/components/TftAugmentTools.tsx');
+    const c = (catalogId, name = '複製') => ({ catalogId, name, offsetSeconds: 504 });
+    const item = c('DA_Replication'), econ = c('DA_Cloning'), old = c(null), synthetic = c('name:複製');
+    const round = (selected, cards) => ({ stage: '3-2', offsetSeconds: 504, selected,
+      slots: cards.map((initial, i) => ({ slot: i + 1, initial, replacements: [] })) });
+    const pickedAt = choice => ({ ...choice, offsetSeconds: 510 });
+    assert.equal(picked(round(pickedAt(item), [econ, null, item])), 3);
+    assert.equal(picked(round(c(item.catalogId, 'Replication'), [econ, null, item])), 3); // localized summary
+    assert.equal(picked(round(pickedAt(econ), [econ, null, item])), 1);
+    assert.equal(picked(round(old, [econ, null, item])), null);
+    assert.equal(picked(round(synthetic, [econ, null, item])), null);
+    assert.equal(picked(round(item, [old, null, econ])), null);
+    assert.equal(picked(round(item, [item, null, item])), null);
+    assert.equal(picked(round(item, [econ])), null); // unique but conflicting: no name fallback
+    assert.equal(picked(round(null, [econ, null, item])), null);
+    assert.equal(picked(round(pickedAt(old), [null, null, item])), 3); // preserve unique legacy matches
+    assert.equal(picked(round(item, [null, old])), 2);
+    assert.equal(picked(round(synthetic, [null, null, old])), 3);
+    const rerolled = round(pickedAt(item), [item, econ, null]);
+    rerolled.slots[0].replacements.push(c('other', '另一張'));
+    assert.equal(picked(rerolled), null); // initial offer is no longer selectable
+    rerolled.slots[1].initial = old;
+    assert.equal(picked(rerolled), null); // no reattribution of a known replaced ID to a name-only lane
+    rerolled.slots[2].replacements.push(item);
+    assert.equal(picked(rerolled), 3);
+  } finally { await vite.close(); }
+});

@@ -198,6 +198,7 @@ export interface AppSettings {
 }
 
 export interface TftAugmentChoice {
+  catalogId?: string | null;
   name: string;
   description?: string | null;
   offsetSeconds: number;
