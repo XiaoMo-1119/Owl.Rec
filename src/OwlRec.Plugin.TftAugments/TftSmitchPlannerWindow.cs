@@ -27,14 +27,21 @@ internal sealed class TftSmitchPlannerWindow : Window
         Divider = Paint("#25FFFFFF"), Edge = Paint("#59A6B0F2"), Hairline = Paint("#35FFFFFF"),
         Gain = Paint("#A6EDCC"), Bench = Paint("#F7B7C8"),
         GainSurface = Paint("#1571BDAD"), BenchSurface = Paint("#12D08CA3");
-    // The main UI uses Plus Jakarta Sans, locale Noto Sans, and JetBrains Mono
-    // for stats. The planner uses local faces only; no WebView or font download.
+    // Same TFT cost palette as the review's shop cards. Selection adds an inset
+    // mark; it never replaces the price color.
+    private static readonly Brush[] CostBorders =
+    [
+        Divider, Paint("#9AA4B2"), Paint("#37B878"), Paint("#459EF4"), Paint("#CB70F2"),
+        Paint("#F5C55D"), Paint("#F5C55D"), Paint("#F5C55D"),
+    ];
+    // Match theme.css: Plus Jakarta Sans and locale Noto Sans, with JetBrains
+    // Mono for stats. Only locally available families enter the native stack.
     private static readonly Lazy<HashSet<string>> InstalledFonts = new(() => new(
         Fonts.SystemFontFamilies.SelectMany(family => family.FamilyNames.Values.Append(family.Source)),
         StringComparer.OrdinalIgnoreCase));
     private static readonly Lazy<FontFamily[]> InterfaceFonts = new(() =>
     [
-        LocalFontStack("Plus Jakarta Sans", "Noto Sans TC", "Noto Sans SC", "Microsoft JhengHei UI", "PingFang TC", "Segoe UI", "Microsoft YaHei UI"),
+        LocalFontStack("Plus Jakarta Sans", "Noto Sans TC", "Noto Sans SC", "Microsoft JhengHei UI", "PingFang TC", "Segoe UI"),
         LocalFontStack("Plus Jakarta Sans", "Noto Sans SC", "Microsoft YaHei UI", "Noto Sans TC", "Microsoft JhengHei UI", "Segoe UI"),
         LocalFontStack("Plus Jakarta Sans", "Segoe UI", "Noto Sans TC", "Noto Sans SC", "Microsoft JhengHei UI", "Microsoft YaHei UI")
     ]);
@@ -47,7 +54,8 @@ internal sealed class TftSmitchPlannerWindow : Window
     private const uint KeepZAndFocus = 0x0004 | 0x0010, KeepSize = 0x0001;
 
     // WPF Styles and templates belong to the popup's dispatcher, unlike our frozen brushes.
-    private readonly Style _darkButton = BuildControlStyle(typeof(Button)), _darkOption = BuildControlStyle(typeof(RadioButton));
+    private readonly Style _darkButton = BuildControlStyle(typeof(Button)), _darkOption = BuildControlStyle(typeof(RadioButton)),
+        _unitChoice = BuildControlStyle(typeof(RadioButton), preserveBorder: true);
     private readonly TftSmitchPlannerPortraits _portraits;
     private readonly TextBlock _title = Text("", Ink, TypeRole.Title);
     private readonly Button _close;
@@ -394,7 +402,7 @@ internal sealed class TftSmitchPlannerWindow : Window
         Language = XmlLanguage.GetLanguage(_language == 2 ? "en-US" : _language == 1 ? "zh-CN" : "zh-TW");
         _text = text;
         _rememberSelection = rememberSelection;
-        _options = plan?.Options ?? [];
+        _options = plan?.DisplayOptions ?? [];
         _displayGroups = TftSmitchPlannerDisplayGroups.Build(_options);
         _selectionIndex = Math.Clamp(preferredOption, 0, Math.Max(0, _options.Length - 1));
         _showDetails = false;
@@ -735,7 +743,8 @@ internal sealed class TftSmitchPlannerWindow : Window
                 var differences = OptionSecondaryDifferences(option, choices);
                 var secondary = differences.Select(c => $"{TraitName(c.Trait)} {c.BeforeCount} → {c.AfterCount}").ToArray();
                 var name = UnitName(candidate);
-                var tooltip = secondary.Length == 0 ? name : name + "\n" + string.Join("\n", secondary);
+                var price = UnitPrice(candidate);
+                var tooltip = $"{name}  ·  {price}" + (secondary.Length > 0 ? "\n" + string.Join("\n", secondary) : "");
                 var art = UnitTile(candidate, tooltip);
                 art.IsHitTestVisible = false;
                 var face = new StackPanel { Children = { art } };
@@ -753,13 +762,14 @@ internal sealed class TftSmitchPlannerWindow : Window
                 }
                 var radio = new RadioButton
                 {
-                    Style = _darkOption, GroupName = groupName, Content = face, IsChecked = index == _selectionIndex,
-                    MinWidth = 62, MinHeight = 78, Padding = new Thickness(2, 3, 2, 3),
+                    Style = _unitChoice, GroupName = groupName, Content = face, IsChecked = index == _selectionIndex,
+                    BorderBrush = CostBorder(candidate.Cost), Width = 62, MinHeight = 82, Padding = new Thickness(2, 4, 2, 4),
                     Margin = new Thickness(0, 0, 4, 3), ToolTip = tooltip,
                 };
                 AutomationProperties.SetAutomationId(radio, $"SmeechIncomingOption-{index}");
                 AutomationProperties.SetName(radio, name);
-                AutomationProperties.SetHelpText(radio, _text("pickOneHelp") + (secondary.Length > 0 ? "\n" + string.Join("\n", secondary) : ""));
+                AutomationProperties.SetHelpText(radio, price + "\n" + _text("pickOneHelp") +
+                    (secondary.Length > 0 ? "\n" + string.Join("\n", secondary) : ""));
                 radio.Checked += (_, _) =>
                 {
                     if (_selectionIndex == index) return;
@@ -805,17 +815,22 @@ internal sealed class TftSmitchPlannerWindow : Window
         art.Children.Add(image);
         var frame = new Border
         {
-            Background = Backdrop, BorderThickness = new Thickness(1), BorderBrush = Divider,
+            Background = Backdrop, BorderThickness = new Thickness(1), BorderBrush = CostBorder(unit.Cost),
             CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Center, Child = art,
         };
         var caption = Text(name, Ink, TypeRole.UnitName);
         caption.TextAlignment = TextAlignment.Center;
         caption.TextWrapping = TextWrapping.Wrap;
+        caption.LineHeight = 16;
         caption.Margin = new Thickness(0, 3, 0, 0);
         AutomationProperties.SetName(caption, name);
+        AutomationProperties.SetHelpText(caption, UnitPrice(unit));
         _imageTargets.Add((unit.Key, false, image, initial));
-        return new StackPanel { Width = 49, ToolTip = help ?? name, Children = { frame, caption } };
+        return new StackPanel { Width = 52, ToolTip = help ?? $"{name}  ·  {UnitPrice(unit)}", Children = { frame, caption } };
     }
+
+    private string UnitPrice(TftPlanUnit unit) => string.Format(_text("unitPrice"), unit.Cost);
+    private static Brush CostBorder(int cost) => CostBorders[cost >= 1 && cost < CostBorders.Length ? cost : 0];
 
     private FrameworkElement TraitTile(TftPlanTrait trait, string count, Brush tint, string? status = null, string? note = null,
         string sign = "", bool showNameWithIcon = false, bool tight = false)
@@ -910,12 +925,12 @@ internal sealed class TftSmitchPlannerWindow : Window
     {
         var (size, weight) = role switch
         {
-            TypeRole.Title => (17.0, FontWeights.SemiBold),
+            TypeRole.Title => (18.0, FontWeights.SemiBold),
             TypeRole.Result => (14.0, FontWeights.SemiBold),
-            TypeRole.Section => (13.0, FontWeights.Bold),
-            TypeRole.UnitName => (11.5, FontWeights.SemiBold),
-            TypeRole.Chip => (11.5, FontWeights.Medium),
-            TypeRole.Caption => (11.5, FontWeights.Normal),
+            TypeRole.Section => (13.0, FontWeights.SemiBold),
+            TypeRole.UnitName => (12.5, FontWeights.SemiBold),
+            TypeRole.Chip => (12.0, FontWeights.Medium),
+            TypeRole.Caption => (12.0, FontWeights.Normal),
             _ => (12.5, FontWeights.Normal)
         };
         return new TextBlock { Text = value, Foreground = color, FontSize = size, FontWeight = weight, TextWrapping = TextWrapping.Wrap };
@@ -972,7 +987,7 @@ internal sealed class TftSmitchPlannerWindow : Window
         return brush;
     }
 
-    private static Style BuildControlStyle(Type type)
+    private static Style BuildControlStyle(Type type, bool preserveBorder = false)
     {
         var style = new Style(type);
         style.Setters.Add(new Setter(Control.BackgroundProperty, Card));
@@ -997,7 +1012,20 @@ internal sealed class TftSmitchPlannerWindow : Window
         content.SetBinding(HorizontalAlignmentProperty, TemplateBinding("HorizontalContentAlignment"));
         content.SetBinding(VerticalAlignmentProperty, TemplateBinding("VerticalContentAlignment"));
         frame.AppendChild(content);
-        var template = new ControlTemplate(type) { VisualTree = frame };
+        var template = new ControlTemplate(type);
+        if (preserveBorder)
+        {
+            var layers = new FrameworkElementFactory(typeof(Grid));
+            var selection = new FrameworkElementFactory(typeof(Border), "Selection");
+            selection.SetValue(Border.IsHitTestVisibleProperty, false);
+            selection.SetValue(Border.MarginProperty, new Thickness(2));
+            selection.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+            selection.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            layers.AppendChild(frame);
+            layers.AppendChild(selection);
+            template.VisualTree = layers;
+        }
+        else template.VisualTree = frame;
         AddState(IsMouseOverProperty, Paint("#2192B8E3"), Paint("#6482DBF7"));
         if (type == typeof(RadioButton))
         {
@@ -1017,7 +1045,9 @@ internal sealed class TftSmitchPlannerWindow : Window
         {
             var state = new Trigger { Property = property, Value = true };
             state.Setters.Add(new Setter(Border.BackgroundProperty, background, "Frame"));
-            state.Setters.Add(new Setter(Border.BorderBrushProperty, border, "Frame"));
+            if (!preserveBorder) state.Setters.Add(new Setter(Border.BorderBrushProperty, border, "Frame"));
+            else if (property == IsKeyboardFocusedProperty || property == System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)
+                state.Setters.Add(new Setter(Border.BorderBrushProperty, property == IsKeyboardFocusedProperty ? Accent : Ink, "Selection"));
             template.Triggers.Add(state);
         }
     }

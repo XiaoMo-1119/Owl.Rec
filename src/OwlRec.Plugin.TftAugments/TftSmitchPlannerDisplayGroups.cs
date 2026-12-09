@@ -34,6 +34,9 @@ internal static class TftSmitchPlannerDisplayGroups
         return [..groups];
     }
 
+    internal static bool SameUnlockPurpose(TftPlanOption anchor, TftPlanOption alternative) =>
+        BuildEvidence(anchor) is { } a && BuildEvidence(alternative) is { } b && EquivalentPurpose(a, b);
+
     private sealed record Evidence(HashSet<string> Active, HashSet<string> Gained,
         Dictionary<string, int> ActiveBefore, HashSet<(string Key, int Remaining)> Reduced);
 

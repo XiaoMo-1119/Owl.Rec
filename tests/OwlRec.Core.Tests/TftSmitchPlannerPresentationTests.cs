@@ -197,6 +197,52 @@ public sealed class TftSmitchPlannerPresentationTests
     }
 
     [Theory]
+    [InlineData(350, true)]
+    [InlineData(530, false)]
+    public void SevenCostColoredChoicesWrapWithoutHidingTheirLabels(int width, bool wraps)
+    {
+        OnSta(() =>
+        {
+            var view = new TftSmitchPlannerWindow(new TftSmitchPlannerPortraits("unused", "unused"), () => false);
+            try
+            {
+                var goal = new TftPlanTrait("Goal", "測試羈絆", 1);
+                TftPlanOption Choice(int cost)
+                {
+                    var unit = new TftPlanUnit($"Test{cost}", $"Test {cost}", $"測試棋子{cost}", cost, 1, false, []);
+                    return new([unit], [unit], [], [goal]) { TraitChanges = [new(goal, 0, 1, false)] };
+                }
+                var plan = new TftPlanSearch([Choice(1), Choice(2), Choice(3)], false, false)
+                    { VerifiedSlotAlternatives = [Choice(4), Choice(5), Choice(6), Choice(7)] };
+                view.Populate(0, "ready", plan, 2, key => TftSmitchPlannerExtension.Text(key, 0), null);
+                var surface = (FrameworkElement)view.Content;
+                Layout(surface, width, (int)view.MeasurePopupHeight(width, 800));
+                var buttons = Descendants(surface).OfType<RadioButton>().ToArray();
+                Assert.Equal(7, buttons.Length);
+                var positions = buttons.Select(button => button.TransformToAncestor(surface).Transform(new Point())).ToArray();
+                Assert.Equal(wraps, positions.Select(p => p.Y).Distinct().Count() > 1);
+                for (var i = 0; i < buttons.Length; i++)
+                {
+                    var button = buttons[i];
+                    Assert.InRange(positions[i].X + button.ActualWidth, 0, width);
+                    Assert.Contains($"{i + 1} 費", AutomationProperties.GetHelpText(button));
+                    var frame = Assert.IsType<Border>(button.Template.FindName("Frame", button));
+                    Assert.Equal(button.BorderBrush, frame.BorderBrush);
+                    if (i == 2)
+                    {
+                        Assert.True(button.IsChecked);
+                        var selection = Assert.IsType<Border>(button.Template.FindName("Selection", button));
+                        Assert.NotNull(selection.BorderBrush);
+                        Assert.NotEqual(selection.BorderBrush, frame.BorderBrush);
+                    }
+                }
+                Assert.Equal(5, buttons.Select(b => b.BorderBrush.ToString()).Distinct().Count());
+            }
+            finally { view.Close(); }
+        });
+    }
+
+    [Theory]
     [InlineData(340, true)]
     [InlineData(370, true)]
     [InlineData(530, false)]
