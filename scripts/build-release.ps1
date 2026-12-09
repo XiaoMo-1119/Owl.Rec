@@ -140,6 +140,10 @@ Remove-Item -Recurse -Force $pluginStageDir
 
 $pluginSha = (Get-FileHash $stagedPluginDll -Algorithm SHA256).Hash
 $pluginLen = (Get-Item $stagedPluginDll).Length
+# The ordinary user can write the optional cache, but not this file in a
+# stock Program Files install. Pin the final DLL here before ANY base channel
+# is staged; neither its code nor its UI is bundled with the recorder.
+Write-TftModulePin $distDir $pluginSha
 $pluginManifest = [ordered]@{
     version = $appVersion
     fileName = "OwlRec.Plugin.TftAugments.dll"

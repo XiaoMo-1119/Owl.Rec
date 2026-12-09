@@ -9,7 +9,9 @@ using OwlRec.Core.Plugins;
 
 namespace OwlRec.Core.Games;
 
-internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, string? userCacheDir = null)
+internal sealed partial class TftAugmentCatalog(
+    string path, string? legacyPath = null, string? userCacheDir = null,
+    HttpClient? moduleHttp = null, string? distributionVersion = null, bool? allowUserCache = null, string? expectedModuleSha256 = null)
 {
     private const string FallbackDataDragonBuild = "16.23.1";
     private const string DefaultPluginBaseUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments-v2/";
@@ -126,16 +128,34 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
         string? Category = null);
 
     public bool IsInstalled => File.Exists(path);
-    public bool IsPluginModuleInstalled => File.Exists(PluginDllPath) || File.Exists(CachePluginDllPath);
-    public bool IsFullyInstalled => IsInstalled && IsPluginModuleInstalled;
     internal bool HasAvailablePackageFiles => IsInstalled &&
         ((File.Exists(PluginDllPath) && File.Exists(PluginManifestPath)) ||
-         (File.Exists(CachePluginDllPath) && File.Exists(CachePluginManifestPath)));
+         (MayUseUserCache && File.Exists(CachePluginDllPath) && File.Exists(CachePluginManifestPath)) ||
+         (MayUseUserCache && DistributionCachePath is { } directory &&
+          File.Exists(Path.Combine(directory, DefaultPluginFileName)) &&
+          File.Exists(Path.Combine(directory, "plugin-manifest.json"))));
 
     public (string DllPath, string ManifestPath) GetActivePluginPaths()
     {
-        var hasInstallDll = IsVerifiedPluginFile(PluginDllPath, PluginManifestPath, out var installManifest);
-        var hasCacheDll = IsVerifiedPluginFile(CachePluginDllPath, CachePluginManifestPath, out var cacheManifest);
+        var hasInstallDll = IsVerifiedPluginFile(PluginDllPath, PluginManifestPath, out var installManifest) &&
+            installManifest is not null && MatchesInstalledDistribution(installManifest);
+        TftPluginManifest? cacheManifest = null;
+        var hasCacheDll = (DistributionVersion is null || DistributionModuleSha256 is not null) &&
+            CanReadUserCache() && IsVerifiedPluginFile(CachePluginDllPath, CachePluginManifestPath, out cacheManifest) &&
+            cacheManifest is not null && MatchesInstalledDistribution(cacheManifest);
+        if (DistributionVersion is not null)
+        {
+            if (hasInstallDll) return (PluginDllPath, PluginManifestPath);
+            if (DistributionModuleSha256 is not null && CanReadUserCache() && DistributionCachePath is { } directory)
+            {
+                var cached = (DllPath: Path.Combine(directory, DefaultPluginFileName),
+                    ManifestPath: Path.Combine(directory, "plugin-manifest.json"));
+                if (IsVerifiedPluginFile(cached.DllPath, cached.ManifestPath, out var installed) &&
+                    installed is not null && MatchesInstalledDistribution(installed))
+                    return cached;
+            }
+            return hasCacheDll ? (CachePluginDllPath, CachePluginManifestPath) : (PluginDllPath, PluginManifestPath);
+        }
 
         if (hasCacheDll)
         {
@@ -183,7 +203,7 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
         try
         {
             return JsonSerializer.Deserialize<TftPluginManifest>(
-                File.ReadAllText(manifestPath),
+                ReadModuleFileBounded(manifestPath, MaxModuleManifestSize),
                 OwlJsonOptions.Default);
         }
         catch
@@ -211,13 +231,14 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
             }
 
             manifest = TryReadManifest(manifestPath);
-            if (manifest is null || string.IsNullOrWhiteSpace(manifest.Sha256))
+            if (manifest is null || string.IsNullOrWhiteSpace(manifest.Sha256) ||
+                !string.Equals(manifest.FileName, DefaultPluginFileName, StringComparison.Ordinal))
             {
                 return false;
             }
 
-            var bytes = File.ReadAllBytes(dllPath);
-            if (bytes.Length == 0) return false;
+            var bytes = ReadModuleFileBounded(dllPath, MaxModuleSize);
+            if (bytes.Length == 0 || bytes.LongLength != manifest.Size) return false;
             var actualSha = Convert.ToHexString(SHA256.HashData(bytes));
             return string.Equals(actualSha, manifest.Sha256.Trim(), StringComparison.OrdinalIgnoreCase);
         }
@@ -286,7 +307,8 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
             RejectLinkedPackageFolders();
             MigrateLegacyCatalog();
             var (selectedDll, selectedManifest) = GetActivePluginPaths();
-            var verifiedModule = IsVerifiedPluginFile(selectedDll, selectedManifest, out _);
+            var verifiedModule = IsVerifiedPluginFile(selectedDll, selectedManifest, out var installed) &&
+                installed is not null && MatchesInstalledDistribution(installed);
             if (IsInstalled && verifiedModule)
             {
                 Report("Done", 100);
@@ -297,21 +319,18 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
             if (!verifiedModule)
             {
                 Report("DownloadingModule", 3);
-                await InstallPluginModuleAsync(Report, ct, allowUserCacheFallback: false);
+                await InstallPluginModuleAsync(Report, ct);
             }
-
-            Card[] cards;
+            // A refresh of a previously installed module does not redownload the catalog or icons.
             if (IsInstalled)
             {
-                cards = await LoadAsync(ct);
-                Report("DownloadingCatalog", 30, Locales.Length, Locales.Length);
+                Report("Done", 100);
+                return;
             }
-            else
-            {
-                Report("DownloadingCatalog", 20, 0, Locales.Length);
-                cards = await DownloadAllLocalesAsync(ct);
-                Report("DownloadingCatalog", 30, Locales.Length, Locales.Length);
-            }
+
+            Report("DownloadingCatalog", 20, 0, Locales.Length);
+            var cards = await DownloadAllLocalesAsync(ct);
+            Report("DownloadingCatalog", 30, Locales.Length, Locales.Length);
 
             await InstallIconsAsync(cards, Report, ct);
             Report("DownloadingCatalog", 96, Locales.Length, Locales.Length);
@@ -339,141 +358,6 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
             }
             _installGate.Release();
         }
-    }
-
-    private async Task InstallPluginModuleAsync(
-        Action<string, int, int, int> report,
-        CancellationToken ct,
-        bool allowUserCacheFallback = false)
-    {
-        try
-        {
-            var manifestJson = await Http.GetStringAsync(DefaultPluginManifestUrl, ct);
-            var manifest = JsonSerializer.Deserialize<TftPluginManifest>(manifestJson, OwlJsonOptions.Default)
-                ?? throw new InvalidDataException("Invalid TFT plugin manifest.");
-            if (!MatchesDistributionVersion(manifest, GetRequiredDistributionVersion()))
-                throw new InvalidDataException("The available TFT plugin was built for a different version of Owl.Rec.");
-            if (!string.Equals(manifest.FileName, DefaultPluginFileName, StringComparison.Ordinal))
-                throw new InvalidDataException("The TFT plugin manifest names an unrecognized module.");
-
-            var dllBytes = await DownloadBytesWithProgressAsync(DefaultPluginBaseUrl + DefaultPluginFileName,
-                3, 15, "DownloadingModule", report, ct);
-            if (dllBytes.Length == 0 || dllBytes.LongLength != manifest.Size)
-                throw new InvalidDataException("The TFT plugin module size does not match its manifest.");
-
-            report("VerifyingModule", 16, 0, 0);
-            if (string.IsNullOrWhiteSpace(manifest.Sha256))
-            {
-                throw new InvalidDataException("TFT plugin manifest missing SHA-256 checksum.");
-            }
-            var actual = Convert.ToHexString(SHA256.HashData(dllBytes));
-            if (!string.Equals(actual, manifest.Sha256.Trim(), StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidDataException("TFT plugin module SHA-256 verification failed.");
-            }
-
-            await WritePluginModuleFilesAsync(dllBytes, manifestJson, allowUserCacheFallback, ct);
-            report("VerifyingModule", 18, 0, 0);
-            return;
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested && TryFindDevPluginDll() is { } localDll)
-        {
-            System.Diagnostics.Debug.WriteLine($"GitHub plugin download unavailable in dev repo, using local build: {ex.Message}");
-            var dllBytes = await File.ReadAllBytesAsync(localDll, ct);
-            var sha = Convert.ToHexString(SHA256.HashData(dllBytes));
-            var localManifest = new TftPluginManifest(GetRequiredDistributionVersion() ?? "dev", DefaultPluginFileName, dllBytes.Length, sha, null);
-            report("VerifyingModule", 16, 0, 0);
-            await WritePluginModuleFilesAsync(
-                dllBytes,
-                JsonSerializer.Serialize(localManifest, OwlJsonOptions.Default),
-                allowUserCacheFallback,
-                ct);
-            report("VerifyingModule", 18, 0, 0);
-        }
-    }
-
-    private async Task WritePluginModuleFilesAsync(
-        byte[] dllBytes,
-        string manifestJson,
-        bool allowUserCacheFallback,
-        CancellationToken ct)
-    {
-        try
-        {
-            Directory.CreateDirectory(PluginDirectory);
-            await WriteBytesAtomicAsync(PluginDllPath, dllBytes, ct);
-            await WriteTextAtomicAsync(PluginManifestPath, manifestJson, ct);
-            // Clear any older user-cache override once the primary install dir is up-to-date
-            TryDeleteUserCachePlugin();
-            return;
-        }
-        catch (Exception ex) when (allowUserCacheFallback && ex is UnauthorizedAccessException or IOException)
-        {
-            System.Diagnostics.Debug.WriteLine($"Plugin install dir read-only, writing verified update to user cache: {ex.Message}");
-        }
-
-        Directory.CreateDirectory(CachePluginDirectory);
-        if (File.GetAttributes(CachePluginDirectory).HasFlag(FileAttributes.ReparsePoint))
-        {
-            throw new IOException("The TFT plugin cache directory is a reparse point.");
-        }
-        await WriteBytesAtomicAsync(CachePluginDllPath, dllBytes, ct);
-        await WriteTextAtomicAsync(CachePluginManifestPath, manifestJson, ct);
-    }
-
-    private void TryDeleteUserCachePlugin()
-    {
-        try
-        {
-            if (Directory.Exists(CachePluginDirectory) &&
-                !File.GetAttributes(CachePluginDirectory).HasFlag(FileAttributes.ReparsePoint))
-            {
-                if (File.Exists(CachePluginDllPath)) File.Delete(CachePluginDllPath);
-                if (File.Exists(CachePluginManifestPath)) File.Delete(CachePluginManifestPath);
-                if (!Directory.EnumerateFileSystemEntries(CachePluginDirectory).Any())
-                {
-                    Directory.Delete(CachePluginDirectory);
-                }
-            }
-        }
-        catch { }
-    }
-
-    private static async Task<byte[]> DownloadBytesWithProgressAsync(
-        string url,
-        int startPct,
-        int endPct,
-        string phase,
-        Action<string, int, int, int> report,
-        CancellationToken ct)
-    {
-        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-        response.EnsureSuccessStatusCode();
-        var totalBytes = response.Content.Headers.ContentLength ?? 0;
-        await using var stream = await response.Content.ReadAsStreamAsync(ct);
-        using var ms = totalBytes > 0 && totalBytes < 64 * 1024 * 1024
-            ? new MemoryStream((int)totalBytes)
-            : new MemoryStream();
-        var buffer = new byte[32 * 1024];
-        long readTotal = 0;
-        var lastPct = startPct;
-        while (true)
-        {
-            var n = await stream.ReadAsync(buffer, ct);
-            if (n <= 0) break;
-            ms.Write(buffer, 0, n);
-            readTotal += n;
-            if (totalBytes > 0)
-            {
-                var pct = startPct + (int)Math.Round((endPct - startPct) * Math.Clamp((double)readTotal / totalBytes, 0, 1));
-                if (pct > lastPct)
-                {
-                    lastPct = pct;
-                    report(phase, pct, (int)(readTotal / 1024), (int)Math.Max(1, totalBytes / 1024));
-                }
-            }
-        }
-        return ms.ToArray();
     }
 
     private static string? TryFindDevPluginDll()
@@ -1640,76 +1524,6 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
         return $"{safe}.png";
     }
 
-    public async Task<bool> EnsureLatestPluginModuleAsync(CancellationToken ct)
-    {
-        if (!IsPluginModuleInstalled) return false;
-
-        try
-        {
-            using var checkCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            checkCts.CancelAfter(TimeSpan.FromSeconds(8));
-
-            var (_, activeManifestPath) = GetActivePluginPaths();
-            string? currentSha = null;
-            if (File.Exists(activeManifestPath))
-            {
-                var current = JsonSerializer.Deserialize<TftPluginManifest>(
-                    await File.ReadAllTextAsync(activeManifestPath, checkCts.Token),
-                    OwlJsonOptions.Default);
-                currentSha = current?.Sha256?.Trim();
-            }
-
-            if (TryFindDevPluginDll() is { } localDll)
-            {
-                var localBytes = await File.ReadAllBytesAsync(localDll, checkCts.Token);
-                var localSha = Convert.ToHexString(SHA256.HashData(localBytes));
-                if (!string.Equals(localSha, currentSha, StringComparison.OrdinalIgnoreCase))
-                {
-                    await _installGate.WaitAsync(checkCts.Token);
-                    try
-                    {
-                        var localManifest = new TftPluginManifest(GetRequiredDistributionVersion() ?? "dev", DefaultPluginFileName, localBytes.Length, localSha, null);
-                        await WritePluginModuleFilesAsync(
-                            localBytes,
-                            JsonSerializer.Serialize(localManifest, OwlJsonOptions.Default),
-                            allowUserCacheFallback: true,
-                            checkCts.Token);
-                        return true;
-                    }
-                    finally
-                    {
-                        _installGate.Release();
-                    }
-                }
-                return false;
-            }
-
-            var manifestJson = await Http.GetStringAsync(DefaultPluginManifestUrl, checkCts.Token);
-            var remote = JsonSerializer.Deserialize<TftPluginManifest>(manifestJson, OwlJsonOptions.Default);
-            if (remote is null || !MatchesDistributionVersion(remote, GetRequiredDistributionVersion()) || string.IsNullOrWhiteSpace(remote.Sha256) ||
-                string.Equals(remote.Sha256.Trim(), currentSha, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            await _installGate.WaitAsync(ct);
-            try
-            {
-                await InstallPluginModuleAsync((_, _, _, _) => { }, ct, allowUserCacheFallback: true);
-                return true;
-            }
-            finally
-            {
-                _installGate.Release();
-            }
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
-        {
-            System.Diagnostics.Debug.WriteLine($"Plugin auto-update check skipped: {ex.Message}");
-            return false;
-        }
-    }
-
     private async Task<TftChampionInfo[]> DownloadAllChampionsAsync(CancellationToken ct)
     {
         var build = await ResolveBuildAsync(ct);
@@ -1749,6 +1563,12 @@ internal sealed class TftAugmentCatalog(string path, string? legacyPath = null, 
                 imageFile = fullProp.GetString();
             }
 
+            // Set 19's image.full can be a splash. Prefer its explicit square portrait
+            // when the official entry supplies the exact champion-specific filename.
+            if (img.ValueKind == JsonValueKind.Object && img.TryGetProperty("icon", out var portrait) &&
+                portrait.ValueKind == JsonValueKind.String && portrait.GetString() is { } square &&
+                square == id + ".png" && IsSafeArtFile(square))
+                imageFile = square;
             list.Add(new TftChampionInfo(id, name, tier, locale, imageFile));
         }
 

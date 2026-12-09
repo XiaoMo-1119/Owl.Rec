@@ -32,11 +32,14 @@ import type {
   TftCompSource,
   TftCompProvider,
   TftCompProviderReview,
+  TftFinalBoard,
   TftFinalTrait,
   TftReviewScope,
   TftShopCard,
   TftShopRound,
 } from '../types/models';
+import { TftBoardGrid } from './TftBoardVisuals';
+import { cachedTftTraitIcon } from './tftBoardAssetPaths';
 
 function normalizeCapturedTftKey(event: KeyboardEvent): string | null {
   const code = event.code;
@@ -871,10 +874,7 @@ function TraitIcon({
   size?: number;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const src =
-    trait.iconFile && mediaServerBaseUrl
-      ? `${mediaServerBaseUrl}/tft-trait-icon/${encodeURIComponent(trait.iconFile)}`
-      : null;
+  const src = cachedTftTraitIcon(mediaServerBaseUrl, trait.iconFile);
 
   if (!src || failedSrc === src) return null;
   return (
@@ -1406,12 +1406,13 @@ function TftShopReviewView({
   );
 }
 
-export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canSeek, spacious = false }: {
+export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canSeek, finalBoard, spacious = false }: {
   spacious?: boolean;
   clipId: string;
   mediaServerBaseUrl: string;
   onSeek: (seconds: number) => void;
   canSeek: boolean;
+  finalBoard?: TftFinalBoard | null;
 }) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<'augments' | 'shop'>('augments');
@@ -1424,7 +1425,21 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
     confirmReanalyze,
   } = useTftAugmentReviewData(clipId);
 
-  if (!review) return spacious ? <p role="status" className="text-xs text-[#9B9C9E]">{t('clip.tftNoReview')}</p> : null;
+  const board = finalBoard?.units?.length ? <section className="space-y-2 rounded-lg border border-white/[0.09] bg-white/[0.025] p-3 sm:p-4" data-testid="tft-review-final-board">
+    <div className="flex flex-wrap items-baseline justify-between gap-1">
+      <h5 className="text-[11px] font-bold text-[#D7DFF1]">{t('library.tftFinalBoard')}</h5>
+      <span className="text-[10px] text-[#AAB5CB]">{t('tftBoard.sourcePostgame')}</span>
+    </div>
+    <TftBoardGrid units={finalBoard.units} setNumber={finalBoard.setNumber} mediaServerBaseUrl={mediaServerBaseUrl} />
+  </section> : null;
+
+  if (!review) {
+    if (!board && !spacious) return null;
+    return <div className="space-y-2.5">
+      {board}
+      {spacious && <p role="status" className="text-xs text-[#9B9C9E]">{t('clip.tftNoReview')}</p>}
+    </div>;
+  }
 
   const shopRounds = review.shopRounds ?? [];
   const rollDownCount = shopRounds.filter((r) => r.isRollDown).length;
@@ -1504,6 +1519,8 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
       )}
 
       {isAnalyzing && <AnalysisProgressBar progress={progress} reviewState={review.state} />}
+
+      {board}
 
       <FinalTraitsStrip
         traits={review.finalTraits ?? []}

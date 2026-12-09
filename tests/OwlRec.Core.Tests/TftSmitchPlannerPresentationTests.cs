@@ -65,6 +65,7 @@ public sealed class TftSmitchPlannerPresentationTests
     }
 
     [Theory]
+    [InlineData(340, true)]
     [InlineData(370, true)]
     [InlineData(530, false)]
     public void ReadyPopupSupportsNamedChangesDifferentOptionsAndResponsiveLayout(int width, bool stacked)
@@ -95,7 +96,10 @@ public sealed class TftSmitchPlannerPresentationTests
             Assert.Contains(descendants.OfType<TextBlock>(), t => t.Text == "路西恩");
             Assert.Contains(descendants.OfType<TextBlock>(), t => t.Text == "吶兒");
             Assert.Contains(descendants.OfType<TextBlock>(), t => t.Text.Contains("目標 9 個", StringComparison.Ordinal));
-            Assert.DoesNotContain(descendants.OfType<Image>(), image => image.Source is not null);
+            var logo = Assert.Single(descendants.OfType<Image>(), image => image.Name == "OwlRecMark");
+            Assert.True(Assert.IsAssignableFrom<BitmapSource>(logo.Source).PixelWidth > 0);
+            Assert.False(logo.Focusable);
+            Assert.DoesNotContain(descendants.OfType<Image>(), image => image.Name != "OwlRecMark" && image.Source is not null);
             var close = descendants.OfType<Button>().Single(b => AutomationProperties.GetName(b) == "關閉");
             Assert.True(close.Focusable);
             Assert.IsType<Border>(VisualTreeHelper.GetChild(close, 0));
@@ -120,6 +124,39 @@ public sealed class TftSmitchPlannerPresentationTests
             Assert.Contains(selection, t => t.Text == "不用換下棋子");
             Assert.DoesNotContain(selection, t => t.Text == "路西恩");
             view.Close();
+        });
+    }
+
+    [Fact]
+    public void EnglishTitleAndUnitNameWrapWithoutOverlappingCloseOnNarrowOsd()
+    {
+        OnSta(() =>
+        {
+            const int width = 340;
+            var view = new TftSmitchPlannerWindow(new TftSmitchPlannerPortraits("unused", "unused"), () => false);
+            try
+            {
+                const int english = 2;
+                string Localize(string key) => TftSmitchPlannerExtension.Text(key, english);
+                var nunu = new TftPlanUnit("NunuWillump", "Nunu & Willump", "努努和威朗普", 5, 1, false, []);
+                var traits = Enumerable.Range(1, 9).Select(i => new TftPlanTrait($"Trait {i}", $"羈絆 {i}", 1)).ToArray();
+                view.Populate(english, "ready", new TftPlanSearch([new([nunu], [nunu], [], traits)], false, false), 0, Localize, null);
+                var root = (FrameworkElement)view.Content;
+                Layout(root, width, (int)view.MeasurePopupHeight(width, 800));
+                var elements = Descendants(root).ToArray();
+                var title = elements.OfType<TextBlock>().Single(text => text.Text == Localize("title"));
+                var status = elements.OfType<TextBlock>().Single(text => text.Text == Localize("ready"));
+                var name = elements.OfType<TextBlock>().Single(text => AutomationProperties.GetName(text) == "Nunu & Willump");
+                var close = elements.OfType<Button>().Single(button => AutomationProperties.GetName(button) == Localize("close"));
+                var titleRight = title.TransformToAncestor(root).Transform(new Point(title.ActualWidth, 0)).X;
+                var closeLeft = close.TransformToAncestor(root).Transform(new Point()).X;
+                Assert.True(titleRight <= closeLeft);
+                Assert.Equal(TextWrapping.Wrap, title.TextWrapping);
+                Assert.Equal(TextTrimming.None, title.TextTrimming);
+                Assert.Equal(TextWrapping.Wrap, name.TextWrapping);
+                Assert.True(title.FontSize > name.FontSize && name.FontSize > status.FontSize);
+            }
+            finally { view.Close(); }
         });
     }
 

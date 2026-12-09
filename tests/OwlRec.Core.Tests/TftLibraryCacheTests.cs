@@ -62,7 +62,7 @@ public sealed class TftLibraryCacheTests : IDisposable
         var t = Assert.Single(row.Value);
         Assert.Equal(("TFT_TRUE", "Observed", 3, 2, 17d, "left_bar"),
             (t.ApiName, t.Name, t.Count, t.ActiveStyle, t.OffsetSeconds, t.Source));
-        Assert.Null(t.IconFile);
+        Assert.Equal("ignore.png", t.IconFile); // Saved, validated filename only; no external lookup.
         Assert.Null(t.Description);
         Assert.Null(t.Breakpoints);
         Assert.Null(t.NextBreakpoint);

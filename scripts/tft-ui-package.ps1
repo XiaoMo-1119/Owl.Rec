@@ -1,4 +1,18 @@
 # Shared build/verification invariants. Loading this file has no side effects.
+function Write-TftModulePin([string]$DistRoot, [string]$DllSha256) {
+    if ($DllSha256 -cnotmatch '\A[0-9A-Fa-f]{64}\z') { throw 'Invalid TFT Helper DLL SHA-256.' }
+    [IO.File]::WriteAllText((Join-Path $DistRoot 'tft-helper.sha256'), $DllSha256.ToUpperInvariant() + "`n", [Text.Encoding]::ASCII)
+}
+
+function Assert-TftModulePin([string]$DistRoot, [string]$DllSha256) {
+    $pin = Get-Item -LiteralPath (Join-Path $DistRoot 'tft-helper.sha256') -ErrorAction Stop
+    if ($DllSha256 -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or $pin.PSIsContainer -or $pin.LinkType -or
+        $pin.Length -ne 65 -or [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($pin.FullName)) -cne ($DllSha256.ToUpperInvariant() + "`n")) {
+        throw 'Protected TFT Helper module pin does not match the independently distributed DLL.'
+    }
+    return $pin
+}
+
 function Assert-TftUiBaseInventory([string]$WebRoot) {
     $dir = (Resolve-Path -LiteralPath $WebRoot).Path
     $paths = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Force | ForEach-Object {

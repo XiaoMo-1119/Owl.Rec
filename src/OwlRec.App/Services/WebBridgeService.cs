@@ -91,15 +91,16 @@ public sealed class WebBridgeService
         _orchestrator.SettingsUpdated += settings => PushEvent("settings:updated", settings);
     }
 
-    private void PublishTftPluginStatus(bool installed)
+    private void PublishTftPluginStatus(bool available)
     {
         var servesUi = _webView is { } primary && _tftOptionalUi.CanServe(primary);
         if (!servesUi)
         {
             lock (_viewsLock) servesUi = _secondaryViews.Any(entry => _tftOptionalUi.CanServe(entry.WebView));
         }
-        PushEvent("tft-augments:statusChanged", new { installed, uiAvailable = installed && servesUi && _orchestrator.HasInstalledTftUi(GetAppVersion()) });
-        if (!installed && _closeTftAugmentWindow is not null)
+        var installed = _orchestrator.TftAugmentCatalogInstalled;
+        PushEvent("tft-augments:statusChanged", new { installed, uiAvailable = available && servesUi && _orchestrator.HasInstalledTftUi(GetAppVersion()) });
+        if (!available && _closeTftAugmentWindow is not null)
             _ = _window.Dispatcher.BeginInvoke(() =>
             {
                 if (!_orchestrator.TftPluginFeaturesAvailable) _closeTftAugmentWindow();
@@ -543,7 +544,7 @@ public sealed class WebBridgeService
                 return _orchestrator.CurrentSettings;
 
             case "tft-augments:status":
-                return _orchestrator.TftPluginFeaturesAvailable;
+                return _orchestrator.TftAugmentCatalogInstalled;
 
             case "tft-augments:uiStatus":
                 return _orchestrator.HasInstalledTftUi(GetAppVersion());

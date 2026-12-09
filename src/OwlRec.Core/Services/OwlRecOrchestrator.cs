@@ -77,7 +77,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private Task? _tftReviewTask;
     private CancellationTokenSource? _tftReviewCts;
     private DateTimeOffset _nextTftReviewCheckUtc;
-    private DateTimeOffset _lastTftPluginUpdateAttemptUtc;
+    private Task? _tftPluginRefreshTask;
+    private DateTimeOffset _nextTftPluginRefreshUtc;
+    private static readonly TimeSpan TftPluginRefreshRetry = TimeSpan.FromMinutes(1);
     private DateTimeOffset _lastTrashPurgeUtc = DateTimeOffset.MinValue;
     private readonly ConcurrentDictionary<string, TftAugmentReviewProgress> _tftReviewProgress = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (TftReviewScope Scope, TftAugmentReview? Existing)> _pendingTftReviewScopes = new(StringComparer.Ordinal);
@@ -186,7 +188,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public event Action<GameModePromptEvent>? ModePromptRequested;
     public event Action? ModePromptDismissed;
 
-    public OwlRecOrchestrator(AppPaths paths)
+    public OwlRecOrchestrator(AppPaths paths) : this(paths, null) { }
+
+    internal OwlRecOrchestrator(AppPaths paths, TftAugmentCatalog? tftAugmentCatalog)
     {
         _paths = paths;
         _paths.EnsureDirectories();
@@ -194,7 +198,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         _settings = _settingsStore.Load();
         _editorProjectStore = new EditorProjectStore(_paths);
         _clipRepo = new SqliteClipRepository(_paths.DatabasePath);
-        _tftAugmentCatalog = new TftAugmentCatalog(_paths.TftAugmentCatalogPath, _paths.LegacyTftAugmentCatalogPath, _paths.TftCacheDir);
+        _tftAugmentCatalog = tftAugmentCatalog ??
+            new TftAugmentCatalog(_paths.TftAugmentCatalogPath, _paths.LegacyTftAugmentCatalogPath, _paths.TftCacheDir);
         _quotaCleaner = new StorageQuotaCleaner(_clipRepo);
         _ffmpegProvisioner = new FfmpegProvisioner(_paths);
         _encoderProber = new EncoderProber();
@@ -3382,6 +3387,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     await UpdatePendingMatchClipsAsync(ct);
                     if (Volatile.Read(ref _tftPluginLifetime) is not null && !_tftAugmentCatalog.HasAvailablePackageFiles)
                         await DeactivateTftPluginAsync();
+                    StartInstalledTftPluginRefresh(ct);
                     StartQueuedTftReview(ct);
                     if (DateTimeOffset.UtcNow - _lastTrashPurgeUtc >= TimeSpan.FromMinutes(10))
                     {
@@ -3404,7 +3410,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     }
 
     public bool TftPluginFeaturesAvailable => GetTftPluginLifetime() is not null;
-    public bool TftAugmentCatalogInstalled => TftPluginFeaturesAvailable;
+    public bool TftAugmentCatalogInstalled => _tftAugmentCatalog.IsExplicitlyInstalled;
 
     public System.Reflection.Assembly? GetInstalledTftPluginAssembly() =>
         TftPluginFeaturesAvailable ? _tftPluginLoader.GetLoadedAnalyzerAssembly() : null;
@@ -3432,9 +3438,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private ITftAugmentAnalyzer? LoadVerifiedTftAnalyzer(string? requiredVersion = null)
     {
-        if (!_tftAugmentCatalog.HasAvailablePackageFiles) return null;
+        if (!_tftAugmentCatalog.HasAvailablePackageFiles || !_tftAugmentCatalog.CanLoadDistributionModule) return null;
         var (dll, manifest) = _tftAugmentCatalog.GetActivePluginPaths();
-        return _tftPluginLoader.TryLoad(dll, manifest, requiredVersion);
+        return _tftPluginLoader.TryLoad(dll, manifest, requiredVersion ?? _tftAugmentCatalog.DistributionVersion,
+            _tftAugmentCatalog.DistributionModuleSha256);
     }
 
     internal void ActivateInstalledTftPlugin()
@@ -3514,7 +3521,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             try { await DeactivateTftPluginAsync(); }
             finally { _opGate.Release(); }
             try { await _tftAugmentCatalog.RemoveAsync(); }
-            catch (UnauthorizedAccessException) { await RunElevatedTftPluginOperationAsync(install: false); }
+            catch (UnauthorizedAccessException)
+            {
+                await RunElevatedTftPluginOperationAsync(install: false);
+                _tftAugmentCatalog.RemoveCachedPluginModules();
+            }
             _tftAugmentCatalog.RemoveLegacyFiles();
         }
         finally { _tftPackageGate.Release(); }
@@ -3616,6 +3627,21 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public Task<string?> EnsureTftTraitIconAsync(string imageFile, CancellationToken ct = default) =>
         EnsureTftIconAsync(imageFile, _tftAugmentCatalog.EnsureTraitIconAsync, ct);
 
+    public async Task<byte[]?> GetCachedTftBoardArtAsync(string key, bool champion, int? set, CancellationToken ct)
+    {
+        if (GetTftPluginLifetime() is not { } plugin) return null;
+        using var work = plugin.TryAcquire();
+        if (work is null) return null;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, plugin.Token);
+        try
+        {
+            var art = champion ? await _tftAugmentCatalog.CachedBoardPortraitAsync(key, set, lifetime.Token)
+                : await _tftAugmentCatalog.CachedBoardTraitAsync(key, lifetime.Token);
+            return plugin.Token.IsCancellationRequested ? null : art;
+        }
+        catch (OperationCanceledException) when (plugin.Token.IsCancellationRequested) { return null; }
+    }
+
     private async Task<string?> EnsureTftIconAsync(string imageFile, Func<string, CancellationToken, Task<string?>> load, CancellationToken ct)
     {
         if (GetTftPluginLifetime() is not { } plugin) return null;
@@ -3626,14 +3652,19 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         catch (OperationCanceledException) when (plugin.Token.IsCancellationRequested) { return null; }
     }
 
-    private void PrewarmTftReview(TftAugmentReview review)
+    private void PrewarmTftReview(TftAugmentReview review, TftFinalBoard? completedBoard = null)
     {
         if (GetTftPluginLifetime() is not { } plugin || plugin.TryAcquire() is not { } work) return;
         _ = Task.Run(async () =>
         {
             using (work)
             {
-                try { await _tftAugmentCatalog.PrewarmReviewIconsAsync(review, plugin.Token); }
+                try
+                {
+                    await _tftAugmentCatalog.PrewarmReviewIconsAsync(review, plugin.Token);
+                    if (completedBoard is not null)
+                        await _tftAugmentCatalog.WarmFinalBoardArtAsync(completedBoard, plugin.Token);
+                }
                 catch (OperationCanceledException) when (plugin.Token.IsCancellationRequested) { }
                 catch (Exception ex) { Debug.WriteLine(ex); }
             }
@@ -3815,7 +3846,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
-    private bool TftAugmentReviewActive => _settings.TftAugmentReviewEnabled && TftAugmentCatalogInstalled;
+    private bool TftAugmentReviewActive => _settings.TftAugmentReviewEnabled && TftPluginFeaturesAvailable;
 
     internal bool IsTftReviewPausedByActiveMatch =>
         _recorder.GameMatchClock is { DurationSeconds: null } ||
@@ -3934,6 +3965,38 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         return true;
     }
 
+    private void StartInstalledTftPluginRefresh(CancellationToken shutdown)
+    {
+        if (Volatile.Read(ref _tftPluginLifetime) is not null || _tftPluginRefreshTask is { IsCompleted: false } ||
+            _currentGame is not null || IsTftReviewPausedByActiveMatch || DateTimeOffset.UtcNow < _nextTftPluginRefreshUtc ||
+            !_tftAugmentCatalog.ShouldRefreshInstalledModule) return;
+
+        _nextTftPluginRefreshUtc = DateTimeOffset.UtcNow.Add(TftPluginRefreshRetry);
+        _tftPluginRefreshTask = Task.Run(() => RefreshInstalledTftPluginAsync(shutdown), CancellationToken.None);
+    }
+
+    internal async Task RefreshInstalledTftPluginAsync(CancellationToken shutdown)
+    {
+        try
+        {
+            if (!await _tftAugmentCatalog.RefreshInstalledModuleAsync(shutdown)) return;
+
+            // Downloads and disk staging never hold recording or install controls.
+            // Only activate while idle, after any concurrently requested manual operation.
+            await _opGate.WaitAsync(shutdown);
+            try
+            {
+                if (_currentGame is not null || IsTftReviewPausedByActiveMatch ||
+                    !await _tftPackageGate.WaitAsync(0, shutdown)) return;
+                try { ActivateInstalledTftPlugin(); }
+                finally { _tftPackageGate.Release(); }
+            }
+            finally { _opGate.Release(); }
+        }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
+        catch (Exception ex) { Debug.WriteLine($"Couldn't activate refreshed TFT Helper: {ex.Message}"); }
+    }
+
     private void StartQueuedTftReview(CancellationToken shutdown)
     {
         if (!_settings.TftAugmentReviewEnabled || GetTftPluginLifetime() is not { } plugin ||
@@ -3954,17 +4017,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         try
         {
             if (GetTftPluginLifetime() is not { } plugin) return;
-            if (DateTimeOffset.UtcNow - _lastTftPluginUpdateAttemptUtc >= TimeSpan.FromHours(6))
-            {
-                _lastTftPluginUpdateAttemptUtc = DateTimeOffset.UtcNow;
-                if (await _tftAugmentCatalog.EnsureLatestPluginModuleAsync(ct) && LoadVerifiedTftAnalyzer() is { } updated)
-                {
-                    plugin.SupportsLive = TftAugmentPluginLoader.SupportsLiveIntegration(updated);
-                    plugin.Composition = TftAugmentPluginLoader.TryCreateCompAnalysis(updated);
-                    plugin.TraitDescriptions = TftAugmentPluginLoader.TryCreateTraitDescriptions(updated);
-                    TftPluginAvailabilityChanged?.Invoke(true);
-                }
-            }
             var id = await _clipRepo.NextTftAugmentReviewAsync(ct);
             if (id is null) return;
             activeClipId = id;
@@ -4050,7 +4102,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             await TryApplyTftAutoCompTitleAsync(clip, result.DetectedComp, result.FinalTraits, ct);
             _pendingTftReviewScopes.TryRemove(id, out _);
             _inProgressTftReviews.TryRemove(id, out _);
-            PrewarmTftReview(result);
+            PrewarmTftReview(result, result.State == "Ready" ? clip.Metadata?.TftFinalBoard : null);
             _nextTftReviewCheckUtc = DateTimeOffset.MinValue;
             TftAugmentReviewUpdated?.Invoke(id);
         }
@@ -4150,6 +4202,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (_tickTask is not null)
             {
                 try { await _tickTask.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+            }
+            if (_tftPluginRefreshTask is not null)
+            {
+                try { await _tftPluginRefreshTask; } catch (OperationCanceledException) { }
             }
             _tickCts.Dispose();
         }

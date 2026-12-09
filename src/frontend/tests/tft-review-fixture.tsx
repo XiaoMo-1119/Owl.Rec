@@ -17,7 +17,12 @@ const clip: ClipRecord = {
     { id: 'stage-two', eventType: 'Objective', label: 'Stage 2-1', offsetSeconds: 2, gameTimeSeconds: 62, timestampUtc: '2026-12-01T00:01:02Z' },
     { id: 'stage-three', eventType: 'Objective', label: 'Stage 3-2', offsetSeconds: 10, gameTimeSeconds: 150, timestampUtc: '2026-12-01T00:02:30Z' },
   ] : [],
-  metadata: gameId === 'tft' ? { matchDurationSeconds: 210, chapters: [
+  metadata: gameId === 'tft' ? { matchDurationSeconds: 210,
+    tftFinalBoard: params.get('board') === 'empty' ? undefined : { setNumber: params.get('art') === 'wrongset' ? 18 : 19, units: [
+      { championId: 'DA_19_Ahri', stars: 2, itemIds: ['TFT_Item_InfinityEdge'] },
+      { championId: 'DA_Bard19', stars: 1, itemIds: [] },
+      { championId: 'DA_Galio19', stars: 3, itemIds: null },
+    ] }, chapters: [
     { id: 'opening', label: 'Stage 2-1', startSeconds: 0, endSeconds: 5, gameStartSeconds: 60, gameEndSeconds: 65 },
     { id: 'midgame', label: 'Stage 3-2', startSeconds: 5, endSeconds: 17, gameStartSeconds: 145, gameEndSeconds: 157 },
   ] } : undefined,
@@ -44,7 +49,7 @@ window.chrome.webview = {
     if (method === 'tft-augments:review') {
       document.documentElement.dataset.reviewLoads = String(Number(document.documentElement.dataset.reviewLoads ?? 0) + 1);
     }
-    const result = method === 'tft-augments:review' ? review : method === 'clips:get' ? clip : null;
+    const result = method === 'tft-augments:review' && params.get('review') !== 'missing' ? review : method === 'clips:get' ? clip : null;
     queueMicrotask(() => webViewListener?.({ data: { id, result } }));
   },
 };

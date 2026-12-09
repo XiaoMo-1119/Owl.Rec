@@ -680,6 +680,7 @@ export function ClipDetailPage({
                 mediaServerBaseUrl={mediaServerBaseUrl}
                 canSeek={!clip.fileMissing}
                 onSeek={seekToVideoOffset}
+                finalBoard={clip.metadata?.tftFinalBoard}
                 spacious
               />
             </Suspense>

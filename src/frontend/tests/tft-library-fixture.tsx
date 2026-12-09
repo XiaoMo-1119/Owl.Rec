@@ -13,7 +13,7 @@ const base: ClipRecord = {
   events: [{
     id: 'one', eventType: 'Objective', label: 'Stage 4-1', timestampUtc: '2026-12-01T00:00:10Z', offsetSeconds: 10,
   }],
-  metadata: { result: 'Win', tftFinalBoard: { setNumber: 19, units: [
+  metadata: { result: 'Win', tftFinalBoard: { setNumber: params.get('art') === 'wrongset' ? 18 : 19, units: [
     { championId: 'DA_Nunu19', stars: 2, itemIds: ['TFT_Item_WarmogsArmor'] },
     { championId: 'DA_Jinx19', stars: 3, itemIds: [] },
     { championId: 'DA_Ekko19', stars: 2, itemIds: ['TFT_Item_InfinityEdge'] },
@@ -30,11 +30,11 @@ const clips: ClipRecord[] = [
   ] },
 ];
 const traits: TftFinalTrait[] = [
-  { apiName: 'disco', name: '迪斯可', count: 1, offsetSeconds: 58, activeStyle: 3, source: 'left_bar' },
+  { apiName: 'disco', name: '迪斯可', count: 1, offsetSeconds: 58, activeStyle: 3, source: 'left_bar', iconFile: 'DA_Disco19.png' },
   { apiName: 'pop', name: '海灘流行樂', count: 6, offsetSeconds: 58, activeStyle: 2, source: 'left_bar' },
   { apiName: 'front', name: '前線支援', count: 3, offsetSeconds: 58, activeStyle: 1, source: 'left_bar' },
   { apiName: 'prismatic', name: '耀光之隊', count: 8, offsetSeconds: 58, activeStyle: 4, source: 'left_bar' },
-  { apiName: 'jazz', name: '爵士樂', count: 2, offsetSeconds: 58, activeStyle: 1, source: 'left_bar' },
+  { apiName: 'jazz', name: '爵士樂', count: 2, offsetSeconds: 58, activeStyle: 1, source: 'left_bar', iconFile: 'DA_Jazz19.png' },
   { apiName: 'juggernaut', name: '重裝戰士', count: 2, offsetSeconds: 58, activeStyle: 1, source: 'left_bar' },
   { apiName: 'swiftstriker', name: '迅捷先鋒', count: 3, offsetSeconds: 58, activeStyle: 2, source: 'left_bar' },
   { apiName: 'rnb', name: 'R&B', count: 1, offsetSeconds: 58, activeStyle: 1, source: 'left_bar' },

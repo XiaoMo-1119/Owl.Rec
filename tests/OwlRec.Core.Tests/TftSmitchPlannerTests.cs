@@ -1,3 +1,6 @@
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
 using OwlRec.Plugin.TftAugments;
 using Xunit;
 
@@ -145,32 +148,66 @@ public class TftSmitchPlannerTests
         Assert.Empty(corrected.Removed);
     }
 
-    [Fact]
-    public void PopupIsNonActivatingAndCanRenderRecallPromptWithoutClipboard()
+    [Theory]
+    [InlineData(true, true, true)] // Recall stays nonactivating even if preparation would be allowed.
+    [InlineData(false, true, false)] // Settings preparation may take focus, but never on creation.
+    [InlineData(false, false, true)] // A preparation permission change defaults to no activation.
+    public void TransparentPopupCreatesAndClosesItsHiddenHwndWithTheExpectedActivationStyle(
+        bool isRecall, bool canPrepare, bool noActivate)
     {
-        Exception? error = null;
+        const int extendedStyle = -20, toolWindow = 0x00000080, layered = 0x00080000, noActivateFlag = 0x08000000;
+        ExceptionDispatchInfo? error = null;
         var thread = new Thread(() =>
         {
             try
             {
-                var panel = new TftSmitchPlannerWindow(new TftSmitchPlannerPortraits("unused", "unused"), () => false);
+                var preparationChecks = 0;
+                var panel = new TftSmitchPlannerWindow(new TftSmitchPlannerPortraits("unused", "unused"),
+                    () => { preparationChecks++; return canPrepare; }, isRecall: isRecall);
+                nint handle = 0;
                 try
                 {
                     panel.Populate(0, "prepare", null, 0, key => TftSmitchPlannerExtension.Text(key, 0), null);
                     Assert.False(panel.ShowActivated);
+                    Assert.True(panel.AllowsTransparency);
                     Assert.False(panel.IsVisible);
                     Assert.False(panel.ShowInTaskbar);
                     Assert.Equal("斯米奇解鎖規劃", panel.Title);
+                    handle = new WindowInteropHelper(panel).EnsureHandle(); // Initialize without Show/Activate.
+                    Assert.NotEqual(0, handle);
+                    Assert.True(IsWindow(handle));
+                    var style = GetWindowLong(handle, extendedStyle);
+                    Assert.NotEqual(0, style & toolWindow);
+                    Assert.NotEqual(0, style & layered);
+                    Assert.Equal(noActivate, (style & noActivateFlag) != 0);
+                    Assert.Equal(isRecall ? 0 : 1, preparationChecks);
+                    Assert.False(IsWindowVisible(handle));
+                    Assert.NotEqual(handle, GetForegroundWindow());
                 }
                 finally { panel.Close(); }
+                Assert.False(IsWindow(handle));
             }
-            catch (Exception ex) { error = ex; }
+            catch (Exception ex) { error = ExceptionDispatchInfo.Capture(ex); }
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         Assert.True(thread.Join(TimeSpan.FromSeconds(8)));
-        Assert.Null(error);
+        error?.Throw();
     }
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW", ExactSpelling = true)]
+    private static extern int GetWindowLong(nint window, int index);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindow(nint window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(nint window);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
 
     [Fact]
     public void RejectsStaleDataAndHandlesBudgetOrCancellationExplicitly()

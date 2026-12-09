@@ -21,12 +21,13 @@ internal sealed class TftAugmentPluginLoader
     private ITftAugmentAnalyzer? _analyzer;
     private (string Path, DateTime LastWriteUtc, long Length, string ManifestPath, DateTime ManifestUtc, long ManifestLength)? _loadedKey;
     private string? _loadedVersion;
+    private string? _loadedSha256;
     private (string TrustedPath, string AppVersion)? _presentationKey;
     private TftOptionalUiPackage? _presentation;
 
     public ITftAugmentAnalyzer? TryLoad(string dllPath, string? manifestPath = null) => TryLoad(dllPath, manifestPath, null);
 
-    internal ITftAugmentAnalyzer? TryLoad(string dllPath, string? manifestPath, string? requiredVersion)
+    internal ITftAugmentAnalyzer? TryLoad(string dllPath, string? manifestPath, string? requiredVersion, string? requiredSha256 = null)
     {
         if (string.IsNullOrWhiteSpace(dllPath) || !File.Exists(dllPath) ||
             string.IsNullOrWhiteSpace(manifestPath) || !File.Exists(manifestPath))
@@ -58,11 +59,14 @@ internal sealed class TftAugmentPluginLoader
             {
                 if (_analyzer is not null && _loadedKey == key)
                 {
-                    return VersionMatches(_loadedVersion, requiredVersion) ? _analyzer : null;
+                    return VersionMatches(_loadedVersion, requiredVersion) &&
+                        ShaMatches(_loadedSha256, requiredSha256) ? _analyzer : null;
                 }
 
-                var bytes = File.ReadAllBytes(dllPath);
-                if (!VerifyManifest(bytes, manifestPath, info.Name, out var manifestVersion) ||
+                var bytes = TftAugmentCatalog.ReadModuleFileBounded(dllPath, TftAugmentCatalog.MaxModuleSize);
+                var actualSha = Convert.ToHexString(SHA256.HashData(bytes));
+                if (!ShaMatches(actualSha, requiredSha256) ||
+                    !VerifyManifest(bytes, manifestPath, info.Name, actualSha, out var manifestVersion) ||
                     !VersionMatches(manifestVersion, requiredVersion))
                 {
                     return null;
@@ -85,6 +89,7 @@ internal sealed class TftAugmentPluginLoader
                 _analyzer = instance;
                 _loadedKey = key;
                 _loadedVersion = manifestVersion;
+                _loadedSha256 = actualSha;
                 return instance;
             }
         }
@@ -181,6 +186,7 @@ internal sealed class TftAugmentPluginLoader
         _analyzer = null;
         _loadedKey = null;
         _loadedVersion = null;
+        _loadedSha256 = null;
         _presentationKey = null;
         _presentation = null;
         if (_context is { } ctx)
@@ -193,21 +199,23 @@ internal sealed class TftAugmentPluginLoader
     private static bool VersionMatches(string? manifestVersion, string? requiredVersion) => requiredVersion is null ||
         string.Equals(manifestVersion?.Trim().TrimStart('v', 'V'), requiredVersion.Trim().TrimStart('v', 'V'), StringComparison.OrdinalIgnoreCase);
 
-    private static bool VerifyManifest(byte[] dllBytes, string manifestPath, string fileName, out string? version)
+    private static bool ShaMatches(string? actual, string? expected) => expected is null ||
+        string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+
+    private static bool VerifyManifest(byte[] dllBytes, string manifestPath, string fileName, string actualSha, out string? version)
     {
         version = null;
         try
         {
             var manifest = JsonSerializer.Deserialize<TftPluginManifest>(
-                File.ReadAllText(manifestPath),
+                TftAugmentCatalog.ReadModuleFileBounded(manifestPath, TftAugmentCatalog.MaxModuleManifestSize),
                 OwlJsonOptions.Default);
             if (manifest is null || string.IsNullOrWhiteSpace(manifest.Sha256) ||
                 dllBytes.LongLength == 0 || dllBytes.LongLength != manifest.Size ||
                 !string.Equals(manifest.FileName, fileName, StringComparison.OrdinalIgnoreCase)) return false;
 
             version = manifest.Version;
-            var actualHash = Convert.ToHexString(SHA256.HashData(dllBytes));
-            return string.Equals(actualHash, manifest.Sha256.Trim(), StringComparison.OrdinalIgnoreCase);
+            return ShaMatches(actualSha, manifest.Sha256.Trim());
         }
         catch
         {

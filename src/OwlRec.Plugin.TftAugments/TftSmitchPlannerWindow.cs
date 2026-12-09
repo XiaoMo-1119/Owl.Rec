@@ -6,28 +6,39 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
 
 namespace OwlRec.Plugin.TftAugments;
 
 /// <summary>Local presentation only. The view receives a completed plan and reads only frozen cached images.</summary>
 internal sealed class TftSmitchPlannerWindow : Window
 {
-    private static readonly Brush Shell = Paint("#0B0F1D"), Card = Paint("#141B2E"), Ink = Paint("#F0F3FD"),
-        Muted = Paint("#ABB7CF"), Accent = Paint("#9AE5F5"), Indigo = Paint("#B4BBFA"),
-        Divider = Paint("#2C3853"), Gain = Paint("#9CEAC5"), Bench = Paint("#F4B7C1"),
-        GainSurface = Paint("#11241F"), BenchSurface = Paint("#261C2B");
+    // Match the bundled recording toast and mode-picker OSD without depending on host assets.
+    private static readonly Brush Shell = Gradient(new(0, 0), new(1, 1),
+            ("#F4111729", 0), ("#F00B0F1B", .60), ("#F4090C16", 1)),
+        Wash = Gradient(new(0, .5), new(.72, .5), ("#1882DBF7", 0), ("#0082DBF7", 1)),
+        Backdrop = Paint("#090D18"), Card = Paint("#12FFFFFF"), Ink = Paint("#F8FAFC"),
+        Muted = Paint("#B9C5DA"), Accent = Paint("#82DBF7"), Indigo = Paint("#A6B0F2"),
+        Divider = Paint("#25FFFFFF"), Edge = Paint("#59A6B0F2"), Hairline = Paint("#35FFFFFF"),
+        Gain = Paint("#A6EDCC"), Bench = Paint("#F7B7C8"),
+        GainSurface = Paint("#1571BDAD"), BenchSurface = Paint("#12D08CA3");
     private static readonly FontFamily Font = new("Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI");
+    private static readonly Lazy<BitmapSource?> BrandMark = new(LoadBrandMark);
+    private static readonly Thickness ChromeInsets = new(5, 4, 5, 6);
+    private static readonly CornerRadius ChromeRadius = new(14);
     private const uint KeepZAndFocus = 0x0004 | 0x0010, KeepSize = 0x0001;
 
     // WPF Styles and templates belong to the popup's dispatcher, unlike our frozen brushes.
     private readonly Style _darkButton = BuildControlStyle(typeof(Button)), _darkOption = BuildControlStyle(typeof(RadioButton));
     private readonly TftSmitchPlannerPortraits _portraits;
-    private readonly TextBlock _title = Text("", Ink, 19, true);
+    private readonly TextBlock _title = Text("", Ink, 17.5, true);
     private readonly Button _close;
-    private readonly Grid _header = new() { Margin = new Thickness(17, 12, 13, 10) };
+    private readonly Grid _header = new() { Margin = new Thickness(15, 11, 11, 9) };
     private readonly TextBlock _context = Text("", Muted, 12);
-    private readonly StackPanel _content = new() { Margin = new Thickness(17, 12, 17, 15) };
-    private readonly StackPanel _selection = new() { Margin = new Thickness(0, 12, 0, 0) };
+    private readonly Border _headerRule = new() { Height = 1, Background = Divider, Margin = new Thickness(14, 0, 14, 0) };
+    private readonly StackPanel _content = new() { Margin = new Thickness(15, 8, 13, 10) };
+    private readonly StackPanel _selection = new();
     private readonly ScrollViewer _scroll;
     private readonly List<(string Key, Image Target, UIElement Placeholder)> _imageTargets = [];
     private readonly Func<bool> _canActivate;
@@ -49,46 +60,76 @@ internal sealed class TftSmitchPlannerWindow : Window
         IsRecall = isRecall;
         Width = 530;
         Height = 132;
-        Background = Shell;
+        Background = Brushes.Transparent;
         Foreground = Ink;
         FontFamily = Font;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
         WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
         ResizeMode = ResizeMode.NoResize;
         ShowActivated = false;
         ShowInTaskbar = false;
         Topmost = true;
         Opacity = 0;
 
-        _close = new Button { Style = _darkButton, Width = 36, Height = 36, Content = Glyph("M4 4 L12 12 M12 4 L4 12", Ink, 16) };
+        _close = new Button
+        {
+            Style = _darkButton, Width = 30, Height = 30, VerticalAlignment = VerticalAlignment.Top,
+            Content = Glyph("M4 4 L12 12 M12 4 L4 12", Ink, 16)
+        };
         _close.Click += (_, _) => Close();
         _title.VerticalAlignment = VerticalAlignment.Center;
         AutomationProperties.SetHeadingLevel(_title, AutomationHeadingLevel.Level1);
         AutomationProperties.SetLiveSetting(_context, AutomationLiveSetting.Polite);
         _header.ColumnDefinitions.Add(new());
         _header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        _title.Margin = new Thickness(0, 0, 10, 0);
-        _header.Children.Add(_title);
+        var headerText = new StackPanel { Margin = new Thickness(0, 0, 9, 0) };
+        var titleRow = new DockPanel();
+        if (BrandMark.Value is { } mark)
+        {
+            var logo = new DecorativeImage
+            {
+                Name = "OwlRecMark", Source = mark, Width = 24, Height = 24,
+                Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0),
+                IsHitTestVisible = false, Focusable = false,
+                Effect = new DropShadowEffect { Color = Color.FromRgb(130, 219, 247), BlurRadius = 8, ShadowDepth = 1, Opacity = .34 }
+            };
+            RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
+            DockPanel.SetDock(logo, Dock.Left);
+            titleRow.Children.Add(logo);
+        }
+        var brandText = new DecorativeText { Text = "Owl.Rec", Foreground = Accent, FontSize = 11, FontWeight = FontWeights.SemiBold };
+        var brand = new Border
+        {
+            CornerRadius = new CornerRadius(4), Background = Paint("#2682DBF7"), BorderBrush = Paint("#5982DBF7"),
+            BorderThickness = new Thickness(1), Padding = new Thickness(5, 1, 5, 1),
+            Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center, Child = brandText
+        };
+        DockPanel.SetDock(brand, Dock.Left);
+        titleRow.Children.Add(brand);
+        titleRow.Children.Add(_title);
+        headerText.Children.Add(titleRow);
+        _context.Margin = new Thickness(0, 4, 0, 0);
+        headerText.Children.Add(_context);
+        _header.Children.Add(headerText);
         Grid.SetColumn(_close, 1);
         _header.Children.Add(_close);
-        _content.Children.Add(_context);
         _content.Children.Add(_selection);
         _scroll = new ScrollViewer
         {
             Content = _content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, CanContentScroll = false,
-            Background = Shell, BorderThickness = new Thickness(0), Padding = new Thickness(0)
+            Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0)
         };
         var surface = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(_header, Dock.Top);
         surface.Children.Add(_header);
-        var line = new Border { Height = 1, Background = Divider };
-        DockPanel.SetDock(line, Dock.Top);
-        surface.Children.Add(line);
+        DockPanel.SetDock(_headerRule, Dock.Top);
+        surface.Children.Add(_headerRule);
         surface.Children.Add(_scroll);
-        Content = new Border { BorderThickness = new Thickness(1), BorderBrush = Divider, Background = Shell, Child = surface };
+        Content = CreateOsdChrome(surface);
         KeyboardNavigation.SetTabNavigation(this, KeyboardNavigationMode.Cycle);
         PreviewKeyDown += (_, e) =>
         {
@@ -98,6 +139,46 @@ internal sealed class TftSmitchPlannerWindow : Window
         };
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,
             new Action(() => FitWorkArea()));
+    }
+
+    private static Grid CreateOsdChrome(UIElement content)
+    {
+        var outer = new Grid();
+        var layers = new Grid { Margin = ChromeInsets };
+        outer.Children.Add(layers);
+        // Keep the shadow on a sibling, so it never blurs the lettering or portraits.
+        layers.Children.Add(new Border
+        {
+            CornerRadius = ChromeRadius, Background = Backdrop, IsHitTestVisible = false,
+            Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 14, ShadowDepth = 3, Opacity = .62 }
+        });
+        layers.Children.Add(new Border
+        {
+            CornerRadius = ChromeRadius, Background = Shell, BorderBrush = Edge,
+            BorderThickness = new Thickness(1), IsHitTestVisible = false
+        });
+        layers.Children.Add(new Border
+        {
+            CornerRadius = ChromeRadius, Background = Wash, Margin = new Thickness(1), IsHitTestVisible = false
+        });
+        layers.Children.Add(new Border
+        {
+            Background = Hairline, Height = 1, Margin = new Thickness(14, 1, 14, 0),
+            VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false
+        });
+        layers.Children.Add(new Border
+        {
+            Background = Indigo, Width = 7, CornerRadius = new CornerRadius(3.5), Margin = new Thickness(2, 14, 0, 14),
+            Opacity = .50, HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false,
+            Effect = new BlurEffect { Radius = 8 }
+        });
+        layers.Children.Add(new Border
+        {
+            Background = Indigo, Width = 2, CornerRadius = new CornerRadius(1), Margin = new Thickness(2, 12, 0, 12),
+            HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false
+        });
+        layers.Children.Add(new Border { Margin = new Thickness(1), Child = content });
+        return outer;
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -171,9 +252,9 @@ internal sealed class TftSmitchPlannerWindow : Window
 
     internal double MeasurePopupHeight(double windowWidth, double maxHeight)
     {
-        // Measure actual localized rows and the disclosure, not other options or a fake
-        // minimum card count. Account for the border/rule outside the ScrollViewer.
-        var inside = Math.Max(1, windowWidth - 2);
+        // Measure the localized content, not other options or a fake minimum.
+        // Reserve the transparent OSD edge and the one-pixel inset around the content.
+        var inside = Math.Max(1, windowWidth - ChromeInsets.Left - ChromeInsets.Right - 2);
         _header.Measure(new Size(inside, double.PositiveInfinity));
         var ceiling = Math.Max(1, _showDetails ? Math.Min(594, maxHeight) : maxHeight);
         var natural = NaturalHeight(inside);
@@ -182,9 +263,12 @@ internal sealed class TftSmitchPlannerWindow : Window
 
         double NaturalHeight(double scrollWidth)
         {
+            var chrome = ChromeInsets.Top + ChromeInsets.Bottom + 2;
+            if (_scroll.Visibility == Visibility.Collapsed)
+                return Math.Ceiling(_header.DesiredSize.Height + chrome);
             _fitActionColumns?.Invoke(Math.Max(1, scrollWidth - _content.Margin.Left - _content.Margin.Right));
             _content.Measure(new Size(scrollWidth, double.PositiveInfinity));
-            return Math.Max(1, Math.Ceiling(_header.DesiredSize.Height + _content.DesiredSize.Height) + 3);
+            return Math.Max(1, Math.Ceiling(_header.DesiredSize.Height + _content.DesiredSize.Height + _headerRule.Height + chrome));
         }
     }
 
@@ -209,23 +293,26 @@ internal sealed class TftSmitchPlannerWindow : Window
         _context.Text = text(state);
         _context.Foreground = state switch
         {
-            "working" or "ready" or "recall" => Accent,
+            "working" => Accent,
+            "ready" or "recall" => Indigo,
             "clipboardBusy" or "invalid" or "wrongSet" or "catalog" or "ambiguous" or "unknown" => Bench,
             _ => Muted
         };
+        var hasBody = _options.Length > 0 || state is "none" or "budget";
+        _scroll.Visibility = _headerRule.Visibility = hasBody ? Visibility.Visible : Visibility.Collapsed;
         _selection.Children.Clear();
         _imageTargets.Clear();
         _fitActionColumns = null;
         if (_options.Length > 0)
         {
-            var notes = new StackPanel { Margin = new Thickness(0, 0, 0, 9) };
+            var notes = new StackPanel { Margin = new Thickness(0, 0, 0, 6) };
             if (plan?.RemovedTarget == true) notes.Children.Add(Text(text("omit"), Muted, 11));
             if (plan?.BudgetReached == true) notes.Children.Add(Text(text("partial"), Muted, 11));
             if (notes.Children.Count > 0) _selection.Children.Add(notes);
             var result = new StackPanel();
             if (_options.Length > 1)
             {
-                var choices = new System.Windows.Controls.Primitives.UniformGrid { Columns = _options.Length, Margin = new Thickness(0, 0, 0, 13) };
+                var choices = new System.Windows.Controls.Primitives.UniformGrid { Columns = _options.Length, Margin = new Thickness(0, 0, 0, 8) };
                 var group = "options-" + Guid.NewGuid().ToString("N");
                 for (var i = 0; i < _options.Length; i++)
                 {
@@ -234,7 +321,7 @@ internal sealed class TftSmitchPlannerWindow : Window
                     {
                         Style = _darkOption, GroupName = group, Content = $"{text("option")} {i + 1}",
                         IsChecked = i == _selectionIndex,
-                        MinHeight = 36, Margin = new Thickness(i == 0 ? 0 : 6, 0, 0, 0)
+                        MinHeight = 30, Margin = new Thickness(i == 0 ? 0 : 5, 0, 0, 0)
                     };
                     choice.Checked += (_, _) =>
                     {
@@ -264,14 +351,14 @@ internal sealed class TftSmitchPlannerWindow : Window
         target.Children.Clear();
         _imageTargets.Clear();
         var option = _options[_selectionIndex];
-        var heading = Text(string.Format(_text("goal"), option.Traits.Length, TftSmitchPlannerLogic.RequiredTraits), Ink, 15, true);
+        var heading = Text(string.Format(_text("goal"), option.Traits.Length, TftSmitchPlannerLogic.RequiredTraits), Ink, 16, true);
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
         target.Children.Add(heading);
         var condition = Text(_text("condition"), Muted, 12);
-        condition.Margin = new Thickness(0, 4, 0, 12);
+        condition.Margin = new Thickness(0, 3, 0, 8);
         target.Children.Add(condition);
 
-        var swaps = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        var swaps = new Grid { Margin = new Thickness(0, 0, 0, 7) };
         var add = UnitGroup(true, option.Added);
         var bench = UnitGroup(false, option.Removed);
         swaps.Children.Add(add);
@@ -299,13 +386,13 @@ internal sealed class TftSmitchPlannerWindow : Window
 
         var expand = new Button
         {
-            Style = _darkButton, Padding = new Thickness(9, 6, 9, 6), HorizontalAlignment = HorizontalAlignment.Left,
-            Content = _text("details"), MinHeight = 32, Margin = new Thickness(0, 2, 0, 0)
+            Style = _darkButton, Padding = new Thickness(9, 4, 9, 4), HorizontalAlignment = HorizontalAlignment.Left,
+            Content = _text("details"), MinHeight = 28
         };
         var details = new StackPanel { Margin = new Thickness(1, 8, 1, 0), Visibility = _showDetails ? Visibility.Visible : Visibility.Collapsed };
-        details.Children.Add(Text(_text("units"), Indigo, 12, true));
+        details.Children.Add(Text(_text("units"), Indigo, 13, true));
         details.Children.Add(Text(string.Join("  ·  ", option.Units.Select(UnitName)), Ink, 12));
-        var traitHeading = Text(_text("traits"), Indigo, 12, true);
+        var traitHeading = Text(_text("traits"), Indigo, 13, true);
         traitHeading.Margin = new Thickness(0, 8, 0, 3);
         details.Children.Add(traitHeading);
         var traits = new WrapPanel();
@@ -344,39 +431,39 @@ internal sealed class TftSmitchPlannerWindow : Window
     {
         var tint = add ? Gain : Bench;
         var rows = new StackPanel();
-        var title = new DockPanel { Margin = new Thickness(0, 0, 0, 7) };
+        var title = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
         var sign = Glyph(add ? "M3 8 L13 8 M8 3 L8 13" : "M3 8 L13 8", tint, 17);
         sign.Margin = new Thickness(0, 0, 6, 0);
         DockPanel.SetDock(sign, Dock.Left);
         title.Children.Add(sign);
-        var label = Text(_text(add ? "field" : "bench"), tint, 13, true);
+        var label = Text(_text(add ? "field" : "bench"), tint, 14, true);
         AutomationProperties.SetHeadingLevel(label, AutomationHeadingLevel.Level3);
         title.Children.Add(label);
         rows.Children.Add(title);
-        if (units.Count == 0) rows.Children.Add(Text(_text(add ? "fieldNone" : "benchNone"), Muted, 11));
+        if (units.Count == 0) rows.Children.Add(Text(_text(add ? "fieldNone" : "benchNone"), Muted, 12));
         foreach (var unit in units)
         {
             var name = UnitName(unit);
-            var row = new DockPanel { Margin = new Thickness(0, 2, 0, 5), MinHeight = 38 };
-            var art = new Grid { Width = 34, Height = 34, ClipToBounds = true };
-            var initial = new DecorativeInitial
+            var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2), MinHeight = 31 };
+            var art = new Grid { Width = 30, Height = 30, ClipToBounds = true };
+            var initial = new DecorativeText
             {
                 Text = System.Globalization.StringInfo.GetNextTextElement(name), Foreground = Muted, FontSize = 13,
                 FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
             };
-            var image = new DecorativePortrait { Stretch = Stretch.UniformToFill, Visibility = Visibility.Collapsed, Focusable = false };
+            var image = new DecorativeImage { Stretch = Stretch.UniformToFill, Visibility = Visibility.Collapsed, Focusable = false };
             RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
             art.Children.Add(initial);
             art.Children.Add(image);
             var tile = new Border
             {
-                Background = Shell, BorderThickness = new Thickness(1), BorderBrush = Divider,
+                Background = Backdrop, BorderThickness = new Thickness(1), BorderBrush = Divider,
                 CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 8, 0), Child = art,
                 VerticalAlignment = VerticalAlignment.Center
             };
             DockPanel.SetDock(tile, Dock.Left);
             row.Children.Add(tile);
-            var visibleName = Text(name, Ink, 12, true);
+            var visibleName = Text(name, Ink, 13.5, true);
             visibleName.VerticalAlignment = VerticalAlignment.Center;
             AutomationProperties.SetName(visibleName, name);
             row.Children.Add(visibleName);
@@ -385,8 +472,8 @@ internal sealed class TftSmitchPlannerWindow : Window
         }
         return new Border
         {
-            Background = add ? GainSurface : BenchSurface, CornerRadius = new CornerRadius(7), BorderBrush = Divider,
-            BorderThickness = new Thickness(1), Padding = new Thickness(10, 8, 10, 7), Child = rows
+            Background = add ? GainSurface : BenchSurface, CornerRadius = new CornerRadius(8), BorderBrush = Divider,
+            BorderThickness = new Thickness(1), Padding = new Thickness(9, 6, 9, 6), Child = rows
         };
     }
 
@@ -403,12 +490,21 @@ internal sealed class TftSmitchPlannerWindow : Window
 
     private string UnitName(TftPlanUnit unit) => _language == 2 ? unit.English : unit.Chinese;
 
-    private sealed class DecorativePortrait : Image
+    private static BitmapSource? LoadBrandMark()
+    {
+        using var stream = typeof(TftSmitchPlannerWindow).Assembly.GetManifestResourceStream("OwlRec.TftPlanner.OwlRecMark.png");
+        if (stream is null) return null;
+        var bitmap = BitmapFrame.Create(stream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    private sealed class DecorativeImage : Image
     {
         protected override System.Windows.Automation.Peers.AutomationPeer? OnCreateAutomationPeer() => null;
     }
 
-    private sealed class DecorativeInitial : TextBlock
+    private sealed class DecorativeText : TextBlock
     {
         protected override System.Windows.Automation.Peers.AutomationPeer? OnCreateAutomationPeer() => null;
     }
@@ -433,6 +529,15 @@ internal sealed class TftSmitchPlannerWindow : Window
         return brush;
     }
 
+    private static Brush Gradient(Point start, Point end, params (string Color, double Offset)[] stops)
+    {
+        var brush = new LinearGradientBrush { StartPoint = start, EndPoint = end };
+        foreach (var stop in stops)
+            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(stop.Color), stop.Offset));
+        brush.Freeze();
+        return brush;
+    }
+
     private static Style BuildControlStyle(Type type)
     {
         var style = new Style(type);
@@ -440,7 +545,7 @@ internal sealed class TftSmitchPlannerWindow : Window
         style.Setters.Add(new Setter(Control.BorderBrushProperty, Divider));
         style.Setters.Add(new Setter(Control.ForegroundProperty, Ink));
         style.Setters.Add(new Setter(Control.FontFamilyProperty, Font));
-        style.Setters.Add(new Setter(Control.FontSizeProperty, 12d));
+        style.Setters.Add(new Setter(Control.FontSizeProperty, 12.5d));
         style.Setters.Add(new Setter(Control.FontWeightProperty, FontWeights.SemiBold));
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
         style.Setters.Add(new Setter(CursorProperty, Cursors.Hand));
@@ -460,11 +565,11 @@ internal sealed class TftSmitchPlannerWindow : Window
         content.SetBinding(VerticalAlignmentProperty, TemplateBinding("VerticalContentAlignment"));
         frame.AppendChild(content);
         var template = new ControlTemplate(type) { VisualTree = frame };
-        AddState(IsMouseOverProperty, Paint("#202C47"), Paint("#536684"));
+        AddState(IsMouseOverProperty, Paint("#2192B8E3"), Paint("#6482DBF7"));
         if (type == typeof(RadioButton))
-            AddState(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, Paint("#242A4C"), Indigo);
-        AddState(System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Paint("#111929"), Accent);
-        AddState(IsKeyboardFocusedProperty, Paint("#18243B"), Accent);
+            AddState(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, Paint("#34A6B0F2"), Indigo);
+        AddState(System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Paint("#3682DBF7"), Accent);
+        AddState(IsKeyboardFocusedProperty, Paint("#4082DBF7"), Accent);
         style.Setters.Add(new Setter(Control.TemplateProperty, template));
         return style;
 

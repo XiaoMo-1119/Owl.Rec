@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using OwlRec.Core.Games;
 using OwlRec.Core.Models;
 
 namespace OwlRec.Core.Storage;
@@ -465,7 +466,8 @@ public sealed class SqliteClipRepository
                         t.ApiName is { Length: > 0 and <= 160 } && t.Name is { Length: > 0 and <= 160 } &&
                         double.IsFinite(t.OffsetSeconds) && t.OffsetSeconds >= 0)
                     .DistinctBy(t => t.ApiName, StringComparer.OrdinalIgnoreCase).Take(32)
-                    .Select(t => new TftFinalTrait(t.ApiName, t.Name, t.Count, t.ActiveStyle, null, t.OffsetSeconds, "left_bar"))
+                    .Select(t => new TftFinalTrait(t.ApiName, t.Name, t.Count, t.ActiveStyle, null, t.OffsetSeconds, "left_bar",
+                        TftAugmentCatalog.IsSafeArtFile(t.IconFile) ? t.IconFile : null))
                     .ToArray();
                 if (visible.Length > 0) result.Add(reader.GetString(0), visible);
             }

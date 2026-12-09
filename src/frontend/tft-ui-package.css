@@ -1,5 +1,6 @@
 @import "tailwindcss" source(none);
 @source "./src/components/TftAugmentTools.tsx";
+@source "./src/components/TftBoardVisuals.tsx";
 @source "./src/components/TftDesktopCompanionSettings.tsx";
 @source "./src/components/TftLibrarySummary.tsx";
 @source "./src/components/TftTraitInfoBadge.tsx";

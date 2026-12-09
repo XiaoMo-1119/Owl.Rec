@@ -211,6 +211,32 @@ public sealed class LocalMediaServer : IAsyncDisposable
                 return;
             }
 
+            const string boardIdPrefix = "/tft-champion-icon/by-id/", traitPrefix = "/tft-trait-icon/";
+            var boardPortrait = path.StartsWith(boardIdPrefix, StringComparison.OrdinalIgnoreCase);
+            if (req.HttpMethod == "GET" && (boardPortrait ||
+                (path.StartsWith(traitPrefix, StringComparison.OrdinalIgnoreCase) && req.QueryString["cached"] is not null)))
+            {
+                var key = Uri.UnescapeDataString(path[(boardPortrait ? boardIdPrefix.Length : traitPrefix.Length)..]);
+                var set = req.QueryString["set"] == "19" ? 19 : (int?)null;
+                var bytes = await _orchestrator.GetCachedTftBoardArtAsync(key, boardPortrait, set, ct);
+                if (bytes == null || !_orchestrator.TftPluginFeaturesAvailable)
+                {
+                    res.StatusCode = 404;
+                    res.Headers["Cache-Control"] = "no-store"; // The asset may appear after the next completed review.
+                }
+                else
+                {
+                    res.StatusCode = 200;
+                    res.ContentType = "image/png";
+                    res.Headers["X-Content-Type-Options"] = "nosniff";
+                    res.Headers["Cache-Control"] = "private, no-cache";
+                    res.ContentLength64 = bytes.Length;
+                    await res.OutputStream.WriteAsync(bytes, ct);
+                }
+                res.Close();
+                return;
+            }
+
             if (req.HttpMethod == "GET" && path.StartsWith("/tft-champion-icon/", StringComparison.OrdinalIgnoreCase))
             {
                 var rawFile = path["/tft-champion-icon/".Length..].Trim('/');

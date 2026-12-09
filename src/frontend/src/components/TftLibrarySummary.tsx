@@ -1,50 +1,20 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ellipsis, Star } from 'lucide-react';
+import { Ellipsis } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { TftBoardUnit, TftFinalTrait } from '../types/models';
+import { TftBoardGrid, TftCompactUnit, TftObservedTraitBadge } from './TftBoardVisuals';
+import { readableTftId, tftBoardUnitName } from './tftBoardAssetPaths';
 
 type SummaryProps = {
   units: readonly TftBoardUnit[];
   traits: readonly TftFinalTrait[];
   setNumber?: number | null;
+  mediaServerBaseUrl: string;
 };
 
 const margin = 8;
 const gap = 6;
-
-function readableGameId(id: string) {
-  return id.replace(/^(?:DA_(?:\d+_)?|TFT\d*_)(?:Item_)?/i, '')
-    .replace(/^Item_/, '').replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim() || id;
-}
-
-function displayChampionId(id: string, setNumber?: number | null) {
-  const setSuffix = setNumber && setNumber > 0 ? String(setNumber) : null;
-  const safeId = /^DA_/i.test(id) && setSuffix && id.endsWith(setSuffix)
-    ? id.slice(0, -setSuffix.length) : id;
-  return readableGameId(safeId);
-}
-
-function tierClass(style: number) {
-  if (style >= 4) return 'border-fuchsia-300/40 bg-fuchsia-300/10 text-fuchsia-100';
-  if (style === 3) return 'border-amber-300/45 bg-amber-300/10 text-amber-100';
-  if (style === 2) return 'border-slate-300/30 bg-slate-300/10 text-slate-100';
-  if (style === 1) return 'border-[#B88662]/45 bg-[#B88662]/12 text-[#FFD1AF]';
-  return 'border-white/[0.10] bg-white/[0.04] text-[#CDCECF]';
-}
-
-function ChampionName({ unit, setNumber, compact }: { unit: TftBoardUnit; setNumber?: number | null; compact?: boolean }) {
-  const { t } = useI18n();
-  const name = displayChampionId(unit.championId, setNumber);
-  return (
-    <span className={'flex min-w-0 items-center ' + (compact ? 'gap-0.5 text-[10px]' : 'gap-1.5 text-xs')}>
-      <span className={compact ? 'min-w-0 grow truncate' : 'min-w-0 font-semibold [overflow-wrap:anywhere]'} title={name}>{name}</span>
-      <span aria-label={t('library.tftFinalBoardStars', { n: unit.stars })} className="ml-auto inline-flex shrink-0 items-center gap-px font-mono-stats text-[#FFD47D]">
-        <span>{unit.stars}</span><Star aria-hidden="true" className="size-2.5 fill-current" />
-      </span>
-    </span>
-  );
-}
 
 function countFitting(row: HTMLElement | null, available: number) {
   if (!row) return 0;
@@ -59,7 +29,7 @@ function countFitting(row: HTMLElement | null, available: number) {
   return count;
 }
 
-export function TftLibrarySummary({ units, traits, setNumber }: SummaryProps) {
+export function TftLibrarySummary({ units, traits, setNumber, mediaServerBaseUrl }: SummaryProps) {
   const { t } = useI18n();
   const [visible, setVisible] = useState({ traits: 0, units: 0 });
   const [peek, setPeek] = useState(false);
@@ -107,7 +77,7 @@ export function TftLibrarySummary({ units, traits, setNumber }: SummaryProps) {
     if (traitMeasure.current) watcher.observe(traitMeasure.current);
     if (unitMeasure.current) watcher.observe(unitMeasure.current);
     return () => watcher.disconnect();
-  }, [traits, units, setNumber]);
+  }, [traits, units, setNumber, mediaServerBaseUrl]);
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
@@ -171,23 +141,17 @@ export function TftLibrarySummary({ units, traits, setNumber }: SummaryProps) {
 
   if (total === 0) return null;
 
-  const traitPills = traits.map(trait => (
-    <span key={trait.apiName} title={trait.name} className={'inline-flex max-w-36 shrink-0 items-center gap-1 rounded border px-1 text-[11px] leading-[18px] ' + tierClass(trait.activeStyle)}>
-      <span className="font-mono-stats font-bold">{trait.count}</span><span className="truncate">{trait.name}</span>
-    </span>
-  ));
-  const unitPills = units.map((unit, index) => (
-    <span key={unit.championId + ':' + index} className="max-w-28 shrink-0 rounded border border-white/10 bg-white/[0.03] px-1.5 text-[#CDCECF] leading-[16px]">
-      <ChampionName unit={unit} setNumber={setNumber} compact />
-    </span>
-  ));
+  const traitPills = (items: readonly TftFinalTrait[], measure = false) => items.map(trait =>
+    <TftObservedTraitBadge key={trait.apiName} trait={trait} compact mediaServerBaseUrl={mediaServerBaseUrl} measure={measure} />);
+  const unitPills = (items: readonly TftBoardUnit[], measure = false) => items.map((unit, index) =>
+    <TftCompactUnit key={`${unit.championId}:${index}`} unit={unit} setNumber={setNumber} mediaServerBaseUrl={mediaServerBaseUrl} measure={measure} />);
 
   const title = t('library.tftSummaryTitle');
   const accessibleParts = [
     ...traits.map(trait => trait.name + ' (' + trait.count + ')'),
-    ...units.map(unit => displayChampionId(unit.championId, setNumber) +
+    ...units.map(unit => tftBoardUnitName(unit.championId, setNumber) +
       ' (' + t('library.tftFinalBoardStars', { n: unit.stars }) +
-      (unit.itemIds?.length ? '; ' + unit.itemIds.map(readableGameId).join(', ') : '') + ')'),
+      (unit.itemIds?.length ? '; ' + unit.itemIds.map(readableTftId).join(', ') : '') + ')'),
   ];
 
   return (
@@ -195,12 +159,12 @@ export function TftLibrarySummary({ units, traits, setNumber }: SummaryProps) {
       data-testid="tft-library-summary">
       {/* Measure natural chip widths, not a fixed count per breakpoint. */}
       <div aria-hidden="true" className="pointer-events-none invisible absolute h-0 w-0 overflow-hidden">
-        <div ref={traitMeasure} className="flex w-max gap-1">{traitPills}</div>
-        <div ref={unitMeasure} className="flex w-max gap-1">{unitPills}</div>
+        <div ref={traitMeasure} className="flex w-max gap-1">{traitPills(traits, true)}</div>
+        <div ref={unitMeasure} className="flex w-max gap-1">{unitPills(units, true)}</div>
       </div>
       <div aria-hidden="true" className="min-w-0 space-y-1 overflow-hidden">
-        {visible.traits > 0 && <div data-testid="tft-visible-traits" className="flex gap-1">{traitPills.slice(0, visible.traits)}</div>}
-        {visible.units > 0 && <div data-testid="tft-visible-units" className="flex gap-1">{unitPills.slice(0, visible.units)}</div>}
+        {visible.traits > 0 && <div data-testid="tft-visible-traits" className="flex gap-1">{traitPills(traits.slice(0, visible.traits))}</div>}
+        {visible.units > 0 && <div data-testid="tft-visible-units" className="flex gap-1">{unitPills(units.slice(0, visible.units))}</div>}
       </div>
       <span id={screenSummaryId} className="sr-only">{accessibleParts.join('; ')}</span>
       <button ref={button} type="button"
@@ -240,25 +204,14 @@ export function TftLibrarySummary({ units, traits, setNumber }: SummaryProps) {
           {traits.length > 0 && <div>
             <h5 className="mb-1 text-[11px] text-[#AFC0E6]">{t('tftTraits.title')}</h5>
             <ul className="flex flex-wrap gap-1">
-              {traits.map(trait => <li key={trait.apiName}
-                className={'min-w-0 rounded border px-1.5 py-0.5 [overflow-wrap:anywhere] ' + tierClass(trait.activeStyle)}>
-                {trait.count} {trait.name}
+              {traits.map(trait => <li key={trait.apiName} className="min-w-0 max-w-full">
+                <TftObservedTraitBadge trait={trait} mediaServerBaseUrl={mediaServerBaseUrl} />
               </li>)}
             </ul>
           </div>}
           {units.length > 0 && <div>
             <h5 className="mb-1 text-[11px] text-[#AFC0E6]">{t('library.tftFinalBoard')}</h5>
-            <ul className="space-y-1">
-              {units.map((unit, index) => (
-                <li key={unit.championId + ':' + index} className="rounded border border-white/[0.08] px-1.5 py-1">
-                  <ChampionName unit={unit} setNumber={setNumber} />
-                  <span className="mt-0.5 block text-[10px] text-[#ACAFB4] [overflow-wrap:anywhere]">
-                    {unit.itemIds == null ? t('library.tftFinalBoardUnknownItems')
-                      : unit.itemIds.length ? unit.itemIds.map(readableGameId).join(' · ') : t('library.tftFinalBoardNoItems')}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <TftBoardGrid units={units} setNumber={setNumber} mediaServerBaseUrl={mediaServerBaseUrl} />
           </div>}
         </section>,
         document.body,

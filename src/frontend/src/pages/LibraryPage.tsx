@@ -281,7 +281,7 @@ function MatchRow({
         {hasTftSummary && (
           <div className="min-w-0 flex-1">
             <Suspense fallback={null}>
-              <TftLibrarySummary units={finalBoard?.units ?? []} traits={tftTraits} setNumber={finalBoard?.setNumber} />
+              <TftLibrarySummary units={finalBoard?.units ?? []} traits={tftTraits} setNumber={finalBoard?.setNumber} mediaServerBaseUrl={mediaServerBaseUrl} />
             </Suspense>
           </div>
         )}

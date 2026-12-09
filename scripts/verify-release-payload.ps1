@@ -28,7 +28,7 @@ foreach ($entry in $delta.files) {
     Assert-Bytes $entry.path $file.Length (Get-FileHash -LiteralPath $file.FullName).Hash $entry
     $files.Add($entry.path, $entry)
 }
-$required = @("OwlRec.dll", "OwlRec.Core.dll", "OwlRec.exe", "wwwroot/index.html")
+$required = @("OwlRec.dll", "OwlRec.Core.dll", "OwlRec.exe", "wwwroot/index.html", "tft-helper.sha256")
 foreach ($path in $required) {
     if (-not $files.ContainsKey($path)) { throw "Delta payload missing $path." }
 }
@@ -92,7 +92,12 @@ if ($plugin.version -cne $version -or $plugin.fileName -cne 'OwlRec.Plugin.TftAu
     throw "TFT plugin manifest does not match $Tag."
 }
 $pluginDll = Get-Item -LiteralPath (Join-Path $pluginDir $plugin.fileName)
-Assert-Bytes "TFT plugin" $pluginDll.Length (Get-FileHash -LiteralPath $pluginDll.FullName).Hash $plugin
+$dllSha = (Get-FileHash -LiteralPath $pluginDll.FullName -Algorithm SHA256).Hash.ToUpperInvariant()
+Assert-Bytes "TFT plugin" $pluginDll.Length $dllSha $plugin
+# Match the actual final native module, not just an adjacent plugin manifest.
+# The patch ZIP check above requires the same bytes as the verified delta.
+$pin = Assert-TftModulePin (Join-Path $DistDirectory 'Owl.Rec') $dllSha
+Assert-Bytes 'TFT Helper pin: installer source vs delta' $pin.Length (Get-FileHash -LiteralPath $pin.FullName).Hash $files['tft-helper.sha256']
 Assert-TftUiEmbeddedPackage $pluginDll.FullName $tftUi
 
 $legacyDir = Join-Path $deltaRoot 'plugins/tft-augments'

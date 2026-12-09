@@ -18,6 +18,8 @@
   <ItemGroup>
     <!-- Compile fallback locally: independently updated plugins must not require a new host method. -->
     <Compile Include="..\OwlRec.Core\Games\TftTraitEvidence.cs" Link="TftTraitEvidence.cs" />
+    <!-- Use the exact first-party OSD mark, available even when loaded outside the WPF host. -->
+    <EmbeddedResource Include="..\OwlRec.App\Assets\owlrec-logo.png" LogicalName="OwlRec.TftPlanner.OwlRecMark.png" />
     <ProjectReference Include="..\OwlRec.Core\OwlRec.Core.csproj">
       <Private>false</Private>
       <ExcludeAssets>runtime</ExcludeAssets>

@@ -15,6 +15,12 @@ function Expect-Blocked([scriptblock]$Action, [string]$Match) {
 
 try {
     [IO.Directory]::CreateDirectory($web) | Out-Null
+    $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($utf8.GetBytes('synthetic final module bytes')))
+    Write-TftModulePin $scratch $digest.ToLowerInvariant()
+    $pin = Assert-TftModulePin $scratch $digest
+    Expect-Blocked { Assert-TftModulePin $scratch ('0' * 64) } '*does not match*'
+    [IO.File]::WriteAllText($pin.FullName, $digest + "`r`n", [Text.Encoding]::ASCII)
+    Expect-Blocked { Assert-TftModulePin $scratch $digest } '*does not match*'
     [IO.Directory]::CreateDirectory((Join-Path $web 'assets')) | Out-Null
     foreach ($ordinary in @('index.html', 'owlrec-logo.png', 'assets/index-12345678.js', 'assets/index-12345678.css')) {
         [IO.File]::WriteAllText((Join-Path $web $ordinary), 'fixture', $utf8)
