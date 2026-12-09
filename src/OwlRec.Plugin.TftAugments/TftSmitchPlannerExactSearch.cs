@@ -7,21 +7,25 @@ internal sealed class TftSmitchPlannerExactSearch
 {
     private readonly record struct Additions(
         ulong One = 0, ulong Two = 0, ulong Three = 0, int Slots = 0, int Cost = 0, int Akali = 0,
-        int First = -1, int Second = -1, int Third = -1)
+        int First = -1, int Second = -1, int Third = -1, int Fourth = -1)
     {
         internal Additions Append(int index, ulong traits, TftPlanUnit unit) =>
             new(One | traits, Two | (One & traits), Three | (Two & traits), Slots + unit.Slots,
                 Cost + unit.Cost, Akali + (IsAkali(unit) ? 1 : 0),
                 First < 0 ? index : First, First >= 0 && Second < 0 ? index : Second, Second >= 0 ? index : -1);
 
-        internal int IndexAt(int i) => i == 0 ? First : i == 1 ? Second : i == 2 ? Third : -1;
+        internal Additions JoinPairs(Additions tail) => new(Slots: Slots + tail.Slots, Cost: Cost + tail.Cost,
+            Akali: Akali + tail.Akali, First: First, Second: Second, Third: tail.First, Fourth: tail.Second);
+
+        internal int IndexAt(int i) => i switch { 0 => First, 1 => Second, 2 => Third, 3 => Fourth, _ => -1 };
     }
 
     private readonly record struct Match(int RemovedMask, Additions Added, ulong Active);
     private readonly TftPlanCatalog _catalog;
     private readonly TftPlanUnit[] _original, _stock;
-    private readonly ulong[] _stockTraits;
-    private readonly List<Additions>?[] _allAdditions = new List<Additions>?[1 + TftSmitchPlannerLogic.MaxChanges];
+    private readonly ulong[] _stockTraits, _suffixOne, _suffixTwo;
+    private int[]? _firstPairAtOrAfter;
+    private readonly List<Additions>?[] _allAdditions = new List<Additions>?[4];
     private readonly List<Match> _best = new(4);
     private readonly int[] _counts;
     private readonly int _required, _level, _radius;
@@ -83,6 +87,13 @@ internal sealed class TftSmitchPlannerExactSearch
             !planned.Contains(u.Key) && u.Traits.Length > 0)
             .OrderBy(u => u.Cost).ThenBy(u => u.Key, StringComparer.Ordinal).ToArray();
         _stockTraits = _stock.Select(u => u.Traits.Aggregate(0UL, (mask, trait) => mask | (1UL << trait))).ToArray();
+        _suffixOne = new ulong[_stock.Length + 1];
+        _suffixTwo = new ulong[_stock.Length + 1];
+        for (var i = _stock.Length - 1; i >= 0; i--)
+        {
+            _suffixOne[i] = _suffixOne[i + 1] | _stockTraits[i];
+            _suffixTwo[i] = _suffixTwo[i + 1] | (_suffixOne[i + 1] & _stockTraits[i]);
+        }
         _counts = new int[catalog.Traits.Length];
         foreach (var unit in _original) Apply(unit, 1);
     }
@@ -123,7 +134,7 @@ internal sealed class TftSmitchPlannerExactSearch
         if (free < addCount || _sona != 0 || _smeech != 0 || _akali > 1) return;
         // Each added unit contributes at most one to a trait. For this exact remaining
         // board, the only possible new activations are deficits within addCount.
-        ulong active = 0, needOne = 0, needTwo = 0, needThree = 0;
+        ulong active = 0, needOne = 0, needTwo = 0, needThree = 0, needFour = 0;
         for (var i = 0; i < _counts.Length; i++)
         {
             var bit = 1UL << i;
@@ -133,16 +144,63 @@ internal sealed class TftSmitchPlannerExactSearch
             {
                 if (deficit == 1) needOne |= bit;
                 else if (deficit == 2) needTwo |= bit;
-                else needThree |= bit;
+                else if (deficit == 3) needThree |= bit;
+                else needFour |= bit;
             }
         }
-        if (BitOperations.PopCount(active | needOne | needTwo | needThree) < _required) return;
+        if (BitOperations.PopCount(active | needOne | needTwo | needThree | needFour) < _required) return;
+        if (addCount == 4)
+        {
+            VisitFourAdditions(removedMask, free, active, needOne, needTwo, needThree, needFour);
+            return;
+        }
         foreach (var added in GetAdditions(addCount))
         {
             if (!Continue()) return;
             if (added.Slots > free || _akali + added.Akali > 1) continue;
             var final = active | (needOne & added.One) | (needTwo & added.Two) | (needThree & added.Three);
             if (BitOperations.PopCount(final) >= _required) Rank(new(removedMask, added, final));
+        }
+    }
+
+    // Every sorted four-unit selection is exactly one ordered, disjoint pair of
+    // pairs. Cache O(n²) pairs, not O(n⁴) four-tuples. After the first two members,
+    // eligible missing traits must need at most two more contributors. The suffix
+    // masks are upper bounds (ignore slot/Akali restrictions), so pruning cannot
+    // remove a legal completion.
+    private void VisitFourAdditions(int removedMask, int free, ulong active, ulong needOne, ulong needTwo, ulong needThree, ulong needFour)
+    {
+        var pairs = GetAdditions(2);
+        if (_incomplete) return;
+        if (_firstPairAtOrAfter is null)
+        {
+            _firstPairAtOrAfter = new int[_stock.Length + 1];
+            for (int i = 0, p = 0; i < _firstPairAtOrAfter.Length; i++)
+            {
+                while (p < pairs.Count && pairs[p].First < i) p++;
+                _firstPairAtOrAfter[i] = p;
+            }
+        }
+        foreach (var head in pairs)
+        {
+            if (!Continue()) return;
+            var remainingSlots = free - head.Slots;
+            var remainingAkali = 1 - _akali - head.Akali;
+            if (remainingSlots < 2 || remainingAkali < 0) continue;
+            var start = head.Second + 1;
+            var afterHead = active | (needOne & head.One) | (needTwo & head.Two);
+            var exactlyOne = head.One & ~head.Two;
+            var moreOne = ((needOne & ~head.One) | (needTwo & exactlyOne) | (needThree & head.Two)) & _suffixOne[start];
+            var moreTwo = ((needTwo & ~head.One) | (needThree & exactlyOne) | (needFour & head.Two)) & _suffixTwo[start];
+            if (BitOperations.PopCount(afterHead | moreOne | moreTwo) < _required) continue;
+            for (var i = _firstPairAtOrAfter[start]; i < pairs.Count; i++)
+            {
+                if (!Continue()) return;
+                var tail = pairs[i];
+                if (tail.Slots > remainingSlots || tail.Akali > remainingAkali) continue;
+                var final = afterHead | (moreOne & tail.One) | (moreTwo & tail.Two);
+                if (BitOperations.PopCount(final) >= _required) Rank(new(removedMask, head.JoinPairs(tail), final));
+            }
         }
     }
 
@@ -204,8 +262,8 @@ internal sealed class TftSmitchPlannerExactSearch
 
     private TftPlanOption Build(Match match)
     {
-        var removed = new List<TftPlanUnit>(3);
-        var added = new List<TftPlanUnit>(3);
+        var removed = new List<TftPlanUnit>(TftSmitchPlannerLogic.MaxChanges);
+        var added = new List<TftPlanUnit>(TftSmitchPlannerLogic.MaxChanges);
         var board = new List<TftPlanUnit>(9);
         for (var i = 0; i < _original.Length; i++)
         {
@@ -219,7 +277,10 @@ internal sealed class TftSmitchPlannerExactSearch
             board.Add(unit);
         }
         return new(board.ToArray(), added.ToArray(), removed.ToArray(),
-            _catalog.Traits.Where((_, i) => (match.Active & (1UL << i)) != 0).ToArray());
+            _catalog.Traits.Where((_, i) => (match.Active & (1UL << i)) != 0).ToArray())
+        {
+            TraitChanges = TftSmitchPlannerTraitChanges.Read(_catalog, _original, board, added, removed)
+        };
     }
 
     private bool Continue()
