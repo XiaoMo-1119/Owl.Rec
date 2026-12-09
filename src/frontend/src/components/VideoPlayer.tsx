@@ -15,6 +15,7 @@ import {
 import { formatDuration } from '../api/bridge';
 import { EditableNumberValue } from '../components/EditableNumberValue';
 import { useI18n } from '../i18n';
+import { useVideoFullscreenControls } from './useVideoFullscreenControls';
 
 interface VideoPlayerProps {
   reviewLayout?: 'compact' | 'expanded';
@@ -142,17 +143,15 @@ export function VideoPlayer({
 }: VideoPlayerProps) {
   const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
   const microphoneRef = useRef<HTMLAudioElement>(null);
   const progressRef = useRef<HTMLDivElement>(null);
-  const hideTimerRef = useRef<number | null>(null);
   const autoVerifiedSrcRef = useRef<string | null>(null);
   const timeUpdateRef = useRef(onTimeUpdate);
 
   const [playing, setPlaying] = useState(false);
   const [{ muted, volume }, setPlaybackAudio] = useState(readPlaybackAudio);
   const [playbackRate, setPlaybackRate] = useState(1);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [controlsVisible, setControlsVisible] = useState(true);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [mediaError, setMediaError] = useState(false);
 
@@ -211,39 +210,13 @@ export function VideoPlayer({
   }, [playing, trackPlaybackBounds, videoRef]);
 
   const showMissingOverlay = fileMissing || mediaError;
+  const { fullscreen: isFullscreen, controlsHidden } = useVideoFullscreenControls(
+    containerRef, controlsRef, videoRef, !playing || speedOpen || showMissingOverlay, src,
+  );
   const compactControlSizing = reviewLayout !== undefined || pinToPlaybackPane;
 
   const safeDuration = Math.max(0.1, duration);
   const pct = Math.min(100, Math.max(0, (currentTime / safeDuration) * 100));
-
-  useEffect(() => {
-    const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
-      setControlsVisible(true);
-    };
-    document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
-
-  const bumpActivity = () => {
-    setControlsVisible(true);
-    if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
-    if (playing) {
-      hideTimerRef.current = window.setTimeout(() => {
-        setControlsVisible(false);
-        setSpeedOpen(false);
-      }, 2400);
-    }
-  };
-
-  useEffect(() => {
-    if (reviewLayout) return;
-    bumpActivity();
-    return () => {
-      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, reviewLayout]);
 
   const skip = (deltaSec: number) => {
     onSeek(currentTime + deltaSec);
@@ -267,11 +240,10 @@ export function VideoPlayer({
   const toggleFullscreen = async () => {
     const container = containerRef.current;
     if (!container) return;
-    if (!document.fullscreenElement) {
-      await container.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
-    }
+    try {
+      if (document.fullscreenElement === container) await document.exitFullscreen();
+      else if (!document.fullscreenElement) await container.requestFullscreen();
+    } catch { /* A denied fullscreen request should leave normal playback intact. */ }
   };
 
   const seekFromClientX = (clientX: number) => {
@@ -298,8 +270,6 @@ export function VideoPlayer({
     <div
       ref={containerRef}
       data-testid="clip-video-player"
-      onMouseMove={reviewLayout ? undefined : bumpActivity}
-      onMouseLeave={reviewLayout ? undefined : () => playing && setControlsVisible(false)}
       className={`group/player ${pinToPlaybackPane ? 'tft-anchored-player' : 'relative'} ${reviewLayout
         ? '@container/player aspect-video w-full min-h-0 shrink-0'
         : `flex-1 min-h-[320px] ${pinToPlaybackPane ? '@container/player' : ''}`} rounded-md bg-[#05070D] border border-white/[0.1] overflow-hidden flex items-center justify-center shadow-2xl select-none ${
@@ -399,10 +369,12 @@ export function VideoPlayer({
 
       {/* Playback controls */}
       <div
+        ref={controlsRef}
+        data-testid="clip-video-controls"
         onClick={(e) => e.stopPropagation()}
-        className={`absolute video-control-surface rounded-lg transition-opacity duration-200 ${reviewLayout && !isFullscreen
+        className={`absolute video-control-surface rounded-lg transition-opacity duration-200 motion-reduce:transition-none ${reviewLayout && !isFullscreen
           ? 'inset-x-1.5 bottom-1.5 px-2 py-1.5' : `bottom-3 left-3 right-3 px-3.5 py-2.5 ${reviewLayout ? '' : 'space-y-2'}`} ${
-          reviewLayout || controlsVisible || !playing ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          controlsHidden ? 'opacity-0 pointer-events-none focus-within:opacity-100 focus-within:pointer-events-auto' : 'opacity-100'
         }`}
       >
         {reviewLayout && <ReviewSeekBar currentTime={currentTime} duration={safeDuration} seekDisabled={showMissingOverlay} onSeek={onSeek} />}
