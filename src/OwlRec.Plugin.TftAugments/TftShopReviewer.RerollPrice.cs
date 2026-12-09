@@ -13,8 +13,13 @@ internal static partial class TftShopReviewer
     private const int MaxRerollPriceReads = 72;
     private const string RefreshText = @"(?:refresh|reroll|刷新商店|刷新|重抽|重新抽牌|重新整理|重骰)";
     private const string HotkeySuffix = @"(?:\s*\([A-Za-z]\)|\s*\[[A-Za-z]\])?";
+    // WinRT separates Chinese OCR words (e.g. "重 抽") and can emit a
+    // comma for the small coin next to the amount. Accept it only at that
+    // exact position; never strip arbitrary characters from a numeric price.
+    private static readonly Regex BetweenHan = new(@"(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])",
+        RegexOptions.CultureInvariant);
     private static readonly Regex RerollPriceText = new(
-        "^" + RefreshText + HotkeySuffix + @"\s*(?<price>[02]|free|免費|免费)$",
+        "^" + RefreshText + HotkeySuffix + @"\s*,?\s*(?<price>[02]|free|免費|免费)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex FreeRerollText = new(
         @"^(?:free\s+|免費\s*|免费\s*)" + RefreshText + HotkeySuffix + "$",
@@ -24,7 +29,7 @@ internal static partial class TftShopReviewer
     internal static int? DecodeRerollButtonPrice(string? text)
     {
         if (string.IsNullOrWhiteSpace(text) || text.Length > 80) return null;
-        var normalized = Regex.Replace(text.Normalize(NormalizationForm.FormKC).Trim(), @"\s+", " ");
+        var normalized = BetweenHan.Replace(text.Normalize(NormalizationForm.FormKC).Trim(), string.Empty);
         if (FreeRerollText.IsMatch(normalized)) return 0;
         var match = RerollPriceText.Match(normalized);
         return match.Success ? match.Groups["price"].Value == "2" ? 2 : 0 : null;

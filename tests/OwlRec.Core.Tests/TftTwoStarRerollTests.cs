@@ -289,6 +289,14 @@ public sealed class TftTwoStarRerollTests
     [InlineData("Refresh (D) 2", 2)]
     [InlineData("重抽\n２", 2)]
     [InlineData("免費重抽", 0)]
+    [InlineData("重 抽 , 2", 2)] // Real WinRT zh-Hant-TW shop button.
+    [InlineData("重 抽 ， ０", 0)]
+    [InlineData("免 費 重 抽", 0)]
+    [InlineData("刷 新 商 店 2", 2)]
+    [InlineData("購 買 經 驗 值 , 2", null)]
+    [InlineData("重 抽 2,0", null)]
+    [InlineData("重 抽 1,2", null)]
+    [InlineData("重 抽 ? 2", null)]
     [InlineData("Free Refresh", 0)]
     [InlineData("Reroll [R] 0", 0)]
     [InlineData("2", null)]
@@ -299,6 +307,22 @@ public sealed class TftTwoStarRerollTests
     [InlineData("Refresh free 2", null)]
     public void RerollCostRequiresTheExplicitLabelAndUnambiguousPrice(string text, int? expected) =>
         Assert.Equal(expected, TftShopReviewer.DecodeRerollButtonPrice(text));
+
+    [Fact]
+    public void SpacedChinesePriceStillRequiresAConfirmedRefreshAndMatchingDebit()
+    {
+        var clip = Clip();
+        var frames = Replay();
+        var shown = TftShopReviewer.DecodeRerollButtonPrice("重 抽 , 2");
+        Assert.Equal(2, shown);
+        var stamps = Prices();
+        // Both stamps read a paid button, but only the first loses two gold.
+        stamps[9.18] = stamps[9.18] with { Gold = shown!.Value };
+        stamps[11.18] = stamps[11.18] with { Gold = shown.Value };
+        stamps.Remove(13.18);
+        var coverage = TftShopLuckAnalyzer.Analyze(clip, frames, Catalog, stamps).PriceCoverage;
+        Assert.Equal(new TftShopLuckAnalyzer.RerollPriceCoverage(1, 0, 2, 0, 2), coverage);
+    }
 
     [Fact]
     public void TypedSidecarSurvivesCoalescingButIsNotInTheUiTimeline()
