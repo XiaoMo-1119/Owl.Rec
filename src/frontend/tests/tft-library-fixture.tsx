@@ -34,6 +34,13 @@ const clips: ClipRecord[] = [
     { id: 'lol-event', eventType: 'Kill', label: 'Kill', timestampUtc: '2026-12-01T00:00:10Z', offsetSeconds: 10 },
   ] },
 ];
+if (params.has('modeTime')) {
+  clips.push(
+    { ...base, id: 'darktide-mode', gameId: 'darktide', gameName: 'Warhammer 40,000: Darktide', clipType: 'FullMatch', metadata: {} },
+    { ...base, id: 'valo-mode', gameId: 'valorant', gameName: 'VALORANT', clipType: 'ManualReplay', metadata: {} },
+    { ...base, id: 'ow2-mode', gameId: 'overwatch2', gameName: 'Overwatch 2', clipType: 'TrimmedExport', metadata: {} },
+  );
+}
 const traits: TftFinalTrait[] = [
   { apiName: 'disco', name: '迪斯可', count: 1, offsetSeconds: 58, activeStyle: 3, source: 'left_bar', iconFile: 'DA_Disco19.png' },
   { apiName: 'pop', name: '海灘流行樂', count: 6, offsetSeconds: 58, activeStyle: 2, source: 'left_bar' },

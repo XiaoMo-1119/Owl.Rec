@@ -3,6 +3,7 @@ import { useState } from 'react';
 import '../src/styles/theme.css';
 import { I18nProvider } from '../src/i18n';
 import { SettingsPage } from '../src/pages/SettingsPage';
+import { Sidebar, type NavTab } from '../src/components/Sidebar';
 import type { AppLanguage, AppSettings, RecorderStatusSnapshot, TftReviewToolUpdateState } from '../src/types/models';
 import { useTftPluginStatus } from '../src/utils/useTftPluginStatus';
 
@@ -103,8 +104,15 @@ function Fixture() {
     sessionStorage.setItem('fixture-planner-shortcut', updated.tftDesktopPlannerShortcut ?? 'F10');
     sessionStorage.setItem('fixture-planner-position', updated.tftPlannerPosition ?? 'underOsd');
   };
-  return <I18nProvider language={language}><div className="dpm-ambient-bg h-screen">
-    <SettingsPage section={params.get('section') === 'general' ? 'general' : params.get('section') === 'about' ? 'about' : 'tft'} tftPluginStatus={status}
+  const [section, setSection] = useState<'general' | 'about' | 'tft'>(params.get('section') === 'general' ? 'general' : params.get('section') === 'about' ? 'about' : 'tft');
+  const fixtureStatus = { availableEncoders: [] } as unknown as RecorderStatusSnapshot;
+  return <I18nProvider language={language}><div className="dpm-ambient-bg h-screen flex">
+    {params.has('sidebar') && <Sidebar appVersion="2.10.12" isLocalTestBuild={false} updateInfo={null}
+      activeTab={('settings-' + section) as NavTab} collapsed={params.has('collapsed')} status={fixtureStatus}
+      onSelectTab={tab => { if (tab === 'settings-tft') setSection('tft'); }}
+      settings={settings} usedStorageBytes={0} />}
+    <div className="min-w-0 flex-1">
+    <SettingsPage section={section} tftPluginStatus={status}
       onRefreshTftPluginStatus={refresh} onOpenDisclaimer={noop} appVersion="2.9.23"
       settings={settings}
       status={{} as RecorderStatusSnapshot} monitors={[]} playbackDevices={[]} recordingDevices={[]} usedStorageBytes={0}
@@ -112,6 +120,7 @@ function Fixture() {
       pendingUpdateVersion={null} changelog={[]} loadingChangelog={false} onSaveSettings={save}
       onResetSettingsSection={asyncNoop} onNotify={noop} onReprobeEncoders={asyncNoop} onCheckFfmpeg={asyncNoop}
       onCheckUpdates={asyncNoop} onInstallUpdate={asyncNoop} onApplyPendingRestart={asyncNoop} onRefreshChangelog={asyncNoop} />
+    </div>
   </div></I18nProvider>;
 }
 

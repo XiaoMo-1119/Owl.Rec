@@ -827,12 +827,7 @@ public sealed class GitHubUpdateService
 
         if (isInstallerAsset || downloadedPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = downloadedPath,
-                Arguments = "/SILENT /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS",
-                UseShellExecute = true
-            });
+            Process.Start(BuildInstallerStartInfo(downloadedPath, InstallationLayout.InstallRoot));
             return;
         }
 
@@ -889,6 +884,18 @@ public sealed class GitHubUpdateService
             try { File.Delete(psScriptPath); } catch { }
             throw;
         }
+    }
+
+    internal static ProcessStartInfo BuildInstallerStartInfo(string downloadedPath, string installRoot)
+    {
+        var info = new ProcessStartInfo { FileName = downloadedPath, UseShellExecute = true };
+        info.ArgumentList.Add("/SILENT");
+        info.ArgumentList.Add("/CLOSEAPPLICATIONS");
+        info.ArgumentList.Add("/NORESTARTAPPLICATIONS");
+        // Installed copies upgrade in place, even when another install was registered later.
+        if (IsInstalledViaSetup(installRoot))
+            info.ArgumentList.Add("/DIR=" + installRoot);
+        return info;
     }
 
     internal static ProcessStartInfo BuildApplyProcessStartInfo(string psScriptPath, bool requiresElevation)

@@ -1,10 +1,15 @@
 param([Parameter(Mandatory)][string]$InnoCompiler)
 $ErrorActionPreference = 'Stop'
 $compiler = (Resolve-Path -LiteralPath $InnoCompiler).Path
+$releaseInstaller = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../installer/Owl.Rec.iss')
+if ($releaseInstaller -notmatch '(?m)^DisableDirPage=no\r?$' -or $releaseInstaller -notmatch '(?m)^UsePreviousAppDir=yes\r?$' -or
+    $releaseInstaller -notmatch '(?m)^Name: "\{app\}\\Videos"; Permissions: users-modify\r?$') {
+    throw 'Setup must show the directory chooser, keep the previous path, and create Videos in the selected directory.'
+}
 $layoutCode = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../installer/organized-layout.iss')).Path
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $scratch = Join-Path $temp ('owlrec-layout-test-' + [guid]::NewGuid().ToString('N'))
-$target = Join-Path $scratch 'old install'
+$target = Join-Path $scratch '自訂 影片錄製安裝位置'
 $out = Join-Path $scratch 'output'
 
 function Write-Fixture([string]$root, [string]$relative, [string]$content) {
@@ -45,6 +50,8 @@ Uninstallable=no
 CreateUninstallRegKey=no
 DisableProgramGroupPage=yes
 OutputBaseFilename=fixture-setup
+[Dirs]
+Name: "{app}\Videos"
 [Files]
 Source: "legacy-flat-files.txt"; Flags: dontcopy
 Source: "payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs

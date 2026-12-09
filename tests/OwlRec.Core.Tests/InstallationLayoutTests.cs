@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using OwlRec.Core.Services;
+using OwlRec.Core.Models;
 using OwlRec.Core.Storage;
 using Xunit;
 
@@ -51,6 +52,19 @@ public sealed class InstallationLayoutTests : IDisposable
         Write(flat, InstallationLayout.InventoryFileName, "bridge");
         Assert.Equal(flat, InstallationLayout.ResolveInstallRoot(flat));
         Assert.True(GitHubUpdateService.ShouldUseLayoutInstaller(flat, true, true));
+    }
+
+    [Fact]
+    public void CustomSetupRootUsesVideosBesideAppAndUpgradesInPlace()
+    {
+        var chosen = Path.Combine(_root, "My recordings app 安裝");
+        var program = Path.Combine(chosen, "app");
+        Write(program, InstallationLayout.LayoutMarkerFileName, "app");
+        Write(chosen, "unins000.exe", "fixture");
+        Assert.Equal(Path.Combine(chosen, "Videos"), AppSettings.GetDefaultOutputDirectory(program));
+        Assert.Contains("/DIR=" + chosen, GitHubUpdateService.BuildInstallerStartInfo("Setup.exe", chosen).ArgumentList);
+        Assert.DoesNotContain(GitHubUpdateService.BuildInstallerStartInfo("Setup.exe", _root).ArgumentList,
+            value => value.StartsWith("/DIR=", StringComparison.Ordinal));
     }
 
     [Theory]
