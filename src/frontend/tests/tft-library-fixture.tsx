@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nProvider } from '../src/i18n';
+import { Sidebar } from '../src/components/Sidebar';
 import { LibraryPage } from '../src/pages/LibraryPage';
-import type { AppLanguage, ClipRecord, RecorderStatusSnapshot, TftFinalTrait } from '../src/types/models';
+import type { AppLanguage, AppSettings, ClipRecord, RecorderStatusSnapshot, TftFinalTrait } from '../src/types/models';
 import '../src/styles/theme.css';
 
 const params = new URLSearchParams(window.location.search);
 const enabled = params.get('plugin') === 'ready' && params.get('enabled') !== 'false';
+const presentation = params.get('example') === 'withoutHelper';
 const relativeAge = params.get('age');
 const createdAtUtc = relativeAge === '33m' || relativeAge === '11h'
   ? new Date(Date.now() - (relativeAge === '33m' ? 33.5 : 11.5 * 60) * 60_000).toISOString()
@@ -43,6 +45,41 @@ const clips: ClipRecord[] = [
     { id: 'lol-event', eventType: 'Kill', label: 'Kill', timestampUtc: '2026-12-01T00:00:10Z', offsetSeconds: 10 },
   ] },
 ];
+if (params.has('placement')) {
+  const end = (clipId: string, label: string) => ({ id: `${clipId}:${label}`, clipId, eventType: 'MissionEnd' as const,
+    label, timestampUtc: createdAtUtc, offsetSeconds: 40 });
+  base.title = '自訂標題 · 第 8 名';
+  base.events = [...base.events, end(base.id, '第 3 名 · 前四勝出')];
+  clips[1].title = '未記名次的自訂標題 · 第 1 名';
+  clips[1].events = [end(clips[1].id, '對局結束')];
+  clips[2].events = [{ ...end(clips[2].id, '第 2 名 · 前四勝出'), eventType: 'Objective' }];
+  clips.find(c => c.id === 'lol-one')!.metadata = { result: 'Win', kills: 8, deaths: 2, assists: 11 };
+  const sameMatch = { result: 'Lose', gameSessionId: 'fixture-match', matchStartedAtUtc: createdAtUtc };
+  clips.push(
+    { ...base, id: 'placement-group-a', title: '同場精華片段', metadata: sameMatch, events: [] },
+    { ...base, id: 'placement-group-b', title: '同場含結局的片段', clipType:'FullMatch', metadata: sameMatch,
+      events: [end('placement-group-b', '第 6 名')] },
+    { ...base, id: 'placement-conflict', title: '兩個不同名次的舊片段', metadata:{result:'Win'},
+      events: [end('placement-conflict', '第 2 名 · 前四勝出'), end('placement-conflict', '第 7 名')] },
+  );
+}
+if (presentation) {
+  const samples: Array<[string,string,string,string,number,number,ClipRecord['metadata'],number?]> = [
+    ['tft','tft','聯盟戰棋','週末精華 · 三星逆轉',33,38,{result:'Win'},3],
+    ['lol','lol','英雄聯盟','下路雙排 · 巴龍團戰',95,42,{result:'Win',kills:8,deaths:2,assists:11}],
+    ['valorant','valorant','VALORANT','霓虹町 · 守方回合',128,29,{result:'Lose',kills:16,deaths:12,assists:5}],
+    ['darktide','darktide','Warhammer 40,000: Darktide','黑潮 · 礦場撤離',166,64,{result:'Win',characterName:'Veteran'}],
+    ['tft-missing','tft','聯盟戰棋','開局片段 · 未錄到結算',209,16,{}],
+  ];
+  clips.splice(0, clips.length, ...samples.map(([slug,gameId,gameName,title,age,duration,metadata,rank]) => {
+    const id = `example-${slug}`;
+    const stamp = new Date(Date.now()-age*60_000).toISOString();
+    return { ...base, id, gameId, gameName, title, createdAtUtc: stamp, durationSeconds:duration,
+      clipType:slug==='tft'?'AutoHighlight':'ManualReplay', thumbnailPath:'synthetic-thumbnail', metadata,
+      events:rank ? [{ id:`${id}:end`, clipId:id, eventType:'MissionEnd', label:`第 ${rank} 名 · 前四勝出`,
+        timestampUtc:stamp, offsetSeconds:duration-1 }] : [] } as ClipRecord;
+  }));
+}
 if (params.has('modeTime')) {
   clips.push(
     { ...base, id: 'darktide-mode', gameId: 'darktide', gameName: 'Warhammer 40,000: Darktide', clipType: 'FullMatch', metadata: {} },
@@ -119,7 +156,11 @@ function Fixture() {
   const [search, setSearch] = useState('');
   const filtered = clips.filter(clip => (game === 'all' || clip.gameId === game) &&
     (!search.trim() || (clip.title ?? '').toLowerCase().includes(search.trim().toLowerCase())));
-  return <div className="dpm-ambient-bg h-screen">
+  return <div className="dpm-ambient-bg h-screen flex">
+    {presentation && <Sidebar appVersion="2.10.17" isLocalTestBuild updateInfo={null} activeTab="library"
+      collapsed={false} status={{ availableEncoders: [], activeEncoder:'NVENC' } as RecorderStatusSnapshot}
+      onSelectTab={nothing} settings={{ maxStorageGb: 100 } as AppSettings} usedStorageBytes={1200000000} />}
+    <div className="min-w-0 min-h-0 flex-1">
     <LibraryPage clips={filtered} allKnownClips={clips} tftSummariesEnabled={enabled} trashedClipsCount={0}
       trashRetentionDays={7} gameProfiles={[]} status={{ state: 'Idle', ffmpegReady: true } as RecorderStatusSnapshot}
       mediaServerBaseUrl={window.location.origin} selectedGame={game} selectedType="ALL" searchQuery={search} ffmpegDownloading={null}
@@ -129,6 +170,7 @@ function Fixture() {
       onDeleteClip={nothing} onDeleteClipsBatch={noopAsync} onRestoreClip={nothing}
       onRestoreClipsBatch={noopAsync} onPermanentDeleteClip={nothing} onPermanentDeleteClipsBatch={noopAsync}
       onEmptyTrash={noopAsync} onCheckFfmpeg={nothing} />
+    </div>
   </div>;
 }
 createRoot(document.getElementById('root')!).render(
