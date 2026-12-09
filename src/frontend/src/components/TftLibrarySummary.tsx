@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Ellipsis } from 'lucide-react';
-import { api } from '../api/bridge';
+import { getTftTraitReference } from './tftOfficialTraitReference';
 import { useI18n } from '../i18n';
 import type { TftBoardUnit, TftFinalTrait } from '../types/models';
 import { TftBoardGrid, TftCompactUnit, TftObservedTraitBadge } from './TftBoardVisuals';
@@ -12,7 +12,7 @@ type SummaryProps = {
   boardClipId?: string;
   units: readonly TftBoardUnit[];
   traits: readonly TftFinalTrait[];
-  traitClipId?: string;
+  traitSetNumber?: number | null;
   setNumber?: number | null;
   mediaServerBaseUrl: string;
 };
@@ -33,12 +33,10 @@ function countFitting(row: HTMLElement | null, available: number) {
   return count;
 }
 
-export function TftLibrarySummary({ units, traits, traitClipId, boardClipId, setNumber, mediaServerBaseUrl }: SummaryProps) {
+export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, setNumber, mediaServerBaseUrl }: SummaryProps) {
   const { t, language } = useI18n();
   const [visible, setVisible] = useState({ traits: 0, units: 0, available: 0 });
   const [activeTraitId, setActiveTraitId] = useState<string | null>(null);
-  const [traitDetails, setTraitDetails] = useState<{ clipId: string; language: string; rows: TftFinalTrait[] } | null>(null);
-  const detailRequest = useRef<{ clipId: string; language: string; result: Promise<TftFinalTrait[] | null> } | null>(null);
   const [peek, setPeek] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [geometry, setGeometry] = useState<{ left: number; top: number } | null>(null);
@@ -62,13 +60,8 @@ export function TftLibrarySummary({ units, traits, traitClipId, boardClipId, set
   const visibleUnits = narrowUnit ? 1 : visible.units;
   const hidden = Math.max(0, traits.length - visibleTraits) + Math.max(0, units.length - visibleUnits);
   const activeTrait = traits.find(trait => trait.apiName === activeTraitId);
-  const matchingDetails = traitDetails?.clipId === traitClipId && traitDetails?.language === language ? traitDetails : null;
-  const completeTrait = matchingDetails?.rows.find(row => row.apiName.toLowerCase() === activeTraitId?.toLowerCase());
-  const descriptionLocale = completeTrait?.descriptionLocale?.replaceAll('_', '-').toLowerCase();
-  const description = descriptionLocale === language.toLowerCase() ? completeTrait?.description?.trim() : null;
-  const breakpoints = activeTrait && tftTraitBadgeCount(activeTrait) !== null
-    ? (completeTrait?.breakpoints ?? []).filter(n => Number.isInteger(n) && n > 0) : [];
-  const canFetchDescription = Boolean(traitClipId && activeTrait);
+  const reference = activeTrait ? getTftTraitReference(activeTrait.apiName, language, traitSetNumber) : null;
+  const breakpoints = activeTrait && tftTraitBadgeCount(activeTrait) !== null ? reference?.breakpoints ?? [] : [];
   const open = total > 0 && (pinned || peek);
 
   const clear = () => window.clearTimeout(timer.current);
@@ -99,19 +92,6 @@ export function TftLibrarySummary({ units, traits, traitClipId, boardClipId, set
   }, [traits, units, setNumber, mediaServerBaseUrl, language]);
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
-
-  useEffect(() => {
-    if (!open || !traitClipId || !canFetchDescription || matchingDetails) return;
-    let cancelled = false;
-    const delay = window.setTimeout(() => {
-      if (!detailRequest.current || detailRequest.current.clipId !== traitClipId || detailRequest.current.language !== language)
-        detailRequest.current = { clipId: traitClipId, language, result: api.getTftLibraryTraitDetails(traitClipId).catch(() => null) };
-      void detailRequest.current.result.then(rows => {
-        if (!cancelled) setTraitDetails({ clipId: traitClipId, language, rows: Array.isArray(rows) ? rows : [] });
-      });
-    }, 120);
-    return () => { cancelled = true; window.clearTimeout(delay); };
-  }, [open, traitClipId, language, canFetchDescription, matchingDetails]);
 
   useLayoutEffect(() => {
     if (!open) { panelHover.current = false; setGeometry(null); setActiveTraitId(null); return; }
@@ -257,12 +237,9 @@ export function TftLibrarySummary({ units, traits, traitClipId, boardClipId, set
             {activeTrait && <div id={id + '-trait'} role="status" data-testid="tft-library-trait-description"
               className="mt-2 rounded border border-white/10 bg-white/[0.03] px-2 py-1.5 text-[11px] leading-relaxed [overflow-wrap:anywhere]">
               <p className="font-medium text-white">{activeTrait.name}</p>
-              <p className="whitespace-pre-line text-[#C7D1E1]">{description || t(canFetchDescription && !matchingDetails
-                ? 'tftTraits.loadingDescription' : 'tftTraits.descriptionUnavailable')}</p>
-              {breakpoints.length > 0 && <p className="text-[#AFC0E6]">{t('tftTraits.tooltipBreakpoints', { n: breakpoints.join(' / ') })}</p>}
-              {description && completeTrait?.descriptionSource && <p className="text-[10px] text-[#A8AFBE]">{t('tftTraits.tooltipSource', {
-                source: [completeTrait.descriptionSource, completeTrait.descriptionVersion].filter(Boolean).join(' · '),
-              })}</p>}
+              <p className="whitespace-pre-line text-[#C7D1E1]">{reference?.description ?? t('tftTraits.descriptionUnavailable')}</p>
+              {breakpoints.length > 0 && <p className="text-[#AFC0E6]">{t('tftTraits.referenceBreakpoints', { n: breakpoints.join(' / ') })}</p>}
+              {reference && <p className="text-[10px] text-[#A8AFBE]">{t('tftTraits.referenceSource')}</p>}
             </div>}
           </div>}
           {units.length > 0 && <div>

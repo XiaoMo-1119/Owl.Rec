@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hasComparableTftBoard, tftProviderHasCatalog, tftTraitBadgeCount } from '../src/components/tftReviewPresentation.ts';
+import { getTftTraitReference } from '../src/components/tftOfficialTraitReference.ts';
 
 const rail = (apiName, count, extra = {}) => ({
   apiName, count, name: 'Localized title', source: 'left_bar_name', breakpoints: [1], activeStyle: 0, offsetSeconds: 12,
@@ -43,4 +44,25 @@ test('verified board must contain at least two distinct identities for a no-matc
 test('an unavailable or not-analyzed provider does not imply comparison of a retrieved catalog', () => {
   for (const status of ['live', 'cached', 'stale']) assert.equal(tftProviderHasCatalog(status), true);
   for (const status of ['unavailable', 'notAnalyzed']) assert.equal(tftProviderHasCatalog(status), false);
+});
+
+
+test('Riot trait references are localized and preserve mode-specific thresholds', () => {
+  for (const [locale, effect] of [['zh-TW', '禮物'], ['zh-CN', '礼物'], ['en', 'gifts']]) {
+    const reference = getTftTraitReference('DA_IonicSpark19', locale, 19);
+    assert.match(reference.description, new RegExp(effect, 'i'));
+    assert.deepEqual(reference.breakpoints, [3, 5, 7]);
+  }
+  assert.deepEqual(getTftTraitReference('DA_RnB19', 'zh-TW', 19).breakpoints, [1, 2]);
+  assert.match(getTftTraitReference('DA_KDA19', 'en', 19).description, /stars/);
+  assert.equal(getTftTraitReference('DA_MysticInstrument19', 'en', 19).breakpoints, null);
+});
+
+test('exact Riot IDs can identify old Set 19 saves but cannot override a conflicting set', () => {
+  assert.match(getTftTraitReference('DA_Garen19_UniqueTrait', 'zh-TW', null).description, /護盾/);
+  assert.equal(getTftTraitReference('DA_Garen19_UniqueTrait', 'zh-TW', 18), null);
+  for (const id of ['TFT18_IonicSpark', 'Choko_IonicSpark', 'Ionic Spark', '__proto__', 'DA_IonicSpark19 ']) {
+    assert.equal(getTftTraitReference(id, 'zh-TW', 19), null);
+  }
+  assert.equal(getTftTraitReference('DA_IonicSpark19', 'fr', 19), null);
 });

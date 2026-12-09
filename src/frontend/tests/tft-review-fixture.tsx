@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { I18nProvider } from '../src/i18n';
 import { TftAugmentReviewStandaloneView } from '../src/components/TftAugmentTools';
 import { ClipDetailPage } from '../src/pages/ClipDetailPage';
-import type { AppLanguage, ClipRecord, TftAugmentReview, TftShopTwoStarReroll } from '../src/types/models';
+import type { AppLanguage, ClipRecord, TftAugmentReview, TftFinalTrait, TftShopTwoStarReroll } from '../src/types/models';
 import { useSelectionExports } from '../src/utils/useSelectionExports';
 import '../src/styles/theme.css';
 
@@ -80,7 +80,15 @@ if (fixtureBoard && boardVariant === 'single') fixtureBoard.units = fixtureBoard
 if (fixtureBoard && boardVariant === 'duplicate') {
   fixtureBoard.units = [fixtureBoard.units[0], { ...fixtureBoard.units[0], championId: 'DA_Ahri19' }];
 }
+const officialFixtureTraits: TftFinalTrait[] = [
+  { apiName: 'DA_IonicSpark19', name: 'Ionic Spark', count: 7, activeStyle: 3, offsetSeconds: 12,
+    source: 'left_bar', description: 'LEGACY CHOKO COPY', descriptionLocale: 'en', breakpoints: [99] },
+  { apiName: 'DA_Malzahar19_UniqueTrait', name: '作曲', count: 1, activeStyle: 3, offsetSeconds: 13, source: 'left_bar' },
+  { apiName: 'TFT18_IonicSpark', name: 'Unknown set trait', count: 2, activeStyle: 1, offsetSeconds: 14,
+    source: 'left_bar', description: 'LEGACY CHOKO COPY', breakpoints: [99] },
+];
 const traitVariant = params.get('traits');
+if (traitVariant === 'official') review.finalTraits = officialFixtureTraits;
 if (traitVariant === 'unique' || traitVariant === 'uniqueOnly') {
   review.finalTraits = [
     { apiName: 'DA_Malzahar19_UniqueTrait', name: '作曲', count: 0, activeStyle: 0, offsetSeconds: 14, source: 'left_bar_name', breakpoints: [1] },

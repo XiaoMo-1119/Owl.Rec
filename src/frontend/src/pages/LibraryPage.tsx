@@ -175,10 +175,10 @@ function MatchRow({
   const eventSummary = eventLabels.join('\n');
   // Grouped TFT entries represent one recorded match. Use one saved trait
   // observation and one actual final report from that same recorded match.
-  const traitClipId = showTft
-    ? tftTraitsByClip[clip.id]?.length ? clip.id : members.find(member => tftTraitsByClip[member.id]?.length)?.id
+  const traitClip = showTft
+    ? tftTraitsByClip[clip.id]?.length ? clip : members.find(member => tftTraitsByClip[member.id]?.length)
     : undefined;
-  const tftTraits = traitClipId ? tftTraitsByClip[traitClipId] ?? [] : [];
+  const tftTraits = traitClip ? tftTraitsByClip[traitClip.id] ?? [] : [];
   const finalBoardSource = showTft
     ? (clip.metadata?.tftFinalBoard?.units?.length ? clip
       : members.find(member => member.metadata?.tftFinalBoard?.units?.length))
@@ -294,7 +294,7 @@ function MatchRow({
         {hasTftSummary && (
           <div className="min-w-0 flex-1">
             <Suspense fallback={null}>
-              <TftLibrarySummary units={finalBoard?.units ?? []} traits={tftTraits} traitClipId={traitClipId} setNumber={finalBoard?.setNumber}
+              <TftLibrarySummary units={finalBoard?.units ?? []} traits={tftTraits} traitSetNumber={traitClip?.metadata?.tftFinalBoard?.setNumber} setNumber={finalBoard?.setNumber}
                 mediaServerBaseUrl={mediaServerBaseUrl} boardClipId={finalBoardSource?.id} />
             </Suspense>
           </div>

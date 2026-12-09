@@ -93,7 +93,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private readonly ConcurrentDictionary<string, TftAugmentReview> _inProgressTftReviews = new(StringComparer.Ordinal);
     private Dictionary<string, TftAugmentCatalog.Card>? _tftCatalogLookupCache;
     private Dictionary<string, string>? _tftChampionImageLookupCache;
-    private TftTraitCatalogItem[]? _tftTraitPresentationCache;
 
     private sealed class TftPluginLifetime
     {
@@ -105,14 +104,12 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         public CancellationToken Token { get; }
         public volatile bool SupportsLive;
         public volatile ITftPluginCompAnalysis? Composition;
-        public volatile ITftTraitDescriptionProvider? TraitDescriptions;
 
         public TftPluginLifetime(ITftAugmentAnalyzer analyzer)
         {
             Token = Cancellation.Token;
             SupportsLive = TftAugmentPluginLoader.SupportsLiveIntegration(analyzer);
             Composition = TftAugmentPluginLoader.TryCreateCompAnalysis(analyzer);
-            TraitDescriptions = TftAugmentPluginLoader.TryCreateTraitDescriptions(analyzer);
         }
 
         public IDisposable? TryAcquire()
@@ -3558,7 +3555,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         _inProgressTftReviews.Clear();
         _tftCatalogLookupCache = null;
         _tftChampionImageLookupCache = null;
-        _tftTraitPresentationCache = null;
         _tftPluginLoader.Unload();
         previous?.Cancellation.Dispose();
     }
@@ -3576,7 +3572,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
             _tftAugmentCatalog.RemoveLegacyFiles();
             _tftCatalogLookupCache = null;
-            _tftTraitPresentationCache = null;
             ActivateInstalledTftPlugin();
             _nextTftReviewToolCheckUtc = DateTimeOffset.MinValue;
             if (!TftPluginFeaturesAvailable)
@@ -3764,28 +3759,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         ct = lifetime.Token;
         var saved = await _clipRepo.GetCachedTftLibraryTraitDetailsAsync(clipId, ct);
         if (saved.Count == 0 ||
-            await _clipRepo.GetClipByIdAsync(clipId, ct) is not { GameId: "tft", DeletedAtUtc: null } clip) return [];
-        var catalog = _tftTraitPresentationCache ??= await _tftAugmentCatalog.LoadTraitsAsync(ct);
-        var rows = catalog.Length > 0 ? TftTraitPresentation.WithCatalogBreakpoints(saved, catalog, _settings.Language) : saved;
-        var locale = _settings.Language?.Replace('_', '-');
-        var recordedSet = clip.Metadata?.TftFinalBoard?.SetNumber;
-        var catalogIds = catalog.Select(row => row.ApiName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        bool HasLocalizedDescription(TftFinalTrait row) => catalogIds.Contains(row.ApiName) &&
-            (recordedSet == 19 || recordedSet is null && System.Text.RegularExpressions.Regex.IsMatch(row.ApiName,
-                @"\A(?:TFT19_[A-Za-z0-9_]+|DA_[A-Za-z0-9_]+19(?:_[A-Za-z0-9_]+)?)\z",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)) &&
-            !string.IsNullOrWhiteSpace(locale) && !string.IsNullOrWhiteSpace(row.Description) &&
-            row.DescriptionSource == "Chokomkp Wiki" && row.DescriptionVersion?.StartsWith("rls-19.", StringComparison.Ordinal) == true &&
-            string.Equals(row.DescriptionLocale?.Replace('_', '-'), locale, StringComparison.OrdinalIgnoreCase);
-        var detailTargets = rows.Where(row => !HasLocalizedDescription(row))
-            .Select(row => row with { Description = null, DescriptionLocale = null, DescriptionSource = null, DescriptionVersion = null })
-            .ToArray();
-        if (detailTargets.Length == 0) return rows;
-        if (plugin.TraitDescriptions is { } descriptions && catalog.Length > 0)
-            detailTargets = (await descriptions.AddDescriptionsAsync(
-                detailTargets, catalog, recordedSet, ct)).ToArray();
-        var byId = detailTargets.ToDictionary(row => row.ApiName, StringComparer.OrdinalIgnoreCase);
-        return rows.Select(row => byId.TryGetValue(row.ApiName, out var enriched) ? enriched : row).ToArray();
+            await _clipRepo.GetClipByIdAsync(clipId, ct) is not { GameId: "tft", DeletedAtUtc: null }) return [];
+        // Legacy bridge callers may still request stored rows, but newer tooltips use an offline reference.
+        return TftTraitPresentation.WithoutSiteDescriptions(saved);
     }
 
     public async Task<TftAugmentReview?> GetEnrichedTftAugmentReviewAsync(string clipId, CancellationToken ct = default)
@@ -3814,16 +3790,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
 
         if (review.FinalTraits is { Count: > 0 } displayTraits)
-        {
-            var traitCatalog = _tftTraitPresentationCache ??= await _tftAugmentCatalog.LoadTraitsAsync(ct);
-            displayTraits = TftTraitPresentation.WithCatalogBreakpoints(displayTraits, traitCatalog, _settings.Language);
-            if (_settings.TftAugmentReviewEnabled && plugin.TraitDescriptions is { } descriptions && traitCatalog.Length > 0 &&
-                await _clipRepo.GetClipByIdAsync(clipId, ct) is { GameId: "tft", DeletedAtUtc: null } clip)
-            {
-                displayTraits = await descriptions.AddDescriptionsAsync(displayTraits, traitCatalog, clip.Metadata?.TftFinalBoard?.SetNumber, ct);
-            }
-            review = review with { FinalTraits = displayTraits };
-        }
+            review = review with { FinalTraits = TftTraitPresentation.WithoutSiteDescriptions(displayTraits) };
 
         var enrichedRounds = review.Rounds;
         if (review.Rounds.Count > 0)
@@ -4327,7 +4294,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     var cards = await _tftAugmentCatalog.LoadAsync(ct);
                     var champions = await _tftAugmentCatalog.LoadChampionsAsync(ct);
                     var traits = await _tftAugmentCatalog.LoadTraitsAsync(ct);
-                    _tftTraitPresentationCache = traits;
                     var composition = plugin.Composition;
                     var sourceSelection = _settings.TftCompSource;
                     Task<TftCompCatalogResult[]>? catalogTask = null;

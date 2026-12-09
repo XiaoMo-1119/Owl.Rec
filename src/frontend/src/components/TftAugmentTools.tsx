@@ -989,6 +989,7 @@ export function TftCompositionPanel({ clipId, review, busy, finalBoard, boardKno
 
 function FinalTraitsStrip({
   traits,
+  recordedSet,
   mediaServerBaseUrl,
   onSeek,
   canSeek,
@@ -998,6 +999,7 @@ function FinalTraitsStrip({
   scanning = false,
 }: {
   traits: TftFinalTrait[];
+  recordedSet?: number | null;
   mediaServerBaseUrl: string;
   onSeek: (seconds: number) => void;
   canSeek: boolean;
@@ -1048,6 +1050,7 @@ function FinalTraitsStrip({
               <TftTraitInfoBadge
                 key={key}
                 trait={tr}
+                recordedSet={recordedSet}
                 open={activeTrait === key}
                 onOpen={() => setActiveTrait(key)}
                 onClose={() => setActiveTrait(active => active === key ? null : active)}
@@ -1522,6 +1525,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
 
       <FinalTraitsStrip
         traits={review.finalTraits ?? []}
+        recordedSet={finalBoard?.setNumber}
         mediaServerBaseUrl={mediaServerBaseUrl}
         onSeek={onSeek}
         canSeek={canSeek}
@@ -1896,6 +1900,7 @@ export function TftAugmentReviewStandaloneView({
         {review && (
           <FinalTraitsStrip
             traits={review.finalTraits ?? []}
+            recordedSet={selectedClip?.finalBoard?.setNumber}
             mediaServerBaseUrl={mediaServerBaseUrl}
             onSeek={seekClip}
             canSeek
