@@ -44,7 +44,7 @@ export function createTftReviewToolUpdates(
   let status: TftReviewToolUpdateStatus | undefined;
   let generation = 0;
   let terminalEvent = 0;
-  let pending = false;
+  let pending: 'check' | 'apply' | null = null;
   let active = true;
   function set(next: TftReviewToolUpdateStatus) {
     status = next;
@@ -64,6 +64,11 @@ export function createTftReviewToolUpdates(
       const next = parseUpdate(result);
       if (!active || !next) return;
       ++generation;
+      // Applying a native package verifies the signed index again before
+      // download. Its internal check and availability states are not new UI
+      // actions, and must not briefly enable the same Apply button.
+      if (pending === 'apply' && (next.state === 'checking' || next.state === 'available' || next.state === 'installing')) return;
+      if (pending === 'check' && next.state === 'checking') return;
       if (!isTftReviewToolUpdateBusy(next.state)) ++terminalEvent;
       set(next);
     },
@@ -71,7 +76,7 @@ export function createTftReviewToolUpdates(
       if (!active || pending || status?.state === 'notInstalled'
         || (status?.state === 'restartRequired' || status?.state === 'restartTftRequired') || isTftReviewToolUpdateBusy(status?.state)
         || (action === 'apply' && status?.state !== 'available')) return;
-      pending = true;
+      pending = action;
       ++generation;
       const lastTerminal = terminalEvent;
       set(withState(action === 'apply' ? 'installing' : 'checking'));
@@ -81,7 +86,7 @@ export function createTftReviewToolUpdates(
       } catch {
         if (active && lastTerminal === terminalEvent) set(withState('error'));
       } finally {
-        pending = false;
+        pending = null;
       }
     },
     close() { active = false; },

@@ -12,9 +12,11 @@ import { Sidebar, type NavTab } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { canUseTftFeatures } from './utils/tftPluginAvailability';
 import { useTftPluginStatus } from './utils/useTftPluginStatus';
+import { useTftReviewToolUpdates } from './utils/useTftReviewToolUpdates';
 import { useTftFeatureIntro } from './utils/useTftFeatureIntro';
 import { OptionalFeatureIntroModal } from './components/OptionalFeatureIntroModal';
 import { UpdateReadyModal } from './components/UpdateReadyModal';
+import { TftReviewToolUpdateNotice } from './components/TftReviewToolUpdateNotice';
 import { I18nProvider, labelsFor, useI18n } from './i18n';
 import { ClipDetailPage } from './pages/ClipDetailPage';
 import { buildGameSessionTimeline, gameSessionKey, gameSessionRepresentative, sessionPlayback } from './utils/gameSessions';
@@ -154,6 +156,7 @@ function MainApp() {
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const { status: tftPluginStatus, refresh: refreshTftPluginStatus } = useTftPluginStatus();
+  const tftUpdates = useTftReviewToolUpdates(tftPluginStatus);
   const tftFeaturesAvailable = canUseTftFeatures(tftPluginStatus);
   const [disclaimerViewOpen, setDisclaimerViewOpen] = useState(false);
   const tftIntro = useTftFeatureIntro({
@@ -786,7 +789,7 @@ function MainApp() {
             activeTab={tab}
             collapsed={sidebarCollapsed}
             onSelectTab={(t) => {
-              if (t === 'settings-tft') refreshTftPluginStatus();
+              if (t === 'settings-tft') refreshTftPluginStatus(false);
               setTab(t);
               setSelectedClip(null);
               setSelectedSessionKey(undefined);
@@ -883,7 +886,7 @@ function MainApp() {
               ) : tab === 'games' ? (
                 <GamesPage
                   tftFeaturesAvailable={tftFeaturesAvailable}
-                  onOpenTftSettings={tftFeaturesAvailable ? () => { refreshTftPluginStatus(); setTab('settings-tft'); } : undefined}
+                  onOpenTftSettings={tftFeaturesAvailable ? () => { refreshTftPluginStatus(false); setTab('settings-tft'); } : undefined}
                   settings={settings}
                   status={status}
                   darktideDiagnostics={darktideDiagnostics}
@@ -896,6 +899,7 @@ function MainApp() {
                   section={settingsSection}
                   tftPluginStatus={tftPluginStatus}
                   onRefreshTftPluginStatus={refreshTftPluginStatus}
+                  tftUpdates={tftUpdates}
                   recordingSubTabResetTick={recordingSubTabResetTick}
                   onOpenDisclaimer={() => setDisclaimerViewOpen(true)}
                   appVersion={appVersion}
@@ -937,6 +941,16 @@ function MainApp() {
             </div>
           </main>
         </div>
+
+        <TftReviewToolUpdateNotice status={tftUpdates.status} pluginStatus={tftPluginStatus}
+          visible={tab !== 'settings-tft' && settings.disclaimerAccepted && !disclaimerViewOpen && !closeModalOpen &&
+            !updateReadyModalOpen && !tftIntro.localized}
+          onOpen={() => {
+            refreshTftPluginStatus(false);
+            setTab('settings-tft');
+            setSelectedClip(null);
+            setSelectedSessionKey(undefined);
+          }} />
 
         {bannerNotice && (
           <div className="modal-enter dpm-glass-modal fixed bottom-5 right-6 z-50 max-w-sm pointer-events-none px-4 py-2.5 rounded-lg border-l-[3px] border-l-[#C084FC] text-xs font-semibold text-white">

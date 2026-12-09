@@ -27,10 +27,10 @@ export function createTftPluginAvailability(
     return uiAvailable === true ? 'ready' : uiAvailable === false ? 'updateRequired' : 'uiUnknown';
   };
   return {
-    async refresh() {
+    async refresh(showChecking = true) {
       if (!active) return;
       const request = ++version;
-      publish('checking');
+      if (showChecking) publish('checking');
       let installed: unknown;
       let uiAvailable: unknown;
       try {

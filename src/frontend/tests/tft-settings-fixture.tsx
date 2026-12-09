@@ -2,10 +2,12 @@ import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import '../src/styles/theme.css';
 import { I18nProvider } from '../src/i18n';
+import { App } from '../src/App';
 import { SettingsPage } from '../src/pages/SettingsPage';
 import { Sidebar, type NavTab } from '../src/components/Sidebar';
 import type { AppLanguage, AppSettings, RecorderStatusSnapshot, TftReviewToolUpdateState } from '../src/types/models';
 import { useTftPluginStatus } from '../src/utils/useTftPluginStatus';
+import { useTftReviewToolUpdates } from '../src/utils/useTftReviewToolUpdates';
 import type { TftReferenceDataStatus } from '../src/utils/tftReferenceDataStatus';
 
 const params = new URLSearchParams(window.location.search);
@@ -25,7 +27,7 @@ const updatePayload = () => ({
   availableVersion: ['available', 'installing', 'restartRequired', 'hostUpdateRequired'].includes(updateState)
     ? activeHelper ? '1.0.0-beta.1' : '1.0.0-beta' : null,
   hostVersion,
-  compatibleHostVersion: updateState === 'hostUpdateRequired' ? '2.10.19' : hostVersion,
+  compatibleHostVersion: updateState === 'hostUpdateRequired' || params.has('wrongHost') ? '2.10.19' : hostVersion,
   installedSource: activeHelper ? 'signed' : 'hostPinned',
   independentUpdatesSupported: signedChannel,
 });
@@ -44,6 +46,39 @@ window.addEventListener('fixture:tftBackgroundUpdate', () => {
   updateState = 'available';
   pushUpdate();
 });
+window.addEventListener('fixture:tftUpdateState', event => {
+  const { state, cachedOnly } = (event as CustomEvent<{ state: TftReviewToolUpdateState; cachedOnly?: boolean }>).detail;
+  updateState = state;
+  if (!cachedOnly) pushUpdate();
+});
+window.addEventListener('fixture:tftResume', () => {
+  fromHost?.({ data: { event: 'window:resumed', payload: { refreshClips: true } } });
+});
+window.addEventListener('fixture:nav', event => {
+  fromHost?.({ data: { event: 'nav:openTab', payload: { tab: (event as CustomEvent<string>).detail } } });
+});
+window.addEventListener('fixture:referenceCompleted', event => {
+  fromHost?.({ data: { event: 'tft-content:changed', payload: (event as CustomEvent<unknown>).detail } });
+});
+window.addEventListener('fixture:tftPluginRemoved', () => {
+  installed = uiAvailable = false;
+  fromHost?.({ data: { event: 'tft-augments:statusChanged', payload: { installed, uiAvailable } } });
+  fromHost?.({ data: { event: 'tft-augments:update-statusChanged', payload: { state: 'restartTftRequired' } } });
+});
+const bootstrap = {
+  appVersion: hostVersion, mediaServerBaseUrl: location.origin, usedStorageBytes: 0,
+  monitors: [], playbackDevices: [], recordingDevices: [], darktideDiagnostics: [], darktideLogsDir: '',
+  status: {
+    state: 'Idle', activeGameId: '', activeGameName: '', recordingMode: 'ReplayBufferAndHighlights',
+    activeEncoder: 'h264_nvenc', availableEncoders: ['h264_nvenc'], bufferDurationSeconds: 0, matchElapsedSeconds: 0,
+    ffmpegReady: true, ffmpegPath: 'tools/ffmpeg/ffmpeg.exe', isManualRecording: false,
+  },
+  settings: {
+    language, fps: 60, resolution: 'P1080', disclaimerAccepted: true, maxStorageGb: 30, trashRetentionDays: 7,
+    replayBufferSeconds: 30, replayPostSeconds: 5, uiZoomPercent: 100, gameProfiles: [],
+    tftAugmentReviewEnabled: false, hotkeys: { saveReplay: 'F8', toggleRecording: 'Ctrl+F4' },
+  },
+};
 window.chrome ??= {};
 window.chrome.webview = {
   addEventListener(_name, listener) { fromHost = listener; },
@@ -53,6 +88,9 @@ window.chrome.webview = {
     document.documentElement.dataset.requests = JSON.stringify([...requests, method]);
     let result: unknown = null;
     switch (method) {
+      case 'app:getBootstrap': result = bootstrap; break;
+      case 'clips:list': result = { clips: [], usedStorageBytes: 0 }; break;
+      case 'update:getChangelog': result = []; break;
       case 'tft-augments:status': result = installed; break;
       case 'tft-augments:uiStatus':
         result = uiAvailable;
@@ -82,8 +120,13 @@ window.chrome.webview = {
       case 'tft-augments:check-update':
       case 'tft-augments:apply-update': {
         const applying = method === 'tft-augments:apply-update';
-        updateState = applying ? 'installing' : 'checking';
+        const bounce = applying && params.has('applyRechecks');
+        updateState = applying && !bounce ? 'installing' : 'checking';
         pushUpdate();
+        if (bounce) {
+          window.setTimeout(() => { updateState = 'available'; pushUpdate(); }, 25);
+          window.setTimeout(() => { updateState = 'installing'; pushUpdate(); }, 50);
+        }
         if (params.has('reference') && installed && uiAvailable) {
           reference = { ...reference, state: 'checking' };
           pushReference();
@@ -93,7 +136,7 @@ window.chrome.webview = {
               ? { ...reference, state: 'deferred' }
               : { state: 'updated', revisions: [revision(applying ? 3 : 2)], hasFallbackScopes: false };
             pushReference();
-          }, 750);
+          }, params.has('fastCheck') ? 50 : 750);
         }
         window.setTimeout(() => {
           updateState = applying ? 'restartRequired' : (params.get('check') ?? 'upToDate') as TftReviewToolUpdateState;
@@ -103,7 +146,7 @@ window.chrome.webview = {
           }
           pushUpdate();
           fromHost?.({ data: { id, result: updatePayload() } });
-        }, 400);
+        }, params.has('fastCheck') ? 35 : 400);
         return;
       }
       case 'tft-augments:desktopPlannerStatus':
@@ -131,6 +174,7 @@ const noop = () => {};
 const asyncNoop = async () => {};
 function Fixture() {
   const { status, refresh } = useTftPluginStatus();
+  const tftUpdates = useTftReviewToolUpdates(status);
   const [settings, setSettings] = useState(() => ({ tftAugmentReviewEnabled: true, tftCompSource: 'both', resolution: 'P1080', fps: 60,
     tftDesktopPlannerShortcut: sessionStorage.getItem('fixture-planner-shortcut') ?? 'F10',
     tftPlannerPosition: sessionStorage.getItem('fixture-planner-position') ?? undefined,
@@ -149,7 +193,7 @@ function Fixture() {
       onSelectTab={tab => { if (tab === 'settings-tft') setSection('tft'); }}
       settings={settings} usedStorageBytes={0} />}
     <div className="min-w-0 flex-1">
-    <SettingsPage section={section} tftPluginStatus={status}
+    <SettingsPage section={section} tftPluginStatus={status} tftUpdates={tftUpdates}
       onRefreshTftPluginStatus={refresh} onOpenDisclaimer={noop} appVersion={hostVersion}
       settings={settings}
       status={{} as RecorderStatusSnapshot} monitors={[]} playbackDevices={[]} recordingDevices={[]} usedStorageBytes={0}
@@ -161,4 +205,4 @@ function Fixture() {
   </div></I18nProvider>;
 }
 
-createRoot(document.getElementById('root')!).render(<Fixture />);
+createRoot(document.getElementById('root')!).render(params.has('mainApp') ? <App /> : <Fixture />);

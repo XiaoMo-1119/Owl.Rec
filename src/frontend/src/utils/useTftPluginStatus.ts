@@ -12,7 +12,7 @@ export function useTftPluginStatus() {
     controllerRef.current = controller;
     const off = bridge.on<{ installed?: boolean; checking?: boolean; uiAvailable?: boolean }>(
       'tft-augments:statusChanged', change => controller.receive(change ?? {}));
-    const offResume = bridge.on('window:resumed', () => { void controller.refresh(); });
+    const offResume = bridge.on('window:resumed', () => { void controller.refresh(false); });
     void controller.refresh();
     return () => {
       controller.close();
@@ -22,6 +22,6 @@ export function useTftPluginStatus() {
     };
   }, []);
 
-  const refresh = useCallback(() => { void controllerRef.current?.refresh(); }, []);
+  const refresh = useCallback((showChecking = true) => { void controllerRef.current?.refresh(showChecking); }, []);
   return { status, refresh };
 }

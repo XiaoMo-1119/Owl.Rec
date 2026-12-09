@@ -28,6 +28,7 @@ import { EditableNumberValue } from '../components/EditableNumberValue';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import { SelectDropdown } from '../components/SelectDropdown';
 import { TftPluginManager } from '../components/TftPluginInstaller';
+import type { TftReviewToolUpdates } from '../utils/useTftReviewToolUpdates';
 import { useI18n } from '../i18n';
 import type {
   AppLanguage,
@@ -60,6 +61,7 @@ interface SettingsPageProps {
   section: SettingsSection;
   tftPluginStatus: TftPluginStatus;
   onRefreshTftPluginStatus: () => void;
+  tftUpdates: TftReviewToolUpdates;
   recordingSubTabResetTick?: number;
   onOpenDisclaimer: () => void;
   appVersion: string;
@@ -140,6 +142,7 @@ export function SettingsPage({
   section,
   tftPluginStatus,
   onRefreshTftPluginStatus,
+  tftUpdates,
   recordingSubTabResetTick = 0,
   onOpenDisclaimer,
   appVersion,
@@ -1405,7 +1408,7 @@ export function SettingsPage({
 
       {/* SECTION 4: SYSTEM, FFMPEG, UPDATES & CHANGELOG */}
       {section === 'tft' && (
-        <TftPluginManager pluginStatus={tftPluginStatus} onRefreshPluginStatus={onRefreshTftPluginStatus}>
+        <TftPluginManager pluginStatus={tftPluginStatus} onRefreshPluginStatus={onRefreshTftPluginStatus} tftUpdates={tftUpdates}>
           <TftAugmentSettings
             enabled={settings.tftAugmentReviewEnabled === true}
             compSource={settings.tftCompSource === 'both' || settings.tftCompSource === 'tftacademy' ? settings.tftCompSource : 'chokomkp'}
