@@ -52,9 +52,13 @@ function TftEventTooltip({ id, anchor, layoutPosition, name, clocks, onEnter, on
         setPosition(null);
         return;
       }
-      const above = rect.top - margin;
+      // A tooltip can be read with the pointer, but it must not cover the
+      // draggable surface immediately above its event.
+      const scrubber = target.closest('.tft-event-rail')?.parentElement?.querySelector('.tft-compact-scrub');
+      const topEdge = Math.min(rect.top, scrubber?.getBoundingClientRect().top ?? rect.top);
+      const above = topEdge - margin;
       const below = viewportHeight - rect.bottom - margin;
-      const preferredTop = above >= height + gap || above > below ? rect.top - height - gap : rect.bottom + gap;
+      const preferredTop = above >= height + gap || above > below ? topEdge - height - gap : rect.bottom + gap;
       const next = {
         left: Math.max(margin, Math.min(rect.left + (rect.width - width) / 2, viewportWidth - width - margin)),
         top: Math.max(margin, Math.min(preferredTop, viewportHeight - height - margin)),
@@ -158,7 +162,6 @@ export function TftDirectEventRail({ markers, width, duration, currentTime, disa
     buttons.addEventListener('wheel', onWheel, { passive: false });
     return () => buttons.removeEventListener('wheel', onWheel);
   }, [scrollLayout]);
-  const pct = (seconds: number) => `${Math.min(100, Math.max(0, seconds / duration * 100))}%`;
   const items = useMemo(() => markers.map(marker => {
     const { event, time } = marker;
     const visual = getEventVisual(event.eventType, event.label, gameId);
@@ -186,10 +189,6 @@ export function TftDirectEventRail({ markers, width, duration, currentTime, disa
   const active = items[activeIndex];
   return <div className="tft-event-rail" data-testid="tft-replay-event-lane" data-layout={scrollLayout ? 'scroll' : 'positioned'}
     style={{ '--tft-event-hit': `${tftEventHitSize}px`, '--tft-event-gap': `${tftEventGap}px` } as CSSProperties}>
-    <div aria-hidden="true" className="tft-event-rail__overview">
-      {markers.map(({ event, time }) => <i key={event.id} style={{ left: pct(time) }} />)}
-      <span style={{ left: pct(currentTime) }} />
-    </div>
     <div ref={rail} role="group" aria-label={t('clip.timelineEvents')} className="tft-event-rail__buttons"
       onKeyDown={e => {
         if (disabled || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) ||

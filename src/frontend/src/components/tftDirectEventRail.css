@@ -1,26 +1,65 @@
 .tft-event-rail { min-inline-size: 0; }
 
-.tft-event-rail__overview {
+.tft-compact-scrub {
   position: relative;
-  block-size: 1px;
-  margin: 3px 1px 0;
-  background: #344258;
+  block-size: 20px;
+  border-radius: 5px;
+  cursor: ew-resize;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
 }
 
-.tft-event-rail__overview > :is(i, span) {
+.tft-compact-scrub__track,
+.tft-compact-scrub__thumb {
   position: absolute;
-  inset-block-start: -1px;
+  inset-block-start: 50%;
+  pointer-events: none;
+}
+
+.tft-compact-scrub__track {
+  inset-inline: 0;
+  block-size: 6px;
+  translate: 0 -50%;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #35445c;
+}
+
+.tft-compact-scrub__track::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: var(--tft-scrub-progress);
+  background: linear-gradient(90deg, #9ba1ef, #82c7e4);
+}
+
+.tft-compact-scrub__track i {
+  position: absolute;
+  inset-block-end: 0;
   inline-size: 1px;
   block-size: 3px;
-  background: #8b9bb7;
+  background: #e2ecff;
+  opacity: .48;
 }
 
-.tft-event-rail__overview > span {
-  inset-block-start: -2px;
-  inline-size: 2px;
-  block-size: 5px;
-  background: #c4cbfc;
+.tft-compact-scrub__thumb {
+  left: var(--tft-scrub-progress);
+  translate: -50% -50%;
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: 50%;
+  border: 1px solid #142035;
+  background: #e9efff;
 }
+
+.tft-compact-scrub:not([aria-disabled]):is(:hover,:active,:focus-visible) .tft-compact-scrub__thumb {
+  inline-size: 12px;
+  block-size: 12px;
+}
+
+.tft-compact-scrub:focus-visible { outline: 1px solid #82dbf7; outline-offset: 1px; }
+.tft-compact-scrub[aria-disabled] { opacity: .6; cursor: default; }
 
 .tft-event-rail__buttons {
   position: relative;

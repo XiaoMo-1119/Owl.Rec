@@ -263,6 +263,27 @@ export function ClipDetailPage({
     seekTo(Math.min(slice.videoEnd, slice.videoStart + time - slice.playbackStart));
   };
 
+  const canScrub = (video: HTMLVideoElement | null): video is HTMLVideoElement =>
+    !!video && !mediaClip.fileMissing && !video.error && video.readyState >= HTMLMediaElement.HAVE_METADATA;
+  // Kept slices are half-open: the end of the last one can border cut-out
+  // footage. Preview its last playable moment rather than a frame past it.
+  const lastPlayableTime = Math.max(0, playerDuration - 0.001);
+  const seekReplayScrubber = (seconds: number) => {
+    if (canScrub(videoRef.current)) seekPlayer(Math.min(seconds, lastPlayableTime));
+  };
+  const beginReplayScrub = () => {
+    const video = videoRef.current;
+    if (!canScrub(video)) return null;
+    const source = video.currentSrc;
+    const wasPlaying = !video.paused && !video.ended;
+    if (wasPlaying) video.pause();
+    return (resume: boolean) => {
+      if (!resume || !wasPlaying || videoRef.current !== video || video.currentSrc !== source ||
+          activeClipIdRef.current !== mediaClip.id || video.error) return;
+      void video.play().catch(() => {});
+    };
+  };
+
   const selectSegment = (segment: MatchSegment, gameTime: number, play: boolean) => {
     if (session) {
       session.selectSegment(segment, gameTime, play);
@@ -376,7 +397,7 @@ export function ClipDetailPage({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || target?.closest('input, textarea, select, [role="tablist"]')) return;
+      if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || target?.closest('input, textarea, select, [role="tablist"], [role="slider"]')) return;
       const vid = videoRef.current;
       if (!vid) return;
 
@@ -804,6 +825,9 @@ export function ClipDetailPage({
             }}
             onSelectChapter={selectChapter}
             onSeek={seekPlayer}
+            compactScrub={tftReviewLayout ? {
+              identity: `${mediaClip.id}:${retryTick}`, seek: seekReplayScrubber, begin: beginReplayScrub,
+            } : undefined}
             onSelectCompactEvent={tftReviewLayout ? event => {
               if (mediaClip.fileMissing) return;
               if (!tftReplayEvents) seekPlayer(event.offsetSeconds);
