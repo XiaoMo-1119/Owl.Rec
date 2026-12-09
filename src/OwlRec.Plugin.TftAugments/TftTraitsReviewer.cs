@@ -105,11 +105,15 @@ internal static partial class TftTraitsReviewer
         ct.ThrowIfCancellationRequested();
         if (endSeconds <= startSeconds + 1.0) return ([], null);
 
-        var sampleFrames = FinalSampleFrameIndexes(startSeconds, endSeconds);
-        if (sampleFrames.Count == 0) return ([], null);
-        // fps establishes the exact old frame grid. Select before the expensive
-        // resize/crop and keep the output sparse, so the pipe carries only the
-        // frames OCR previously consumed. Do not change their evidence times.
+        var ordinaryFrames = FinalSampleFrameIndexes(startSeconds, endSeconds);
+        if (ordinaryFrames.Count == 0) return ([], null);
+        var finalIndex = ordinaryFrames[^1];
+        var confirmationIndex = FinalRailConfirmationFrameIndex(ordinaryFrames, startSeconds, endSeconds);
+        IReadOnlyList<int> sampleFrames = confirmationIndex is int extra
+            ? ordinaryFrames.Append(extra).Order().ToArray()
+            : ordinaryFrames;
+        // Keep the exact old frame grid and at most one extra position. Select
+        // before resizing/cropping; no second decoder or screenshot files.
         var selection = string.Join("+", sampleFrames.Select(i => $"eq(n,{i.ToString(CultureInfo.InvariantCulture)})"));
         var vf =
             $"fps={SampleRate},select='{selection}',scale=w='trunc(iw*1080/ih/2)*2':h=1080:flags=lanczos," +
@@ -155,6 +159,8 @@ internal static partial class TftTraitsReviewer
 
         var frameBuckets = new List<List<LeftBarTraitObservation>>();
         var markerFrames = new List<TftTraitOverflowReader.Frame>();
+        FinalRailEvidence? endingRail = null;
+        FinalRailEvidence? neighboringRail = null;
         try
         {
             var stdout = process.StandardOutput.BaseStream;
@@ -170,6 +176,11 @@ internal static partial class TftTraitsReviewer
                 var offset = startSeconds + frameIndex / (double)SampleRate;
                 for (var y = 0; y < CropHeight; y++)
                     Buffer.BlockCopy(fullSidebar, y * SidebarWidth + CropX, buffer, y * CropWidth, CropWidth);
+
+                var isConfirmation = frameIndex == confirmationIndex;
+                if (isConfirmation && endingRail is { } anchor &&
+                    !anchor.Observations.Any(row => row.NeedsTemporalConfirmation && row.Count.HasValue))
+                    continue;
 
                 await Task.Delay(15, ct);
 
@@ -190,17 +201,20 @@ internal static partial class TftTraitsReviewer
                     var localeTraits = traits.Where(t => string.Equals(t.Locale, locale, StringComparison.OrdinalIgnoreCase)).ToArray();
                     var pool = localeTraits.Length > 0 ? localeTraits : traits;
 
-                    var parsed = await ScanFrameLeftBar2TilesAsync(buffer, engine, digitEngine, pool, offset, enhanceContrast: false, digitReads, ct);
-                    AddPass(parsed);
-                    if (parsed.Observations.Count(o => o.Count.HasValue) < 3 || parsed.Observations.Any(o => !o.Count.HasValue))
+                    if (!isConfirmation)
                     {
-                        var boostedParsed = await ScanFrameLeftBar2TilesAsync(buffer, engine, digitEngine, pool, offset, enhanceContrast: true, digitReads, ct);
-                        AddPass(boostedParsed);
+                        var parsed = await ScanFrameLeftBar2TilesAsync(buffer, engine, digitEngine, pool, offset, enhanceContrast: false, digitReads, ct);
+                        AddPass(parsed);
+                        if (parsed.Observations.Count(o => o.Count.HasValue) < 3 || parsed.Observations.Any(o => !o.Count.HasValue))
+                        {
+                            var boostedParsed = await ScanFrameLeftBar2TilesAsync(buffer, engine, digitEngine, pool, offset, enhanceContrast: true, digitReads, ct);
+                            AddPass(boostedParsed);
+                        }
                     }
 
-                    // The rescue reader is more expensive than the dense text tile.
-                    // Use at most the last five frame positions on the existing cadence.
-                    if (endSeconds - offset < 15)
+                    // Run the stronger row reader before the final samples.
+                    // The supplemental sample is never a new snapshot or overflow vote.
+                    if (isConfirmation || endSeconds - offset < 15)
                     {
                         rail ??= FindTraitRailBands(buffer);
                         if (rail.Count >= 3 &&
@@ -211,6 +225,15 @@ internal static partial class TftTraitsReviewer
                 }
 
                 var frameObservations = MergeFrameObservations(candidates);
+                if ((isConfirmation || frameIndex == finalIndex) && rail is { Count: >= 3 } && frameObservations.Count > 0)
+                {
+                    var evidence = new FinalRailEvidence(offset,
+                        System.Security.Cryptography.SHA256.HashData(fullSidebar), rail, frameObservations);
+                    if (isConfirmation) neighboringRail = evidence;
+                    else endingRail = evidence;
+                }
+                if (isConfirmation) continue;
+
                 if (frameObservations.Count > 0)
                 {
                     frameBuckets.Add(frameObservations);
@@ -225,6 +248,8 @@ internal static partial class TftTraitsReviewer
                 }
             }
 
+            if (endingRail is not null && neighboringRail is not null)
+                CorroborateFinalRail(endingRail, neighboringRail);
             return (SelectFinalFrames(frameBuckets, endSeconds), TftTraitOverflowReader.ConfirmFinalMarker(markerFrames, endSeconds));
         }
         finally
