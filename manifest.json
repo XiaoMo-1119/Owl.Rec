@@ -1,5 +1,5 @@
 {
-  "version": "2.10.1",
+  "version": "2.10.3",
   "baseUrl": "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/payload/",
   "files": [
     {
@@ -214,23 +214,23 @@
     },
     {
       "path": "OwlRec.Core.dll",
-      "size": 1043968,
-      "sha256": "2DFFB3ED59A053BD7011C456A4F374B03767012693BCE21BFAB84AB30EFD785A"
+      "size": 1078272,
+      "sha256": "D6B66C3AE61D8ED80DFD21E8DAEEE716454CA5C26D59E33EEA825CA27DEDE758"
     },
     {
       "path": "OwlRec.deps.json",
       "size": 51274,
-      "sha256": "41AC5F3D295871958F449DA53FEB4957A6BB8E7FF354F8060E715DF184328F55"
+      "sha256": "5EFE8BB6BC1AF25BACD01534CBB0C4951DD6D1D8EB512D8C8D6B38BE61B97CB4"
     },
     {
       "path": "OwlRec.dll",
-      "size": 382464,
-      "sha256": "BAD6033DD7815EBCDAE04EDFA8DE76E1D3764947C700019909F02F3DA65B88E4"
+      "size": 385024,
+      "sha256": "91A704B71AB21A0CBDCBF94B5B081EFF7FC3AFF188CE5DA042264E26FCA0D801"
     },
     {
       "path": "OwlRec.exe",
       "size": 224768,
-      "sha256": "7B114B1DD2F4698396BD8B725F5AA62E77B286506922E1C79A380DA3F4B4EA5D"
+      "sha256": "9702E21B53AAC190FC88308DB26E8E5045EA5948456C6B359AAA70CB4E9AF0FF"
     },
     {
       "path": "OwlRec.runtimeconfig.json",
@@ -1283,6 +1283,11 @@
       "sha256": "6036DE44B6B52B959ED3ADED60EECA909117E10ED54370C8AEF7C98AC494206F"
     },
     {
+      "path": "tft-helper.sha256",
+      "size": 65,
+      "sha256": "57FF02BFAE73D245478F89C50BBE76B14B72249C59263077583CEE712F2F6072"
+    },
+    {
       "path": "UIAutomationClient.dll",
       "size": 415568,
       "sha256": "A127DC82DE2E6F59327A594FF19D73802CAD6ECE346A89AEF869C3D1FC9EA090"
@@ -1370,7 +1375,7 @@
     {
       "path": "wwwroot/index.html",
       "size": 1012,
-      "sha256": "1033C0C0AE9FE9DD12A4C705ADDC11D6D087E3265D7A6A1658372AD4180599C3"
+      "sha256": "37E3878A94D6CCDE8C2E92271E1A3660B13F47E40A8AAEA9C1154DE974143409"
     },
     {
       "path": "wwwroot/owlrec-logo.png",
@@ -1380,17 +1385,17 @@
     {
       "path": "wwwroot/tft-ui-manifest.json",
       "size": 530,
-      "sha256": "B9E2BBDC66B9D4F53D4BDDF98B13B190C204B86A96DA3B436393CC48522C75FF"
+      "sha256": "C7B7C44221B1247343A6740369DE168735ECB7415C7FC03A8E315F9AD96607FA"
     },
     {
-      "path": "wwwroot/assets/dices-DPIHjlb3.js",
+      "path": "wwwroot/assets/dices-DxbRkxL3.js",
       "size": 1577,
-      "sha256": "DA34FEE6760049A80856EED5CF077F2E97755CB36BADFD34EB11158CC9143884"
+      "sha256": "EB6E36480F91B7306C36B9A83F9E667F1570CD689F16EA0D0660C59C2D7C63A5"
     },
     {
-      "path": "wwwroot/assets/index-BLf7JmQU.js",
-      "size": 680783,
-      "sha256": "59FBA4CCA657B937C3C8EEE2960A599C0A5000A011B17F0E9F220E71BAEF222C"
+      "path": "wwwroot/assets/index-BoC727xS.js",
+      "size": 680985,
+      "sha256": "14630BBAC7B99DED4B42DE319E48BDA959F7672CF81994F9ACEE23B3B7FF92BD"
     },
     {
       "path": "wwwroot/assets/index-CRiuXmRp.css",
