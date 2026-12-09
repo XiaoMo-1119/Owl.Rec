@@ -5,7 +5,7 @@
 // Run: node tests/tft-playback-visibility.browser.mjs
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { access, mkdtemp, rm } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -162,6 +162,80 @@ try {
   await js(`document.querySelector('.dpm-ambient-bg').removeAttribute('style'); true`);
   await frame(130);
   console.log('PASS: decoded playback and seek stay visible across review/trim scroll, progress, close/reopen, Helper transitions and native-sized restores.');
+
+  const exportWorkspace = query('clip-inspector');
+  const reviewWorkspace = query('tft-review-workspace');
+  const tabs = "document.querySelector('.review-side-nav')";
+  const key = async (key, code = key, windowsVirtualKeyCode = 0) => {
+    for (const type of ['keyDown','keyUp']) await cdp('Input.dispatchKeyEvent', {type,key,code,windowsVirtualKeyCode});
+  };
+  const capture = async name => {
+    const dir = process.env.OWLREC_REVIEW_SCREENSHOTS;
+    if (!dir) return;
+    await mkdir(dir, { recursive: true });
+    const box = await js(`(() => { const r=(${side}).getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1};})()`);
+    const shot = await cdp('Page.captureScreenshot', {format:'png', clip:box});
+    await writeFile(join(dir, name + '.png'), Buffer.from(shot.data, 'base64'));
+  };
+  for (const [width,height,lang] of [[1420,780,'zh-TW'],[968,610,'en'],[510,660,'zh-CN']]) {
+    await resize(width,height);
+    const url = `${fixture}?plugin=ready&language=${lang}&exportProof&board=empty&comp=noMatch`;
+    await cdp('Page.navigate',{url});
+    await until(() => js(`location.href===${JSON.stringify(url)} && ${ready} && !!document.querySelector('.review-rounds-card')`), 'mounted review dock');
+    assert.equal(await js(`(${exportWorkspace}).hidden && !(${reviewWorkspace}).hidden`), true);
+    const initialVideo = await js(`window.__sidebarMedia = document.querySelector('video'); document.querySelector('video').currentTime`);
+    const geometry = async selector => js(`[...document.querySelectorAll(${JSON.stringify(selector)})].filter(x=>x.getBoundingClientRect().width).map(x=>{
+      const r=x.getBoundingClientRect();const st=getComputedStyle(x);return [Math.round(r.x),Math.round(r.width),st.paddingLeft,st.paddingRight];
+    })`);
+    const cards = await geometry('.review-section-surface, .review-rounds-card');
+    assert.ok(cards.length >= 3 && cards.every(c => JSON.stringify(c)===JSON.stringify(cards[0])), JSON.stringify(cards));
+    if(width===1420) await capture('01-match-review');
+    await js(`(${tabs}).querySelector('button').focus(); true`);
+    await key('ArrowRight','ArrowRight',39);
+    assert.equal(await js(`(${exportWorkspace}).hidden === false && (${reviewWorkspace}).hidden &&
+      document.activeElement === (${tabs}).lastElementChild && document.querySelector('video') === window.__sidebarMedia`),true);
+    assert.equal(await js("document.querySelector('video').currentTime"),initialVideo);
+    const panelCards = await geometry('.review-export-page > .review-side-card');
+    assert.ok(panelCards.length >= 2 && panelCards.every(c=>JSON.stringify(c)===JSON.stringify(cards[0])), JSON.stringify(panelCards));
+    assert.equal(await js(`(${side}).scrollWidth <= (${side}).clientWidth + 1`),true);
+    const sizes = await js(`[...document.querySelectorAll('.review-discord-row button')].map(b=>[b.clientWidth,b.scrollWidth,b.clientHeight])`);
+    assert.ok(sizes.every(([a,b,h]) => b<=a+1 && h<=38), JSON.stringify(sizes));
+    if(width===1420 || width===510) {
+      // Use a pointer state in the visual reference; keyboard focus visibility is tested separately.
+      await js('document.activeElement.blur(); true');
+      await capture(width===1420 ? '02-export-info' : '03-narrow-export-info');
+    }
+    if (width===968) {
+      const region = `(${exportWorkspace})`;
+      for (const name of ['Copy Clip','10 MBDiscord 10MB','25 MBDiscord 25MB','Export Clip']) await button(name,region);
+      await until(() => js("JSON.parse(document.documentElement.dataset.exportCalls ?? '[]').length===4"), 'all native export requests');
+      const calls = await js('JSON.parse(document.documentElement.dataset.exportCalls)');
+      assert.ok(calls[0].method==='clips:copyToClipboard' || calls[0].args.clipboardOnly);
+      assert.deepEqual(calls.slice(1).map(x=>[x.args.targetSizeMb??null,!!x.args.clipboardOnly]),[[10,false],[25,false],[null,false]]);
+      assert.ok(calls.slice(1).every(x=>x.method==='clips:exportSelection' && x.args.ranges.length>0));
+      await js(`(${exportWorkspace}).querySelector('button[aria-expanded]').click(); true`);
+      const list = "document.getElementById('recent-exports')";
+      await until(() => js(`!!(${list})`),'inline recent exports');
+      await js(`(${list}).querySelectorAll('button')[1].click(); (${list}).querySelectorAll('button')[2].click(); (${list}).querySelector('button').click(); true`);
+      assert.equal(await js('document.documentElement.dataset.openedExport'),'synthetic-export');
+      assert.equal(await js('document.documentElement.dataset.deletedExport'),'synthetic-export');
+      assert.equal(await js('JSON.parse(document.documentElement.dataset.exportCalls).at(-1).args.clipId'),'synthetic-export');
+    }
+    await js(`(${tabs}).lastElementChild.focus(); true`);
+    await key('Home','Home',36);
+    assert.ok(await js(`(${exportWorkspace}).hidden && !(${reviewWorkspace}).hidden`));
+    // Switching away must not discard the loaded review or reset the player.
+    assert.equal(await js('document.documentElement.dataset.reviewLoads'),'1');
+  }
+  await load('missing');
+  assert.equal(await js(`!!(${tabs}) || (${exportWorkspace}).hidden`), false);
+  const missingUrl = `${fixture}?plugin=ready&fileMissing=true&exportProof&language=en`;
+  await cdp('Page.navigate', {url:missingUrl});
+  await until(() => js(`location.href===${JSON.stringify(missingUrl)} && !!(${tabs})`), 'missing file fixture');
+  await js(`(${tabs}).lastElementChild.click(); true`);
+  assert.ok(await js(`[...document.querySelectorAll('.review-file-actions button,.review-discord-row button')].length===4 &&
+    [...document.querySelectorAll('.review-file-actions button,.review-discord-row button')].every(b=>b.disabled)`));
+  console.log('PASS: review/export tabs, keyboard, four native export requests, history, shared card alignment and ordinary playback at three widths.');
 } finally {
   socket?.close();
   for (const process of children) process.kill();

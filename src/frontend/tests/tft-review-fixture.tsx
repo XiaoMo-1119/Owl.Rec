@@ -76,6 +76,12 @@ const review: TftAugmentReview = {
   ],
 };
 const boardVariant = params.get('board');
+const testExport = params.has('exportProof');
+if (testExport) {
+  review.rounds = [];
+  if (clip.metadata) clip.metadata.encoderUsed = 'hevc_nvenc';
+}
+const recentSample: ClipRecord = { ...clip, id: 'synthetic-export', title: '02:04 · Export fixture', durationSeconds: 124 };
 const fixtureBoard = clip.metadata?.tftFinalBoard;
 if (fixtureBoard && boardVariant === 'single') fixtureBoard.units = fixtureBoard.units.slice(0, 1);
 if (fixtureBoard && boardVariant === 'duplicate') {
@@ -238,6 +244,8 @@ window.chrome.webview = {
   addEventListener(_name, listener) { webViewListener = listener; },
   postMessage(payload) {
     const { id, method, params: args } = payload as { id: string; method: string; params?: unknown };
+    if (testExport && ['clips:copyToClipboard', 'clips:exportSelection'].includes(method))
+      document.documentElement.dataset.exportCalls = JSON.stringify([...JSON.parse(document.documentElement.dataset.exportCalls ?? '[]'), { method, args }]);
     if (method.startsWith('window:')) document.documentElement.dataset.windowRequests =
       JSON.stringify([...JSON.parse(document.documentElement.dataset.windowRequests ?? '[]'), method]);
     if (method.startsWith('tft-augments:')) document.documentElement.dataset.reviewCalls =
@@ -270,9 +278,9 @@ function Fixture() {
         mediaServerBaseUrl={window.location.origin + '/tests'} />
       : !open ? <button type="button" onClick={() => setOpen(true)}>Open fixture clip</button>
       : <ClipDetailPage clip={clip} tftFeaturesAvailable={reviewAvailable}
-        selectionExports={selectionExports} recentExports={[]} mediaServerBaseUrl={window.location.origin + '/tests'}
-        onBack={() => setOpen(false)} onOpenClip={nothing} onClipUpdated={nothing}
-        onDeleteClip={noopAsync} onDeleteClipsBatch={noopAsync} onSetFavoriteBatch={noopAsync} onNotify={nothing} />}
+        selectionExports={selectionExports} recentExports={testExport ? [recentSample] : []} mediaServerBaseUrl={window.location.origin + '/tests'}
+        onBack={() => setOpen(false)} onOpenClip={testExport ? item => { document.documentElement.dataset.openedExport = item.id; } : nothing} onClipUpdated={nothing}
+        onDeleteClip={testExport ? async item => { document.documentElement.dataset.deletedExport = item.id; } : noopAsync} onDeleteClipsBatch={noopAsync} onSetFavoriteBatch={noopAsync} onNotify={nothing} />}
     </div>
   </I18nProvider>;
 }

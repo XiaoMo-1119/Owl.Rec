@@ -821,7 +821,7 @@ export function TftCompositionPanel({ clipId, review, busy, finalBoard, boardKno
   };
   if (busy && sources.length === 0) return null;
   return (
-    <section className="@container space-y-3 rounded-lg border border-white/[0.09] bg-white/[0.025] p-3 sm:p-4">
+    <section className="review-section-surface @container space-y-3 rounded-lg border border-white/[0.09] bg-white/[0.025] p-3 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h5 className="text-[10px] font-bold tracking-[0.06em] text-[#CDCECF]">{t('tftComp.title')}</h5>
         <button type="button" disabled={busy || working || review.state !== 'Ready'} onClick={() => void reanalyze()}
@@ -904,7 +904,7 @@ function FinalTraitsStrip({
   if (!hasTraits && !showEmpty) return null;
 
   return (
-    <div className={`rounded-lg border border-white/[0.09] bg-white/[0.025] ${compact ? 'p-2 space-y-1.5' : 'p-3 space-y-2'}`}>
+    <div className={`review-section-surface rounded-lg border border-white/[0.09] bg-white/[0.025] ${compact ? 'p-2 space-y-1.5' : 'p-3 space-y-2'}`}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-[#CDCECF]">
           {t('tftTraits.title')}
@@ -1310,7 +1310,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
     confirmReanalyze,
   } = useTftAugmentReviewData(clipId);
 
-  const board = finalBoard?.units?.length ? <section className="space-y-2 rounded-lg border border-white/[0.09] bg-white/[0.025] p-3 sm:p-4" data-testid="tft-review-final-board">
+  const board = finalBoard?.units?.length ? <section className="review-section-surface space-y-2 rounded-lg border border-white/[0.09] bg-white/[0.025] p-3 sm:p-4" data-testid="tft-review-final-board">
     <div className="flex flex-wrap items-baseline justify-between gap-1">
       <h5 className="text-[11px] font-bold text-[#D7DFF1]">{t('library.tftFinalBoard')}</h5>
       <span className="text-[10px] text-[#AAB5CB]">{t('tftBoard.sourcePostgame')}</span>
@@ -1368,7 +1368,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
     : t('tftAugment.noRounds');
 
   return (
-    <section className={spacious ? '@container min-w-0 space-y-4 border-t border-white/[0.10] pt-4' : 'space-y-2 border-t border-white/[0.08] pt-4'}>
+    <section className={spacious ? 'review-section-stack @container min-w-0' : 'space-y-2 border-t border-white/[0.08] pt-4'}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className={spacious ? 'text-sm font-semibold text-[#E8E8E8]' : 'text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E] truncate'}>{t('tftAugment.title')}</h4>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -1426,7 +1426,8 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
       <TftCompositionPanel key={`composition:${clipId}`} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing}
         finalBoard={finalBoard} />
 
-      {(!isAnalyzing || review.rounds.length > 0 || shopRounds.length > 0) && (
+      {(!isAnalyzing || review.rounds.length > 0 || shopRounds.length > 0) && <div className={spacious ? 'review-side-card review-rounds-card' : 'space-y-2'}>
+        {spacious && <h5>{t('clip.roundRecords')}</h5>}
         <div className="grid grid-cols-2 gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] p-0.5 text-[10px]">
           <button
             type="button"
@@ -1453,8 +1454,6 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
             {t('tftShop.tabShop')}{rollDownCount > 0 ? ` (${rollDownCount})` : shopRounds.length > 0 ? ` (${shopRounds.length})` : ''}
           </button>
         </div>
-      )}
-
       {activeTab === 'shop' && (!isAnalyzing || shopRounds.length > 0) ? (
         <TftShopReviewView
           key={`shop:${clipId}`}
@@ -1639,6 +1638,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
           })}
         </div>
       ) : null}
+      </div>}
     </section>
   );
 }

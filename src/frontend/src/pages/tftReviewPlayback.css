@@ -73,6 +73,129 @@
   display: none;
 }
 
+/* An inspector can be narrow even in a large native window. Base its rhythm
+   on the actual sidebar, not the app viewport. Never reserve empty card height. */
+.tft-review-sidebar {
+  --side-inset: 12px;
+  --section-gap: 10px;
+  --section-pad: 12px;
+  container: review-side / inline-size;
+  scrollbar-gutter: stable;
+  scroll-padding-block-start: 44px;
+}
+
+.review-side-nav {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 5;
+  display: flex;
+  align-items: stretch;
+  padding-inline: var(--side-inset);
+  gap: 12px;
+  border-block-end: 1px solid rgb(255 255 255 / 0.11);
+  background: #101420;
+}
+
+.review-side-nav button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 37px;
+  padding: 4px 2px;
+  border-block-end: 2px solid transparent;
+  color: #abb4c5;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.review-side-nav button[aria-selected='true'] { color: #eef0ff; border-block-end-color: #a6b0f2; }
+.review-side-nav button:hover { color: #fff; }
+.review-side-nav button:focus-visible,
+.review-side-page:focus-visible { outline: 2px solid #82dbf7; outline-offset: -2px; }
+.review-job-count { color: #82dbf7; font-variant-numeric: tabular-nums; }
+
+.review-side-page { padding: var(--section-gap) var(--side-inset) 16px; }
+.review-side-page[hidden] { display: none; }
+.review-section-stack, .review-export-page:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--section-gap);
+}
+.review-side-card, .tft-review-sidebar .review-section-surface {
+  min-inline-size: 0;
+  padding: var(--section-pad);
+  border: 1px solid rgb(255 255 255 / 0.09);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.025);
+}
+.review-side-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  align-content: start;
+}
+.review-side-card :is(h4, h5),
+.tft-review-sidebar .review-section-surface > :first-child > :first-child:is(h5,span) {
+  color: #d7dff1;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 650;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.review-video-info > .dpm-glass {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.review-discord-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 0.8fr));
+  gap: 6px;
+  align-items: center;
+}
+.review-file-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.review-file-actions > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.review-file-actions > button:disabled { opacity: 0.4; cursor: not-allowed; }
+.review-file-actions > .dpm-glass:hover:enabled { background: rgb(255 255 255 / 0.08); }
+.review-discord-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #cbd5ea;
+}
+.review-discord-label svg { flex-shrink: 0; color: #82dbf7; }
+.review-discord-row button { min-block-size: 32px; padding: 4px; white-space: nowrap; }
+@container review-side (width < 17rem) {
+  .review-discord-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .review-discord-label { grid-column: 1 / -1; }
+}
+@container clip-body (height < 12rem) {
+  /* No sticky band may cover the entire inspector in a half-restored window. */
+  .review-side-nav { position: static; }
+}
+
 @container clip-body (width >= 58rem) or ((width >= 36rem) and (height <= 11rem)) {
   .tft-review-dock {
     --tft-review-video-height: min(62dvh, 640px,

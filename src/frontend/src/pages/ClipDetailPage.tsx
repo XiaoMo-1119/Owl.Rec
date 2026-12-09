@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import './tftReviewPlayback.css';
 import {
@@ -10,6 +10,8 @@ import {
   Copy,
   Edit3,
   FolderOpen,
+  PanelsTopLeft,
+  Upload,
   Maximize2,
   Minimize2,
   Play,
@@ -74,8 +76,10 @@ export function ClipDetailPage({
   const videoRef = useRef<HTMLVideoElement>(null);
   const playbackToolsRef = useRef<HTMLDivElement>(null);
   const reviewPaneRef = useRef<HTMLDivElement>(null);
-  const reviewSectionRef = useRef<HTMLElement>(null);
-  const clipInspectorRef = useRef<HTMLElement>(null);
+  const paneIds = useId();
+  const [sideView, setSideView] = useState<'review' | 'export'>('review');
+  const sideTabs = useRef<Partial<Record<'review' | 'export', HTMLButtonElement | null>>>({});
+  const sideOffsets = useRef({ review: 0, export: 0 });
   const [videoExpanded, setVideoExpanded] = useState(true);
   const mountedRef = useRef(true);
   const activeClipIdRef = useRef(clip.id);
@@ -94,6 +98,7 @@ export function ClipDetailPage({
 
   const recentButton = useRef<HTMLButtonElement>(null);
   const recentMenu = useRef<HTMLDivElement>(null);
+  const [inlineRecent, setInlineRecent] = useState(false);
   const [recentPosition, setRecentPosition] = useState<React.CSSProperties | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ clip: ClipRecord; members?: ClipRecord[] } | null>(null);
   const [deletingId, setDeletingId] = useState<string>();
@@ -103,18 +108,32 @@ export function ClipDetailPage({
   const isTftPlayback = clip.gameId === 'tft';
   const tftReviewLayout = tftFeaturesAvailable && isTftPlayback && !session;
   useLayoutEffect(() => {
+    setSideView('review');
+    sideOffsets.current = { review: 0, export: 0 };
+    setInlineRecent(false);
+    setRecentPosition(null);
     if (!tftReviewLayout) return;
     // Preserve a review's scroll through progress/results updates, but don't
     // inherit a different media item's or the standard player's offsets.
     if (playbackToolsRef.current) playbackToolsRef.current.scrollTop = 0;
     if (reviewPaneRef.current) reviewPaneRef.current.scrollTop = 0;
   }, [clip.id, tftReviewLayout]);
-  const jumpToReviewSection = (target: HTMLElement | null) => {
+  useLayoutEffect(() => {
+    if (tftReviewLayout && reviewPaneRef.current) reviewPaneRef.current.scrollTop = sideOffsets.current[sideView];
+  }, [sideView, tftReviewLayout]);
+  const selectSideView = (next: 'review' | 'export', fromTimeline = false) => {
     const pane = reviewPaneRef.current;
-    if (!target || !pane?.contains(target)) return;
-    const margin = Number.parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
-    pane.scrollTop += target.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientTop - margin;
-    target.focus({ preventScroll: true });
+    if (!pane) return;
+    if (next !== sideView) {
+      sideOffsets.current[sideView] = pane.scrollTop;
+      setRecentPosition(null);
+      setSideView(next);
+    }
+    if (fromTimeline) {
+      sideOffsets.current[next] = 0;
+      pane.scrollTop = 0;
+      sideTabs.current[next]?.focus({ preventScroll: true });
+    }
   };
   activeClipIdRef.current = mediaClip.id;
   const favorited = sessionClips ? sessionClips.every(item => item.isFavorite) : clip.isFavorite;
@@ -332,7 +351,7 @@ export function ClipDetailPage({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (e.ctrlKey || e.altKey || e.metaKey || target?.closest('input, textarea, select')) return;
+      if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || target?.closest('input, textarea, select, [role="tablist"]')) return;
       const vid = videoRef.current;
       if (!vid) return;
 
@@ -499,6 +518,39 @@ export function ClipDetailPage({
   const videoSrc = session?.src ??
     `${mediaServerBaseUrl}/media/${clip.id}?v=${encodeURIComponent(clip.filePath)}_${Math.round(clip.fileSizeBytes)}_${retryTick}`;
 
+  const recentContents = () => <>
+    {!recentExports.length && <p className="text-xs text-[#9B9C9E]">{t('clip.emptyRecent')}</p>}
+    {recentExports.map((item) => (
+      <div key={item.id} className="flex items-center rounded-md bg-white/[0.04] pr-1">
+        <button type="button" onClick={() => {
+          setRecentPosition(null);
+          setInlineRecent(false);
+          onOpenClip(item);
+        }} title={item.title} aria-label={t('clip.openNamed', { title: item.title })}
+          disabled={deletingId === item.id}
+          className="flex flex-1 min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 hover:bg-white/[0.08] text-left cursor-pointer">
+          <span className="flex-1 min-w-0">
+            <span className="block truncate text-xs text-white">{item.title}</span>
+            <span className="block truncate text-[10px] text-[#82DBF7]">
+              {new Date(item.createdAtUtc).toLocaleTimeString(language)} · {formatDuration(item.durationSeconds)} · {formatBytes(item.fileSizeBytes)}
+            </span>
+          </span>
+        </button>
+        <button type="button" onClick={() => void handleCopyFile(item.id)} disabled={deletingId === item.id}
+          title={t('clip.copyNamed', { title: item.title })}
+          className="btn-press shrink-0 rounded-md p-2 text-[#A6B0F2] hover:bg-[#A6B0F2]/15 cursor-pointer disabled:opacity-40">
+          <Copy size={14} />
+        </button>
+        <button type="button" onClick={() => handleDelete(item)} disabled={!!deletingId}
+          title={t('clip.delete')} aria-label={t('clip.deleteNamed', { title: item.title })}
+          className="btn-press shrink-0 rounded-md p-2 text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-40">
+          <Trash2 size={14} />
+        </button>
+      </div>
+    ))}
+  </>;
+  const recentOpen = tftReviewLayout ? inlineRecent : !!recentPosition;
+
   return (
     <div className={`h-full flex flex-col ${tftReviewLayout ? 'overflow-clip' : 'overflow-hidden'}`}>
       {/* Top Bar */}
@@ -636,13 +688,13 @@ export function ClipDetailPage({
             seekDisabled={mediaClip.fileMissing}
             compactActions={tftReviewLayout && (
               <nav aria-label={t('tftAugment.title')} className="flex flex-wrap items-center gap-1">
-                <button type="button" onClick={() => jumpToReviewSection(reviewSectionRef.current)}
+                <button type="button" onClick={() => selectSideView('review', true)}
                   className={`${tftReviewNavClass} text-[#A6B0F2]`}>
                    <ArrowDown className="tft-review-arrow-below size-3" aria-hidden="true" />
                    <ArrowRight className="tft-review-arrow-inline size-3" aria-hidden="true" />
                   {t('tftAugment.title')}
                 </button>
-                <button type="button" onClick={() => jumpToReviewSection(clipInspectorRef.current)} className={tftReviewNavClass}>
+                <button type="button" onClick={() => selectSideView('export', true)} className={tftReviewNavClass}>
                   {t('clip.tftMoreTools')}
                 </button>
                 <button type="button" aria-pressed={!videoExpanded} onClick={() => setVideoExpanded(v => !v)}
@@ -712,10 +764,31 @@ export function ClipDetailPage({
         <div ref={reviewPaneRef} data-testid={tftReviewLayout ? 'tft-review-sidebar' : undefined} className={tftReviewLayout
            ? 'tft-review-sidebar min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain'
           : 'contents'}>
-        {tftReviewLayout && (
-          <section ref={reviewSectionRef} tabIndex={-1} aria-label={t('tftAugment.title')}
-            data-testid="tft-review-workspace"
-            className="min-w-0 scroll-mt-2 outline-none px-2.5 sm:px-3.5 pb-5">
+        {tftReviewLayout && <>
+          <div className="review-side-nav" role="tablist" aria-label={t('clip.sideTools')}>
+            {(['review', 'export'] as const).map((view, index, views) => {
+              const Icon = view === 'review' ? PanelsTopLeft : Upload;
+              const selected = sideView === view;
+              return <button key={view} type="button" role="tab" id={`${paneIds}-tab-${view}`}
+                ref={el => { sideTabs.current[view] = el; }}
+                aria-controls={`${paneIds}-panel-${view}`} aria-selected={selected} tabIndex={selected ? 0 : -1}
+                onClick={() => selectSideView(view)} onKeyDown={event => {
+                  let next: typeof view;
+                  if (event.key === 'Home') next = 'review';
+                  else if (event.key === 'End') next = 'export';
+                  else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') next = views[1 - index];
+                  else return;
+                  event.preventDefault();
+                  selectSideView(next);
+                  sideTabs.current[next]?.focus({ preventScroll: true });
+                }}>
+                <Icon size={15} aria-hidden="true" />{t(view === 'review' ? 'clip.reviewTab' : 'clip.tftMoreTools')}
+                {view === 'export' && selectionExports.jobs.length > 0 && <span className="review-job-count">{selectionExports.jobs.length}</span>}
+              </button>;
+            })}
+          </div>
+          <section id={`${paneIds}-panel-review`} role="tabpanel" aria-labelledby={`${paneIds}-tab-review`}
+            hidden={sideView !== 'review'} tabIndex={0} data-testid="tft-review-workspace" className="review-side-page min-w-0">
             <Suspense fallback={<p role="status" className="text-xs text-[#9B9C9E]">{t('clip.tftLoadingReview')}</p>}>
               <TftAugmentReviewPanel
                 clipId={clip.id}
@@ -727,16 +800,18 @@ export function ClipDetailPage({
               />
             </Suspense>
           </section>
-        )}
+        </>}
 
-        {/* Standard clip inspector, below the review workspace only in TFT mode. */}
-        <aside ref={clipInspectorRef} tabIndex={tftReviewLayout ? -1 : undefined}
-          data-testid="clip-inspector"
+        {/* Only an installed TFT Helper uses the two-page dock. */}
+        <aside tabIndex={tftReviewLayout ? 0 : undefined}
+          id={tftReviewLayout ? `${paneIds}-panel-export` : undefined} role={tftReviewLayout ? 'tabpanel' : undefined}
+          aria-labelledby={tftReviewLayout ? `${paneIds}-tab-export` : undefined}
+          hidden={tftReviewLayout && sideView !== 'export'} data-testid="clip-inspector"
           className={tftReviewLayout
-            ? 'min-w-0 shrink-0 scroll-mt-4 grid grid-cols-1 sm:grid-cols-2 @[58rem]/clip-body:grid-cols-1 items-start gap-5 border-t border-white/[0.09] bg-[#0B0E17]/58 p-4 sm:px-5 outline-none'
+            ? 'review-side-page review-export-page min-w-0'
             : `w-[316px] shrink-0 border-l border-white/[0.09] bg-[#0B0E17]/58 backdrop-blur-xl p-4 overflow-y-auto space-y-5 ${isTftPlayback ? 'tft-plain-playback-inspector' : ''}`}>
           {/* Export */}
-          <div className="space-y-2">
+          <div className={tftReviewLayout ? 'review-side-card review-export-actions' : 'space-y-2'}>
             <div className="flex items-center justify-between text-xs font-semibold">
               <h4 className="text-[#CDCECF]">{t('clip.exportSection')}</h4>
               <span className="font-mono-stats text-[#82DBF7]">{formatDuration(exportDuration)}</span>
@@ -748,80 +823,66 @@ export function ClipDetailPage({
                 {t(session.previewSelection ? 'session.previewSelection' : 'session.playAll')}
               </button>
             )}
-            <button
+            {tftReviewLayout ? <div className="review-file-actions">
+              <button type="button" onClick={() => void exportSelection(false)} disabled={!canExport}
+                className="btn-press dpm-gold-cta">
+                <Upload size={15} aria-hidden="true" />{t('clip.saveSelection')}
+              </button>
+              <button type="button" onClick={() => void exportSelection(true)} disabled={!canExport}
+                className="btn-press dpm-glass">
+                <Copy size={15} aria-hidden="true" />{t('clip.copySelection')}
+              </button>
+            </div> : <button
               onClick={() => void exportSelection(true)}
               disabled={!canExport}
               className="btn-press dpm-gold-cta w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Copy className="w-3.5 h-3.5" />
               {t('clip.copySelection')}
-            </button>
-            <div className="grid grid-cols-2 gap-1.5">
+            </button>}
+            <div className={tftReviewLayout ? 'review-discord-row' : 'grid grid-cols-2 gap-1.5'}>
+              {tftReviewLayout && <span className="review-discord-label"><Send size={14} aria-hidden="true" />Discord</span>}
               {[10, 25].map((mb) => (
                 <button key={mb} onClick={() => void exportSelection(false, mb)} disabled={!canExport}
                   className="btn-press dpm-glass flex items-center justify-center gap-1 py-2 px-1 rounded-md hover:bg-white/[0.08] text-xs font-semibold text-white cursor-pointer disabled:opacity-40">
-                  <Send className="w-3.5 h-3.5 text-[#82DBF7] shrink-0" />
-                  {t('clip.discordLimit', { mb })}
+                  {!tftReviewLayout && <Send className="w-3.5 h-3.5 text-[#82DBF7] shrink-0" />}
+                  {tftReviewLayout ? <><span aria-hidden="true">{mb} MB</span><span className="sr-only">{t('clip.discordLimit', { mb })}</span></> : t('clip.discordLimit', { mb })}
                 </button>
               ))}
             </div>
-            <button disabled={!canExport} onClick={() => void exportSelection(false)}
+            {!tftReviewLayout && <button disabled={!canExport} onClick={() => void exportSelection(false)}
               className="btn-press w-full flex items-center justify-center gap-2 py-2 rounded-md border border-emerald-400/40 bg-emerald-400/10 text-xs text-emerald-200 hover:bg-emerald-400/20 cursor-pointer disabled:opacity-40">
               <Scissors className="w-3.5 h-3.5" />
               {t('clip.saveSelection')}
-            </button>
+            </button>}
             {selectionExports.jobs.map((job) => (
               <div key={job.id} className="flex gap-2 justify-between text-[11px] text-[#82DBF7]" role="status">
                 <span className="truncate">{job.label}</span>
                 <span className="shrink-0">{job.percent == null ? t('clip.queued') : job.percent + '%'}</span>
               </div>
             ))}
-            <button ref={recentButton} onClick={toggleRecent} aria-expanded={!!recentPosition}
-              aria-controls={recentPosition ? 'recent-exports' : undefined}
+            <button ref={recentButton} onClick={tftReviewLayout ? () => setInlineRecent(v => !v) : toggleRecent} aria-expanded={recentOpen}
+              aria-controls={recentOpen ? 'recent-exports' : undefined}
               className="flex items-center gap-2 w-full py-1 text-xs font-semibold text-[#CDCECF] hover:text-white cursor-pointer">
-              <ChevronDown size={14} className={recentPosition ? 'rotate-180' : ''} />
+              <ChevronDown size={14} className={recentOpen ? 'rotate-180' : ''} />
               {t('clip.recent')}
               <span className="ml-auto text-[#A6B0F2]">{recentExports.length}</span>
             </button>
-            {recentPosition && createPortal(
+            {tftReviewLayout && inlineRecent && <div id="recent-exports" role="region" aria-label={t('clip.recent')} className="space-y-1">
+              {recentContents()}
+            </div>}
+            {!tftReviewLayout && recentPosition && createPortal(
               <div id="recent-exports" ref={recentMenu} style={recentPosition}
                 role="region" aria-label={t('clip.recent')}
                 className="fixed z-[9000] space-y-1 overflow-y-auto overscroll-contain rounded-lg border border-white/15 bg-[#101420] p-1.5 shadow-2xl">
-                {!recentExports.length && <p className="text-xs text-[#9B9C9E]">{t('clip.emptyRecent')}</p>}
-                {recentExports.map((item) => (
-                  <div key={item.id} className="flex items-center rounded-md bg-white/[0.04] pr-1">
-                    <button type="button" onClick={() => {
-                      setRecentPosition(null);
-                      onOpenClip(item);
-                    }} title={item.title} aria-label={t('clip.openNamed', { title: item.title })}
-                      disabled={deletingId === item.id}
-                      className="flex flex-1 min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 hover:bg-white/[0.08] text-left cursor-pointer">
-                      <span className="flex-1 min-w-0">
-                        <span className="block truncate text-xs text-white">{item.title}</span>
-                        <span className="block truncate text-[10px] text-[#82DBF7]">
-                          {new Date(item.createdAtUtc).toLocaleTimeString(language)} · {formatDuration(item.durationSeconds)} · {formatBytes(item.fileSizeBytes)}
-                        </span>
-                      </span>
-                    </button>
-                    <button type="button" onClick={() => void handleCopyFile(item.id)} disabled={deletingId === item.id}
-                      title={t('clip.copyNamed', { title: item.title })}
-                      className="btn-press shrink-0 rounded-md p-2 text-[#A6B0F2] hover:bg-[#A6B0F2]/15 cursor-pointer disabled:opacity-40">
-                      <Copy size={14} />
-                    </button>
-                    <button type="button" onClick={() => handleDelete(item)} disabled={!!deletingId}
-                      title={t('clip.delete')} aria-label={t('clip.deleteNamed', { title: item.title })}
-                      className="btn-press shrink-0 rounded-md p-2 text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-40">
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                ))}
+                {recentContents()}
               </div>,
               document.body
             )}
           </div>
 
           {/* Match / Technical Metadata */}
-          <div className="border-t border-white/[0.08] pt-4 space-y-2">
+          <div className={tftReviewLayout ? 'review-side-card review-video-info' : 'border-t border-white/[0.08] pt-4 space-y-2'}>
             <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.infoSection')}</h4>
             <div className="dpm-glass rounded-md p-3 grid grid-cols-2 gap-y-1.5 text-xs">
               <span className="text-[#9B9C9E]">{t('clip.game')}</span>
@@ -861,7 +922,7 @@ export function ClipDetailPage({
 
           {/* Stitched Match Highlight Chapters */}
           {!visibleMatchTimeline && chapters.length > 1 && (
-            <div className="border-t border-white/[0.08] pt-4 space-y-2">
+            <div className={tftReviewLayout ? 'review-side-card' : 'border-t border-white/[0.08] pt-4 space-y-2'}>
               <div className="flex items-center justify-between">
                 <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.chapters')}</h4>
                 <span className="text-[11px] font-mono-stats text-[#A6B0F2]">{chapters.length}</span>
