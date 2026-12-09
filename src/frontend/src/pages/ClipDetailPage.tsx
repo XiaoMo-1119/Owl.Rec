@@ -99,7 +99,8 @@ export function ClipDetailPage({
   const [retryTick, setRetryTick] = useState(0);
   const session = useGameSessionPlayback(sessionClips, videoRef, mediaServerBaseUrl, retryTick);
   const mediaClip = session?.clip ?? clip;
-  const tftReviewLayout = tftFeaturesAvailable && clip.gameId === 'tft' && !session;
+  const isTftPlayback = clip.gameId === 'tft';
+  const tftReviewLayout = tftFeaturesAvailable && isTftPlayback && !session;
   const jumpToReviewSection = (target: HTMLElement | null) => {
     const pane = reviewPaneRef.current;
     if (!target || !pane?.contains(target)) return;
@@ -570,15 +571,16 @@ export function ClipDetailPage({
 
       {/* Main Split Content */}
       <div data-testid="clip-playback-layout" data-layout={tftReviewLayout ? 'tft-review' : 'standard'}
-        style={tftReviewLayout ? { containerType: 'size' } : undefined}
-        className={tftReviewLayout ? '@container/clip-body flex-1 min-h-0 overflow-hidden' : 'flex-1 min-h-0 flex overflow-hidden'}>
+        style={isTftPlayback ? { containerType: 'size' } : undefined}
+        className={tftReviewLayout ? '@container/clip-body flex-1 min-h-0 overflow-hidden' :
+          `flex-1 min-h-0 flex overflow-hidden ${isTftPlayback ? '@container/clip-body' : ''}`}>
         <div data-testid={tftReviewLayout ? 'tft-review-dock' : undefined} className={tftReviewLayout
           ? 'tft-review-dock grid h-full min-h-0 grid-cols-1 overflow-hidden @[58rem]/clip-body:grid-cols-[minmax(0,1.75fr)_minmax(21rem,1fr)]'
           : 'contents'}>
         {/* Left Player + Timeline */}
         <div data-testid={tftReviewLayout ? 'tft-review-playback-pane' : undefined} className={tftReviewLayout
           ? 'tft-review-playback-pane min-h-0 min-w-0 overflow-y-auto overscroll-contain px-2.5 py-2 sm:px-3.5'
-          : 'flex-1 min-w-0 p-5 flex flex-col gap-3.5 overflow-y-auto'}>
+          : `flex-1 min-w-0 p-5 flex flex-col gap-3.5 overflow-y-auto ${isTftPlayback ? 'tft-plain-playback-pane' : ''}`}>
           {/* Size the 16:9 player against the actual body, not the app's title/tool bars.
               Leave room for the event markers and keep enough headroom on tall screens. */}
           <div className={tftReviewLayout ? 'mx-auto flex min-w-0 flex-col gap-1.5' : 'contents'}
@@ -586,6 +588,7 @@ export function ClipDetailPage({
               maxWidth: `min(100%, ${videoExpanded ? '' : '44rem, '}calc(var(--tft-review-video-height) * 16 / 9))`,
             } : undefined}>
           <VideoPlayer
+            pinToPlaybackPane={isTftPlayback}
             reviewLayout={tftReviewLayout ? (videoExpanded ? 'expanded' : 'compact') : undefined}
             src={videoSrc}
             microphoneSrc={(mediaClip.metadata?.audioTrackCount ?? 0) >= 2
@@ -619,6 +622,7 @@ export function ClipDetailPage({
             onRemoveMissing={() => handleDelete(mediaClip)}
           />
 
+          <div className={isTftPlayback && isTrimming ? 'isolate' : 'contents'}>
           <EventTimeline
             compact={tftReviewLayout}
             seekDisabled={mediaClip.fileMissing}
@@ -684,6 +688,7 @@ export function ClipDetailPage({
             onSaveTrim={session || canExport ? () => void exportSelection(false) : undefined}
             saveTrimDisabled={!canExport}
           />
+          </div>
 
           {(!tftReviewLayout || isTrimming) && <div className="flex items-center gap-4 text-[11px] text-[#9B9C9E]">
             <span><kbd className="font-mono-stats text-white">Space</kbd> {t('clip.shortcutPlayPause')}</span>
@@ -720,7 +725,7 @@ export function ClipDetailPage({
           data-testid="clip-inspector"
           className={tftReviewLayout
             ? 'min-w-0 shrink-0 scroll-mt-4 grid grid-cols-1 sm:grid-cols-2 @[58rem]/clip-body:grid-cols-1 items-start gap-5 border-t border-white/[0.09] bg-[#0B0E17]/58 p-4 sm:px-5 outline-none'
-            : 'w-[316px] shrink-0 border-l border-white/[0.09] bg-[#0B0E17]/58 backdrop-blur-xl p-4 overflow-y-auto space-y-5'}>
+            : `w-[316px] shrink-0 border-l border-white/[0.09] bg-[#0B0E17]/58 backdrop-blur-xl p-4 overflow-y-auto space-y-5 ${isTftPlayback ? 'tft-plain-playback-inspector' : ''}`}>
           {/* Export */}
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs font-semibold">

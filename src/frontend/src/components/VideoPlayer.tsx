@@ -18,6 +18,7 @@ import { useI18n } from '../i18n';
 
 interface VideoPlayerProps {
   reviewLayout?: 'compact' | 'expanded';
+  pinToPlaybackPane?: boolean;
   src: string;
   microphoneSrc?: string;
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -105,6 +106,7 @@ function ReviewSeekBar({ currentTime, duration, seekDisabled, onSeek }: {
 export function VideoPlayer({
   src,
   reviewLayout,
+  pinToPlaybackPane = false,
   microphoneSrc,
   videoRef,
   duration,
@@ -185,6 +187,7 @@ export function VideoPlayer({
   }, [playing, trackPlaybackBounds, videoRef]);
 
   const showMissingOverlay = fileMissing || mediaError;
+  const compactControlSizing = reviewLayout !== undefined || pinToPlaybackPane;
 
   const safeDuration = Math.max(0.1, duration);
   const pct = Math.min(100, Math.max(0, (currentTime / safeDuration) * 100));
@@ -282,10 +285,10 @@ export function VideoPlayer({
       data-testid="clip-video-player"
       onMouseMove={reviewLayout ? undefined : bumpActivity}
       onMouseLeave={reviewLayout ? undefined : () => playing && setControlsVisible(false)}
-      className={`group/player relative ${reviewLayout
+      className={`group/player ${pinToPlaybackPane ? 'tft-anchored-player' : 'relative'} ${reviewLayout
         ? `@container/player aspect-video w-full min-h-0 shrink-0 mx-auto ${isFullscreen ? '' : reviewLayout === 'compact'
           ? 'max-w-[44rem]' : 'max-w-[min(100%,calc((100dvh-7rem)*1.7778))]'}`
-        : 'flex-1 min-h-[320px]'} rounded-md bg-[#05070D] border border-white/[0.1] overflow-hidden flex items-center justify-center shadow-2xl select-none ${
+        : `flex-1 min-h-[320px] ${pinToPlaybackPane ? '@container/player' : ''}`} rounded-md bg-[#05070D] border border-white/[0.1] overflow-hidden flex items-center justify-center shadow-2xl select-none ${
         isFullscreen ? 'rounded-none border-none' : ''
       }`}
     >
@@ -315,7 +318,7 @@ export function VideoPlayer({
           if (Number.isFinite(d) && d > 0) onLoadedMetadata(d);
         }}
         onTimeUpdate={(e) => onTimeUpdate(e.currentTarget.currentTime)}
-        className={`w-full h-full object-contain cursor-pointer ${isFullscreen ? 'max-h-screen' : reviewLayout ? '' : 'max-h-[calc(100vh-240px)]'}`}
+        className={`w-full h-full object-contain cursor-pointer ${isFullscreen ? 'max-h-screen' : compactControlSizing ? '' : 'max-h-[calc(100vh-240px)]'}`}
       />
       {!fileMissing && microphoneSrc && (
         <audio ref={microphoneRef} src={microphoneSrc} preload="metadata" />
@@ -324,7 +327,7 @@ export function VideoPlayer({
       {showMissingOverlay && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="absolute inset-0 bg-[#06080F]/92 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center z-20"
+          className={`absolute inset-0 bg-[#06080F]/92 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center z-20 ${pinToPlaybackPane ? 'tft-player-media-message' : ''}`}
         >
           <div className="max-w-md w-full rounded-xl dpm-glass-modal neon-edge-bottom neon-edge-bottom--loss p-5 space-y-3">
             <div className="w-11 h-11 mx-auto rounded-full bg-[#F03A38]/15 border border-[#F03A38]/45 flex items-center justify-center text-[#F03A38]">
@@ -408,8 +411,8 @@ export function VideoPlayer({
         </div>}
 
         {/* Bottom Buttons Row */}
-        <div className={`flex items-center justify-between gap-3 text-xs ${reviewLayout ? '@max-[25rem]/player:gap-1.5' : ''}`}>
-          <div className={`flex items-center gap-1.5 ${reviewLayout ? 'min-w-0 @max-[25rem]/player:gap-0.5' : ''}`}>
+        <div className={`flex items-center justify-between gap-3 text-xs ${compactControlSizing ? '@max-[25rem]/player:gap-1.5' : ''}`}>
+          <div className={`flex items-center gap-1.5 ${compactControlSizing ? 'min-w-0 @max-[25rem]/player:gap-0.5' : ''}`}>
             <button
               onClick={onTogglePlayback}
               className="btn-press w-7 h-7 rounded-md bg-white/[0.08] hover:bg-white/[0.15] text-white flex items-center justify-center cursor-pointer"
@@ -449,20 +452,20 @@ export function VideoPlayer({
                 step={0.05}
                 value={muted ? 0 : volume}
                 onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                className={`w-16 accent-[#A6B0F2] cursor-pointer ${reviewLayout ? '@max-[28rem]/player:w-10 @max-[23rem]/player:hidden' : ''}`}
+                className={`w-16 accent-[#A6B0F2] cursor-pointer ${compactControlSizing ? '@max-[28rem]/player:w-10 @max-[23rem]/player:hidden' : ''}`}
               />
               <EditableNumberValue
                 value={Math.round((muted ? 0 : volume) * 100)}
                 min={0}
                 max={100}
                 suffix="%"
-                className={`text-[11px] text-[#82DBF7] w-10 text-right ${reviewLayout ? '@max-[29rem]/player:hidden' : ''}`}
+                className={`text-[11px] text-[#82DBF7] w-10 text-right ${compactControlSizing ? '@max-[29rem]/player:hidden' : ''}`}
                 inputClassName="w-10"
                 onCommit={(pct) => handleVolumeChange(pct / 100)}
               />
             </div>
 
-            <span className={`ml-2 font-mono-stats text-[11px] text-[#E8E8E8] ${reviewLayout ? 'whitespace-nowrap @max-[25rem]/player:ml-0.5 @max-[16rem]/player:hidden' : ''}`}>
+            <span className={`ml-2 font-mono-stats text-[11px] text-[#E8E8E8] ${compactControlSizing ? 'whitespace-nowrap @max-[25rem]/player:ml-0.5 @max-[16rem]/player:hidden' : ''}`}>
               {formatDuration(currentTime)} <span className="text-[#686B6E]">/</span>{' '}
               <span className="text-[#9B9C9E]">{formatDuration(safeDuration)}</span>
             </span>

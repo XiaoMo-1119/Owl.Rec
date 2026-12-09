@@ -1,3 +1,41 @@
+/* Playback tools may scroll, but they must never carry the video/control strip offscreen. */
+.tft-anchored-player {
+  position: relative;
+}
+
+.tft-anchored-player:not(:fullscreen) {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 30;
+}
+
+@container clip-body (max-width: 44rem) {
+  .tft-plain-playback-inspector {
+    inline-size: min(316px, 37cqw);
+  }
+}
+
+@container clip-body (max-height: 25rem) {
+  /* Keep the ordinary TFT controls when the Helper is unavailable. Only reduce the
+     frame's old 320px minimum when the surrounding window cannot fit it. */
+  .tft-plain-playback-pane .tft-anchored-player:not(:fullscreen) {
+    min-block-size: min(320px, max(0px, calc(100cqh - 5rem)));
+  }
+}
+
+@container clip-body (max-height: 22rem) {
+  /* A missing file still needs a reachable retry button in a short video frame. */
+  .tft-player-media-message {
+    justify-content: safe center;
+    overflow-y: auto;
+    padding: 0.5rem;
+  }
+
+  .tft-player-media-message > div {
+    flex-shrink: 0;
+  }
+}
+
 /* In a stacked review, the player is not part of the analysis scroll area. */
 .tft-review-dock {
   grid-template-rows: auto minmax(0, 1fr);
@@ -6,7 +44,7 @@
 
 .tft-review-playback-pane {
   /* Extra transport tools may scroll locally, but reserve room for analysis. */
-  max-block-size: max(8.5rem, calc(100cqh - 6rem));
+  max-block-size: max(9.75rem, calc(100cqh - 6rem));
 }
 
 @container clip-body (min-width: 58rem) {
