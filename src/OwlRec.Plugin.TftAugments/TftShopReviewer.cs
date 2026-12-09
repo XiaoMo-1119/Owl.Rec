@@ -118,6 +118,7 @@ internal static partial class TftShopReviewer
         public double? FirstMatchingVisualOffset { get; init; }
         public bool[]? InitialOccupancy { get; init; }
         public IReadOnlyList<ObservedSlot>? RecoveredDisplaySlots { get; set; }
+        public HashSet<int>? RereadConflicts { get; set; }
         public ObservedSlot?[] Slots { get; } = new ObservedSlot?[5];
         public bool[] Occupied { get; } = new bool[5];
         public byte[][] Signatures { get; } = new byte[5][];
@@ -171,7 +172,8 @@ internal static partial class TftShopReviewer
             champions,
             onPercent,
             ct,
-            collectLuck);
+            collectLuck,
+            ShopRereadBoundaries(clip, includeTriggers: true));
         ct.ThrowIfCancellationRequested();
         await RecoverShopSlotsAsync(clip, ffmpegPath, baseline, engines, championsByLocale, ct);
 
@@ -215,7 +217,8 @@ internal static partial class TftShopReviewer
         IReadOnlyList<TftChampionInfo> allChampions,
         Action<int>? onPercent,
         CancellationToken ct,
-        bool collectLuck)
+        bool collectLuck,
+        IReadOnlyList<double> rereadBoundaries)
     {
         var vf = $"fps={SampleRate},{ShopCropFilter}";
 
@@ -265,6 +268,8 @@ internal static partial class TftShopReviewer
             var frameIndex = 0;
             MutableShopFrame? active = null;
             MutableShopFrame? prevActive = null;
+            InlineShopReread? reread = null;
+            var rereadBudget = new InlineOcrBudget(InlineRereadBudgetLimit);
             int? lastHudGold = null;
             int? lastHudLevel = null;
             int? lastHudXpCur = null;
@@ -282,6 +287,7 @@ internal static partial class TftShopReviewer
                 var read = await ReadExactAsync(stdout, buffer, ct);
                 if (!read)
                 {
+                    reread?.Complete();
                     return frames;
                 }
 
@@ -303,6 +309,8 @@ internal static partial class TftShopReviewer
 
                 if (!IsShopBarLikelyOpen(buffer))
                 {
+                    reread?.Complete();
+                    reread = null;
                     pendingSigs = null;
                     pendingOccupied = null;
                     continue;
@@ -324,6 +332,12 @@ internal static partial class TftShopReviewer
                     pendingSigs = null;
                     pendingOccupied = null;
                     continue;
+                }
+
+                if (reread is not null && !await reread.ObserveAsync(offsetSeconds, buffer, occupied, sigs, rereadBudget, ct))
+                {
+                    reread.Complete();
+                    reread = null;
                 }
 
                 var goldXpSig = SampleGoldXpSignature(buffer);
@@ -582,6 +596,19 @@ internal static partial class TftShopReviewer
                 frames.Add(nextFrame);
                 prevActive = active;
                 active = nextFrame;
+                reread?.Complete();
+                reread = null;
+                if (matchedCount < occupiedCount && shopLocale is { } readLocale &&
+                    championsByLocale.TryGetValue(readLocale, out var readCatalog))
+                {
+                    var end = InlineRereadEnd(offsetSeconds, durationSeconds, rereadBoundaries);
+                    var missingSlots = StillMissingDisplaySlots(nextFrame).ToArray();
+                    if (missingSlots.Length > 0 && end - offsetSeconds >= 2d / SampleRate && rereadBudget.TryStartWindow())
+                    {
+                        var readEngine = engines.First(e => e.Locale == readLocale).Engine;
+                        reread = new(nextFrame, missingSlots, readEngine, readCatalog, buffer, end);
+                    }
+                }
                 if (gold.HasValue) lastHudGold = gold;
                 if (level.HasValue) lastHudLevel = level;
                 if (xp.HasValue)
@@ -660,7 +687,7 @@ internal static partial class TftShopReviewer
                 f.IsXpOnlyUpdate,
                 f.GoldIsFresh,
                 f.XpIsFresh,
-                f.RecoveredDisplaySlots,
+                f.RecoveredDisplaySlots?.Where(slot => f.Occupied[slot.Slot - 1]).ToArray(),
                 f.LastMatchingVisualOffset,
                 f.FirstMatchingVisualOffset))
             .ToList();

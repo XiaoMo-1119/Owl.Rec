@@ -70,6 +70,7 @@ internal static partial class TftShopReviewer
             .Where(t => double.IsFinite(t) && t >= 0 && t < clip.DurationSeconds)
             .Distinct().OrderBy(t => t).ToArray();
         if (boundaries.Length == 0) return;
+        var cuts = ShopRereadBoundaries(clip, includeTriggers: false);
 
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(18));
@@ -87,13 +88,12 @@ internal static partial class TftShopReviewer
 
             // A missing card known to have disappeared is not promoted to a
             // displayed unpurchased card (and is not inferred as a purchase).
-            var missing = Enumerable.Range(0, 5)
-                .Where(s => original[s] && shop.Occupied[s] && shop.Slots[s] is null).ToArray();
+            var missing = StillMissingDisplaySlots(shop).ToArray();
             if (missing.Length == 0) continue;
             var window = PlanRecoveryWindow(shop.OffsetSeconds, clip.DurationSeconds, boundaries,
                 i > 0 ? shops[i - 1].OffsetSeconds : null,
                 i + 1 < shops.Length ? shops[i + 1].OffsetSeconds : null);
-            if (window is not { } search) continue;
+            if (window is not { } search || cuts.Any(cut => cut >= search.Start && cut <= search.End)) continue;
 
             var engine = engines.First(e => e.Locale == locale).Engine;
             attempts++;
@@ -119,8 +119,8 @@ internal static partial class TftShopReviewer
 
                 // Failed/truncated decode leaves the baseline untouched.
                 if (cleanDecode)
-                    shop.RecoveredDisplaySlots = missing.Select(s => evidence[s].ToSlot(s + 1))
-                        .OfType<ObservedSlot>().ToArray();
+                    shop.RecoveredDisplaySlots = (shop.RecoveredDisplaySlots ?? [])
+                        .Concat(missing.Select(s => evidence[s].ToSlot(s + 1)).OfType<ObservedSlot>()).ToArray();
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
@@ -272,6 +272,7 @@ internal static partial class TftShopReviewer
         private TftChampionInfo? _champion;
         private int _matches;
         private bool _conflict;
+        internal bool HasConflict => _conflict;
 
         public void Observe(int nativeFrame, TftChampionInfo? champion)
         {
