@@ -77,6 +77,10 @@ public sealed class TftEventParser
     private double? _lastGameTime;
     private bool _started;
     private bool _ended;
+    private readonly Func<ITftCaptureExtras?>? _extras;
+
+    public TftEventParser() { }
+    internal TftEventParser(Func<ITftCaptureExtras?> extras) => _extras = extras;
 
     private void ResetMatchState()
     {
@@ -729,7 +733,8 @@ public sealed class TftEventParser
         DetectedGameEvent? Emit(int stars, string label, double cooldown)
         {
             var key = $"{stars}star:{unit}";
-            var verified = unitSuffix.Length > 0 && source is not null;
+            var extras = _extras?.Invoke();
+            var verified = extras is not null && unitSuffix.Length > 0 && source is not null;
             if (verified && !AllowHudEvent("owned:" + key, timestampUtc, cooldown)) return null;
             var firstNotification = AllowHudEvent(key, timestampUtc, cooldown);
             // Chat may have appeared first; don't let its cooldown swallow the
@@ -737,7 +742,12 @@ public sealed class TftEventParser
             if (!verified && !firstNotification) return null;
             var ev = new DetectedGameEvent(Id, TimelineEventType.Multikill, label, timestampUtc,
                 SuppressNotification: !firstNotification);
-            if (verified) TftOwnedUpgradeInterop.Write(ev, cleanUnit, stars, source!);
+            try { if (verified) extras!.WriteOwnedUpgrade(ev, cleanUnit, stars, source!); }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"TFT optional upgrade annotation failed: {ex.Message}");
+                if (!firstNotification) return null;
+            }
             return ev;
         }
     }
@@ -773,9 +783,12 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly HttpClient _http = RiotLocalClient.CreateHttpClient();
     private readonly RiotMonitoringTask _monitor = new();
-    private readonly TftAugmentClickTracker _clickTracker = new();
     private readonly ScreenHudOcrScanner _ocr = new(regionCount: 6);
-    private TftEventParser _parser = new();
+    private TftEventParser _parser;
+    private ITftCaptureExtras? _captureExtras;
+    private readonly bool _automaticHighlights;
+    private int _processId;
+    private CancellationToken _captureToken;
     private DateTimeOffset? _matchStartUtc;
     private ClipMetadata? _metadata;
     private MatchResultInfo? _pendingEnd;
@@ -795,16 +808,82 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
 
     private Func<(string RerollKey, string BuyXpKey)>? _shopHotkeyProvider;
 
+    internal TeamfightTacticsIntegration(ITftCaptureExtras? extras = null, bool automaticHighlights = true)
+    {
+        _captureExtras = extras;
+        _automaticHighlights = automaticHighlights;
+        _parser = CreateParser();
+    }
+
+    private ITftCaptureExtras? GetCaptureExtras() => Volatile.Read(ref _captureExtras);
+    internal bool HasCaptureExtras => GetCaptureExtras() is not null;
+    private T? ReadOptional<T>(Func<ITftCaptureExtras, T> read)
+    {
+        if (GetCaptureExtras() is not { } extras) return default;
+        try { return read(extras); }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"TFT optional capture data unavailable: {ex.Message}");
+            return default;
+        }
+    }
+
+    private static async Task DisposeExtrasAsync(ITftCaptureExtras? extras)
+    {
+        if (extras is null) return;
+        try { await extras.DisposeAsync(); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"TFT optional observer teardown failed: {ex.Message}"); }
+    }
+    private TftEventParser CreateParser() => new(GetCaptureExtras);
+
+    internal async Task<bool> TryEnableCaptureExtrasAsync(Func<ITftCaptureExtras?> create, CancellationToken ct)
+    {
+        await _lifecycleGate.WaitAsync(ct);
+        try
+        {
+            if (_disposed || _matchStartUtc.HasValue) return false;
+            if (GetCaptureExtras() is not null) return true;
+            if (create() is not { } extras) return false;
+            try
+            {
+                if (_processId > 0) extras.Start(_processId, CurrentGameTime, _captureToken, _shopHotkeyProvider);
+                Volatile.Write(ref _captureExtras, extras);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                await DisposeExtrasAsync(extras);
+                if (ct.IsCancellationRequested) throw;
+                System.Diagnostics.Debug.WriteLine($"TFT optional observer could not start: {ex.Message}");
+                return false;
+            }
+        }
+        finally { _lifecycleGate.Release(); }
+    }
+
+    internal async Task RemoveCaptureExtrasAsync()
+    {
+        await _lifecycleGate.WaitAsync();
+        try
+        {
+            var extras = Interlocked.Exchange(ref _captureExtras, null);
+            _confirmedStandaloneLink = null;
+            _provisionalStandaloneLink = null;
+            ClearStandaloneEntryEvidence();
+            await DisposeExtrasAsync(extras);
+        }
+        finally { _lifecycleGate.Release(); }
+    }
+
+    private double? CurrentGameTime(DateTimeOffset now) => _matchStartUtc.HasValue ? Elapsed(now) : null;
+
     public string GameId => TftEventParser.Id;
     public MatchResultInfo? LastMatchResult { get; private set; }
     public IReadOnlyList<TftAugmentClickHint> GetClickHints(DateTimeOffset start, double duration,
-        double? chapterOffset, IReadOnlyList<TimelineEvent>? clipEvents) => chapterOffset is { } offset
-        ? TftAugmentClickTracker.MapToChapter(_clickTracker.GetSnapshot(), start, duration, offset)
-        : TftAugmentClickTracker.MapToSingleRange(_clickTracker.GetSnapshot(), start, duration, clipEvents);
+        double? chapterOffset, IReadOnlyList<TimelineEvent>? clipEvents) =>
+        ReadOptional(extras => extras.GetClickHints(start, duration, chapterOffset, clipEvents)) ?? [];
     public IReadOnlyList<TftShopActionHint> GetShopActions(DateTimeOffset start, double duration, double? chapterOffset) =>
-        chapterOffset is { } offset
-            ? TftAugmentClickTracker.MapShopActionsToChapter(_clickTracker.GetShopActionHintsSnapshot(), start, duration, offset)
-            : TftAugmentClickTracker.MapShopActionsToSingleRange(_clickTracker.GetShopActionHintsSnapshot(), start, duration);
+        ReadOptional(extras => extras.GetShopActions(start, duration, chapterOffset)) ?? [];
     public event Action<MatchInfo>? MatchStarted;
     public event Action<MatchResultInfo>? MatchEnded;
     public event Action<DetectedGameEvent>? GameEventDetected;
@@ -826,9 +905,9 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
         {
             if (_disposed) return;
             await StopMonitoringCoreAsync();
-            _parser = new TftEventParser();
+            _parser = CreateParser();
             _ocr.Reset();
-            _clickTracker.Reset();
+            ResetExtras();
             _metadata = null;
             _matchEnded = false;
             _inStandaloneMatch = false;
@@ -841,8 +920,15 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
             var standaloneLog = standaloneClient
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TFT", "Saved", "Logs", "TFT.log")
                 : null;
+            _processId = processId;
+            _captureToken = ct;
+            try { GetCaptureExtras()?.Start(processId, CurrentGameTime, ct, _shopHotkeyProvider); }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"TFT optional observer could not start: {ex.Message}");
+                await DisposeExtrasAsync(Interlocked.Exchange(ref _captureExtras, null));
+            }
             _monitor.Start(token => PollAsync(processId, executablePath, standaloneLog, new RiotLogTail(processId), token), ct);
-            _clickTracker.Start(processId, now => _matchStartUtc.HasValue ? Elapsed(now) : null, ct, _shopHotkeyProvider);
         }
         finally
         {
@@ -871,13 +957,17 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
         }
         finally
         {
-            await _clickTracker.StopAsync();
+            _processId = 0;
+            _captureToken = default;
+            try { if (GetCaptureExtras() is { } extras) await extras.StopAsync(); }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"TFT optional observer could not stop: {ex.Message}");
+                await DisposeExtrasAsync(Interlocked.Exchange(ref _captureExtras, null));
+            }
             _ocr.ReleaseCaptureResources();
-        }
-
-        if (_matchStartUtc.HasValue)
-        {
-            CompleteMatch(_pendingEnd ?? BuildExitResult(DateTimeOffset.UtcNow));
+            if (_matchStartUtc.HasValue)
+                CompleteMatch(_pendingEnd ?? BuildExitResult(DateTimeOffset.UtcNow));
         }
     }
 
@@ -912,18 +1002,14 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
             try
             {
                 var now = DateTimeOffset.UtcNow;
-                if (!_matchEnded && (standaloneLog is null || _inStandaloneMatch))
+                if ((_automaticHighlights || GetCaptureExtras() is not null) && !_matchEnded &&
+                    (standaloneLog is null || _inStandaloneMatch))
                 {
                     var hudRegions = await _ocr.ScanProcessRegionsIndexedAsync(processId, HudRegions, ct);
                     foreach (var (regionIndex, hudText, unchanged) in hudRegions)
                     {
                         if (_matchEnded) break;
-                        var elapsed = _matchStartUtc.HasValue ? Elapsed(now) : _metadata?.MatchDurationSeconds;
-                        foreach (var hudEv in _parser.ParseHudRegion(regionIndex, hudText, now, elapsed,
-                                     isUnchanged: unchanged, requireMatchResultContext: _inStandaloneMatch))
-                        {
-                            EmitDetectedEvent(hudEv);
-                        }
+                        ProcessHudObservation(regionIndex, hudText, now, unchanged);
                     }
                 }
             }
@@ -990,7 +1076,9 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
         if (line.Contains("LogGlobalStatus: UPendingNetGame::TravelCompleted Pending net game travel completed", StringComparison.Ordinal))
             return StandaloneBoundary.EnteredMatch;
 
-        if (line.Contains("LogLoad: LoadMap: /Mode_Bootstrap/Bootstrap", StringComparison.Ordinal) ||
+        if (TftStandaloneLobbyEvidence.ReadLobbyState(line) is TftStandaloneLobbyEvidence.LobbyState.EndOfGameSummary or
+            TftStandaloneLobbyEvidence.LobbyState.SocialMode ||
+            line.Contains("LogLoad: LoadMap: /Mode_Bootstrap/Bootstrap", StringComparison.Ordinal) ||
             (line.Contains("TFT: [Client] TFTLobbySubsystem_", StringComparison.Ordinal) &&
              line.EndsWith(": Successfully left game", StringComparison.Ordinal)))
             return StandaloneBoundary.LeftMatch;
@@ -1028,14 +1116,14 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
                 _confirmedStandaloneLink = null;
                 _provisionalStandaloneLink = null;
                 _lastStandaloneStatsWriteUtc = default;
-                _parser = new TftEventParser();
+                _parser = CreateParser();
                 var startedAt = ReadStandaloneLogTime(line) is { } loggedStart && loggedStart <= now ? loggedStart : now;
                 StartMatch(new MatchInfo(GameId, TftEventParser.Name, $"{TftEventParser.Name} 對局",
                     new ClipMetadata { GameMode = "TFT" }, now, (now - startedAt).TotalSeconds));
                 // With no final stats, keep a numeric lead only for an unambiguous
                 // timestamped live entry. Restoring an already-running game does
                 // not reconstruct this provisional evidence from old log records.
-                if (!_ambiguousStandaloneEntry && _standaloneEntryEvidence is { } log &&
+                if (GetCaptureExtras() is not null && !_ambiguousStandaloneEntry && _standaloneEntryEvidence is { } log &&
                     _activeStandaloneMatch is { HasExplicitLocalSlot: true } active &&
                     active.GameId == log.GameId && active.QueueId == log.QueueId &&
                     ReadStandaloneLogTime(line) is { } enter && enter <= now &&
@@ -1051,7 +1139,12 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
                 if (_matchStartUtc.HasValue)
                 {
                     var endedAt = ReadStandaloneLogTime(line) is { } loggedEnd && loggedEnd <= now ? loggedEnd : now;
-                    CompleteMatch(BuildExitResult(endedAt));
+                    // No confirmed placement available. A verified return/result screen
+                    // still gives Highlights an end marker and a bounded final clip.
+                    var result = BuildExitResult(endedAt);
+                    GameEventDetected?.Invoke(new DetectedGameEvent(GameId, TimelineEventType.MissionEnd,
+                        "對局結束", endedAt, result.Metadata, result.GameTimeSeconds));
+                    CompleteMatch(result);
                 }
                 break;
         }
@@ -1146,8 +1239,9 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
                 // Same live capture: the fresh local result independently confirmed both
                 // numbers and the same local slot. The transient PUUID never leaves here.
                 var setCoreName = RiotLocalClient.Text(stats, "setCoreName");
-                _confirmedStandaloneLink = new TftLocalMatchObservation(startedAt, gameId, match.QueueId,
-                    TftFinalBoardReader.ReadSetNumber(setCoreName));
+                if (GetCaptureExtras() is not null)
+                    _confirmedStandaloneLink = new TftLocalMatchObservation(startedAt, gameId, match.QueueId,
+                        ReadOptional(extras => extras.ReadSetNumber(setCoreName)));
                 if (RiotLocalClient.Integer(player, "partnerGroupId") is > 0 ||
                     RiotLocalClient.Integer(player, "ffaStanding") is not { } rank || rank is < 1 or > 8 ||
                     RiotLocalClient.Number(player, "health") is not { } health) return true;
@@ -1160,7 +1254,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
                     : health <= 0;
                 if (placementIsFinal)
                     EmitDetectedEvent(TftEventParser.CreatePlacementEvent(rank, timestampUtc),
-                        TftFinalBoardReader.Read(player, setCoreName));
+                        ReadOptional(extras => extras.ReadFinalBoard(player, setCoreName)));
                 return true;
             }
 
@@ -1223,6 +1317,15 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
             StartMatch(new MatchInfo(GameId, TftEventParser.Name, $"{TftEventParser.Name} 對局", null, now));
         }
         EmitDetectedEvent(detected);
+    }
+
+    internal void ProcessHudObservation(int regionIndex, string hudText, DateTimeOffset now, bool unchanged = false)
+    {
+        if (_matchEnded) return;
+        var elapsed = _matchStartUtc.HasValue ? Elapsed(now) : _metadata?.MatchDurationSeconds;
+        foreach (var hudEv in _parser.ParseHudRegion(regionIndex, hudText, now, elapsed,
+                     isUnchanged: unchanged, requireMatchResultContext: _inStandaloneMatch))
+            EmitDetectedEvent(hudEv);
     }
 
     private void EmitDetectedEvent(DetectedGameEvent detected, TftFinalBoard? finalBoard = null)
@@ -1327,7 +1430,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
         }
 
         _ocr.Reset();
-        _clickTracker.Reset();
+        ResetExtras();
         _matchEnded = false;
         LastMatchResult = null;
         _metadata = start.Metadata;
@@ -1335,13 +1438,16 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
         MatchStarted?.Invoke(start);
     }
 
+    private void ResetExtras() => _ = ReadOptional(extras => { extras.Reset(); return true; });
+
     private void CompleteMatch(MatchResultInfo end, bool liveClientAlreadyStartedAnotherMatch = false)
     {
         EmitPendingPhaseMarker(_carouselMarker);
         EmitPendingPhaseMarker(_augmentMarker);
         _carouselMarker.Reset();
         _augmentMarker.Reset();
-        if ((_confirmedStandaloneLink ?? _provisionalStandaloneLink) is { } link) end = end with { TftLocalMatch = link };
+        if (GetCaptureExtras() is not null && (_confirmedStandaloneLink ?? _provisionalStandaloneLink) is { } link)
+            end = end with { TftLocalMatch = link };
         _confirmedStandaloneLink = null;
         _provisionalStandaloneLink = null;
         _matchStartUtc = null;
@@ -1422,7 +1528,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
             }
             finally
             {
-                await _clickTracker.DisposeAsync();
+                await DisposeExtrasAsync(Interlocked.Exchange(ref _captureExtras, null));
                 _ocr.Dispose();
                 _http.Dispose();
             }

@@ -24,7 +24,7 @@ public class TftFinalBoardIntegrationTests
     [Fact]
     public async Task FinalStatsCarriesOnlyTheLocalBoardWithIndividualStarsAndEquippedItems()
     {
-        await using var integration = new TeamfightTacticsIntegration();
+        await using var integration = new TeamfightTacticsIntegration(new OwlRec.Plugin.TftAugments.TftOptionalCaptureExtras());
         var utc = DateTimeOffset.UnixEpoch.AddDays(20000);
         var ended = new List<MatchResultInfo>();
         integration.MatchEnded += ended.Add;
@@ -80,7 +80,7 @@ public class TftFinalBoardIntegrationTests
     [InlineData("[{\"championName\":\"DA_18_Veigar\",\"starLevel\":2},{}]")]
     public async Task IncompleteBoardsRemainAbsentWithoutBlockingPlacement(string units)
     {
-        await using var integration = new TeamfightTacticsIntegration();
+        await using var integration = new TeamfightTacticsIntegration(new OwlRec.Plugin.TftAugments.TftOptionalCaptureExtras());
         var utc = DateTimeOffset.UnixEpoch.AddDays(20000);
         integration.ProcessStandaloneLogLine(TeamBuilder, utc);
         integration.ProcessStandaloneLogLine(Entry, utc);

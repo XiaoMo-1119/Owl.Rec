@@ -39,7 +39,7 @@ public sealed class TftLocalMatchCaptureTests
     [InlineData("contradictory-stats-roster", false)]
     public async Task LogOnlyIdentityIsProvisionalOnlyForUnambiguousLiveBoundaries(string scenario, bool expected)
     {
-        await using var integration = new TeamfightTacticsIntegration();
+        await using var integration = new TeamfightTacticsIntegration(new OwlRec.Plugin.TftAugments.TftOptionalCaptureExtras());
         var dtoAt = Start.AddSeconds(scenario == "stale-dto" ? -121 : -10);
         integration.ProcessStandaloneLogLine(Stamp(dtoAt, TeamBuilder), dtoAt);
         if (scenario == "conflicting-dto")
@@ -65,7 +65,7 @@ public sealed class TftLocalMatchCaptureTests
     [InlineData("not-entered")]
     public async Task StandaloneMatchLinkRejectsUncorroboratedIdentity(string variant)
     {
-        await using var integration = new TeamfightTacticsIntegration();
+        await using var integration = new TeamfightTacticsIntegration(new OwlRec.Plugin.TftAugments.TftOptionalCaptureExtras());
         integration.ProcessStandaloneLogLine(variant == "spectating" ? TeamBuilder.Replace("false", "true") : TeamBuilder, Start);
         if (variant != "not-entered") integration.ProcessStandaloneLogLine(Enter, Start);
         var when = variant == "old-stats" ? Start.AddSeconds(-1) : Start.AddMinutes(1);
@@ -80,7 +80,7 @@ public sealed class TftLocalMatchCaptureTests
     [Fact]
     public async Task VerifiedLocalMatchLinksOnlyExactCapturedClipsAndNeverLeaksToClipJson()
     {
-        await using var integration = new TeamfightTacticsIntegration();
+        await using var integration = new TeamfightTacticsIntegration(new OwlRec.Plugin.TftAugments.TftOptionalCaptureExtras());
         var capture = new TftLocalMatchCapture();
         integration.MatchStarted += info => capture.Begin(info.TimestampUtc.AddSeconds(-(info.GameTimeSeconds ?? 0)));
         integration.ProcessStandaloneLogLine(TeamBuilder, Start);

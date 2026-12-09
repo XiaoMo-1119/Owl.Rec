@@ -143,7 +143,6 @@ public sealed class TftPluginBoundaryTests
     }
 
     [Theory]
-    [InlineData("TeamfightTacticsIntegration")]
     [InlineData("TftAugmentClickTracker")]
     [InlineData("TftFinalBoardReader")]
     [InlineData("TftCompMatcher")]
@@ -158,7 +157,19 @@ public sealed class TftPluginBoundaryTests
     }
 
     [Fact]
-    public void GenericRecordingDoesNotWaitForPluginOnlyMatchEvents()
+    public void BasicCaptureObserverLivesInCoreAndEnrichmentLivesInTheHelper()
+    {
+        var host = typeof(OwlRecOrchestrator).Assembly;
+        var plugIn = typeof(OwlRec.Plugin.TftAugments.TftAugmentPluginEntry).Assembly;
+        Assert.Same(host, typeof(TeamfightTacticsIntegration).Assembly);
+        Assert.Null(plugIn.GetType(typeof(TeamfightTacticsIntegration).FullName!));
+        const string extras = "OwlRec.Plugin.TftAugments.TftOptionalCaptureExtras";
+        Assert.Null(host.GetType(extras));
+        Assert.NotNull(plugIn.GetType(extras));
+    }
+
+    [Fact]
+    public void GenericRecordingStartsWithReplayBeforeAnyMatchEvents()
     {
         var profile = new GameProfile { GameId = "tft", RecordingMode = RecordingMode.FullMatch };
         Assert.Equal(RecordingMode.ReplayBufferAndHighlights, OwlRecOrchestrator.ResolveGameLaunchMode(profile));

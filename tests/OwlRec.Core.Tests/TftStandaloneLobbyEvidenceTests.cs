@@ -54,6 +54,28 @@ public sealed class TftStandaloneLobbyEvidenceTests
         Assert.False(log.IsLobby());
     }
 
+    [Fact]
+    public void ModernPreGameAndEndScreensAreNotSocialLobby()
+    {
+        using var log = new Area();
+        const string prefix = "TFT: [Standalone] TFTLobbySubsystem_2147482221: Entering LobbyState[ETFTLobbyState::";
+        log.Append(1, prefix + "SocialMode]");
+        Assert.True(log.IsLobby());
+        log.Append(2, prefix + "Matchmaking]");
+        Assert.False(log.IsLobby());
+        log.Append(3, prefix.Replace("[Standalone]", "[Client]") + "InGame]");
+        log.Append(4, TftStandaloneLobbyEvidence.Bootstrap + "?");
+        Assert.False(log.IsLobby());
+        log.Append(5, prefix + "EndOfGameInterstitial]");
+        log.Append(6, Left);
+        log.Append(7, prefix + "EndOfGameSummary]");
+        Assert.False(log.IsLobby());
+        log.Append(8, prefix + "SocialMode]");
+        Assert.True(log.IsLobby());
+        log.Append(9, TftStandaloneLobbyEvidence.EnteredMatch);
+        Assert.False(log.IsLobby());
+    }
+
     private sealed class Area : IDisposable
     {
         internal string Path { get; } = System.IO.Path.GetTempFileName();

@@ -425,7 +425,6 @@ export interface RecorderStatusSnapshot {
   bufferDurationSeconds: number;
   matchElapsedSeconds: number;
   isManualRecording: boolean;
-  tftAutoCaptureUnavailable?: boolean;
   isSavingReplay?: boolean;
   lastError?: string | null;
   ffmpegReady: boolean;

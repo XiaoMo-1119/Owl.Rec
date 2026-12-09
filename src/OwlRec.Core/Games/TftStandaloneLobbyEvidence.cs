@@ -26,7 +26,15 @@ internal static class TftStandaloneLobbyEvidence
             var processes = Process.GetProcessesByName(ProcessName);
             try
             {
-                if (game is null) return processes.Length == 0;
+                if (game is null)
+                {
+                    if (processes.Length != 0) return false;
+                    // A legacy Riot TFT or LoL game may also exist before the
+                    // detector has assigned its profile. Do not count launchers.
+                    var classicProcesses = Process.GetProcessesByName("League of Legends");
+                    try { return classicProcesses.Length == 0; }
+                    finally { foreach (var candidate in classicProcesses) candidate.Dispose(); }
+                }
                 // Multiple instances can write the shared log; the source would be ambiguous.
                 if (processes.Length != 1 || processes[0].Id != game.ProcessId || processes[0].HasExited) return false;
 
@@ -61,17 +69,29 @@ internal static class TftStandaloneLobbyEvidence
             var start = length > size ? Array.IndexOf(tail, (byte)'\n') + 1 : 0;
             var lines = Encoding.UTF8.GetString(tail, start, tail.Length - start);
             var lobby = false;
+            LobbyState? latestState = null;
             DateTimeOffset? lastBoundary = null;
             foreach (var raw in lines.AsSpan().EnumerateLines())
             {
                 var boundary = ReadBoundary(raw);
-                if (boundary == Boundary.None) continue;
+                var state = ReadLobbyState(raw);
+                if (boundary == Boundary.None && state is null) continue;
                 if (ReadTime(raw) is not { } timestamp || timestamp > now) return false;
                 if (timestamp < processStart) continue;
                 // A backwards clock or mixed concurrent stream is ambiguous.
                 if (timestamp < lastBoundary) return false;
                 lastBoundary = timestamp;
-                lobby = boundary == Boundary.LeftMatch;
+                if (state is { } known)
+                {
+                    latestState = known;
+                    lobby = known == LobbyState.SocialMode;
+                }
+                else
+                {
+                    // New clients can load Bootstrap while the end-of-game UI
+                    // still owns the flow. Once state records exist, wait for SocialMode.
+                    lobby = boundary == Boundary.LeftMatch && (latestState is null or LobbyState.SocialMode);
+                }
             }
 
             return lobby;
@@ -83,25 +103,53 @@ internal static class TftStandaloneLobbyEvidence
     }
 
     internal enum Boundary { None, EnteredMatch, LeftMatch }
+    internal enum LobbyState { Unknown, SocialMode, Matchmaking, InGame, EndOfGameInterstitial, EndOfGameSummary }
+
+    internal static LobbyState? ReadLobbyState(ReadOnlySpan<char> line)
+    {
+        var message = AfterLobbySubsystem(AfterLogPrefix(line));
+        const string prefix = "Entering LobbyState[ETFTLobbyState::";
+        if (!message.StartsWith(prefix, StringComparison.Ordinal) || !message.EndsWith("]", StringComparison.Ordinal)) return null;
+        return message[prefix.Length..^1] switch
+        {
+            "SocialMode" => LobbyState.SocialMode,
+            "Matchmaking" => LobbyState.Matchmaking,
+            "InGame" => LobbyState.InGame,
+            "EndOfGameInterstitial" => LobbyState.EndOfGameInterstitial,
+            "EndOfGameSummary" => LobbyState.EndOfGameSummary,
+            _ => LobbyState.Unknown
+        };
+    }
 
     internal static Boundary ReadBoundary(ReadOnlySpan<char> line)
+    {
+        line = AfterLogPrefix(line);
+        if (line.StartsWith(EnteredMatch, StringComparison.Ordinal)) return Boundary.EnteredMatch;
+        if (line.StartsWith(Bootstrap, StringComparison.Ordinal) &&
+            (line.Length == Bootstrap.Length || line[Bootstrap.Length] is '?' or ' ')) return Boundary.LeftMatch;
+        return AfterLobbySubsystem(line).SequenceEqual("Successfully left game") ? Boundary.LeftMatch : Boundary.None;
+    }
+
+    private static ReadOnlySpan<char> AfterLogPrefix(ReadOnlySpan<char> line)
     {
         if (line.Length > 27 && line[0] == '[' && line[24] == ']' && line[25] == '[')
         {
             var frameEnd = line.Slice(26, Math.Min(10, line.Length - 26)).IndexOf(']');
-            if (frameEnd < 0) return Boundary.None;
+            if (frameEnd < 0) return [];
             line = line[(27 + frameEnd)..].TrimStart();
         }
+        return line;
+    }
 
-        if (line.StartsWith(EnteredMatch, StringComparison.Ordinal)) return Boundary.EnteredMatch;
-        if (line.StartsWith(Bootstrap, StringComparison.Ordinal) &&
-            (line.Length == Bootstrap.Length || line[Bootstrap.Length] is '?' or ' ')) return Boundary.LeftMatch;
-        const string success = ": Successfully left game";
-        if (line.StartsWith(LobbySubsystem, StringComparison.Ordinal) && line.EndsWith(success, StringComparison.Ordinal) &&
-            line.Length > LobbySubsystem.Length + success.Length &&
-            int.TryParse(line[LobbySubsystem.Length..^success.Length], NumberStyles.None, CultureInfo.InvariantCulture, out _))
-            return Boundary.LeftMatch;
-        return Boundary.None;
+    private static ReadOnlySpan<char> AfterLobbySubsystem(ReadOnlySpan<char> line)
+    {
+        const string standalone = "TFT: [Standalone] TFTLobbySubsystem_";
+        var offset = line.StartsWith(LobbySubsystem, StringComparison.Ordinal) ? LobbySubsystem.Length :
+            line.StartsWith(standalone, StringComparison.Ordinal) ? standalone.Length : -1;
+        if (offset < 0) return [];
+        var separator = line[offset..].IndexOf(": ", StringComparison.Ordinal);
+        return separator > 0 && int.TryParse(line.Slice(offset, separator), NumberStyles.None, CultureInfo.InvariantCulture, out _)
+            ? line[(offset + separator + 2)..] : [];
     }
 
     internal static DateTimeOffset? ReadTime(ReadOnlySpan<char> line) =>

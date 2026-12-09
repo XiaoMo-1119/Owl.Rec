@@ -234,7 +234,7 @@ export function GamesPage({
       lowerBase === 'league of legends'
         ? { id: 'lol', name: '英雄聯盟', procs: [baseName], supportsAuto: true }
         : lowerBase === 'tftclient-win64-shipping'
-        ? { id: 'tft', name: '聯盟戰棋', procs: [baseName], supportsAuto: tftFeaturesAvailable }
+        ? { id: 'tft', name: '聯盟戰棋', procs: [baseName], supportsAuto: true }
         : lowerBase === 'valorant-win64-shipping'
         ? { id: 'riot_valorant', name: '特戰英豪 (VALORANT)', procs: [baseName], supportsAuto: true }
         : lowerBase === 'lor'
@@ -399,7 +399,7 @@ export function GamesPage({
       const isPubg = g.gameId === 'pubg';
       const isR6 = g.gameId === 'r6_siege';
       const isDarktide = g.gameId === 'darktide';
-      const supportsAuto = isLol || (isTft && tftFeaturesAvailable) || isVal || isLor || isApex || isOw2 || isCs2 || isPubg || isR6;
+      const supportsAuto = isLol || isTft || isVal || isLor || isApex || isOw2 || isCs2 || isPubg || isR6;
       return {
         gameId: g.gameId,
         displayName: isLol
@@ -662,7 +662,7 @@ export function GamesPage({
         ) : (
         filteredProfiles.map((profile) => {
           const gid = profile.gameId.toLowerCase();
-          const eventItems = (gid !== 'tft' || tftFeaturesAvailable) && Object.hasOwn(EVENT_RULES, gid) ? EVENT_RULES[gid] ?? [] : [];
+          const eventItems = Object.hasOwn(EVENT_RULES, gid) ? EVENT_RULES[gid] ?? [] : [];
           const hasRichEvents = eventItems.length > 0;
           const isHighlighted = highlightedGameId === profile.gameId;
           const neonEdge =
@@ -694,7 +694,7 @@ export function GamesPage({
                       Live Client API :2999
                     </span>
                   )}
-                  {tftFeaturesAvailable && gid === 'tft' && (
+                  {gid === 'tft' && (
                     <span className="px-1.5 py-0.5 rounded bg-[#FFD47D]/15 text-[#FFD47D] border border-[#FFD47D]/30 text-[10px] font-mono-stats font-semibold">
                       Live Client :2999 + HUD OCR
                     </span>
@@ -914,7 +914,7 @@ export function GamesPage({
                 </div>
               )}
 
-              {((tftFeaturesAvailable && gid === 'tft') || gid === 'riot_lor' || gid === 'apex_legends' || gid === 'overwatch2' || gid === 'cs2' || gid === 'pubg' || gid === 'r6_siege') &&
+              {(gid === 'tft' || gid === 'riot_lor' || gid === 'apex_legends' || gid === 'overwatch2' || gid === 'cs2' || gid === 'pubg' || gid === 'r6_siege') &&
                 profile.recordingMode !== 'Disabled' && (
                   <p className="text-[11px] text-[#9B9C9E] flex items-center gap-1.5 pt-1 border-t border-white/[0.06]">
                     <Terminal className="w-3.5 h-3.5 text-[#82DBF7] shrink-0" />

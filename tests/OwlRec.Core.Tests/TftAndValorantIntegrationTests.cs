@@ -409,7 +409,8 @@ public class TftAndValorantIntegrationTests
     [Fact]
     public void TftStarUpgradesRequireTheLocalPlayerOnTheSameLine()
     {
-        var parser = new TftEventParser();
+        var extras = new OwlRec.Plugin.TftAugments.TftOptionalCaptureExtras();
+        var parser = new TftEventParser(() => extras);
         var time = DateTimeOffset.UtcNow;
         const string snapshot = """
             {

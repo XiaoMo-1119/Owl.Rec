@@ -9,7 +9,9 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
 {
     // Older hosts still load this class as an analysis-only plugin. Only hosts
     // that understand the optional live integration factory will invoke it.
-    public IGameIntegration CreateLiveGameIntegration() => new TeamfightTacticsIntegration();
+    public IGameIntegration CreateLiveGameIntegration() => new TeamfightTacticsIntegration(new TftOptionalCaptureExtras());
+
+    public object CreateCaptureExtras() => new TftOptionalCaptureExtras();
 
     // Object keeps the optional method discoverable on legacy hosts without
     // imposing a new type reference on their existing analyzer entry point.

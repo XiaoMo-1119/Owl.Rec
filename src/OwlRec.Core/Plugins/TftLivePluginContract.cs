@@ -3,7 +3,8 @@ using OwlRec.Core.Models;
 
 namespace OwlRec.Core.Plugins;
 
-// Native monitoring is an optional capability, not a requirement for existing analysis-only DLLs.
+// Keep the legacy live factory contract for compatible add-ons. The Core
+// recorder does not require a plug-in to monitor match boundaries or save highlights.
 public interface ITftLiveGameIntegration : IGameIntegration
 {
     MatchResultInfo? LastMatchResult { get; }

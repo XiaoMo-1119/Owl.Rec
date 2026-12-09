@@ -72,11 +72,6 @@ export function TitleBar({
             <span className="text-[#9B9C9E]">{t('title.idle')}</span>
           )}
         </div>
-        {status.tftAutoCaptureUnavailable && (
-          <span className="text-[11px] text-amber-300" title={t('title.tftAutoCaptureHelp')} role="status">
-            {t('title.tftAutoCaptureUnavailable')}
-          </span>
-        )}
       </div>
 
       {/* Center Drag Spacer */}
