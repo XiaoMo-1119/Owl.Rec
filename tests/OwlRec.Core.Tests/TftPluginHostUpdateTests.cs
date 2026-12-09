@@ -49,8 +49,10 @@ public sealed class TftPluginHostUpdateTests
         var processStart = DateTimeOffset.Parse("2026-12-09T08:00:00Z");
         var checkAt = processStart.AddMinutes(4);
         var log = Path.Combine(area.Paths.DataRoot, "synthetic-TFT.log");
-        await using var host = area.CreateHost(area.Catalog(http), game => game is null ||
-            TftStandaloneLobbyEvidence.HasLobbyBoundary(log, processStart, checkAt));
+        var instance = new TftStandaloneLobbyEvidence.ClientInstance(1234, processStart.UtcTicks);
+        var observedInstance = instance;
+        await using var host = new OwlRecOrchestrator(area.Paths, area.Catalog(http),
+            observeTftRefreshPhase: _ => new(TftStandaloneLobbyEvidence.ReadRefreshPhase(log, processStart, checkAt), observedInstance));
         var lobby = new ActiveGameProcess(new GameProfile
         {
             GameId = "tft", RecordingMode = RecordingMode.ReplayBufferAndHighlights
@@ -70,16 +72,20 @@ public sealed class TftPluginHostUpdateTests
             File.AppendAllText(log, TftStandaloneLobbyEvidenceTests.Stamp(processStart.AddMinutes(2), TftStandaloneLobbyEvidence.EnteredMatch));
         releaseDownload.SetResult();
 
-        Assert.Equal(entersDuringDownload ? "waitingForIdle" : "hostCompatible", (await update).State);
+        Assert.Equal(entersDuringDownload ? "restartTftRequired" : "hostCompatible", (await update).State);
         Assert.Equal(!entersDuringDownload, host.TftPluginFeaturesAvailable);
-        Assert.True(File.Exists(area.CachedModule));
+        Assert.Equal(!entersDuringDownload, File.Exists(area.CachedModule));
         if (entersDuringDownload)
         {
             var count = feed.Requests.Count;
             File.AppendAllText(log, TftStandaloneLobbyEvidenceTests.Stamp(processStart.AddMinutes(3), TftStandaloneLobbyEvidence.Bootstrap));
+            Assert.Equal("restartTftRequired", (await host.CheckTftReviewToolUpdateAsync()).State);
+            Assert.False(host.TftPluginFeaturesAvailable);
+            Assert.Equal(count, feed.Requests.Count);
+            observedInstance = instance with { StartedUtcTicks = processStart.AddMinutes(3).UtcTicks };
             Assert.Equal("hostCompatible", (await host.CheckTftReviewToolUpdateAsync()).State);
             Assert.True(host.TftPluginFeaturesAvailable);
-            Assert.Equal(count, feed.Requests.Count); // Previously staged, verified pair is reused.
+            Assert.True(File.Exists(area.CachedModule));
         }
         var requests = feed.Requests.Count;
         Assert.Equal("hostCompatible", (await host.CheckTftReviewToolUpdateAsync()).State);
@@ -150,7 +156,7 @@ public sealed class TftPluginHostUpdateTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task HostUpgradeWhileTftRunsAutomaticallyRepairsAfterSameProcessReturnsToLobby(bool detectorAssigned)
+    public async Task UnknownTftTransitionAutomaticallyRepairsAfterSameProcessReturnsToLobby(bool detectorAssigned)
     {
         using var area = new TestArea(UserReportedTarget);
         area.WritePreviousInstall(version: UserReportedPrevious);
@@ -178,7 +184,6 @@ public sealed class TftPluginHostUpdateTests
         Assert.Null((await waiting.WaitAsync(TimeSpan.FromSeconds(6))).InstalledVersion);
         Assert.False(host.TftPluginFeaturesAvailable);
         Assert.Empty(feed.Requests);
-        File.AppendAllText(log, TftStandaloneLobbyEvidenceTests.Stamp(at.AddSeconds(47), TftStandaloneLobbyEvidence.EnteredMatch));
         Assert.Equal("waitingForIdle", (await host.CheckTftReviewToolUpdateAsync()).State);
         File.AppendAllText(log, TftStandaloneLobbyEvidenceTests.Stamp(at.AddMinutes(3), state + "EndOfGameSummary]"));
         Assert.Equal("waitingForIdle", (await host.CheckTftReviewToolUpdateAsync()).State);
@@ -194,6 +199,92 @@ public sealed class TftPluginHostUpdateTests
         Assert.Contains($"\"{UserReportedPrevious}\"", File.ReadAllText(area.Paths.TftAugmentPluginManifestPath));
         var exactEndpoint = Feed + "hosts/" + UserReportedTarget + "/";
         Assert.Equal(new[] { exactEndpoint + "manifest.json", exactEndpoint + Path.GetFileName(area.CachedModule) }, feed.Requests);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task KnownActiveMatchDeferralSurvivesOwlRestartAndSameTftLobbyUntilNewClient(bool clientCloses)
+    {
+        using var area = new TestArea(UserReportedTarget);
+        area.WritePreviousInstall(version: UserReportedPrevious);
+        new SettingsStore(area.Paths).Save(new AppSettings
+        {
+            AutoDetectFullscreenGames = false, GameProfiles = [], OutputDirectory = area.Paths.DataRoot,
+            TftAugmentReviewEnabled = false,
+        });
+        using var feed = new ModuleFeed(archive: true, archiveVersion: UserReportedTarget);
+        using var http = new HttpClient(feed);
+        var instance = new TftStandaloneLobbyEvidence.ClientInstance(1234, DateTimeOffset.UtcNow.AddMinutes(-5).UtcTicks);
+        var log = Path.Combine(area.Paths.DataRoot, "restart-token-TFT.log");
+        var start = new DateTimeOffset(instance.StartedUtcTicks, TimeSpan.Zero);
+        var current = new TftStandaloneLobbyEvidence.RefreshObservation(TftStandaloneLobbyEvidence.RefreshPhase.ActiveMatch, instance);
+        var observationLock = new object();
+        TftStandaloneLobbyEvidence.RefreshObservation Observe(ActiveGameProcess? _) { lock (observationLock) return current; }
+        void Set(TftStandaloneLobbyEvidence.RefreshObservation value) { lock (observationLock) current = value; }
+
+        var originalCatalog = area.Catalog(http);
+        await using (var host = new OwlRecOrchestrator(area.Paths, originalCatalog, observeTftRefreshPhase: Observe))
+        {
+            var waiting = WatchForHostStatus(host, "restartTftRequired");
+            await host.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal("restartTftRequired", (await waiting.WaitAsync(TimeSpan.FromSeconds(6))).State);
+            Assert.Equal(instance, originalCatalog.ReadClientRestartDeferral());
+            Assert.Empty(feed.Requests);
+            var repeats = 0;
+            host.TftReviewToolUpdateStatusChanged += status => { if (status.State == "restartTftRequired") Interlocked.Increment(ref repeats); };
+            Assert.Equal("restartTftRequired", (await host.CheckTftReviewToolUpdateAsync()).State);
+            Assert.Equal(0, repeats);
+        }
+
+        // Same PID/start is still the same TFT process even though the match ended
+        // and Owl.Rec was restarted. Nothing is installed or loaded behind it.
+        File.WriteAllText(log, TftStandaloneLobbyEvidenceTests.Stamp(start.AddMinutes(2), TftStandaloneLobbyEvidence.Bootstrap));
+        Set(new(TftStandaloneLobbyEvidence.ReadRefreshPhase(log, start, start.AddMinutes(5)), instance));
+        var restarted = area.Catalog(http);
+        await using var nextHost = new OwlRecOrchestrator(area.Paths, restarted, observeTftRefreshPhase: Observe);
+        var waitingNext = WatchForHostStatus(nextHost, "restartTftRequired");
+        var ready = WatchForHostStatus(nextHost, "hostCompatible");
+        await nextHost.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("restartTftRequired", (await waitingNext.WaitAsync(TimeSpan.FromSeconds(6))).State);
+        Assert.False(File.Exists(area.CachedModule));
+        Assert.Empty(feed.Requests);
+        Assert.False(nextHost.TftPluginFeaturesAvailable);
+
+        // Reused PID is still a new identity once its kernel start timestamp differs.
+        Set(clientCloses ? new(TftStandaloneLobbyEvidence.RefreshPhase.Closed)
+            : new(TftStandaloneLobbyEvidence.RefreshPhase.Lobby, instance with { StartedUtcTicks = start.AddMinutes(4).UtcTicks }));
+        Assert.Equal(UserReportedTarget, (await ready.WaitAsync(TimeSpan.FromSeconds(8))).InstalledVersion);
+        Assert.True(nextHost.TftPluginFeaturesAvailable);
+        Assert.False(nextHost.CurrentSettings.TftAugmentReviewEnabled);
+        Assert.Null(restarted.ReadClientRestartDeferral());
+        Assert.Equal(PluginBytes, File.ReadAllBytes(area.CachedModule));
+        Assert.Contains($"\"{UserReportedPrevious}\"", File.ReadAllText(area.Paths.TftAugmentPluginManifestPath));
+    }
+
+    [Fact]
+    public async Task ClosingTftDuringTheDeferredStatusPublicationStillWakesTheAutomaticRepairQuickly()
+    {
+        using var area = new TestArea(UserReportedTarget);
+        area.WritePreviousInstall(version: UserReportedPrevious);
+        new SettingsStore(area.Paths).Save(new AppSettings { AutoDetectFullscreenGames = false, GameProfiles = [],
+            OutputDirectory = area.Paths.DataRoot });
+        using var feed = new ModuleFeed(archive: true, archiveVersion: UserReportedTarget);
+        using var http = new HttpClient(feed);
+        var finished = 0;
+        var active = new TftStandaloneLobbyEvidence.ClientInstance(1234, DateTimeOffset.UtcNow.AddMinutes(-5).UtcTicks);
+        await using var host = new OwlRecOrchestrator(area.Paths, area.Catalog(http), observeTftRefreshPhase: _ =>
+            Volatile.Read(ref finished) == 0 ? new(TftStandaloneLobbyEvidence.RefreshPhase.ActiveMatch, active)
+                : new(TftStandaloneLobbyEvidence.RefreshPhase.Closed));
+        host.TftReviewToolUpdateStatusChanged += status =>
+        {
+            if (status.State == "restartTftRequired") Volatile.Write(ref finished, 1);
+        };
+        var ready = WatchForHostStatus(host, "hostCompatible");
+        await host.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(UserReportedTarget, (await ready.WaitAsync(TimeSpan.FromSeconds(15))).InstalledVersion);
+        Assert.Equal(1, Volatile.Read(ref finished));
+        Assert.True(host.TftPluginFeaturesAvailable);
     }
 
     [Fact]

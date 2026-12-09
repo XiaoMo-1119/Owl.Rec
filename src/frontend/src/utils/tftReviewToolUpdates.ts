@@ -2,7 +2,7 @@ import type { TftReviewToolUpdateState, TftReviewToolUpdateStatus } from '../typ
 
 const states = new Set<TftReviewToolUpdateState>([
   'idle', 'notInstalled', 'checking', 'upToDate', 'available', 'installing',
-  'restartRequired', 'hostUpdateRequired', 'hostCompatible', 'repairRequired', 'waitingForIdle', 'captureUnavailable', 'standardLaunchRequired', 'unavailable', 'error',
+  'restartRequired', 'hostUpdateRequired', 'hostCompatible', 'repairRequired', 'waitingForIdle', 'restartTftRequired', 'captureUnavailable', 'standardLaunchRequired', 'unavailable', 'error',
 ]);
 
 export function isTftReviewToolUpdateBusy(state?: TftReviewToolUpdateState) {
@@ -54,7 +54,7 @@ export function createTftReviewToolUpdates(
     },
     async invoke(action: 'check' | 'apply') {
       if (!active || pending || status?.state === 'notInstalled'
-        || status?.state === 'restartRequired' || isTftReviewToolUpdateBusy(status?.state)
+        || (status?.state === 'restartRequired' || status?.state === 'restartTftRequired') || isTftReviewToolUpdateBusy(status?.state)
         || (action === 'apply' && status?.state !== 'available')) return;
       pending = true;
       ++generation;

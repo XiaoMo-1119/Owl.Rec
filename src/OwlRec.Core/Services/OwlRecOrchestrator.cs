@@ -32,7 +32,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private readonly SqliteClipRepository _clipRepo;
     private readonly TftAugmentCatalog _tftAugmentCatalog;
     private readonly TftReviewToolUpdater _tftReviewToolUpdater;
-    private readonly Func<ActiveGameProcess?, bool> _tftHostRefreshProcessIdle;
+    private readonly Func<ActiveGameProcess?, TftStandaloneLobbyEvidence.RefreshObservation> _observeTftRefreshPhase;
+    private TftStandaloneLobbyEvidence.ClientInstance? _pendingTftClientRestart;
+    private const string TftClientRestartRequired = "restartTftRequired";
     private TftReviewToolUpdater.TrustedModule? _startupReviewToolModule;
     private Task? _tftUpdateCheckTask;
     private DateTimeOffset _nextTftReviewToolCheckUtc;
@@ -199,7 +201,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public OwlRecOrchestrator(AppPaths paths) : this(paths, null) { }
 
     internal OwlRecOrchestrator(AppPaths paths, TftAugmentCatalog? tftAugmentCatalog,
-        TftReviewToolUpdater? reviewToolUpdater = null, Func<ActiveGameProcess?, bool>? tftHostRefreshProcessIdle = null)
+        TftReviewToolUpdater? reviewToolUpdater = null, Func<ActiveGameProcess?, bool>? tftHostRefreshProcessIdle = null,
+        Func<ActiveGameProcess?, TftStandaloneLobbyEvidence.RefreshObservation>? observeTftRefreshPhase = null)
     {
         _paths = paths;
         _paths.EnsureDirectories();
@@ -210,7 +213,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         _tftAugmentCatalog = tftAugmentCatalog ??
             new TftAugmentCatalog(_paths.TftAugmentCatalogPath, _paths.LegacyTftAugmentCatalogPath, _paths.TftCacheDir);
         _tftReviewToolUpdater = reviewToolUpdater ?? new TftReviewToolUpdater(_tftAugmentCatalog, AppContext.BaseDirectory);
-        _tftHostRefreshProcessIdle = tftHostRefreshProcessIdle ?? TftStandaloneLobbyEvidence.IsRefreshIdle;
+        _observeTftRefreshPhase = observeTftRefreshPhase ?? (tftHostRefreshProcessIdle is null
+            ? TftStandaloneLobbyEvidence.ObserveRefreshPhase
+            : game => tftHostRefreshProcessIdle(game) ? new(TftStandaloneLobbyEvidence.RefreshPhase.Lobby) : default);
+        _pendingTftClientRestart = _tftAugmentCatalog.ReadClientRestartDeferral();
         _tftReviewToolUpdater.Changed += status => TftReviewToolUpdateStatusChanged?.Invoke(VisibleTftUpdateStatus(status));
         _quotaCleaner = new StorageQuotaCleaner(_clipRepo);
         _ffmpegProvisioner = new FfmpegProvisioner(_paths);
@@ -3658,6 +3664,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 _tftAugmentCatalog.RemoveCachedPluginModules();
             }
             _startupReviewToolModule = null;
+            Volatile.Write(ref _pendingTftClientRestart, null);
             _tftReviewToolUpdater.ClearAfterRemoval();
             _tftAugmentCatalog.RemoveLegacyFiles();
         }
@@ -4213,14 +4220,22 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     {
         if (!TftAugmentCatalogInstalled) return new("notInstalled", null, null);
         if (TftPluginFeaturesAvailable) return status;
-        var unavailable = status.State is "checking" or "waitingForIdle" or "error" or "unavailable" or "standardLaunchRequired"
-            ? status.State
-            : TryGetTftHostRefreshScope(out _) ? "repairRequired" : "waitingForIdle";
+        var blocker = GetTftHostRefreshBlocker(out _);
+        var unavailable = blocker == TftClientRestartRequired ? blocker
+            : status.State is "checking" or "waitingForIdle" or "error" or "unavailable" or "standardLaunchRequired"
+                ? status.State
+                : blocker ?? "repairRequired";
         return new(unavailable, null, null);
     }
 
-    private TftReviewToolUpdateStatus ReportTftHostStatus(string state) =>
-        VisibleTftUpdateStatus(_tftReviewToolUpdater.ReportHostStatus(state));
+    private TftReviewToolUpdateStatus ReportTftHostStatus(string state)
+    {
+        // The refresh loop rechecks every few seconds. Do not repeatedly notify
+        // the UI about the same outstanding in-match restart.
+        var previous = _tftReviewToolUpdater.Status;
+        return VisibleTftUpdateStatus(state == TftClientRestartRequired && previous.State == state
+            ? previous : _tftReviewToolUpdater.ReportHostStatus(state));
+    }
 
     public TftReviewToolUpdateStatus GetTftReviewToolUpdateStatus()
     {
@@ -4267,15 +4282,31 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
-    private bool TryGetTftHostRefreshScope(out ActiveGameProcess? game)
+    private bool TryGetTftHostRefreshScope(out ActiveGameProcess? game) => GetTftHostRefreshBlocker(out game) is null;
+
+    private string? GetTftHostRefreshBlocker(out ActiveGameProcess? game, bool deferActiveRepair = false)
     {
         game = _currentGame;
-        if (IsTftReviewPausedByActiveMatch || Volatile.Read(ref _replayOrBookmarkPending) != 0 ||
-            _pendingModePromptGame is not null) return false;
-        if (_gameDetector.CurrentGame is { } detected && detected.ProcessId != game?.ProcessId) return false;
-        if (game is not null && (!IsTftGame(game.Profile.GameId) ||
-            !game.ProcessName.Equals(TftStandaloneLobbyEvidence.ProcessName, StringComparison.OrdinalIgnoreCase))) return false;
-        return _tftHostRefreshProcessIdle(game);
+        if (_gameDetector.CurrentGame is { } detected && detected.ProcessId != game?.ProcessId ||
+            game is not null && (!IsTftGame(game.Profile.GameId) ||
+                !game.ProcessName.Equals(TftStandaloneLobbyEvidence.ProcessName, StringComparison.OrdinalIgnoreCase)))
+            return "waitingForIdle";
+
+        var observation = _observeTftRefreshPhase(game);
+        if (!TftPluginFeaturesAvailable && observation.Client is { } client && _tftAugmentCatalog.ShouldRefreshInstalledModule)
+        {
+            var pending = Volatile.Read(ref _pendingTftClientRestart);
+            if (client == pending) return TftClientRestartRequired;
+            if (deferActiveRepair && observation.Phase == TftStandaloneLobbyEvidence.RefreshPhase.ActiveMatch)
+            {
+                Volatile.Write(ref _pendingTftClientRestart, client);
+                _tftAugmentCatalog.StoreClientRestartDeferral(client);
+                return TftClientRestartRequired;
+            }
+        }
+
+        return observation.Idle && !IsTftReviewPausedByActiveMatch && Volatile.Read(ref _replayOrBookmarkPending) == 0 &&
+            _pendingModePromptGame is null ? null : "waitingForIdle";
     }
 
     internal Task<TftReviewToolUpdateStatus> RefreshInstalledTftPluginAsync(CancellationToken shutdown)
@@ -4287,9 +4318,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             return _tftPluginRefreshTask = Task.Run(async () =>
             {
                 var result = await RefreshInstalledTftPluginCoreAsync(shutdown);
-                // A blocked recording/game/package gate is not a network failure.
-                // Re-check it promptly without hammering the download feed on errors.
-                if (result.State == "waitingForIdle")
+                // The TFT client can close between the blocker report and its UI
+                // projection. Use the recorded decision as well as the visible
+                // state so this race cannot skip the prompt idle retry.
+                if (result.State is "waitingForIdle" or TftClientRestartRequired ||
+                    _tftReviewToolUpdater.Status.State is "waitingForIdle" or TftClientRestartRequired)
                     lock (_tftPluginRefreshSync) _nextTftPluginRefreshUtc = DateTimeOffset.UtcNow.Add(TftPluginIdleRecheck);
                 return result;
             }, CancellationToken.None);
@@ -4304,12 +4337,16 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             var packageAvailable = ObserveActiveTftPackage();
             if (packageAvailable && !NeedsInstalledTftCaptureExtras())
                 return ReportTftHostStatus("hostCompatible");
-            if (!TryGetTftHostRefreshScope(out _)) return ReportTftHostStatus("waitingForIdle");
+            if (GetTftHostRefreshBlocker(out _, deferActiveRepair: !packageAvailable) is { } blocker)
+                return ReportTftHostStatus(blocker);
             if (!packageAvailable && _tftAugmentCatalog.ShouldRefreshInstalledModule)
             {
                 ReportTftHostStatus("checking");
-                if (!await _tftAugmentCatalog.RefreshInstalledModuleAsync(shutdown))
-                    return ReportTftHostStatus("error");
+                string? publicationBlocker = null;
+                if (!await _tftAugmentCatalog.RefreshInstalledModuleAsync(shutdown,
+                    () => (publicationBlocker = GetTftHostRefreshBlocker(out _, deferActiveRepair: true)) is null))
+                    return ReportTftHostStatus(publicationBlocker ??
+                        GetTftHostRefreshBlocker(out _, deferActiveRepair: true) ?? "error");
             }
 
             // Downloads and disk staging never hold recording or install controls.
@@ -4322,12 +4359,17 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 try
                 {
                     // The game may have entered or left a match during the file download.
-                    if (!TryGetTftHostRefreshScope(out var lobby))
-                        return ReportTftHostStatus("waitingForIdle");
+                    if (GetTftHostRefreshBlocker(out var lobby, deferActiveRepair: !packageAvailable) is { } activationBlocker)
+                        return ReportTftHostStatus(activationBlocker);
                     if (Volatile.Read(ref _tftPluginLifetime) is not null && !ObserveActiveTftPackage())
                         await DeactivateTftPluginAsync();
                     ActivateInstalledTftPlugin();
-                    if (TftPluginFeaturesAvailable) _tftAugmentCatalog.MarkHostRefreshActivated();
+                    if (TftPluginFeaturesAvailable)
+                    {
+                        _tftAugmentCatalog.MarkHostRefreshActivated();
+                        _tftAugmentCatalog.ClearClientRestartDeferral();
+                        Volatile.Write(ref _pendingTftClientRestart, null);
+                    }
                     if (lobby is not null && TftPluginFeaturesAvailable && NeedsInstalledTftCaptureExtras() &&
                         _activeIntegration is TeamfightTacticsIntegration capture &&
                         !await capture.TryEnableCaptureExtrasAsync(CreateTftCaptureExtras, shutdown))

@@ -107,3 +107,18 @@ test('network failures can be retried and closing Settings discards in-flight re
   controller.receive(status('available', '2.10.4'));
   assert.equal(changes.length, observed);
 });
+
+test('a truly deferred TFT-client update shows its own restart state and cannot be manually applied', async () => {
+  const network = deferred();
+  const { controller, calls, state } = harness(undefined, () => network.promise);
+  const checking = controller.invoke('check');
+  controller.receive(status('restartTftRequired'));
+  network.resolve(status('waitingForIdle'));
+  await checking;
+  assert.equal(state(), 'restartTftRequired');
+  await controller.invoke('check');
+  await controller.invoke('apply');
+  assert.deepEqual(calls, ['check']);
+  controller.receive(status('hostCompatible'));
+  assert.equal(state(), 'hostCompatible');
+});

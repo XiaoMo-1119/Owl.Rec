@@ -105,6 +105,25 @@ try {
       }
     }
   }
+  for (const [language, notice] of [
+    ['zh-TW', '打完後請關閉再開啟聯盟戰棋'],
+    ['zh-CN', '打完后请退出再打开云顶之弈'],
+    ['en', 'After the match, close and reopen Teamfight Tactics'],
+  ]) {
+    await resize(760);
+    await load('tft-settings-fixture.html?' + new URLSearchParams({language, plugin:'outdated', update:'restartTftRequired'}),
+      '[...document.querySelectorAll("[role=status]")].some(node=>node.textContent.includes(' + JSON.stringify(notice) + '))');
+    const control = "document.querySelector('[data-testid=tft-review-tool-update]')";
+    assert.equal(await js(control + '.disabled'), true);
+    assert.equal(await js("JSON.parse(document.documentElement.dataset.requests ?? '[]').some(method=>method.endsWith('check-update') || method.endsWith('apply-update'))"), false);
+  }
+  await load('tft-settings-fixture.html?language=en&plugin=outdated&update=waitingForIdle&check=hostCompatible',
+    'document.body.innerText.includes("when the game or recording is idle")');
+  const updateControl = "document.querySelector('[data-testid=tft-review-tool-update]')";
+  assert.equal(await js(updateControl + '.disabled'), false);
+  await js(updateControl + '.click()');
+  await until(() => js('document.body.innerText.includes("compatible with this version of Owl.Rec")'), 'compatible after idle');
+  console.log('PASS: only a verified in-match deferral asks for TFT restart; Settings localizes the notice and ordinary idle repair remains available.');
   console.log('PASS: Addons navigation and Plugins page in three languages; adjacent mode/dot/time across five widths and all four recording modes.');
 } finally {
   socket?.close();
