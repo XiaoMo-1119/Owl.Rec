@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Scissors } from 'lucide-react';
 import { formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
@@ -8,6 +7,7 @@ import { formatEventLabel } from '../utils/eventLabels';
 import { matchEventTime, segmentAt, type MatchSegment, type MatchTimeline } from '../utils/matchTimeline';
 import type { ReplayMarker } from './tftAugmentReplayEvents';
 import { EventIcon, getEventVisual, leagueMultikillCount } from './EventIcon';
+import { TftDirectEventRail } from './TftDirectEventRail';
 
 interface EventTimelineProps {
   compact?: boolean;
@@ -84,11 +84,7 @@ export function EventTimeline({
   const [instantTooltip, setInstantTooltip] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [activeClusterId, setActiveClusterId] = useState<string | null>(null);
   const detailsId = useId();
-  const clusterId = useId();
-  const clusterPopupRef = useRef<HTMLDivElement>(null);
-  const activeClusterButton = useRef<HTMLButtonElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const scrubCleanupRef = useRef<(() => void) | null>(null);
   const trimDragCleanupRef = useRef<(() => void) | null>(null);
@@ -137,94 +133,6 @@ export function EventTimeline({
     ? markers.filter(({ time }) => Number.isFinite(time) && time >= 0 && time <= timelineTotal)
       .sort((a, b) => a.time - b.time)
     : [], [compact, trimEnabled, markers, timelineTotal]);
-  // A group lands on a real event (first round start, confirmed augment pick,
-  // then the earliest other event). Place its picker to the side with room, and combine
-  // groups again when that choice would otherwise overlap another hit target.
-  const compactMarkerGroups = useMemo(() => {
-    type Marker = typeof markers[number];
-    type Group = { items: Marker[]; primary: Marker; left: number; right: number; pickerLeft: boolean };
-    if (trackWidth <= 0) return [];
-    const priority = (event: ReplayMarker) => getEventVisual(event.eventType, event.label, gameId).kind === 'stage'
-      ? 2 : event.augment?.kind === 'selected' ? 1 : 0;
-    const groups: Group[] = [];
-    const layout = (items: Marker[], primary: Marker): Group => {
-      const x = primary.time / timelineTotal * trackWidth;
-      const pickerLeft = items.length > 1 && trackWidth - x < 26;
-      return { items, primary, pickerLeft,
-        left: x - (pickerLeft ? 38 : 14), right: x + (items.length > 1 && !pickerLeft ? 38 : 14) };
-    };
-    for (const marker of compactMarkers) {
-      let group = layout([marker], marker);
-      while (groups.length && group.left < groups[groups.length - 1].right + 2) {
-        const previous = groups.pop()!;
-        const primary = priority(previous.primary.event) >= priority(group.primary.event) ? previous.primary : group.primary;
-        previous.items.push(...group.items);
-        group = layout(previous.items, primary);
-      }
-      groups.push(group);
-    }
-    return groups;
-  }, [compactMarkers, gameId, timelineTotal, trackWidth]);
-  const activeCluster = seekDisabled ? undefined : compactMarkerGroups.find(group =>
-    group.items.length > 1 && group.primary.event.id === activeClusterId);
-  const clusterStart = activeCluster?.primary.event.id;
-  useLayoutEffect(() => {
-    const popup = clusterPopupRef.current;
-    const track = trackRef.current;
-    const trigger = activeClusterButton.current;
-    if (!clusterStart || !popup || !track || !trigger) return;
-    const position = () => {
-      const anchor = trigger.getBoundingClientRect();
-      const lane = track.getBoundingClientRect();
-      const scrollport = track.closest('.tft-review-player-tools')?.getBoundingClientRect();
-      if (scrollport && (anchor.bottom <= scrollport.top || anchor.top >= scrollport.bottom)) {
-        setActiveClusterId(null);
-        return;
-      }
-      const gap = 6;
-      const width = Math.max(1, Math.min(320, lane.width, window.innerWidth - 2 * gap));
-      const left = Math.max(gap, lane.left, Math.min(anchor.left + (anchor.width - width) / 2, lane.right - width));
-      const above = anchor.top - 2 * gap;
-      const below = window.innerHeight - anchor.bottom - 2 * gap;
-      const useAbove = above >= Math.min(132, below);
-      popup.style.width = `${width}px`;
-      popup.style.left = `${Math.min(left, window.innerWidth - width - gap)}px`;
-      popup.style.top = useAbove ? '' : `${anchor.bottom + gap}px`;
-      popup.style.bottom = useAbove ? `${window.innerHeight - anchor.top + gap}px` : '';
-      popup.style.maxHeight = `${Math.max(1, useAbove ? above : below)}px`;
-      popup.style.visibility = 'visible';
-    };
-    position();
-    const observer = new ResizeObserver(position);
-    observer.observe(track);
-    window.addEventListener('resize', position);
-    window.addEventListener('scroll', position, true);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', position);
-      window.removeEventListener('scroll', position, true);
-    };
-  }, [clusterStart]);
-  useEffect(() => {
-    if (!clusterStart) {
-      setActiveClusterId(null);
-      activeClusterButton.current = null;
-      return;
-    }
-    clusterPopupRef.current?.querySelector('button')?.focus({ preventScroll: true });
-    const dismissOutside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !clusterPopupRef.current?.contains(event.target) &&
-          !activeClusterButton.current?.contains(event.target)) setActiveClusterId(null);
-    };
-    document.addEventListener('pointerdown', dismissOutside, true);
-    return () => document.removeEventListener('pointerdown', dismissOutside, true);
-  }, [clusterStart]);
-
-  const dismissCluster = (restoreFocus: boolean) => {
-    setActiveClusterId(null);
-    if (restoreFocus) activeClusterButton.current?.focus({ preventScroll: true });
-  };
-
   const seekTimeline = (seconds: number) => {
     if (!matchTimeline) {
       onSeek(seconds);
@@ -386,17 +294,6 @@ export function EventTimeline({
   if (compact && !trimEnabled) {
     const hasSegments = showChapterShortcuts && chapters.length > 1;
     const control = 'inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-[#CBD3E2] hover:bg-white/[0.08] hover:text-white focus-visible:outline focus-visible:outline-[#82DBF7] cursor-pointer';
-    const groupTimes = (start: number, end: number) => formatDuration(start) === formatDuration(end)
-      ? formatDuration(start) : `${formatDuration(start)}–${formatDuration(end)}`;
-    const eventTitle = (event: ReplayMarker) => event.augment?.kind === 'selected'
-      ? t('clip.eventAugmentPicked', { stage: event.augment.stage, name: event.augment.name ?? '' })
-      : event.augment?.kind === 'offered' ? t('clip.eventAugmentOffered', { stage: event.augment.stage })
-      : formatEventLabel(event.label, language, gameId);
-    const eventTimeLabel = ({ event, time }: typeof markers[number]) => {
-      const videoClock = `${t('clip.eventVideoTime')} ${formatDuration(time)}`;
-      return event.gameTimeSeconds != null && Number.isFinite(event.gameTimeSeconds)
-        ? `${videoClock} · ${t('clip.matchLabel')} ${formatDuration(event.gameTimeSeconds)}` : videoClock;
-    };
     const selectEvent = ({ event, time }: typeof markers[number]) => {
       if (seekDisabled) return;
       if (onSelectCompactEvent) onSelectCompactEvent(event);
@@ -404,82 +301,11 @@ export function EventTimeline({
     };
     return (
       <section aria-label={t('clip.timelineEvents')} data-testid="tft-replay-timeline"
-        className="relative rounded-lg bg-[#0E1420] py-1"
-        onKeyDown={e => {
-          if (e.key !== 'Escape' || !activeCluster) return;
-          e.preventDefault();
-          e.stopPropagation();
-          dismissCluster(true);
-        }}>
+        className="relative rounded-lg bg-[#0E1420] py-1">
         {/* Match the player's horizontal inset: frame and overlay borders + inset + padding. */}
         <div ref={trackRef} className="mx-[calc(2px+0.375rem+0.5rem)]">
-          {compactMarkerGroups.length > 0 && <div data-testid="tft-replay-event-lane" className="relative h-7">
-            {compactMarkerGroups.map(group => {
-              const { items, primary, pickerLeft } = group;
-              const { event, time } = primary;
-              const grouped = items.length > 1;
-              const expanded = activeCluster === group;
-              const visual = getEventVisual(event.eventType, event.label, gameId);
-              const stage = visual.kind === 'stage' && event.label.match(/\b[1-8]-[1-7]\b/)?.[0];
-              const label = `${t('clip.eventJump', { name: eventTitle(event) })} · ${eventTimeLabel(primary)}`;
-              const pickerLabel = `${t('clip.eventChoose', { n: items.length })} · ${t('clip.eventVideoTime')} ${groupTimes(items[0].time, items[items.length - 1].time)}`;
-              return <div key={event.id} style={{ left: `${toPercent(time)}%` }} className="absolute top-0 w-7 -translate-x-1/2">
-                <button type="button" aria-label={label} title={label} disabled={seekDisabled}
-                  data-event-jump={event.id}
-                  onClick={() => {
-                    dismissCluster(false);
-                    selectEvent(primary);
-                  }}
-                  className="group relative grid h-7 w-full cursor-pointer place-items-start justify-items-center rounded pt-1 focus-visible:z-20 focus-visible:outline focus-visible:outline-[#82DBF7] disabled:cursor-default disabled:opacity-45">
-                  <span aria-hidden="true" className={`grid size-4 place-items-center rounded-md border ring-1 ring-[#0C111B] group-enabled:group-hover:brightness-125 ${visual.bgClass} ${visual.borderClass} ${visual.textClass}`}>
-                    <EventIcon eventType={event.eventType} label={event.label} gameId={gameId} size={10} />
-                  </span>
-                  {stage && <span aria-hidden="true" data-testid="tft-replay-stage-label"
-                    className="pointer-events-none absolute top-[20px] whitespace-nowrap font-mono-stats text-[9px] font-semibold leading-none text-[#B7C4F2]">{stage}</span>}
-                </button>
-                {grouped && <button type="button" aria-label={pickerLabel} title={pickerLabel} disabled={seekDisabled}
-                  data-event-cluster={event.id} aria-expanded={expanded} aria-controls={expanded ? clusterId : undefined}
-                  onClick={e => {
-                    if (expanded) dismissCluster(false);
-                    else {
-                      activeClusterButton.current = e.currentTarget;
-                      setActiveClusterId(event.id);
-                    }
-                  }}
-                  className={`group absolute top-0 grid h-7 w-6 cursor-pointer place-items-start justify-items-center rounded pt-1 focus-visible:outline focus-visible:outline-[#82DBF7] disabled:cursor-default disabled:opacity-45 ${pickerLeft ? 'right-full' : 'left-full'}`}>
-                  <span aria-hidden="true" className={`inline-flex h-4 w-6 items-center justify-center rounded border bg-[#142436] text-[9px] font-semibold leading-none text-[#D2EFFC] font-mono-stats ${expanded ? 'border-[#8ACDE9]' : 'border-[#3E6B86] group-hover:border-[#8ACDE9]'}`}>
-                    <span className="truncate">{items.length > 99 ? '99+' : items.length}</span><ChevronDown className="size-2.5 shrink-0" />
-                  </span>
-                </button>}
-              </div>;
-            })}
-            {activeCluster && createPortal(<div ref={clusterPopupRef} id={clusterId} role="group" aria-label={t('clip.timelineEvents')}
-              data-testid="tft-replay-event-details"
-              className="invisible fixed z-[80] overflow-y-auto overscroll-contain rounded-md border border-[#42526D] bg-[#121B2A] p-2 shadow-[0_8px_20px_#0006]">
-              <div className="mb-1 flex items-center justify-between gap-1 text-[10px] text-[#BBC8DE]">
-                <span className="min-w-0 font-medium">{t('clip.timelineEvents')} ({activeCluster.items.length})</span>
-                <span className="shrink-0 font-mono-stats">{t('clip.eventVideoTime')} {groupTimes(activeCluster.items[0].time, activeCluster.items[activeCluster.items.length - 1].time)}</span>
-              </div>
-              <div className="flex max-h-28 flex-wrap gap-1 overflow-y-auto p-0.5">
-                {activeCluster.items.map(marker => {
-                  const { event, time } = marker;
-                  const visual = getEventVisual(event.eventType, event.label, gameId);
-                  const label = eventTitle(event);
-                  const accessibleLabel = `${t('clip.eventJump', { name: label })} · ${eventTimeLabel(marker)}`;
-                  return <button key={event.id} type="button" aria-label={accessibleLabel} title={accessibleLabel}
-                    data-event-choice={event.id}
-                    onClick={() => { selectEvent(marker); dismissCluster(true); }}
-                    className={`${control} max-w-full gap-1 rounded border border-[#3A4861] bg-[#1A2638] focus-visible:-outline-offset-1`}>
-                    <span aria-hidden="true" className={`shrink-0 ${visual.textClass}`}>
-                      <EventIcon eventType={event.eventType} label={event.label} gameId={gameId} size={11} />
-                    </span>
-                    <span className="min-w-0 truncate">{label}</span>
-                    <span className="shrink-0 font-mono-stats text-[#AEDCEC]">{formatDuration(time)}</span>
-                  </button>;
-                })}
-              </div>
-            </div>, document.body)}
-          </div>}
+          <TftDirectEventRail markers={compactMarkers} width={trackWidth} duration={timelineTotal} currentTime={currentTime}
+            gameId={gameId} disabled={seekDisabled} onSelect={selectEvent} />
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 sm:px-3">
           <div className="mr-auto flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] text-[#AAB6CA]">

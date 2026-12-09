@@ -211,14 +211,14 @@ export function ClipDetailPage({
     const recorded = map(clip.events).filter(({ event, sourceOffset }) => !hasNearbyRecordedAugmentOffer(event, sourceOffset, reviewed));
     const mapped = [...recorded, ...map(reviewed)];
     return {
-      events: mapped.map(({ event }) => event),
+      events: mapped.map(({ event, sourceOffset }) => ({ ...event, sourceOffsetSeconds: sourceOffset })),
       sourceOffsets: new Map(mapped.map(({ event, sourceOffset }) => [event.id, sourceOffset])),
     };
   }, [tftReviewLayout, trimEnabled, replaySlices, clip.events, timelineMarkers, recordedTimelineOffset]);
   const sourceTimelineEvents = session?.events ?? (visibleMatchTimeline ? clip.events : reel?.events ?? clip.events);
-  const timelineEvents = useMemo(() => clip.gameId === 'tft'
-    ? withoutDuplicateTftStages<ReplayMarker>(tftReplayEvents?.events ?? sourceTimelineEvents)
-    : sourceTimelineEvents, [clip.gameId, sourceTimelineEvents, tftReplayEvents]);
+  const timelineEvents = useMemo(() => tftReplayEvents?.events ?? (clip.gameId === 'tft'
+    ? withoutDuplicateTftStages<ReplayMarker>(sourceTimelineEvents) : sourceTimelineEvents),
+  [clip.gameId, sourceTimelineEvents, tftReplayEvents]);
   const activeSlice = activeSegment?.slices[playbackSliceRef.current] ?? activeSegment?.slices[0];
   const playerDuration = session?.playerDuration ?? activeSegment?.duration ?? duration;
   const playerTime = session?.playerTime ?? (activeSlice
