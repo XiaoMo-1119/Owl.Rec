@@ -5,6 +5,15 @@ namespace OwlRec.Core.Games;
 
 internal static class TftTraitPresentation
 {
+    internal static IReadOnlyList<TftFinalTrait> WithoutSiteDescriptions(IReadOnlyList<TftFinalTrait> rows) =>
+        rows.Any(row => row.Description is not null || row.DescriptionSource is not null ||
+            row.DescriptionLocale is not null || row.DescriptionVersion is not null)
+            ? rows.Select(row => row with
+            {
+                Description = null, DescriptionSource = null, DescriptionLocale = null, DescriptionVersion = null
+            }).ToArray()
+            : rows;
+
     internal static IReadOnlyList<TftFinalTrait> WithCatalogBreakpoints(IReadOnlyList<TftFinalTrait> rows,
         IReadOnlyList<TftTraitCatalogItem> catalog, string? appLanguage)
     {

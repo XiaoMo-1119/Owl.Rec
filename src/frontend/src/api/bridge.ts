@@ -13,7 +13,7 @@ import type {
   ReleaseChangelogEntry,
   TftAugmentReview,
   TftAugmentReviewProgress,
-  TftFinalTrait, TftLibraryTraits,
+  TftLibraryTraits,
   TftReviewToolUpdateStatus,
   StorageMigrationResult,
   UpdateCheckResult,
@@ -270,7 +270,6 @@ export const api = {
   getTftAugmentReview: (clipId: string) => bridge.invoke<TftAugmentReview | null>('tft-augments:review', { clipId }),
   requestTftBoardArt: (clipId: string) => bridge.invoke<boolean>('tft-augments:requestBoardArt', { clipId }),
   getTftLibraryTraits: (clipIds: string[]) => bridge.invoke<TftLibraryTraits | null>('tft-augments:libraryTraits', { clipIds }),
-  getTftLibraryTraitDetails: (clipId: string) => bridge.invoke<TftFinalTrait[] | null>('tft-augments:libraryTraitDetails', { clipId }),
   reanalyzeTftComps: (clipId: string) =>
     bridge.invoke<'ready' | 'noEvidence' | 'busy' | 'pluginUpdateRequired' | 'featureDisabled' | 'duringMatch'>('tft-augments:reanalyzeComps', { clipId }),
   reanalyzeTftAugmentReview: (

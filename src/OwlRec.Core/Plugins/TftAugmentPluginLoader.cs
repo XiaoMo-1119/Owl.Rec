@@ -124,9 +124,6 @@ internal sealed class TftAugmentPluginLoader
     internal static ITftCaptureExtras? TryCreateCaptureExtras(ITftAugmentAnalyzer analyzer)
         => TryCreateOptionalCapability<ITftCaptureExtras>(analyzer, "CreateCaptureExtras");
 
-    internal static ITftTraitDescriptionProvider? TryCreateTraitDescriptions(ITftAugmentAnalyzer analyzer)
-        => TryCreateOptionalCapability<ITftTraitDescriptionProvider>(analyzer, "CreateTraitDescriptionProvider");
-
     private static T? TryCreateOptionalCapability<T>(ITftAugmentAnalyzer analyzer, string factoryName) where T : class
     {
         try

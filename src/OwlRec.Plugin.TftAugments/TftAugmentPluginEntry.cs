@@ -17,8 +17,6 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
     // imposing a new type reference on their existing analyzer entry point.
     public object CreateCompositionAnalysis() => new TftPluginCompAnalysis();
 
-    public object CreateTraitDescriptionProvider() => new TftTraitDescriptionProvider();
-
     // Plugin DLLs update independently. A host without the optional property can
     // still run the plugin and receive OCR-visible traits, with no new ABI reference.
     private static readonly System.Reflection.PropertyInfo? TraitOverflowProperty =
