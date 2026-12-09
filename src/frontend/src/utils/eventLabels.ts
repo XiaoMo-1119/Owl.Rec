@@ -9,7 +9,7 @@ const INTERNAL_ENTITY_RE =
   /(?:^(?:Turret|Minion|SRU|HA_AP|TFT\d*|Barracks|Inhibitor|Inhib|Nexus|OrderTurret|ChaosTurret|Cherry|Strawberry|Kiwi|NPC|Monster|Creep)_|(?:_L\d+_P\d+|_\d{5,}))/i;
 const TFT_AUGMENT_STAGE = /^增幅裝置 \((Stage (?:2-1|3-2|4-2))\)$/;
 
-export function withoutDuplicateTftStages(events: TimelineEvent[]): TimelineEvent[] {
+export function withoutDuplicateTftStages<T extends Pick<TimelineEvent, 'eventType' | 'label' | 'offsetSeconds'>>(events: T[]): T[] {
   const augmentOffsets = new Map<string, number[]>();
   for (const event of events) {
     if (event.eventType !== 'Objective') continue;

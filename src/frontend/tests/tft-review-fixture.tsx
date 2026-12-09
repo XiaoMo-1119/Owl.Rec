@@ -115,6 +115,20 @@ if (testExport) {
   review.rounds = [];
   if (clip.metadata) clip.metadata.encoderUsed = 'hevc_nvenc';
 }
+if (gameId === 'tft' && params.has('augmentTimeline')) {
+  clip.events = clip.events.filter(event => event.id !== 'near-stage-three');
+  clip.events.push({ id: 'raw-2-1-augment', clipId: clip.id, eventType: 'Objective', label: '增幅裝置 (Stage 2-1)',
+    offsetSeconds: 1.25, gameTimeSeconds: 61.25, timestampUtc: clip.createdAtUtc });
+  const choice = (name: string, offsetSeconds: number) => ({ name, offsetSeconds });
+  review.rounds = [
+    { stage: '2-1', offsetSeconds: 1, selected: choice('Silver Fixture', 2.2),
+      slots: [{ slot: 1, initial: choice('Silver Fixture', 1.4), replacements: [] }] },
+    { stage: '3-2', offsetSeconds: 8.2, selected: choice('Golden Fixture', 12.6),
+      slots: [{ slot: 1, initial: choice('Golden Fixture', 10.1), replacements: [] }] },
+    { stage: '4-2', offsetSeconds: 15, selected: choice('No Recorded Pick', 5.5),
+      slots: [{ slot: 1, initial: choice('Valid Late Offer', 15.1), replacements: [] }] },
+  ];
+}
 const recentSample: ClipRecord = { ...clip, id: 'synthetic-export', title: '02:04 · Export fixture', durationSeconds: 124 };
 const fixtureBoard = clip.metadata?.tftFinalBoard;
 if (fixtureBoard && boardVariant === 'single') fixtureBoard.units = fixtureBoard.units.slice(0, 1);

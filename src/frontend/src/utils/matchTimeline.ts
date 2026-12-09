@@ -1,4 +1,5 @@
 import type { ClipRecord, HighlightChapter, TimelineEvent } from '../types/models';
+import type { ReplayMarker } from '../components/tftAugmentReplayEvents';
 
 export interface MatchSlice {
   segmentId?: string;
@@ -104,7 +105,9 @@ export function segmentAt(timeline: MatchTimeline, gameTime: number) {
     timeline.segments.find((segment) => gameTime === segment.gameEnd);
 }
 
-export function matchEventTime(timeline: MatchTimeline, event: TimelineEvent) {
+type EventClock = Pick<TimelineEvent, 'offsetSeconds' | 'gameTimeSeconds'>;
+
+export function matchEventTime(timeline: MatchTimeline, event: EventClock) {
   if (event.gameTimeSeconds != null && segmentAt(timeline, event.gameTimeSeconds)) return event.gameTimeSeconds;
   const slice = timeline.sourceSlices.find((part) => event.offsetSeconds >= part.videoStart && event.offsetSeconds <= part.videoEnd);
   return slice ? gameTimeAt(slice, event.offsetSeconds) : undefined;
@@ -142,7 +145,7 @@ export function buildHighlightReel(timeline: MatchTimeline, events: TimelineEven
 /** TFT's clickable rail uses only recorded frames, even when the stored game
  * clock and physical offset disagree. A slice end is exclusive: its synthetic
  * reel position may already refer to the start of the next recorded round. */
-export function mapTftReplayEvents(slices: readonly MatchSlice[], events: readonly TimelineEvent[]) {
+export function mapTftReplayEvents<T extends EventClock>(slices: readonly MatchSlice[], events: readonly T[]) {
   return events.flatMap(event => {
     const matchTime = event.gameTimeSeconds;
     const slice = matchTime == null
@@ -160,6 +163,13 @@ export function mapTftReplayEvents(slices: readonly MatchSlice[], events: readon
       },
     }];
   });
+}
+
+export function hasNearbyRecordedAugmentOffer(event: ReplayMarker, sourceOffset: number, recorded: readonly ReplayMarker[]) {
+  if (event.eventType !== 'Objective') return false;
+  const stage = event.label.match(/^增幅裝置 \(Stage (2-1|3-2|4-2)\)$/)?.[1];
+  return stage != null && recorded.some(offer => offer.augment?.kind === 'offered' && offer.augment.stage === stage &&
+    Math.abs(offer.offsetSeconds - sourceOffset) <= 2);
 }
 
 export interface VideoRange {
