@@ -5,6 +5,31 @@ namespace OwlRec.Core.Tests;
 
 public sealed class DarktideLogParserTests
 {
+    [Theory]
+    [InlineData("veteran", "veteran")]
+    [InlineData("zealot", "zealot")]
+    [InlineData("psyker", "psyker")]
+    [InlineData("ogryn", "ogryn")]
+    [InlineData("adamant", "adamant")]
+    [InlineData("broker", "broker")]
+    [InlineData("cryptic", "cryptic")]
+    [InlineData("dauntless", "dauntless")]
+    [InlineData("Skitarii", "cryptic")]
+    [InlineData("Skitarius", "cryptic")]
+    [InlineData("skitarii_alpha_primus", "cryptic")]
+    [InlineData("hive_scum", "broker")]
+    [InlineData("Arbitrator", "adamant")]
+    [InlineData("Sisters-Novitiate", "dauntless")]
+    [InlineData("unknown", null)]
+    public void ReadsCanonicalArchetypeFromSelectedProfile(string supplied, string? expected)
+    {
+        const string own = "b01f3648-e1b2-43ee-9131-15bc0adc2139";
+        const string teammate = "a494cdd5-917d-456f-a1e1-317c04ffbe54";
+        var roster = $"{{ archetype = \"ogryn\", character_id = \"{teammate}\" }}" +
+                     $"{{ character_id = \"{own}\", archetype = \"{supplied}\" }}";
+        Assert.Equal(expected, DarktideLocalCharacter.FindArchetype(roster, own));
+    }
+
     [Fact]
     public void ResolvesOnlyTheSelectedLocalCharactersClass()
     {
