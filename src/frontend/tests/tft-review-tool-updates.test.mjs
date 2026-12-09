@@ -2,14 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createTftReviewToolUpdates } from '../src/utils/tftReviewToolUpdates.ts';
 
-const status = (state, availableVersion = null) => ({ state, installedVersion: '2.10.3', availableVersion });
+const status = (state, availableVersion = null) => ({
+  state, installedVersion: '2.10.17', availableVersion, hostVersion:'2.10.17',
+  compatibleHostVersion: '2.10.17', installedSource: 'hostPinned', independentUpdatesSupported:true,
+});
 const deferred = () => {
   let resolve;
   const promise = new Promise(r => { resolve = r; });
   return { promise, resolve };
 };
 
-function harness(read = async () => status('idle'), check = async () => status('available', '2.10.4'), apply = async () => status('restartRequired', '2.10.4')) {
+function harness(read = async () => status('idle'), check = async () => status('available', '1.0.0-beta'), apply = async () => status('restartRequired', '1.0.0-beta')) {
   const calls = [];
   const changes = [];
   const trace = (name, run) => async () => { calls.push(name); return run(); };
@@ -21,7 +24,7 @@ test('opening Settings reads local status; neither a cold start nor an available
   const { controller, calls, state } = harness();
   await controller.readCached();
   assert.equal(state(), 'idle');
-  controller.receive(status('available', '2.10.4'));
+  controller.receive(status('available', '1.0.0-beta'));
   assert.equal(state(), 'available');
   assert.deepEqual(calls, ['cache']);
 });
@@ -55,8 +58,8 @@ test('late cached and check replies never overwrite newer pushed states', async 
   await loading;
   assert.equal(state(), 'upToDate');
   const checking = controller.invoke('check');
-  controller.receive(status('hostUpdateRequired', '2.10.4'));
-  network.resolve(status('available', '2.10.4'));
+  controller.receive({ ...status('hostUpdateRequired', '1.0.0-beta'), compatibleHostVersion:'2.10.18' });
+  network.resolve(status('available', '1.0.0-beta'));
   await checking;
   assert.equal(state(), 'hostUpdateRequired');
 });
@@ -104,7 +107,7 @@ test('network failures can be retried and closing Settings discards in-flight re
   const observed = changes.length;
   controller.close();
   await checking;
-  controller.receive(status('available', '2.10.4'));
+  controller.receive(status('available', '1.0.0-beta'));
   assert.equal(changes.length, observed);
 });
 
@@ -121,4 +124,29 @@ test('a truly deferred TFT-client update shows its own restart state and cannot 
   assert.deepEqual(calls, ['check']);
   controller.receive(status('hostCompatible'));
   assert.equal(state(), 'hostCompatible');
+});
+
+test('Check cannot offer Apply for a different exact host or without an enabled signed channel', async () => {
+  const replies = [
+    { ...status('available', '1.0.0-beta'), compatibleHostVersion:'2.10.18' },
+    { ...status('available', '1.0.0-beta'), independentUpdatesSupported:false },
+    { state:'available', availableVersion:'1.0.0-beta' },
+    status('available', '1.0.0-beta.01'),
+  ];
+  const { controller, calls, state } = harness(undefined, async () => replies.shift());
+  for (let i = 0; i < 4; i++) {
+    await controller.invoke('check');
+    assert.equal(state(), 'unavailable');
+    await controller.invoke('apply');
+  }
+  assert.deepEqual(calls, ['check','check','check','check']);
+});
+
+test('the active Helper beta version and staged version never overwrite host identity', async () => {
+  const { controller, changes } = harness();
+  controller.receive({ ...status('restartRequired', '1.0.0-beta.1'), installedSource:'signed', installedVersion:'1.0.0-beta' });
+  assert.deepEqual(changes.at(-1), {
+    state:'restartRequired', installedVersion:'1.0.0-beta', availableVersion:'1.0.0-beta.1',
+    hostVersion:'2.10.17', compatibleHostVersion:'2.10.17', installedSource:'signed', independentUpdatesSupported:true,
+  });
 });

@@ -4,7 +4,7 @@ using System.Text;
 
 namespace OwlRec.Core.Games;
 
-// Only a compatibility-repair guard for a Helper the user already installed.
+// Only an update/repair safety guard for a Helper the user already installed.
 // This never reads live state, outcomes, player info or game data for features.
 internal static class TftStandaloneLobbyEvidence
 {

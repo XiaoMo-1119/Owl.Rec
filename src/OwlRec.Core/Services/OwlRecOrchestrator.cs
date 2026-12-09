@@ -265,7 +265,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
-        _startupReviewToolModule = _tftReviewToolUpdater.SelectStartupModule();
+        _startupReviewToolModule = _tftReviewToolUpdater.SelectStartupModule(() => GetSignedTftUpdateBlocker() is null);
 
         ActivateInstalledTftPlugin(allowPendingHostRefresh: false);
         var localPrograms = Path.Combine(
@@ -4240,7 +4240,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             : status.State is "checking" or "waitingForIdle" or "error" or "unavailable" or "standardLaunchRequired"
                 ? status.State
                 : blocker ?? "repairRequired";
-        return new(unavailable, null, null);
+        return status with { State = unavailable, InstalledVersion = null, InstalledSource = null,
+            AvailableVersion = null, CompatibleHostVersion = null };
     }
 
     private TftReviewToolUpdateStatus ReportTftHostStatus(string state)
@@ -4265,23 +4266,32 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             return await RefreshInstalledTftPluginAsync(shutdown);
         // No production signer is provisioned in ordinary builds. A verified
         // working Helper is still compatible; don't claim we queried that feed.
-        return _tftReviewToolUpdater.CanCheckAutomatically ? VisibleTftUpdateStatus(await _tftReviewToolUpdater.CheckAsync(shutdown)) :
-            ReportTftHostStatus("hostCompatible");
+        if (!_tftReviewToolUpdater.CanCheckAutomatically) return ReportTftHostStatus("hostCompatible");
+        if (_tftReviewToolUpdater.Status is { State: "restartRequired" } staged) return staged;
+        if (GetSignedTftUpdateBlocker() is { } blocker) return ReportTftHostStatus(blocker);
+        return VisibleTftUpdateStatus(await _tftReviewToolUpdater.CheckAsync(shutdown));
     }
 
     public async Task<TftReviewToolUpdateStatus> ApplyTftReviewToolUpdateAsync() =>
         ObserveActiveTftPackage(verifyBytes: true)
-            ? VisibleTftUpdateStatus(await _tftReviewToolUpdater.ApplyAsync(_tftPackageGate, _tickCts?.Token ?? CancellationToken.None))
+            ? VisibleTftUpdateStatus(await _tftReviewToolUpdater.ApplyAsync(_opGate, _tftPackageGate,
+                GetSignedTftUpdateBlocker, _tickCts?.Token ?? CancellationToken.None))
             : VisibleTftUpdateStatus(_tftReviewToolUpdater.Status);
+
+    // Shares the closed/verified-lobby and recorder guard of host repair, but
+    // does not set that channel's TFT-client restart marker. A signed package
+    // is only ever selected by a new Owl.Rec process.
+    private string? GetSignedTftUpdateBlocker() =>
+        GetTftHostRefreshBlocker(out _) is null ? null : "waitingForIdle";
 
     private void StartReviewToolUpdateCheck(CancellationToken shutdown)
     {
         if (_tftUpdateCheckTask is { IsCompleted: false } || DateTimeOffset.UtcNow < _nextTftReviewToolCheckUtc ||
-            !TftPluginFeaturesAvailable || _currentGame is not null || IsTftReviewPausedByActiveMatch) return;
+            !TftPluginFeaturesAvailable || !_tftReviewToolUpdater.CanCheckAutomatically || GetSignedTftUpdateBlocker() is not null) return;
         _nextTftReviewToolCheckUtc = DateTimeOffset.UtcNow.AddHours(6);
         _tftUpdateCheckTask = Task.Run(async () =>
         {
-            if (!_tftReviewToolUpdater.CanCheckAutomatically) return;
+            if (!_tftReviewToolUpdater.CanCheckAutomatically || GetSignedTftUpdateBlocker() is not null) return;
             try { await _tftReviewToolUpdater.CheckAsync(shutdown); }
             catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
         }, CancellationToken.None);

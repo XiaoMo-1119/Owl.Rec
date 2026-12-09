@@ -27,7 +27,9 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, onAction }: {
     : state === 'installing' ? 'installing'
       : available ? 'apply'
         : state === 'restartTftRequired' ? 'restartTft' : staged ? 'staged' : 'check';
-  const statusKey = waiting ? 'unavailable' : state === 'idle' || !state ? 'initial' : state;
+  const statusKey = waiting ? 'unavailable' : state === 'idle' || !state ? 'initial'
+    : state === 'hostUpdateRequired' && status?.compatibleHostVersion && status.hostVersion !== status.compatibleHostVersion
+      ? 'requiresExactHost' : state;
   const Icon = busy ? Loader2 : available ? Download : RefreshCw;
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-t border-white/10 pt-3">
@@ -36,15 +38,20 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, onAction }: {
           <h3 className="font-semibold text-[#E8E8E8]">{t('settings.tftUpdate.title')}</h3>
           {verifiedReady && status?.installedVersion && (
             <span className="font-mono-stats text-[11px] text-[#9B9C9E]">
-              {t('settings.tftUpdate.version', { version: status.installedVersion })}
+              {status.installedSource === 'hostPinned' ? t('settings.tftUpdate.hostPinned')
+                : t('settings.tftUpdate.version', { version: status.installedVersion })}
             </span>
           )}
+          {status?.hostVersion && <span className="font-mono-stats text-[11px] text-[#B6C1D2]" data-testid="tft-update-host">
+            Owl.Rec {status.hostVersion}
+          </span>}
         </div>
-        <p className={`text-[11px] leading-relaxed ${state === 'error' || state === 'repairRequired' || state === 'hostUpdateRequired' || state === 'standardLaunchRequired' || state === 'restartTftRequired'
+        <p className={`text-[11px] leading-relaxed ${state === 'error' || state === 'updateRejected' || state === 'repairRequired' || state === 'hostUpdateRequired' || state === 'standardLaunchRequired' || state === 'restartTftRequired'
           ? 'text-[#FFD47D]' : available ? 'text-[#82DBF7]' : 'text-[#CDCECF]'}`} role="status">
-          {t(`settings.tftUpdate.status.${statusKey}`, { version: status?.availableVersion ?? '' })}
+          {t(`settings.tftUpdate.status.${statusKey}`, { version: status?.availableVersion ?? '', host: status?.compatibleHostVersion ?? '' })}
         </p>
-        <p className="text-[11px] leading-relaxed text-[#9B9C9E]">{t('settings.tftUpdate.note')}</p>
+        <p className="text-[11px] leading-relaxed text-[#9B9C9E]">{t(status?.independentUpdatesSupported === false
+          ? 'settings.tftUpdate.hostOnlyNote' : 'settings.tftUpdate.note')}</p>
       </div>
       <button
         type="button"

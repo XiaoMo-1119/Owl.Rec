@@ -13,12 +13,20 @@ let installed = params.get('plugin') !== 'missing';
 let uiAvailable = params.get('plugin') === 'ready';
 let fromHost: ((event: { data: unknown }) => void) | undefined;
 let updateState = (params.get('update') ?? 'idle') as TftReviewToolUpdateState;
+const signedChannel = params.has('signedChannel');
+const activeHelper = params.get('activeHelper');
+const hostVersion = '2.10.17';
 const updatePayload = () => ({
   state: installed ? updateState : 'notInstalled',
   // An older host can emit a stale label with an unverified state; Settings
   // may show it only after the independent UI readiness event.
-  installedVersion: installed ? params.get('reportedVersion') ?? '2.10.3' : null,
-  availableVersion: ['available', 'installing', 'restartRequired', 'hostUpdateRequired'].includes(updateState) ? '2.10.4' : null,
+  installedVersion: installed ? activeHelper ?? params.get('reportedVersion') ?? hostVersion : null,
+  availableVersion: ['available', 'installing', 'restartRequired', 'hostUpdateRequired'].includes(updateState)
+    ? activeHelper ? '1.0.0-beta.1' : '1.0.0-beta' : null,
+  hostVersion,
+  compatibleHostVersion: updateState === 'hostUpdateRequired' ? '2.10.19' : hostVersion,
+  installedSource: activeHelper ? 'signed' : 'hostPinned',
+  independentUpdatesSupported: signedChannel,
 });
 const pushUpdate = () => fromHost?.({ data: { event: 'tft-augments:update-statusChanged', payload: updatePayload() } });
 window.addEventListener('fixture:tftBackgroundUpdate', () => {

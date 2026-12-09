@@ -26,6 +26,9 @@ public sealed class TftPluginHostUpdateTests
     private static FieldInfo Field(string name) =>
         typeof(OwlRecOrchestrator).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
 
+    private static TftReviewToolUpdateStatus HostCompatible(string version) =>
+        new("hostCompatible", version, null, version, InstalledSource: "hostPinned");
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -191,7 +194,7 @@ public sealed class TftPluginHostUpdateTests
         File.AppendAllText(log, TftStandaloneLobbyEvidenceTests.Stamp(at.AddMinutes(4), state + "SocialMode]"));
 
         // Use the real startup/background loop. Neither a Settings Check nor reinstallation is allowed here.
-        Assert.Equal(new TftReviewToolUpdateStatus("hostCompatible", UserReportedTarget, null), await ready.WaitAsync(TimeSpan.FromSeconds(8)));
+        Assert.Equal(HostCompatible(UserReportedTarget), await ready.WaitAsync(TimeSpan.FromSeconds(8)));
         Assert.True(host.TftPluginFeaturesAvailable);
         Assert.False(host.CurrentSettings.TftAugmentReviewEnabled);
         Assert.False(catalog.HasPendingHostRefresh);
@@ -532,7 +535,7 @@ public sealed class TftPluginHostUpdateTests
         using var http = new HttpClient(feed);
         await using var host = area.CreateHost(area.Catalog(http));
 
-        Assert.Equal(new TftReviewToolUpdateStatus("repairRequired", null, null), host.GetTftReviewToolUpdateStatus());
+        Assert.Equal(new TftReviewToolUpdateStatus("repairRequired", null, null, Target), host.GetTftReviewToolUpdateStatus());
         Assert.False(host.TftPluginFeaturesAvailable);
         var activated = new List<bool>();
         host.TftPluginAvailabilityChanged += activated.Add;
@@ -566,7 +569,7 @@ public sealed class TftPluginHostUpdateTests
         host.TftPluginAvailabilityChanged += availability.Add;
         host.TftReviewToolUpdateStatusChanged += statuses.Add;
 
-        Assert.Equal(new TftReviewToolUpdateStatus("hostCompatible", Target, null), await host.CheckTftReviewToolUpdateAsync());
+        Assert.Equal(HostCompatible(Target), await host.CheckTftReviewToolUpdateAsync());
         var storedManifest = Path.Combine(Path.GetDirectoryName(area.CachedModule)!, "plugin-manifest.json");
         var verifiedManifest = await File.ReadAllBytesAsync(storedManifest);
         var activeLifetime = Field("_tftPluginLifetime").GetValue(host);
@@ -578,7 +581,7 @@ public sealed class TftPluginHostUpdateTests
         Assert.True(File.Exists(area.Paths.TftAugmentPluginDllPath));
         Assert.True(File.Exists(area.Paths.TftAugmentPluginManifestPath));
         statuses.Clear();
-        var waiting = new TftReviewToolUpdateStatus("waitingForIdle", null, null);
+        var waiting = new TftReviewToolUpdateStatus("waitingForIdle", null, null, Target);
         Assert.Equal(waiting, host.GetTftReviewToolUpdateStatus());
         Assert.Equal(waiting, await host.CheckTftReviewToolUpdateAsync());
         Assert.NotEmpty(statuses);
@@ -593,7 +596,7 @@ public sealed class TftPluginHostUpdateTests
             await File.WriteAllBytesAsync(storedManifest, verifiedManifest);
         }
         canRepair = true;
-        Assert.Equal(new TftReviewToolUpdateStatus("hostCompatible", Target, null), await host.RefreshInstalledTftPluginAsync(default));
+        Assert.Equal(HostCompatible(Target), await host.RefreshInstalledTftPluginAsync(default));
         Assert.True(host.TftPluginFeaturesAvailable);
         Assert.NotSame(activeLifetime, Field("_tftPluginLifetime").GetValue(host));
         Assert.Equal(new[] { true, false, true }, availability);
@@ -614,7 +617,7 @@ public sealed class TftPluginHostUpdateTests
         area.WritePreviousInstall(version: Old);
         Assert.True(File.Exists(area.Paths.TftAugmentPluginDllPath));
         Assert.True(File.Exists(area.Paths.TftAugmentPluginManifestPath));
-        Assert.Equal(new TftReviewToolUpdateStatus("waitingForIdle", null, null), await host.CheckTftReviewToolUpdateAsync());
+        Assert.Equal(new TftReviewToolUpdateStatus("waitingForIdle", null, null, Target), await host.CheckTftReviewToolUpdateAsync());
         Assert.False(host.TftPluginFeaturesAvailable);
         Assert.Null(host.GetInstalledTftPluginAssembly());
         Assert.Empty(feed.Requests);
