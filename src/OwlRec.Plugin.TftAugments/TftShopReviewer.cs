@@ -338,8 +338,15 @@ internal static partial class TftShopReviewer
                     continue;
                 }
 
-                if (occupiedCount >= 2 && priceProbe is not null)
-                    await priceProbe.TryReadAsync(offsetSeconds, buffer, PickEngine(engines, preferredLocale).Engine, ct);
+                // Only a candidate pre-reroll frame can need this memo. It is never
+                // retained when stdout overwrites the buffer for the next frame.
+                PerFrameEconomyRead<OcrEngine>? economy = null;
+                if (occupiedCount >= 2 && priceProbe?.FindCandidate(offsetSeconds) is double priceButton)
+                {
+                    economy = new((engine, token) => ReadFrameEconomyAsync(buffer, engine, token));
+                    await priceProbe.TryReadAsync(offsetSeconds, priceButton, buffer,
+                        PickEngine(engines, preferredLocale).Engine, economy, ct);
+                }
 
                 if (reread is not null && !await reread.ObserveAsync(offsetSeconds, buffer, occupied, sigs, rereadBudget, ct))
                 {
@@ -409,9 +416,9 @@ internal static partial class TftShopReviewer
                             lastGoldXpSig = goldXpSig;
                             lastHudPollOffset = offsetSeconds;
                             var hudEngine = PickEngine(engines, preferredLocale).Engine;
-                            var hudGold = await OcrGoldAsync(buffer, hudEngine, ct);
-                            var hudLevel = await OcrLevelAsync(buffer, hudEngine, ct);
-                            var hudXp = await OcrXpAsync(buffer, hudEngine, ct);
+                            var (hudGold, hudLevel, hudXp) = economy is null
+                                ? await ReadFrameEconomyAsync(buffer, hudEngine, ct)
+                                : await economy.ReadAsync(hudEngine, ct);
                             await Task.Delay(12, ct);
 
                             var goldChanged = hudGold.HasValue && hudGold != lastHudGold;
@@ -465,9 +472,9 @@ internal static partial class TftShopReviewer
 
                 // Stage 2: Selective OCR on confirmed new/refreshed shop frame
                 var ocrEngine = PickEngine(engines, preferredLocale);
-                var gold = await OcrGoldAsync(buffer, ocrEngine.Engine, ct);
-                var level = await OcrLevelAsync(buffer, ocrEngine.Engine, ct);
-                var xp = await OcrXpAsync(buffer, ocrEngine.Engine, ct);
+                var (gold, level, xp) = economy is null
+                    ? await ReadFrameEconomyAsync(buffer, ocrEngine.Engine, ct)
+                    : await economy.ReadAsync(ocrEngine.Engine, ct);
 
                 var parsedSlots = new ObservedSlot?[5];
                 var matchedCount = 0;

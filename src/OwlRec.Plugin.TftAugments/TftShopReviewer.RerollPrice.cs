@@ -30,6 +30,29 @@ internal static partial class TftShopReviewer
         return match.Success ? match.Groups["price"].Value == "2" ? 2 : 0 : null;
     }
 
+    internal readonly record struct FrameEconomy(int? Gold, int? Level, (int Cur, int Max)? Xp);
+
+    private static async Task<FrameEconomy> ReadFrameEconomyAsync(byte[] frame, OcrEngine engine, CancellationToken ct) =>
+        new(await OcrGoldAsync(frame, engine, ct), await OcrLevelAsync(frame, engine, ct), await OcrXpAsync(frame, engine, ct));
+
+    // A single decoded frame is held by the scanner until all its consumers
+    // finish. Match the engine by instance and memoize only completed reads.
+    internal sealed class PerFrameEconomyRead<TEngine>(Func<TEngine, CancellationToken, Task<FrameEconomy>> read)
+        where TEngine : class
+    {
+        private readonly Dictionary<TEngine, FrameEconomy> _observed = new(ReferenceEqualityComparer.Instance);
+
+        internal async ValueTask<FrameEconomy> ReadAsync(TEngine engine, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_observed.TryGetValue(engine, out var cached)) return cached;
+            var reading = await read(engine, ct);
+            ct.ThrowIfCancellationRequested();
+            _observed.Add(engine, reading);
+            return reading;
+        }
+    }
+
     private sealed class RerollPriceProbe(IReadOnlyList<TftShopActionHint> hints, double beforeUpgrade)
     {
         private readonly double[] _buttons = hints.Where(hint => double.IsFinite(hint.OffsetSeconds) &&
@@ -41,26 +64,29 @@ internal static partial class TftShopReviewer
         private int _attempts;
         internal Dictionary<double, TftShopLuckAnalyzer.ButtonPrice> Evidence { get; } = [];
 
-        internal async Task TryReadAsync(double offset, byte[] frame, OcrEngine engine, CancellationToken ct)
+        internal double? FindCandidate(double offset)
         {
-            if (_attempts >= MaxRerollPriceReads || _buttons.Length == 0) return;
+            if (_attempts >= MaxRerollPriceReads || _buttons.Length == 0) return null;
             var next = Array.BinarySearch(_buttons, offset);
             next = next < 0 ? ~next : next + 1;
-            if (next >= _buttons.Length || _buttons[next] - offset > .55 || Evidence.ContainsKey(_buttons[next]))
-                return;
+            return next >= _buttons.Length || _buttons[next] - offset > .55 || Evidence.ContainsKey(_buttons[next])
+                ? null : _buttons[next];
+        }
+
+        internal async Task TryReadAsync(double offset, double button, byte[] frame, OcrEngine engine,
+            PerFrameEconomyRead<OcrEngine> economy, CancellationToken ct)
+        {
             _attempts++;
             try
             {
                 var text = await OcrCropUpscaled2xAsync(frame, RerollPriceX, RerollPriceY, RerollPriceW, RerollPriceH, engine, ct);
                 if (DecodeRerollButtonPrice(text) is int gold)
                 {
-                    // Read the economy HUD from the same frame as the exact
-                    // button. These optional reads don't alter normal shop OCR.
-                    var balance = await OcrGoldAsync(frame, engine, ct);
-                    var level = await OcrLevelAsync(frame, engine, ct);
-                    var xp = await OcrXpAsync(frame, engine, ct);
+                    // Read the economy HUD from the same frame as the exact button.
+                    // An ordinary HUD poll here can reuse it without borrowing data from another frame.
+                    var (balance, level, xp) = await economy.ReadAsync(engine, ct);
                     var reading = new TftShopLuckAnalyzer.ButtonPrice(offset, gold, balance, level, xp?.Cur, xp?.Max);
-                    Evidence.Add(_buttons[next], reading);
+                    Evidence.Add(button, reading);
                 }
             }
             catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or

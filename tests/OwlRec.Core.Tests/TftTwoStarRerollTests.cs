@@ -62,6 +62,57 @@ public sealed class TftTwoStarRerollTests
     };
 
     [Fact]
+    public async Task SameFrameAndEngineShareOneEconomyReadAcrossPriceAndNormalHud()
+    {
+        // Equal selector values still represent distinct OCR engine instances.
+        var english = new string('E', 1);
+        var otherEnglishEngine = new string('E', 1);
+        Assert.Equal(english, otherEnglishEngine);
+        Assert.NotSame(english, otherEnglishEngine);
+        var goldReads = 0;
+        var levelReads = 0;
+        var xpReads = 0;
+        Task<TftShopReviewer.FrameEconomy> Read(string engine, CancellationToken _)
+        {
+            goldReads++;
+            levelReads++;
+            xpReads++;
+            return Task.FromResult(new TftShopReviewer.FrameEconomy(goldReads, null, (4, 20)));
+        }
+
+        var frame = new TftShopReviewer.PerFrameEconomyRead<string>(Read);
+        var fromPrice = await frame.ReadAsync(english, CancellationToken.None);
+        var fromHud = await frame.ReadAsync(english, CancellationToken.None);
+        Assert.Equal(fromPrice, fromHud);
+        Assert.Null(fromHud.Level);
+        Assert.Equal((1, 1, 1), (goldReads, levelReads, xpReads)); // Three OCR helpers instead of six.
+
+        var otherLocale = await frame.ReadAsync(otherEnglishEngine, CancellationToken.None);
+        Assert.NotEqual(fromPrice, otherLocale);
+        Assert.Equal(fromPrice, await frame.ReadAsync(english, CancellationToken.None));
+        var newFrame = new TftShopReviewer.PerFrameEconomyRead<string>(Read);
+        Assert.NotEqual(fromPrice, await newFrame.ReadAsync(english, CancellationToken.None));
+        Assert.Equal((3, 3, 3), (goldReads, levelReads, xpReads));
+    }
+
+    [Fact]
+    public async Task FailingOptionalEconomyReadDoesNotPoisonNormalHudOrIgnoreCancellation()
+    {
+        var engine = new object();
+        var calls = 0;
+        var frame = new TftShopReviewer.PerFrameEconomyRead<object>((_, _) =>
+        {
+            if (++calls == 1) return Task.FromException<TftShopReviewer.FrameEconomy>(new InvalidOperationException());
+            return Task.FromResult(new TftShopReviewer.FrameEconomy(14, 7, null));
+        });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => frame.ReadAsync(engine, CancellationToken.None).AsTask());
+        Assert.Equal(14, (await frame.ReadAsync(engine, CancellationToken.None)).Gold);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => frame.ReadAsync(engine, new CancellationToken(true)).AsTask());
+        Assert.Equal(2, calls); // Failed read did not cache; canceled cached access did not run.
+    }
+
+    [Fact]
     public void TwoTargetsKeepIndependentWindowsAndDoNotCountTheNearUpgradeReroll()
     {
         var clip = Clip(Event("二星升級 · 阿璃", 14.25, "阿璃"), Event("二星升級 · Mel", 11.15, "Mel", "ownedHudFeed"));
