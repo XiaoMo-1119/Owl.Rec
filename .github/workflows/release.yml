@@ -46,7 +46,7 @@ jobs:
 
       - name: Run Core unit tests
         shell: pwsh
-        run: dotnet test tests/OwlRec.Core.Tests -c Release --verbosity normal
+        run: dotnet test tests/OwlRec.Core.Tests -c Release --verbosity normal -- xUnit.ParallelizeTestCollections=false
 
       - name: Verify all release channels came from one build
         shell: pwsh
