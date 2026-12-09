@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Download, Loader2, RefreshCw } from 'lucide-react';
 import { TftGameMark } from './GameIcon';
+import { PluginSettingsControl } from './PluginSettingsControl';
 import { api, bridge } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { TftPluginInstallProgress, TftPluginStatus, TftReviewToolUpdateStatus } from '../types/models';
-import { isTftPluginInstalled } from '../utils/tftPluginAvailability';
+import { canUseTftFeatures, isTftPluginInstalled } from '../utils/tftPluginAvailability';
 import { createTftReviewToolUpdates, isTftReviewToolUpdateBusy } from '../utils/tftReviewToolUpdates';
 
 const buttonClass = 'rounded-md border px-2.5 py-1.5 text-xs disabled:opacity-45';
@@ -69,7 +70,8 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, onAction }: {
   );
 }
 
-export function TftPluginManager({ pluginStatus, onRefreshPluginStatus }: {
+export function TftPluginManager({ pluginStatus, onRefreshPluginStatus, children }: {
+  children: ReactNode;
   pluginStatus: TftPluginStatus;
   onRefreshPluginStatus: () => void;
 }) {
@@ -169,6 +171,10 @@ export function TftPluginManager({ pluginStatus, onRefreshPluginStatus }: {
                   : t(canRepair ? 'settings.tft.reinstall' : 'settings.tft.install')}
               </button>
             )}
+            {installed && <PluginSettingsControl pluginName={t('settings.tft.plugin')} icon={<TftGameMark size={26} />}
+              disabled={!canUseTftFeatures(pluginStatus) || operation !== null}>
+              {children}
+            </PluginSettingsControl>}
             {(installed || operation === 'remove') && (
               <button type="button" className={`btn-press ${buttonClass} ${neutralButton} cursor-pointer`}
                 disabled={operation !== null || updating} onClick={() => void manage('remove')}>

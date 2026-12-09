@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   FolderOpen,
@@ -28,7 +28,6 @@ import { EditableNumberValue } from '../components/EditableNumberValue';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import { SelectDropdown } from '../components/SelectDropdown';
 import { TftPluginManager } from '../components/TftPluginInstaller';
-import { canUseTftFeatures } from '../utils/tftPluginAvailability';
 import { useI18n } from '../i18n';
 import type {
   AppLanguage,
@@ -1406,31 +1405,25 @@ export function SettingsPage({
 
       {/* SECTION 4: SYSTEM, FFMPEG, UPDATES & CHANGELOG */}
       {section === 'tft' && (
-        <div className="space-y-4">
-          <TftPluginManager pluginStatus={tftPluginStatus} onRefreshPluginStatus={onRefreshTftPluginStatus} />
-          {canUseTftFeatures(tftPluginStatus) && (
-            <Suspense fallback={null}>
-              <TftAugmentSettings
-                  enabled={settings.tftAugmentReviewEnabled === true}
-                  compSource={settings.tftCompSource === 'both' || settings.tftCompSource === 'tftacademy' ? settings.tftCompSource : 'chokomkp'}
-                  onCompSource={(tftCompSource) => onSaveSettings((prev) => ({ ...prev, tftCompSource }))}
-                  rerollHotkey={settings.tftRerollHotkey ?? 'D'}
-                  buyXpHotkey={settings.tftBuyXpHotkey ?? 'F'}
-                  onEnable={(tftAugmentReviewEnabled) => onSaveSettings((prev) => ({ ...prev, tftAugmentReviewEnabled }))}
-                  onUpdateHotkeys={(tftRerollHotkey, tftBuyXpHotkey) =>
-                    onSaveSettings((prev) => ({ ...prev, tftRerollHotkey, tftBuyXpHotkey }))
-                    }
-              />
-              <TftDesktopCompanionSettings
-                shortcut={settings.tftDesktopPlannerShortcut ?? 'F10'}
-                onShortcut={(tftDesktopPlannerShortcut) => onSaveSettings((prev) => ({ ...prev, tftDesktopPlannerShortcut }))}
-                position={settings.tftPlannerPosition ?? 'underOsd'}
-                onPosition={(tftPlannerPosition) => onSaveSettings((prev) => ({ ...prev, tftPlannerPosition }))}
-              />
-              <TftAssistanceCredits />
-            </Suspense>
-          )}
-        </div>
+        <TftPluginManager pluginStatus={tftPluginStatus} onRefreshPluginStatus={onRefreshTftPluginStatus}>
+          <TftAugmentSettings
+            enabled={settings.tftAugmentReviewEnabled === true}
+            compSource={settings.tftCompSource === 'both' || settings.tftCompSource === 'tftacademy' ? settings.tftCompSource : 'chokomkp'}
+            onCompSource={(tftCompSource) => onSaveSettings((prev) => ({ ...prev, tftCompSource }))}
+            rerollHotkey={settings.tftRerollHotkey ?? 'D'}
+            buyXpHotkey={settings.tftBuyXpHotkey ?? 'F'}
+            onEnable={(tftAugmentReviewEnabled) => onSaveSettings((prev) => ({ ...prev, tftAugmentReviewEnabled }))}
+            onUpdateHotkeys={(tftRerollHotkey, tftBuyXpHotkey) =>
+              onSaveSettings((prev) => ({ ...prev, tftRerollHotkey, tftBuyXpHotkey }))}
+          />
+          <TftDesktopCompanionSettings
+            shortcut={settings.tftDesktopPlannerShortcut ?? 'F10'}
+            onShortcut={(tftDesktopPlannerShortcut) => onSaveSettings((prev) => ({ ...prev, tftDesktopPlannerShortcut }))}
+            position={settings.tftPlannerPosition ?? 'underOsd'}
+            onPosition={(tftPlannerPosition) => onSaveSettings((prev) => ({ ...prev, tftPlannerPosition }))}
+          />
+          <TftAssistanceCredits />
+        </TftPluginManager>
       )}
 
       {section === 'system' && (

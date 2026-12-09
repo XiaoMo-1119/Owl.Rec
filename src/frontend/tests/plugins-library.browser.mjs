@@ -75,6 +75,18 @@ try {
     await cdp('Page.navigate', {url});
     await until(() => js('location.href===' + JSON.stringify(url) + ' && (' + ready + ')'), url);
   }
+  const gear = 'document.querySelector("section button[aria-haspopup=dialog]")';
+  const modal = 'document.querySelector("dialog[open]")';
+  const planner = 'document.querySelector("dialog [data-testid=tft-planner-position]")';
+  const sendKey = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
+    for (const type of ['rawKeyDown', 'keyUp']) {
+      await cdp('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode, modifiers });
+    }
+  };
+  const openSettings = async () => {
+    await js(gear + '.click()');
+    await until(() => js(planner + ' !== null'), 'open installed plugin settings');
+  };
   for (const [language, title, card, general] of [
     ['zh-TW','插件','聯盟戰棋對局復盤','通用設定'],
     ['zh-CN','插件','云顶之弈对局复盘','通用设置'],
@@ -98,11 +110,25 @@ try {
     const missingMarkup = await js(mark + '?.outerHTML');
     assert.ok(missingMarkup && await js(mark + '?.getAttribute("aria-hidden")==="true"'), 'TFT mark beside the plugin name before installation');
     assert.equal(await js(mark + '.getBoundingClientRect().width'), 18);
+    assert.equal(await js(gear + ' === null'), true, 'no settings gear before installation');
     // Exercise both installed states. Recognition must not depend on an enabled optional module.
     for (const plugin of ['outdated', 'ready']) {
       await load('tft-settings-fixture.html?' + new URLSearchParams({language, plugin, sidebar:''}),
         'document.querySelector("[data-testid=tft-review-tool-update]") !== null');
       assert.equal(await js(mark + '?.outerHTML'), missingMarkup);
+      assert.equal(await js(gear + '.disabled'), plugin !== 'ready');
+      assert.equal(await js(gear + '.getAttribute("aria-label").includes(' + JSON.stringify(card) + ')'), true);
+      assert.equal(await js('document.querySelector("fieldset, dialog") === null'), true, 'no inline settings or mounted dialog');
+      assert.equal(await js('JSON.parse(document.documentElement.dataset.requests).includes("tft-augments:desktopPlannerStatus")'), false);
+      if (plugin === 'ready') {
+        assert.equal(await js(gear + '.nextElementSibling.tagName'), 'BUTTON', 'gear directly before removal');
+        await openSettings();
+        assert.equal(await js(modal + '.matches(":modal")'), true);
+        assert.equal(await js('document.getElementById(' + modal + '.getAttribute("aria-labelledby")).textContent'), card);
+        assert.equal(await js('document.activeElement === ' + modal + '.querySelector("header button")'), true);
+        await js(modal + '.querySelector("header button").click()');
+        await until(() => js(modal + ' === null && document.activeElement === ' + gear), 'focus restored to plugin gear');
+      }
       assert.equal(await js("!!document.querySelector('aside [role=group][aria-label=ADDONS] .lucide-puzzle')"), true);
     }
 
@@ -118,6 +144,56 @@ try {
       }
     }
   }
+  // Exercise the actual host Plugins page from missing -> install -> configure -> remove;
+  // keep the updater on the card and prove real hotkey editors see Escape before the dialog.
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 520, height: 470, deviceScaleFactor: 1, mobile: false });
+  await load('tft-settings-fixture.html?language=en&plugin=missing',
+    '[...document.querySelectorAll("section button")].some(b=>b.textContent==="Install plugin")');
+  await js('[...document.querySelectorAll("section button")].find(b=>b.textContent==="Install plugin").click()');
+  await until(() => js(gear + '?.disabled === false'), 'gear after install');
+  assert.equal(await js(gear + '.nextElementSibling.textContent'), 'Remove plugin');
+  await openSettings();
+  assert.equal(await js('document.querySelector("[data-testid=tft-review-tool-update]").closest("dialog") === null'), true);
+  const rect = await js('(() => { const d=' + modal + ', r=d.getBoundingClientRect(), body=d.lastElementChild; return { centeredX:Math.abs((r.left+r.right)/2-innerWidth/2), centeredY:Math.abs((r.top+r.bottom)/2-innerHeight/2), height:r.height, width:r.width, overflow:getComputedStyle(body).overflowY, scrollable:body.scrollHeight>body.clientHeight }; })()');
+  assert.ok(rect.centeredX < 2 && rect.centeredY < 2 && rect.width <= 520 && rect.height <= 470 && rect.overflow === 'auto' && rect.scrollable, JSON.stringify(rect));
+  await sendKey('Tab', 'Tab', 9, 8);
+  assert.equal(await js('document.activeElement === ' + modal + '.querySelector("footer a")'), true);
+  await sendKey('Tab', 'Tab', 9);
+  assert.equal(await js('document.activeElement === ' + modal + '.querySelector("header button")'), true);
+
+  const toggle = 'document.querySelector("dialog input[type=checkbox]")';
+  await js(toggle + '.click()');
+  await js('document.querySelector("dialog input[value=tftacademy]").parentElement.click()');
+  await js(planner + '.querySelector("input[value=bottomLeft]").parentElement.click()');
+  const reroll = 'document.querySelector(\'dialog button[aria-label="Reroll (Roll-Down)"]\')';
+  await js(reroll + '.click()');
+  await sendKey('Escape', 'Escape', 27);
+  assert.equal(await js(modal + ' !== null && ' + reroll + '.textContent==="D"'), true, 'capture Escape cancels only capture');
+  await js(reroll + '.click()');
+  await sendKey('g', 'KeyG', 71);
+  await until(() => js(reroll + '.textContent==="G"'), 'captured reroll key');
+  const shortcut = 'document.querySelector("dialog [data-hotkey-capture]")';
+  await js(shortcut + '.focus();' + shortcut + '.click()');
+  await until(() => js('document.documentElement.dataset.plannerCapture === "true"'), 'host shortcut capture started');
+  await sendKey('Escape', 'Escape', 27);
+  await until(() => js('document.documentElement.dataset.plannerCapture === "false" && ' + modal + ' !== null'), 'Escape cancels planner capture only');
+  await sendKey('Escape', 'Escape', 27);
+  await until(() => js(modal + ' === null && document.activeElement === ' + gear), 'Escape dismisses the settings dialog');
+  await openSettings();
+  assert.equal(await js(toggle + '.checked'), false);
+  assert.equal(await js('document.querySelector("dialog input[value=tftacademy]").checked'), true);
+  assert.equal(await js(reroll + '.textContent'), 'G');
+  assert.equal(await js(planner + '.querySelector("input[value=bottomLeft]").checked'), true);
+  await cdp('Input.dispatchMouseEvent', { type:'mousePressed', button:'left', x:2, y:2, clickCount:1 });
+  await cdp('Input.dispatchMouseEvent', { type:'mouseReleased', button:'left', x:2, y:2, clickCount:1 });
+  await until(() => js(modal + ' === null && document.activeElement === ' + gear), 'backdrop dismissal');
+  await js(gear + '.nextElementSibling.click()');
+  await until(() => js(gear + ' === null && [...document.querySelectorAll("section button")].some(b=>b.textContent==="Install plugin")'), 'removed plugin no longer exposes settings');
+  await load('tft-settings-fixture.html?language=en&plugin=ready', gear + '?.disabled === false');
+  await openSettings();
+  assert.equal(await js(planner + '.querySelector("input[value=bottomLeft]").checked'), true, 'saved planner position survives reload');
+  console.log('PASS: installed-only plugin gear, host-owned modal, settings persistence, native focus and dismissal, and real shortcut editors across three languages.');
+
   for (const [language, notice] of [
     ['zh-TW', '打完後請關閉再開啟聯盟戰棋'],
     ['zh-CN', '打完后请退出再打开云顶之弈'],
