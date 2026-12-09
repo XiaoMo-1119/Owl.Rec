@@ -319,6 +319,34 @@ public sealed class SqliteClipRepository
         await tx.CommitAsync(ct);
     }
 
+    internal async Task<IReadOnlyList<string>> SaveTftQueueModeAsync(IReadOnlyList<string> clipIds, DateTimeOffset start,
+        string mode, CancellationToken ct = default)
+    {
+        if (clipIds.Count == 0 || TftQueueMode.Known(mode) is null) return [];
+        await using var conn = OpenConnection();
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            UPDATE clips SET metadata_json = json_set(metadata_json, '$.tftQueueMode', $mode)
+            WHERE id = $id AND game_id = 'tft' AND deleted_at_utc IS NULL
+              AND clip_type IN ('AutoHighlight', 'FullMatch', 'ManualReplay')
+              AND json_extract(metadata_json, '$.matchStartedAtUtc') = $start
+              AND json_extract(metadata_json, '$.tftQueueMode') IS NULL;
+            """;
+        cmd.Parameters.AddWithValue("$start", JsonSerializer.Serialize(start, OwlJsonOptions.Default).Trim('"'));
+        cmd.Parameters.AddWithValue("$mode", mode);
+        var idParam = cmd.Parameters.Add("$id", SqliteType.Text);
+        var updated = new List<string>();
+        foreach (var id in clipIds)
+        {
+            idParam.Value = id;
+            if (await cmd.ExecuteNonQueryAsync(ct) != 0) updated.Add(id);
+        }
+        await tx.CommitAsync(ct);
+        return updated;
+    }
+
     internal async Task<IReadOnlyList<string>> SaveLateTftFinalBoardAsync(IReadOnlyList<string> clipIds, TftLateFinalBoard evidence,
         CancellationToken ct = default)
     {
@@ -393,6 +421,14 @@ public sealed class SqliteClipRepository
             reader.GetInt32(4) == 1) : null;
     }
 
+    // Single indexed projection for saved Helper evidence. Nothing but the
+    // sanitized category is materialized in the public clip record.
+    private const string ConfirmedTftQueueColumn = """
+        (SELECT m.queue_id FROM tft_local_match_links AS m
+         WHERE m.clip_id = clips.id AND m.confirmed_from_stats = 1
+           AND clips.game_id = 'tft' AND clips.clip_type IN ('AutoHighlight', 'FullMatch', 'ManualReplay'))
+        """;
+
     public async Task<List<ClipRecord>> GetClipsAsync(ClipQueryFilter? filter = null, CancellationToken ct = default)
     {
         await using var conn = OpenConnection();
@@ -442,7 +478,8 @@ public sealed class SqliteClipRepository
         var orderBy = filter?.TrashOnly == true ? "deleted_at_utc DESC, created_at_utc DESC" : "created_at_utc DESC";
         cmd.CommandText = $"""
             SELECT id, game_id, game_name, title, file_path, thumbnail_path,
-                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json, deleted_at_utc
+                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json, deleted_at_utc,
+                   {ConfirmedTftQueueColumn}
             FROM clips
             {where}
             ORDER BY {orderBy};
@@ -664,9 +701,10 @@ public sealed class SqliteClipRepository
     {
         await using var conn = OpenConnection();
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
+        cmd.CommandText = $"""
             SELECT id, game_id, game_name, title, file_path, thumbnail_path,
-                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json, deleted_at_utc
+                   created_at_utc, duration_seconds, file_size_bytes, clip_type, is_favorite, metadata_json, deleted_at_utc,
+                   {ConfirmedTftQueueColumn}
             FROM clips
             WHERE id = $id;
             """;
@@ -1147,6 +1185,21 @@ public sealed class SqliteClipRepository
             }
         }
 
+        string? queueMode = null;
+        var gameId = reader.GetString(1);
+        if (gameId == "tft" && clipType is ClipType.AutoHighlight or ClipType.FullMatch or ClipType.ManualReplay)
+        {
+            queueMode = TftQueueMode.Known(metadata?.TftQueueMode);
+            if (reader.FieldCount > 13 && !reader.IsDBNull(13))
+            {
+                var historic = reader.GetInt64(13);
+                var confirmed = historic is > 0 and <= int.MaxValue ? TftQueueMode.FromRiotQueue((int)historic) : null;
+                queueMode = queueMode is null || queueMode == confirmed ? confirmed : null;
+            }
+        }
+        if (queueMode is not null) metadata ??= new();
+        if (metadata is not null) metadata.TftQueueMode = queueMode;
+
         DateTimeOffset? deletedAt = null;
         if (reader.FieldCount > 12 && !reader.IsDBNull(12))
         {
@@ -1159,7 +1212,7 @@ public sealed class SqliteClipRepository
         return new ClipRecord
         {
             Id = reader.GetString(0),
-            GameId = reader.GetString(1),
+            GameId = gameId,
             GameName = reader.GetString(2),
             Title = reader.GetString(3),
             FilePath = reader.GetString(4),

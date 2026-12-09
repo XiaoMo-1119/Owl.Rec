@@ -5,6 +5,7 @@ export type AudioTrackMode = 'SingleMixed' | 'DualTrack';
 export type VideoResolutionPreset = 'P720' | 'P1080' | 'P1440' | 'P2160' | 'Native';
 export type EncoderPreference = 'Auto' | 'Nvenc' | 'Amf' | 'Qsv' | 'X264';
 export type ClipType = 'ManualReplay' | 'AutoHighlight' | 'FullMatch' | 'TrimmedExport';
+export type TftQueueMode = 'normal' | 'ranked';
 export type TimelineEventType =
   | 'Kill'
   | 'Death'
@@ -61,6 +62,7 @@ export interface ClipMetadata {
   assists?: number | null;
   result?: string | null;
   gameMode?: string | null;
+  tftQueueMode?: TftQueueMode | null;
   missionName?: string | null;
   outcome?: string | null;
   audioTrackCount: number;

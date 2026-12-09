@@ -58,8 +58,10 @@ public sealed class TftBaseRecordingTests
         Assert.True(extras.Disposed);
     }
 
-    [Fact]
-    public async Task MissingHelperSavesAnActualHighlightFromTheOrdinaryCapturePath()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MissingHelperSavesAnActualHighlightFromTheOrdinaryCapturePath(bool verifiedQueue)
     {
         using var area = new StorageArea();
         var profile = new GameProfile { GameId = "tft", DisplayName = "TFT", RecordingMode = RecordingMode.ReplayBufferAndHighlights };
@@ -114,11 +116,21 @@ public sealed class TftBaseRecordingTests
 
         try
         {
+            if (verifiedQueue)
+                capture.ProcessStandaloneLogLine("""
+                    for resource 'teambuilder/v1/tbdGameDtoV1/tft' service 'teambuilder' payload '{"gameId":12345,"queueId":1100,"championSelectState":{"localPlayerCellId":0,"isSpectating":false,"cells":{"alliedTeam":[{"cellId":0,"puuid":"fixture-self"}]}}}'
+                    """, at.AddMinutes(-2));
             capture.ProcessStandaloneLogLine(TftStandaloneLobbyEvidence.EnteredMatch, at.AddMinutes(-2));
             capture.ProcessHudObservation(TftEventParser.RegionStage, "2-1", at);
             capture.ProcessHudObservation(TftEventParser.RegionStage, "2-1", at.AddSeconds(1));
-            capture.ProcessStandaloneLogLine("TFT: [Standalone] TFTLobbySubsystem_12: Entering LobbyState[ETFTLobbyState::EndOfGameSummary]",
-                at.AddSeconds(2));
+            if (verifiedQueue)
+                // The fixture ends at +5s. An actual stitched buffer may
+                // retain at most one two-second segment beyond the result.
+                Assert.True(capture.ProcessStandaloneStatsSnapshot("""
+                    {"gameId":12345,"queueId":1100,"statsBlock":{"players":[{"PUUID":"fixture-self","health":0,"ffaStanding":6}]}}
+                    """, at.AddSeconds(3)));
+            else capture.ProcessStandaloneLogLine(
+                "TFT: [Standalone] TFTLobbySubsystem_12: Entering LobbyState[ETFTLobbyState::EndOfGameSummary]", at.AddSeconds(2));
             await gate.WaitAsync().WaitAsync(TimeSpan.FromSeconds(20));
             gate.Release();
 
@@ -130,6 +142,8 @@ public sealed class TftBaseRecordingTests
             Assert.Contains(stored.Events, ev => ev.EventType == TimelineEventType.MissionEnd);
             Assert.Null(stored.Metadata?.TftFinalBoard);
             Assert.Null(stored.Metadata?.TftShopActionHints);
+            Assert.Equal(verifiedQueue ? "ranked" : null, stored.Metadata?.TftQueueMode);
+            Assert.Null(await host.Repository.GetTftLocalMatchLinkAsync(clip.Id));
             Assert.NotNull(recorder.GameMatchClock?.DurationSeconds);
             Assert.Equal(RecorderState.Buffering, host.GetStatusSnapshot().State);
         }

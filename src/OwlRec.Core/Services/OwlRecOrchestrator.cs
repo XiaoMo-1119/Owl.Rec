@@ -2499,7 +2499,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 }
             }
 
-            if (result is not null) await SaveCompletedTftLocalMatchLinksAsync(result);
+            if (result is not null) await SaveCompletedTftMatchEvidenceAsync(result);
 
             void CaptureResult(MatchResultInfo end) => result = end;
         }
@@ -2822,21 +2822,36 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             try
             {
                 if (!IsTftReviewPausedByActiveMatch) ResumeTftReviewWhenIdle();
-                await SaveCompletedTftLocalMatchLinksAsync(result);
+                await SaveCompletedTftMatchEvidenceAsync(result);
             }
             finally { _opGate.Release(); }
         }
     }
 
-    private async Task SaveCompletedTftLocalMatchLinksAsync(MatchResultInfo result)
+    private async Task SaveCompletedTftMatchEvidenceAsync(MatchResultInfo result)
     {
-        if (result.GameId != "tft" || !IsCurrentGame("tft") ||
-            _tftLocalMatchCapture.TakeCompleted(result) is not { } completed) return;
+        if (result.GameId != "tft" || !IsCurrentGame("tft")) return;
+        var completed = _tftLocalMatchCapture.TakeCompleted(result, out var queueMode);
 
-        try { await _clipRepo.SaveTftLocalMatchLinksAsync(completed.ClipIds, completed.Link); }
-        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
+        if (completed is { } links)
         {
-            Debug.WriteLine("Private TFT match link could not be saved; media recording was kept.");
+            try { await _clipRepo.SaveTftLocalMatchLinksAsync(links.ClipIds, links.Link); }
+            catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine("Private TFT match link could not be saved; media recording was kept.");
+            }
+        }
+        if (queueMode is { } queue)
+        {
+            try
+            {
+                foreach (var id in await _clipRepo.SaveTftQueueModeAsync(queue.ClipIds, queue.Start, queue.Mode))
+                    if (await _clipRepo.GetClipByIdAsync(id) is { } clip) ClipUpdated?.Invoke(clip);
+            }
+            catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine("TFT queue category could not be saved; media recording was kept.");
+            }
         }
     }
 

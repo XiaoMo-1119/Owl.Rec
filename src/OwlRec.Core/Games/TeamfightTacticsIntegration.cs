@@ -806,6 +806,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
     private CompletedStandaloneMatch? _completedStandaloneMatch;
     private TftLocalMatchObservation? _confirmedStandaloneLink;
     private TftLocalMatchObservation? _provisionalStandaloneLink;
+    private string? _confirmedStandaloneQueueMode;
     private (long GameId, int QueueId, DateTimeOffset TimestampUtc)? _standaloneEntryEvidence;
     private bool _ambiguousStandaloneEntry;
     private DateTime _lastStandaloneStatsWriteUtc;
@@ -1267,6 +1268,8 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
                 // Same live capture: the fresh local result independently confirmed both
                 // numbers and the same local slot. The transient PUUID never leaves here.
                 var setCoreName = RiotLocalClient.Text(stats, "setCoreName");
+                if (completed is null && match.HasExplicitLocalSlot)
+                    _confirmedStandaloneQueueMode = TftQueueMode.FromRiotQueue(knownQueue);
                 if (completed is null && GetCaptureExtras() is not null)
                     _confirmedStandaloneLink = new TftLocalMatchObservation(startedAt.Value, gameId, match.QueueId,
                         ReadOptional(extras => extras.ReadSetNumber(setCoreName)));
@@ -1469,6 +1472,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
         ResetExtras();
         _matchEnded = false;
         LastMatchResult = null;
+        _confirmedStandaloneQueueMode = null;
         _metadata = start.Metadata;
         _matchStartUtc = start.TimestampUtc.AddSeconds(-(start.GameTimeSeconds ?? 0));
         MatchStarted?.Invoke(start);
@@ -1482,6 +1486,10 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
         EmitPendingPhaseMarker(_augmentMarker);
         _carouselMarker.Reset();
         _augmentMarker.Reset();
+        // Keep the public category independent of optional analyzers, but pass
+        // it to storage only as proof for clips tracked in this live match.
+        end = end with { ConfirmedTftQueueMode = _confirmedStandaloneQueueMode };
+        _confirmedStandaloneQueueMode = null;
         if (GetCaptureExtras() is { } extras)
         {
             if ((_confirmedStandaloneLink ?? _provisionalStandaloneLink) is { } link)

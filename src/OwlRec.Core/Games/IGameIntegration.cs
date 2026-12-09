@@ -23,6 +23,9 @@ public sealed record MatchResultInfo(
 {
     [JsonIgnore]
     public TftLocalMatchObservation? TftLocalMatch { get; init; }
+
+    [JsonIgnore]
+    internal string? ConfirmedTftQueueMode { get; init; }
 }
 
 public sealed record DetectedGameEvent(

@@ -152,6 +152,8 @@ public sealed class ClipMetadata
     public int? Assists { get; set; }
     public string? Result { get; set; }
     public string? GameMode { get; set; }
+    // A public display category, never a Riot queue, game ID, or player ID.
+    public string? TftQueueMode { get; set; }
     public string? MissionName { get; set; }
     public string? Outcome { get; set; }
     public int AudioTrackCount { get; set; } = 1;

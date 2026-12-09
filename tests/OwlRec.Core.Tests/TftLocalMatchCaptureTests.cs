@@ -52,6 +52,7 @@ public sealed class TftLocalMatchCaptureTests
         if (scenario == "contradictory-stats-roster") integration.ProcessStandaloneStatsSnapshot(Stats(player: "other"), Start.AddSeconds(20));
         integration.ProcessStandaloneLogLine(Stamp(Start.AddMinutes(1), Leave), Start.AddMinutes(1));
         var result = Assert.IsType<MatchResultInfo>(integration.LastMatchResult);
+        Assert.Null(result.ConfirmedTftQueueMode);
         if (!expected) Assert.Null(result.TftLocalMatch);
         else Assert.Equal(new TftLocalMatchLink(RiotId, Queue, null, ConfirmedFromStats: false), result.TftLocalMatch?.Link);
     }
@@ -75,6 +76,42 @@ public sealed class TftLocalMatchCaptureTests
             variant == "wrong-player" ? "not-me" : "synthetic-self-only"), when);
         integration.ProcessStandaloneLogLine(Leave, Start.AddMinutes(2));
         Assert.Null(integration.LastMatchResult?.TftLocalMatch);
+        Assert.Null(integration.LastMatchResult?.ConfirmedTftQueueMode);
+    }
+
+    [Theory]
+    [InlineData(1090, "normal")]
+    [InlineData(1100, "ranked")]
+    [InlineData(1110, null)]
+    [InlineData(1160, null)]
+    public async Task VerifiedStandaloneQueueHasOnlyTwoPublicCategoriesWithoutTheHelper(int queue, string? mode)
+    {
+        await using var integration = new TeamfightTacticsIntegration();
+        var capture = new TftLocalMatchCapture();
+        integration.MatchStarted += info => capture.Begin(info.TimestampUtc.AddSeconds(-(info.GameTimeSeconds ?? 0)));
+        var dto = TeamBuilder.Replace("\"queueId\":1090", $"\"queueId\":{queue}");
+        integration.ProcessStandaloneLogLine(Stamp(Start.AddSeconds(-1), dto), Start);
+        integration.ProcessStandaloneLogLine(Stamp(Start, Enter), Start);
+        capture.Track(Clip("matched"), null);
+        capture.Track(Clip("wrong-session", Start.AddMinutes(-5)), null);
+        capture.Track(Clip("non-tft", game: "lol"), null);
+        capture.Track(Clip("outside", recordedAt: Start.AddSeconds(-4)), null);
+        capture.Track(Clip("export", clipType: ClipType.TrimmedExport), null);
+        Assert.True(integration.ProcessStandaloneStatsSnapshot(Stats(queue: queue), Start.AddMinutes(1)));
+        var result = Assert.IsType<MatchResultInfo>(integration.LastMatchResult);
+        Assert.Equal(mode, result.ConfirmedTftQueueMode);
+        Assert.Null(result.TftLocalMatch);
+        Assert.Null(capture.TakeCompleted(result, out var evidence));
+        if (mode is null) Assert.Null(evidence);
+        else
+        {
+            Assert.Equal(mode, evidence?.Mode);
+            Assert.Equal(Start, evidence?.Start);
+            Assert.Equal(new[] { "matched" }, evidence?.ClipIds);
+        }
+        Assert.Null(capture.TakeCompleted(result, out var again));
+        Assert.Null(again);
+        Assert.DoesNotContain("confirmedTftQueueMode", JsonSerializer.Serialize(result, OwlJsonOptions.Default));
     }
 
     [Fact]
@@ -138,7 +175,10 @@ public sealed class TftLocalMatchCaptureTests
             var clipJson = JsonSerializer.Serialize(await reopened.GetClipByIdAsync("exact"), OwlJsonOptions.Default);
             Assert.DoesNotContain(RiotId.ToString(), clipJson);
             Assert.DoesNotContain("riotMatchId", clipJson);
+            Assert.DoesNotContain("queueId", clipJson);
             Assert.DoesNotContain("synthetic-self-only", clipJson);
+            Assert.Equal("normal", (await reopened.GetClipByIdAsync("exact"))?.Metadata?.TftQueueMode);
+            Assert.Equal("normal", Assert.Single(await reopened.GetClipsAsync(), clip => clip.Id == "stitched").Metadata?.TftQueueMode);
 
             var provisionalClip = Clip("local-log-only");
             await reopened.InsertClipAsync(provisionalClip);
@@ -146,6 +186,20 @@ public sealed class TftLocalMatchCaptureTests
             await reopened.SaveTftLocalMatchLinksAsync([provisionalClip.Id], provisionalLink);
             Assert.Null(await reopened.GetTftLocalMatchLinkAsync(provisionalClip.Id));
             Assert.Equal(provisionalLink, await reopened.GetTftLocalMatchLinkAsync(provisionalClip.Id, includeProvisional: true));
+            Assert.Null((await reopened.GetClipByIdAsync(provisionalClip.Id))?.Metadata?.TftQueueMode);
+
+            var ranked = Clip("ranked-stored");
+            var unsupported = Clip("known-special-queue");
+            await reopened.InsertClipAsync(ranked);
+            await reopened.InsertClipAsync(unsupported);
+            await reopened.SaveTftLocalMatchLinksAsync([unsupported.Id], link with { QueueId = 1160 });
+            Assert.Null((await reopened.GetClipByIdAsync(unsupported.Id))?.Metadata?.TftQueueMode);
+            Assert.Empty(await reopened.SaveTftQueueModeAsync([ranked.Id], Start, "1100"));
+            Assert.Empty(await reopened.SaveTftQueueModeAsync([ranked.Id], Start.AddSeconds(1), "ranked"));
+            Assert.Equal(new[] { ranked.Id }, await reopened.SaveTftQueueModeAsync(
+                [ranked.Id, "another-match", "other-game", "export"], Start, "ranked"));
+            Assert.Null(await reopened.GetTftLocalMatchLinkAsync(ranked.Id));
+            Assert.Equal("ranked", (await reopened.GetClipByIdAsync(ranked.Id))?.Metadata?.TftQueueMode);
 
             Assert.True(await reopened.SoftDeleteClipAsync("exact", Start.AddMinutes(5)));
             Assert.Null(await reopened.GetTftLocalMatchLinkAsync("exact"));
