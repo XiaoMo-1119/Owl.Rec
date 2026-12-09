@@ -10,8 +10,9 @@ const buttonClass = 'rounded-md border px-2.5 py-1.5 text-xs disabled:opacity-45
 const neutralButton = 'border-white/15 bg-white/[0.04] text-[#CDCECF] hover:bg-white/10';
 const accentButton = 'border-[#82DBF7]/45 bg-[#82DBF7]/[0.10] font-semibold text-[#82DBF7] hover:bg-[#82DBF7]/[0.18]';
 
-function TftReviewToolUpdateRow({ status, blocked, onAction }: {
+function TftReviewToolUpdateRow({ status, verifiedReady, blocked, onAction }: {
   status: TftReviewToolUpdateStatus | null;
+  verifiedReady: boolean;
   blocked: boolean;
   onAction: (action: 'check' | 'apply') => void;
 }) {
@@ -32,13 +33,13 @@ function TftReviewToolUpdateRow({ status, blocked, onAction }: {
       <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
           <h3 className="font-semibold text-[#E8E8E8]">{t('settings.tftUpdate.title')}</h3>
-          {status?.installedVersion && (
+          {verifiedReady && status?.installedVersion && (
             <span className="font-mono-stats text-[11px] text-[#9B9C9E]">
               {t('settings.tftUpdate.version', { version: status.installedVersion })}
             </span>
           )}
         </div>
-        <p className={`text-[11px] leading-relaxed ${state === 'error' || state === 'hostUpdateRequired' || state === 'standardLaunchRequired'
+        <p className={`text-[11px] leading-relaxed ${state === 'error' || state === 'repairRequired' || state === 'hostUpdateRequired' || state === 'standardLaunchRequired'
           ? 'text-[#FFD47D]' : available ? 'text-[#82DBF7]' : 'text-[#CDCECF]'}`} role="status">
           {t(`settings.tftUpdate.status.${statusKey}`, { version: status?.availableVersion ?? '' })}
         </p>
@@ -173,7 +174,7 @@ export function TftPluginManager({ pluginStatus, onRefreshPluginStatus }: {
             )}
           </div>
         </div>
-        {installed && <TftReviewToolUpdateRow status={update} blocked={operation !== null}
+        {installed && <TftReviewToolUpdateRow status={update} verifiedReady={pluginStatus === 'ready'} blocked={operation !== null}
           onAction={action => { if (!operation) void updateController.current?.invoke(action); }} />}
         {operation === 'install' && installProgress && (
           <div className="space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-3 py-2">

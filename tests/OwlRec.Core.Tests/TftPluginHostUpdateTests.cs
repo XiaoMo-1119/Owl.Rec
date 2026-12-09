@@ -339,7 +339,7 @@ public sealed class TftPluginHostUpdateTests
         using var http = new HttpClient(feed);
         await using var host = area.CreateHost(area.Catalog(http));
 
-        Assert.Equal("idle", host.GetTftReviewToolUpdateStatus().State);
+        Assert.Equal(new TftReviewToolUpdateStatus("repairRequired", null, null), host.GetTftReviewToolUpdateStatus());
         Assert.False(host.TftPluginFeaturesAvailable);
         var activated = new List<bool>();
         host.TftPluginAvailabilityChanged += activated.Add;
@@ -355,6 +355,76 @@ public sealed class TftPluginHostUpdateTests
         Assert.Equal(PluginBytes, File.ReadAllBytes(area.CachedModule));
         Assert.Equal("hostCompatible", (await host.CheckTftReviewToolUpdateAsync()).State);
         Assert.Equal(new[] { ArchivedFeed + "manifest.json", ArchivedFeed + Path.GetFileName(area.CachedModule) }, feed.Requests);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LostActiveCacheHidesVersionDuringQueueAndRepairsWhenIdle(bool filesRestoredBeforeIdle)
+    {
+        using var area = new TestArea();
+        area.WritePreviousInstall(); // The stale protected fallback remains throughout.
+        using var feed = new ModuleFeed(archive: true);
+        using var http = new HttpClient(feed);
+        var canRepair = true;
+        await using var host = area.CreateHost(area.Catalog(http), _ => canRepair);
+        var availability = new List<bool>();
+        var statuses = new List<TftReviewToolUpdateStatus>();
+        host.TftPluginAvailabilityChanged += availability.Add;
+        host.TftReviewToolUpdateStatusChanged += statuses.Add;
+
+        Assert.Equal(new TftReviewToolUpdateStatus("hostCompatible", Target, null), await host.CheckTftReviewToolUpdateAsync());
+        var storedManifest = Path.Combine(Path.GetDirectoryName(area.CachedModule)!, "plugin-manifest.json");
+        var verifiedManifest = await File.ReadAllBytesAsync(storedManifest);
+        var activeLifetime = Field("_tftPluginLifetime").GetValue(host);
+        Assert.NotNull(activeLifetime);
+
+        canRepair = false;
+        File.Delete(area.CachedModule);
+        File.Delete(storedManifest);
+        Assert.True(File.Exists(area.Paths.TftAugmentPluginDllPath));
+        Assert.True(File.Exists(area.Paths.TftAugmentPluginManifestPath));
+        statuses.Clear();
+        var waiting = new TftReviewToolUpdateStatus("waitingForIdle", null, null);
+        Assert.Equal(waiting, host.GetTftReviewToolUpdateStatus());
+        Assert.Equal(waiting, await host.CheckTftReviewToolUpdateAsync());
+        Assert.NotEmpty(statuses);
+        Assert.All(statuses, status => Assert.Null(status.InstalledVersion));
+        Assert.False(host.TftPluginFeaturesAvailable);
+        Assert.Same(activeLifetime, Field("_tftPluginLifetime").GetValue(host));
+        Assert.Equal(2, feed.Requests.Count); // No network or teardown during queue/game.
+
+        if (filesRestoredBeforeIdle)
+        {
+            await File.WriteAllBytesAsync(area.CachedModule, PluginBytes);
+            await File.WriteAllBytesAsync(storedManifest, verifiedManifest);
+        }
+        canRepair = true;
+        Assert.Equal(new TftReviewToolUpdateStatus("hostCompatible", Target, null), await host.RefreshInstalledTftPluginAsync(default));
+        Assert.True(host.TftPluginFeaturesAvailable);
+        Assert.NotSame(activeLifetime, Field("_tftPluginLifetime").GetValue(host));
+        Assert.Equal(new[] { true, false, true }, availability);
+        Assert.Equal(filesRestoredBeforeIdle ? 2 : 4, feed.Requests.Count);
+        Assert.Contains($"\"{Old}\"", File.ReadAllText(area.Paths.TftAugmentPluginManifestPath));
+    }
+
+    [Fact]
+    public async Task ChangedProtectedPairCannotStayReadyJustBecauseBothFilesExist()
+    {
+        using var area = new TestArea();
+        area.WritePreviousInstall(version: Target);
+        using var feed = new ModuleFeed(archive: true);
+        using var http = new HttpClient(feed);
+        await using var host = area.CreateHost(area.Catalog(http), _ => false);
+        host.ActivateInstalledTftPlugin();
+        Assert.Equal(Target, host.GetTftReviewToolUpdateStatus().InstalledVersion);
+        area.WritePreviousInstall(version: Old);
+        Assert.True(File.Exists(area.Paths.TftAugmentPluginDllPath));
+        Assert.True(File.Exists(area.Paths.TftAugmentPluginManifestPath));
+        Assert.Equal(new TftReviewToolUpdateStatus("waitingForIdle", null, null), await host.CheckTftReviewToolUpdateAsync());
+        Assert.False(host.TftPluginFeaturesAvailable);
+        Assert.Null(host.GetInstalledTftPluginAssembly());
+        Assert.Empty(feed.Requests);
     }
 
     [Fact]
