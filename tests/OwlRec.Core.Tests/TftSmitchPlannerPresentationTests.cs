@@ -167,6 +167,35 @@ public sealed class TftSmitchPlannerPresentationTests
         Assert.True(ready(), "Both portrait and trait art should refresh on first local recall.");
     }
 
+    [Fact]
+    public void SeparatePlansWithTheSameGainHaveDistinctLabelsAndExactSwapHelp()
+    {
+        OnSta(() =>
+        {
+            var view = new TftSmitchPlannerWindow(new TftSmitchPlannerPortraits("unused", "unused"), () => false);
+            try
+            {
+                var heart = new TftPlanTrait("Heartsteel", "心鋼之聲", 1) { Key = "Heartsteel" };
+                var front = new TftPlanTrait("Frontman", "主唱", 2) { Key = "Frontman" };
+                var kayn = new TftPlanUnit("Kayn", "Kayn", "慨影", 1, 1, false, []);
+                var sett = new TftPlanUnit("Sett", "Sett", "賽特", 2, 1, false, []);
+                var ezreal = new TftPlanUnit("Ezreal", "Ezreal", "伊澤瑞爾", 4, 1, false, []);
+                TftPlanOption Option(TftPlanUnit add, TftPlanUnit remove, int frontAfter) =>
+                    new([add], [add], [remove], [heart, front])
+                    { TraitChanges = [new(heart, 0, 1, false), new(front, 3, frontAfter, false)] };
+                var plan = new TftPlanSearch([Option(kayn, ezreal, 3), Option(sett, kayn, 2)], false, false);
+                view.Populate(0, "ready", plan, 0, key => TftSmitchPlannerExtension.Text(key, 0), null);
+                var surface = (FrameworkElement)view.Content;
+                Layout(surface, 530, (int)view.MeasurePopupHeight(530, 800));
+                var groups = Descendants(surface).OfType<RadioButton>().ToArray();
+                Assert.Equal(new[] { "1 · 開 心鋼之聲", "2 · 開 心鋼之聲" }, groups.Select(button => AutomationProperties.GetName(button)));
+                Assert.Contains("下場：伊澤瑞爾", AutomationProperties.GetHelpText(groups[0]));
+                Assert.Contains("下場：慨影", AutomationProperties.GetHelpText(groups[1]));
+            }
+            finally { view.Close(); }
+        });
+    }
+
     [Theory]
     [InlineData(340, true)]
     [InlineData(370, true)]
