@@ -10,7 +10,7 @@ public sealed class AppPaths
     public string BufferRootDir => Path.Combine(DataRoot, "buffer");
     public string ThumbnailsDir => Path.Combine(DataRoot, "thumbnails");
     public string GameIconsDir => Path.Combine(DataRoot, "game_icons");
-    public string UpdatesDir => Path.Combine(DataRoot, "recowl-updates");
+    public string UpdatesDir => Path.Combine(DataRoot, "owlrec-stable-updates");
     public string TftCacheDir => Path.Combine(DataRoot, "cache", "tft");
     internal string TftAugmentPluginDir => _tftPluginDirOverride ?? Path.Combine(InstallationLayout.InstallRoot, "Plugins", "tft-augments");
     internal string TftAugmentPluginDllPath => Path.Combine(TftAugmentPluginDir, "OwlRec.Plugin.TftAugments.dll");
@@ -42,9 +42,13 @@ public sealed class AppPaths
     // fresh profiles use the new product name. Update staging is isolated in either case.
     internal static string ResolveDataRoot(string localAppData)
     {
-        var stable = Path.Combine(localAppData, "RecOwl");
-        var beta = Path.Combine(localAppData, "OwlRec");
-        return Directory.Exists(stable) || !Directory.Exists(beta) ? stable : beta;
+        var canonical = Path.Combine(localAppData, "OwlRec");
+        var interim = Path.Combine(localAppData, "RecOwl");
+        // The interim release preferred its own profile when present. Keep using that same
+        // library if it actually contains user data, not just an empty cache directory.
+        if (File.Exists(Path.Combine(interim, "owlrec.db")) || File.Exists(Path.Combine(interim, "settings.json")))
+            return interim;
+        return canonical;
     }
 
     public void EnsureDirectories()

@@ -1,4 +1,4 @@
-name: Release RecOwl
+name: Release Owl.Rec
 
 on:
   push:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build-and-release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
 
     steps:
@@ -40,7 +40,7 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/setup-ffmpeg.ps1
 
-      - name: Build and package RecOwl
+      - name: Build and package Owl.Rec
         shell: pwsh
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1
 
@@ -55,7 +55,13 @@ jobs:
           if (!$inno) { $inno = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6/ISCC.exe' }
           ./scripts/test-organized-install.ps1 -InnoCompiler $inno
           ./scripts/test-tft-ui-package.ps1
-          ./scripts/verify-release-payload.ps1 -Tag $env:GITHUB_REF_NAME
+          $tag = $env:GITHUB_REF_NAME
+          if ($env:GITHUB_REF_TYPE -ne "tag") {
+            [xml]$app = Get-Content -Raw "src/OwlRec.App/OwlRec.App.csproj"
+            $version = ($app.Project.PropertyGroup | Where-Object Version | Select-Object -First 1).Version
+            $tag = "v$version"
+          }
+          ./scripts/verify-release-payload.ps1 -Tag $tag
 
       - name: Retain verified artifacts before publishing
         uses: actions/upload-artifact@v4
@@ -63,11 +69,12 @@ jobs:
           name: owlrec-release-${{ github.ref_name }}
           if-no-files-found: error
           path: |
-            dist/releases/RecOwl-*-Setup.exe
-            dist/releases/RecOwl-*-patch.zip
+            dist/releases/Owl.Rec-*-Setup.exe
+            dist/releases/Owl.Rec-*-patch.zip
             dist/updates-payload/
 
       - name: Stage draft, publish updates branch, then publish Release
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,7 +86,7 @@ jobs:
             if ([string]::IsNullOrWhiteSpace((Get-Content -LiteralPath $notesPath -Raw -Encoding UTF8))) {
               throw "Release notes file '$notesPath' must not be empty."
             }
-            $notesArgs = @("--title", "RecOwl v$ver", "--notes-file", $notesPath)
+            $notesArgs = @("--title", "Owl.Rec v$ver", "--notes-file", $notesPath)
           } elseif ($tag -in @("v1.0.0", "v2.9.22", "v2.9.23", "v2.10.0", "v2.10.1", "v2.10.2", "v2.10.3", "v2.10.4", "v2.10.5", "v2.10.6", "v2.10.7", "v2.10.10", "v2.10.17", "v2.10.18", "v2.10.20")) {
             throw "Missing required release notes file '$notesPath'."
           } else {
@@ -89,9 +96,9 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             throw "Release $tag already exists; refusing to overwrite assets. Recover from the verified workflow artifact if necessary."
           }
-          if ($env:GITHUB_REPOSITORY -ine "XiaoMo-1119/RecOwl") { throw "Official releases require the renamed repository." }
-          $assets = @("dist/releases/RecOwl-v$ver-Setup.exe")
-          if ($tag -ne "v1.0.0") { $assets += "dist/releases/RecOwl-v$ver-patch.zip" }
+          if ($env:GITHUB_REPOSITORY -ine "XiaoMo-1119/Owl.Rec") { throw "Official releases require the renamed repository." }
+          $assets = @("dist/releases/Owl.Rec-v$ver-Setup.exe")
+          if ($tag -ne "v1.0.0") { $assets += "dist/releases/Owl.Rec-v$ver-patch.zip" }
           gh release create $tag @assets --verify-tag --draft @notesArgs
           if ($LASTEXITCODE -ne 0) { throw "Could not stage the release and its assets." }
 
@@ -101,5 +108,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not configure authentication for updates branch." }
           ./scripts/publish-delta-branch.ps1 -CommitMessage "chore(updates): publish $tag from $env:GITHUB_SHA"
 
-          gh release edit $tag --draft=false --prerelease=false --latest
+          # Keep GitHub Latest on the compatibility entry; current stable clients read their channel manifest.
+          gh release edit $tag --draft=false --prerelease=false --latest=false
           if ($LASTEXITCODE -ne 0) { throw "The verified updates branch was published, but the GitHub release remains a draft." }

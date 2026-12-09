@@ -65,7 +65,7 @@ export function DisclaimerModal({
             </div>
             <div>
               <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                <span>RecOwl</span>
+                <span>Owl.Rec</span>
                 <span className="text-[#686B6E]">·</span>
                 <span>{t('disclaimer.title')}</span>
               </h2>

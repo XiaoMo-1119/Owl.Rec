@@ -1,11 +1,11 @@
 ---
 name: owlrec-release
 description: >-
-  Use this skill when building, verifying, packaging, or publishing a new RecOwl release
+  Use this skill when building, verifying, packaging, or publishing a new Owl.Rec release
   (version bump, Inno Setup installer, delta updates branch, GitHub Release, and CI verification).
 ---
 
-# RecOwl Release & Verification Runbook
+# Owl.Rec Release & Verification Runbook
 
 ## PowerShell Gotchas (Mandatory)
 - Always pass `git -c safe.directory=C:/Antigravity/game_clip_software` on Git commands.
@@ -35,10 +35,10 @@ description: >-
    powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -SkipFfmpegDownload -SkipRestore
    if ($LASTEXITCODE -ne 0) { throw "build-release failed" }
    ```
-   Confirm `dist\releases\RecOwl-v<X.Y.Z>-Setup.exe`, `dist\releases\RecOwl-v<X.Y.Z>-patch.zip`, and `dist\updates-payload\manifest.json`.
+   Confirm `dist\releases\Owl.Rec-v<X.Y.Z>-Setup.exe`, `dist\releases\Owl.Rec-v<X.Y.Z>-patch.zip`, and `dist\updates-payload\manifest.json`.
 
 4. **Final tests and release**
-   - Recheck the canonical RecOwl remote, main and unused tag. Do not overwrite any tag or other contributor’s commits.
-   - The tag workflow verifies a single Windows build, stages the draft, publishes only `recowl-updates`, then marks the GitHub release public and latest. Do not also run a second publisher manually.
+   - Recheck the canonical Owl.Rec remote, main and unused tag. Do not overwrite any tag or other contributor’s commits.
+   - The tag workflow verifies a single Windows build, stages the draft, publishes only `owlrec-stable-updates`, then marks the GitHub release public and latest. Do not also run a second publisher manually.
    - v1.0.0 publishes only the full installer. Future stable versions may attach a patch alongside Setup. Never publish a stable payload to the legacy beta `updates` branch.
    - Check the public release, uploaded assets, version and SHA-256 in the published manifest.

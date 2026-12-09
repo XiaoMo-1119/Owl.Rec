@@ -18,7 +18,7 @@ const filters = [
   box(46, 57, 548, 204, '10243A'),
   box(62, 65, 516, 93, '1C3651'), box(62, 158, 516, 94, '173742'),
   box(62, 157, 516, 2, '487586'), box(36, 286, 568, 54, '192A42'),
-  caption(36, 15, 16, 'B7CFFF', 'RECOWL  /  SYNTHETIC REVIEW'),
+  caption(36, 15, 16, 'B7CFFF', 'OWL.REC  /  SYNTHETIC REVIEW'),
   caption(444, 16, 14, 'B7CFFF', 'STAGE  2-1', 'lt(t,5)'),
   caption(441, 16, 14, 'B7CFFF', 'STAGE  3-2', 'between(t,7,17)'),
   caption(449, 16, 14, 'FFC697', 'EXCLUDED', 'between(t,5,6.999)'),

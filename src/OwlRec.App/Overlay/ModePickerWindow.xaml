@@ -107,7 +107,7 @@
                                             BorderBrush="#5982DBF7"
                                             BorderThickness="1"
                                             VerticalAlignment="Center">
-                                        <TextBlock Text="RecOwl"
+                                        <TextBlock Text="Owl.Rec"
                                                    FontFamily="Segoe UI, Microsoft JhengHei UI, Microsoft YaHei UI, Meiryo UI"
                                                    FontSize="10"
                                                    FontWeight="Bold"

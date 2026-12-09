@@ -45,7 +45,7 @@ internal static class TftChokoGuideUrl
             var prefix = IdSet.Match(id);
             if (prefix.Success) int.TryParse(prefix.Groups[1].Value, out n);
         }
-        // Catalogs shipped by RecOwl before guide permalinks were restricted to S19.
+        // Catalogs shipped by Owl.Rec before guide permalinks were restricted to S19.
         if (n == 0 && match.Url is not null) n = TftCompSources.Set;
         return match with { Url = Build(match.CompId, n) };
     }

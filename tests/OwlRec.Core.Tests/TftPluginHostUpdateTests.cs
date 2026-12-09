@@ -16,7 +16,7 @@ public sealed class TftPluginHostUpdateTests
 {
     private const string Old = "2.10.1";
     private const string Target = "2.10.2";
-    private const string Feed = "https://raw.githubusercontent.com/XiaoMo-1119/RecOwl/recowl-updates/plugins/tft-augments-v2/";
+    private const string Feed = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/owlrec-stable-updates/plugins/tft-augments-v2/";
     private const string ArchivedFeed = Feed + "hosts/" + Target + "/";
     private const string UserReportedTarget = "2.10.14";
     private const string UserReportedPrevious = "2.10.13";
@@ -241,7 +241,7 @@ public sealed class TftPluginHostUpdateTests
         }
 
         // Same PID/start is still the same TFT process even though the match ended
-        // and RecOwl was restarted. Nothing is installed or loaded behind it.
+        // and Owl.Rec was restarted. Nothing is installed or loaded behind it.
         File.WriteAllText(log, TftStandaloneLobbyEvidenceTests.Stamp(start.AddMinutes(2), TftStandaloneLobbyEvidence.Bootstrap));
         Set(new(TftStandaloneLobbyEvidence.ReadRefreshPhase(log, start, start.AddMinutes(5)), instance));
         var restarted = area.Catalog(http);

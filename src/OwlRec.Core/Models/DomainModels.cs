@@ -522,7 +522,7 @@ public sealed class AppSettings
     public int NotificationScalePercent { get; set; } = 100;
     public bool AutoDetectFullscreenGames { get; set; } = true;
     public string CustomFfmpegPath { get; set; } = string.Empty;
-    public string GitHubRepo { get; set; } = "XiaoMo-1119/RecOwl";
+    public string GitHubRepo { get; set; } = "XiaoMo-1119/Owl.Rec";
     public bool AutoCheckUpdates { get; set; } = true;
     public int UiZoomPercent { get; set; } = 100;
     public bool DisclaimerAccepted { get; set; } = false;
@@ -815,7 +815,7 @@ public sealed class AppSettings
         }
 
         // Enforce locked release repository
-        GitHubRepo = "XiaoMo-1119/RecOwl";
+        GitHubRepo = "XiaoMo-1119/Owl.Rec";
 
         GameProfiles ??= [];
         foreach (var builtIn in GameProfile.CreateDefaultProfiles())

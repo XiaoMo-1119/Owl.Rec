@@ -245,7 +245,7 @@ try {
   const updateControl = "document.querySelector('[data-testid=tft-review-tool-update]')";
   assert.equal(await js(updateControl + '.disabled'), false);
   await js(updateControl + '.click()');
-  await until(() => js('document.body.innerText.includes("compatible with this version of RecOwl")'), 'compatible after idle');
+  await until(() => js('document.body.innerText.includes("compatible with this version of Owl.Rec")'), 'compatible after idle');
   assert.equal(await js('document.body.innerText.includes("Independent updates are not enabled.")'), true);
   await resize(390);
   await load('tft-settings-fixture.html?language=zh-TW&plugin=ready&signedChannel&check=available',
@@ -257,13 +257,13 @@ try {
   await until(() => js(updateControl + '.textContent.includes("更新輔助工具")'), 'signed beta available for exact host');
   assert.equal(await js(updateControl + '.parentElement.querySelector("[role=status]").textContent.includes("1.0.0-beta")'), true);
   await js(updateControl + '.click()');
-  await until(() => js(updateControl + '.disabled && document.body.innerText.includes("從系統匣完全結束 RecOwl")'),
-    'independent update waits for real RecOwl restart');
+  await until(() => js(updateControl + '.disabled && document.body.innerText.includes("從系統匣完全結束 Owl.Rec")'),
+    'independent update waits for real Owl.Rec restart');
   assert.equal(await js('document.body.innerText.includes("主程式相容版")'), true, 'staging is not activation');
   assert.deepEqual(await js(requests + '.filter(m=>m.endsWith("check-update")||m.endsWith("apply-update"))'),
     ['tft-augments:check-update','tft-augments:apply-update']);
   await load('tft-settings-fixture.html?language=en&plugin=ready&signedChannel&activeHelper=1.0.0-beta&update=hostUpdateRequired',
-    'document.body.innerText.includes("matches only RecOwl 2.10.19")');
+    'document.body.innerText.includes("matches only Owl.Rec 2.10.19")');
   assert.equal(await js('document.body.innerText.includes("Helper 1.0.0-beta") && document.querySelector("[data-testid=tft-update-host]").textContent.includes("2.10.17")'), true);
   assert.equal(await js(updateControl + '.textContent.includes("Check for updates")'), true);
   await load('tft-settings-fixture.html?language=en&plugin=missing&signedChannel',
@@ -524,7 +524,7 @@ try {
   console.log('PASS: real App startup, cache recovery on restore, unfocused out-of-flow notification, single workflow, subdued rapid progress, and scope/Helper/dismissal guards.');
   console.log('PASS: shown version/transition notices and installed data revision receipts survive reload without repeat overlays or live-region announcements; Settings remains accurate.');
   console.log('PASS: only a verified in-match deferral asks for TFT restart; Settings localizes the notice and ordinary idle repair remains available.');
-  console.log('PASS: standalone beta and exact host labels; no request until Check, explicit staging, full RecOwl exit, no incompatible Apply, and no updater UI for an absent Helper.');
+  console.log('PASS: standalone beta and exact host labels; no request until Check, explicit staging, full Owl.Rec exit, no incompatible Apply, and no updater UI for an absent Helper.');
   console.log('PASS: Addons navigation and Plugins page in three languages; adjacent mode/dot/time across five widths and all four recording modes.');
 } finally {
   socket?.close();

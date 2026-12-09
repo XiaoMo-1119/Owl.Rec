@@ -1,9 +1,9 @@
 # TFT Helper: independent native updates
 
-The Helper remains optional. RecOwl Setup, patch, and delta publish the
+The Helper remains optional. Owl.Rec Setup, patch, and delta publish the
 protected `tft-helper.sha256` pin, not the Helper itself. Existing opt-ins can
 repair the exact host-compatible Helper using the normal updates channel. The
-independent v2 channel cannot install the missing Helper, replace RecOwl,
+independent v2 channel cannot install the missing Helper, replace Owl.Rec,
 download unsigned code, request elevation, or restart anything.
 
 ## One-time bootstrap for the base host
@@ -17,12 +17,12 @@ a host containing this protocol and the trusted public key.
    the canonical DER SubjectPublicKeyInfo at
    `installer/trust/tft-review-tool-update.spki`. The private half stays in
    its authorized signing environment, never in this repository, a package,
-   a command argument, or the normal RecOwl release workflow.
+   a command argument, or the normal Owl.Rec release workflow.
 2. Build and verify that the same pinned public key is embedded in
    `OwlRec.Core.dll` in Setup, patch, and delta. This uses the existing built-in
    trust verification; neither the app nor its normal CI accesses a signer.
 3. Keep the separately reviewed `tft-review-tool-updates` feed branch under
-   the maintainers' publish controls. No normal RecOwl release job writes
+   the maintainers' publish controls. No normal Owl.Rec release job writes
    that branch. Builds with no embedded key make no independent requests.
 
 To revoke or rotate the public key, publish a new authorized host with the
@@ -83,7 +83,7 @@ Checks are automatic for opt-ins when idle (or manual in Settings); only
 an explicit Update stages a signed package. Checking, publishing to the
 cache and choosing a signed plugin at startup require closed TFT or a
 verified standalone lobby and no active match, manual capture or replay
-operation. An unverifiable phase is not a lobby. Exit RecOwl completely
+operation. An unverifiable phase is not a lobby. Exit Owl.Rec completely
 from the system tray, then reopen; closing its window into the tray does
 not replace a running Helper. The updater does not touch independent
 recording or saved preferences.

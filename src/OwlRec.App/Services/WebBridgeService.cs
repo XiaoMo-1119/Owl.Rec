@@ -796,7 +796,7 @@ public sealed class WebBridgeService
                 {
                     var dlg = new Microsoft.Win32.OpenFolderDialog
                     {
-                        Title = "選擇 RecOwl 錄影儲存資料夾"
+                        Title = "選擇 Owl.Rec 錄影儲存資料夾"
                     };
                     return dlg.ShowDialog(_window) == true ? dlg.FolderName : null;
                 });

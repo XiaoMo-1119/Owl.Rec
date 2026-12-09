@@ -1,6 +1,6 @@
 import { findDarktideClass, type DarktideClassId } from '../utils/characterPortraits';
 
-// RecOwl vector emblems: original, single-color silhouettes sized for a Library tile.
+// Owl.Rec vector emblems: original, single-color silhouettes sized for a Library tile.
 const paths: Record<DarktideClassId, string> = {
   veteran: 'M3 5l5 3v3L3 8z M3 10l5 3v3l-5-3z M3 15l5 3v3l-5-3z M21 5l-5 3v3l5-3z M21 10l-5 3v3l5-3z M21 15l-5 3v3l5-3z M10 3h4v15l-2 3-2-3z',
   zealot: 'M13 2c1 4-2 5-2 8 2 0 3-2 3-4 4 3 6 6 6 9a8 8 0 0 1-16 0c0-4 2-6 5-9-1 4 0 5 1 6 0-4 2-5 3-10z M12 13c0 3-2 3-2 5a2 2 0 0 0 4 0c0-2-1-3-2-5z',

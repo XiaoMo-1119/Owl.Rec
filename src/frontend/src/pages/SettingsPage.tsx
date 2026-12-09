@@ -366,7 +366,7 @@ export function SettingsPage({
   const videoCodec = settings.videoCodec ?? 'H264';
   const recommendedBitrateKbps = getRecommendedBitrateKbps(settings.resolution, settings.fps, videoCodec, activeMonitor);
   const latestChangelog = changelog.length > 0 ? changelog[0] : null;
-  const fullReleasesUrl = `https://github.com/${settings.gitHubRepo || 'XiaoMo-1119/RecOwl'}/releases`;
+  const fullReleasesUrl = `https://github.com/${settings.gitHubRepo || 'XiaoMo-1119/Owl.Rec'}/releases`;
 
   const notifyManualOn = settings.enableManualToastOverlay ?? settings.enableToastOverlay ?? true;
   const notifyDetectionOn = settings.enableDetectionToast ?? settings.enableAutoToastOverlay ?? true;
@@ -1448,7 +1448,7 @@ export function SettingsPage({
                 <span className="text-[#9B9C9E]">{t('settings.updateSource')}</span>
                 <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-[#0A0D16]/60 border border-white/[0.08] font-mono-stats text-[#9B9C9E] select-none cursor-not-allowed">
                   <Lock className="w-3.5 h-3.5 text-[#686B6E] shrink-0" />
-                  <span className="truncate">{settings.gitHubRepo || 'XiaoMo-1119/RecOwl'}</span>
+                  <span className="truncate">{settings.gitHubRepo || 'XiaoMo-1119/Owl.Rec'}</span>
                 </div>
               </div>
 
@@ -1634,7 +1634,7 @@ export function SettingsPage({
               <div className="w-16 h-16 rounded-2xl bg-[#0D111E] border border-white/[0.14] flex items-center justify-center shadow-[0_8px_28px_rgba(129,140,248,0.3)] shrink-0">
                 <img
                   src="./owlrec-logo.png"
-                  alt="RecOwl"
+                  alt="Owl.Rec"
                   draggable={false}
                   onDragStart={(e) => e.preventDefault()}
                   className="w-11 h-11 object-contain pointer-events-none select-none [-webkit-user-drag:none]"
@@ -1643,7 +1643,7 @@ export function SettingsPage({
 
               <div className="space-y-1.5 min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-xl font-extrabold tracking-[0.03em] text-white">RecOwl</h2>
+                  <h2 className="text-xl font-extrabold tracking-[0.03em] text-white">Owl.Rec</h2>
                   <span className="px-2 py-0.5 rounded bg-[#82DBF7]/15 border border-[#82DBF7]/35 font-mono-stats text-xs font-bold text-[#82DBF7]">
                     v{appVersion}
                   </span>
@@ -1666,7 +1666,7 @@ export function SettingsPage({
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
-                onClick={() => void api.openReleasePage('https://github.com/XiaoMo-1119/RecOwl')}
+                onClick={() => void api.openReleasePage('https://github.com/XiaoMo-1119/Owl.Rec')}
                 className="btn-press inline-flex items-center gap-2 px-4 py-2 rounded-md bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.15] text-xs font-bold text-white cursor-pointer"
               >
                 <Github className="w-4 h-4 text-[#A6B0F2]" />
@@ -1699,7 +1699,7 @@ export function SettingsPage({
                 Made by XiaoMo-1119
               </span>
               <span className="text-[11px] text-[#686B6E] font-mono-stats">
-                RecOwl v{appVersion}
+                Owl.Rec v{appVersion}
               </span>
             </div>
           </section>

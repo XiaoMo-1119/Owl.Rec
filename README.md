@@ -1,15 +1,15 @@
 <div align="center">
 
-<img src="docs/images/logo.png" width="112" height="112" alt="RecOwl 標誌">
+<img src="docs/images/logo.png" width="112" height="112" alt="Owl.Rec 標誌">
 
-# RecOwl
+# Owl.Rec
 
 **輕量、本機優先、100% 防作弊安全的 Windows 遊戲錄影與精華剪輯軟體**
 
 **繁體中文** · [简体中文](readme/README.zh-CN.md) · [English](readme/README.en.md)
 
-[![最新版本](https://img.shields.io/github/v/release/XiaoMo-1119/RecOwl?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=2f80ed)](https://github.com/XiaoMo-1119/RecOwl/releases/latest)
-[![下載量](https://img.shields.io/github/downloads/XiaoMo-1119/RecOwl/total?label=%E4%B8%8B%E8%BC%89%E9%87%8F&color=2ea44f)](https://github.com/XiaoMo-1119/RecOwl/releases/latest)
+[![最新版本](https://img.shields.io/badge/stable-v1.0.0-2f80ed)](https://github.com/XiaoMo-1119/Owl.Rec/releases/tag/v1.0.0)
+[![下載量](https://img.shields.io/github/downloads/XiaoMo-1119/Owl.Rec/total?label=%E4%B8%8B%E8%BC%89%E9%87%8F&color=2ea44f)](https://github.com/XiaoMo-1119/Owl.Rec/releases/tag/v1.0.0)
 [![平台](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%2010%20%2F%2011%20(x64)-0078D4)](#-系統要求)
 [![技術架構](https://img.shields.io/badge/%E6%9E%B6%E6%A7%8B-.NET%208%20%2B%20React-7c3aed)](#-系統架構與防作弊原則)
 [![防作弊安全](https://img.shields.io/badge/%E9%98%B2%E4%BD%9C%E5%BC%8A-%E9%9B%B6%20DLL%20%E6%B3%A8%E5%85%A5-10b981)](#-系統架構與防作弊原則)
@@ -22,23 +22,23 @@
 
 <br>
 
-<img src="docs/images/screenshot-main.png" alt="RecOwl 影片庫主介面，展示英雄聯盟、CS2、Apex 英雄、虹彩六號、PUBG 與聯盟戰棋的精華片段與事件標記、KDA 戰績與容量配額狀態。">
+<img src="docs/images/screenshot-main.png" alt="Owl.Rec 影片庫主介面，展示英雄聯盟、CS2、Apex 英雄、虹彩六號、PUBG 與聯盟戰棋的精華片段與事件標記、KDA 戰績與容量配額狀態。">
 
 <br>
 
-**RecOwl** 採用 .NET 8 與 React 打造，透過 Windows 標準擷取介面（DXGI / WGC / WASAPI）與遊戲官方公開本機 API、本機日誌或 Windows 原生 OCR 進行 **100% 外部偵測與錄影**，全程零 DLL 注入、零記憶體讀取、零任何系統掛鉤。內建即時重播緩衝、10 款熱門遊戲自動精華串接、無損時間軸裁切與多片段合輯剪輯器，極簡暗黑電競風格一次到位。
+**Owl.Rec** 採用 .NET 8 與 React 打造，透過 Windows 標準擷取介面（DXGI / WGC / WASAPI）與遊戲官方公開本機 API、本機日誌或 Windows 原生 OCR 進行 **100% 外部偵測與錄影**，全程零 DLL 注入、零記憶體讀取、零任何系統掛鉤。內建即時重播緩衝、10 款熱門遊戲自動精華串接、無損時間軸裁切與多片段合輯剪輯器，極簡暗黑電競風格一次到位。
 
 > [!IMPORTANT]
-> **永久免費與防詐騙聲明**：**本軟體永久免費且從不在任何地方收費使用，如果你是付費獲得本軟體，那你被騙啦！** 請務必僅透過官方 GitHub 倉庫（[`XiaoMo-1119/RecOwl`](https://github.com/XiaoMo-1119/RecOwl/releases/latest)）免費下載使用。
+> **永久免費與防詐騙聲明**：**本軟體永久免費且從不在任何地方收費使用，如果你是付費獲得本軟體，那你被騙啦！** 請務必僅透過官方 GitHub 倉庫（[`XiaoMo-1119/Owl.Rec`](https://github.com/XiaoMo-1119/Owl.Rec/releases/tag/v1.0.0)）免費下載使用。
 
 ## ⭐ Star 趨勢
 
-如果 **RecOwl** 幫你留住了精彩的五連殺與殘局瞬間，歡迎在 GitHub 上點亮 Star！這是對這個軟體最直接的支持，也能讓更多玩家認識它。
+如果 **Owl.Rec** 幫你留住了精彩的五連殺與殘局瞬間，歡迎在 GitHub 上點亮 Star！這是對這個軟體最直接的支持，也能讓更多玩家認識它。
 
-<a href="https://www.star-history.com/#XiaoMo-1119/RecOwl&Date">
+<a href="https://www.star-history.com/#XiaoMo-1119/Owl.Rec&Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=XiaoMo-1119/RecOwl&type=Date&theme=dark">
-    <img src="https://api.star-history.com/svg?repos=XiaoMo-1119/RecOwl&type=Date" alt="RecOwl 的 Star 趨勢圖">
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=XiaoMo-1119/Owl.Rec&type=Date&theme=dark">
+    <img src="https://api.star-history.com/svg?repos=XiaoMo-1119/Owl.Rec&type=Date" alt="Owl.Rec 的 Star 趨勢圖">
   </picture>
 </a>
 
@@ -46,7 +46,7 @@
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/images/features/library.svg" width="410" alt="RecOwl 影片庫支持全部、對局精華、即時重播、完整對局、剪輯匯出與已收藏分類，具備收藏保護彈窗與檔案遺失偵測"><br><b>智慧影片庫與安全防護</b>：清單／格狀雙視圖、獨立「剪輯匯出」分類、收藏刪除二次警示保護（支援徹底刪除文案切換），並自動偵測原檔遺失避免黑畫面誤導。</td>
+<td width="50%" valign="top"><img src="docs/images/features/library.svg" width="410" alt="Owl.Rec 影片庫支持全部、對局精華、即時重播、完整對局、剪輯匯出與已收藏分類，具備收藏保護彈窗與檔案遺失偵測"><br><b>智慧影片庫與安全防護</b>：清單／格狀雙視圖、獨立「剪輯匯出」分類、收藏刪除二次警示保護（支援徹底刪除文案切換），並自動偵測原檔遺失避免黑畫面誤導。</td>
 <td width="50%" valign="top"><img src="docs/images/features/timeline-trim.svg" width="410" alt="互動式事件時間軸與無損裁切介面，可一鍵取消或保存剪輯並壓縮至 Discord 10MB/25MB"><br><b>互動時間軸、無損裁切與 Discord 分享</b>：直接於時間軸拖曳黃金裁切區間或按 <kbd>I</kbd> / <kbd>O</kbd> 快速設點，「取消剪輯 / 保存剪輯」無損直出（<code>-c copy</code>），支援一鍵複製 <code>.mp4</code> 貼上 Discord 與 10MB / 25MB 壓縮。</td>
 </tr>
 <tr>
@@ -58,7 +58,7 @@
 <td width="50%" valign="top"><img src="docs/images/features/audio-encoder.svg" width="410" alt="GPU 硬體編碼與 WASAPI 遊戲和 Discord 音訊隔離"><br><b>GPU 硬體編碼與遊戲 + Discord 音訊隔離</b>：透過 DXGI（<code>ddagrab</code>）零拷貝支援 NVIDIA NVENC / AMD AMF / Intel QSV（H.264 / H.265，最高 4K 144FPS），並可勾選「只錄遊戲」或「只錄遊戲 + Discord」徹底排除瀏覽器與系統雜音。</td>
 </tr>
 <tr>
-<td colspan="2" valign="top"><img src="docs/images/features/anticheat-pipeline.svg" width="840" alt="RecOwl 100% 外部擷取與本機優先資料流，無 DLL 注入與記憶體讀取"><br><b>100% 外部防作弊安全與本機優先架構</b>：所有影像擷取、音訊混音、事件辨識與影片資料庫均在您的電腦本機執行，不讀取遊戲記憶體、不注入任何 DLL 或掛鉤 DirectX，安心相容 Vanguard、EAC、VAC、BattlEye 等主流反作弊系統。</td>
+<td colspan="2" valign="top"><img src="docs/images/features/anticheat-pipeline.svg" width="840" alt="Owl.Rec 100% 外部擷取與本機優先資料流，無 DLL 注入與記憶體讀取"><br><b>100% 外部防作弊安全與本機優先架構</b>：所有影像擷取、音訊混音、事件辨識與影片資料庫均在您的電腦本機執行，不讀取遊戲記憶體、不注入任何 DLL 或掛鉤 DirectX，安心相容 Vanguard、EAC、VAC、BattlEye 等主流反作弊系統。</td>
 </tr>
 </table>
 
@@ -94,7 +94,7 @@
 
 ## 🎮 支援遊戲
 
-RecOwl 針對下列 **10 款遊戲** 內建專門的外部對局與事件辨識引擎，並對任何 Steam、Riot 或自訂全螢幕前景遊戲提供完整手動錄影／重播體驗：
+Owl.Rec 針對下列 **10 款遊戲** 內建專門的外部對局與事件辨識引擎，並對任何 Steam、Riot 或自訂全螢幕前景遊戲提供完整手動錄影／重播體驗：
 
 | 遊戲 | 偵測方式 | 自動識別事件與功能 | 反作弊相容 |
 | :--- | :--- | :--- | :--- |
@@ -114,22 +114,22 @@ RecOwl 針對下列 **10 款遊戲** 內建專門的外部對局與事件辨識�
 <summary><b>查看各遊戲最佳化提示（OCR 無邊框模式 / CS2 GSI / LoR 端點）</b></summary>
 
 - **使用 HUD OCR 偵測的遊戲**（Apex 英雄、鬥陣特攻 2、PUBG、虹彩六號）：建議於遊戲畫面設定選擇 **「無邊框全螢幕 (Borderless Windowed)」** 或預設解析度，可讓 Windows 原生 OCR 發揮最穩定、最低延遲的文字辨識率；請確認系統已安裝對應語系的 Windows 語言包或 OCR 辨識元件（軟體會自動從系統已安裝語言動態選用）。
-- **Counter-Strike 2 (CS2)**：切換至 CS2 規則或開啟遊戲時，RecOwl 會嘗試自動寫入官方 `gamestate_integration_owlrec.cfg` 至 Steam CS2 設定資料夾，無需手動設定。
+- **Counter-Strike 2 (CS2)**：切換至 CS2 規則或開啟遊戲時，Owl.Rec 會嘗試自動寫入官方 `gamestate_integration_owlrec.cfg` 至 Steam CS2 設定資料夾，無需手動設定。
 - **符文大地傳說 (Legends of Runeterra)**：請於遊戲設定中啟用「第三方端點 (Third-Party Endpoints)」並維持預設連接埠 `21337`。
 
 </details>
 
 ## 📦 下載與安裝
 
-前往 [**GitHub Releases**](https://github.com/XiaoMo-1119/RecOwl/releases/latest) 下載最新版本的安裝包檔案：
+前往 [**GitHub Releases**](https://github.com/XiaoMo-1119/Owl.Rec/releases/tag/v1.0.0) 下載最新版本的安裝包檔案：
 
 | 檔案名稱 | 用途說明 |
 | :--- | :--- |
-| **`RecOwl-vX.X.X-Setup.exe`** | **完整安裝程式（一般玩家下載此檔）**。內含程式本體、WebView2 執行檢查與獨立 `tools\ffmpeg` 目錄，預設安裝至 `C:\Program Files (x86)\RecOwl`，亦可自行選擇如 `D:\RecOwl`。 |
-| **`RecOwl-vX.X.X-patch.zip`** | **增量更新補丁包（免手動下載）**。供軟體內「設定 → 系統與更新」進行約 2.9 MB 的差異自動更新使用，一般使用者直接下載 `.exe` 安裝即可。 |
+| **`Owl.Rec-v1.0.0-Setup.exe`** | **完整安裝程式（一般玩家下載此檔）**。內含程式本體、WebView2 執行檢查與獨立 `tools\ffmpeg` 目錄，預設安裝至 `C:\Program Files (x86)\Owl.Rec`，亦可自行選擇如 `D:\Owl.Rec`。 |
+| **`Owl.Rec-vX.X.X-patch.zip`** | **增量更新補丁包（免手動下載）**。供軟體內「設定 → 系統與更新」進行約 2.9 MB 的差異自動更新使用，一般使用者直接下載 `.exe` 安裝即可。 |
 
 - 若 Windows Defender SmartScreen 出現「保護您的電腦」提示，點選 **「其他資訊」→「仍要執行」** 即可（獨立開發無購買商業 EV 簽章，倉庫原始碼與 CI 建置流程完全公開可檢視）。
-- 預設影片輸出位置會自動跟隨 `<InstallDir>\Videos`（例如 `D:\RecOwl\Videos`），可隨時於 **「設定 → 儲存空間」** 變更。
+- 預設影片輸出位置會自動跟隨 `<InstallDir>\Videos`（例如 `D:\Owl.Rec\Videos`），可隨時於 **「設定 → 儲存空間」** 變更。
 
 ## 💻 系統要求
 
@@ -139,7 +139,7 @@ RecOwl 針對下列 **10 款遊戲** 內建專門的外部對局與事件辨識�
 
 ## 🚀 快速上手
 
-1. **首次啟動與授權確認**：開啟 RecOwl 後閱讀並同意永久免費與本機隱私聲明，軟體隨即自動掃描本機的 Steam 與 Riot 遊戲庫。
+1. **首次啟動與授權確認**：開啟 Owl.Rec 後閱讀並同意永久免費與本機隱私聲明，軟體隨即自動掃描本機的 Steam 與 Riot 遊戲庫。
 2. **進入遊戲按 <kbd>Ctrl</kbd>+<kbd>1</kbd>～<kbd>5</kbd> 選模式**：首次執行任何遊戲時，右上角會彈出不搶焦點的模式選擇器，挑選 **精華模式**、**完整對局**、**完整遊戲**、**僅手動** 或 **停用**，按 <kbd>Ctrl</kbd>+<kbd>Enter</kbd> 確認即可。
 3. **重播、剪輯與貼上 Discord**：平時在背景待機不佔空間，精彩時刻按 <kbd>F8</kbd> 存下重播（或由遊戲事件自動串接成對局精華，亦可隨時按 <kbd>Ctrl</kbd>+<kbd>F4</kbd> 額外手動錄影），隨後至 **「影片庫」** 點開影片使用無損裁切與一鍵複製貼上 Discord！
 
@@ -172,7 +172,7 @@ RecOwl 針對下列 **10 款遊戲** 內建專門的外部對局與事件辨識�
 
 ## 🛡️ 系統架構與防作弊原則
 
-RecOwl 嚴格遵守以下技術邊界：
+Owl.Rec 嚴格遵守以下技術邊界：
 - **零 DLL 注入（Zero DLL Injection）**：不將任何 `.dll` 注入遊戲處理程序。
 - **零記憶體讀取（Zero Process Memory Reading）**：絕不呼叫 `ReadProcessMemory` 或解析遊戲內部指標。
 - **零系統掛鉤（Zero DirectX / API Hooking）**：不掛鉤 `d3d11.dll`、`dxgi.dll` 或任何 Win32 API。
@@ -182,16 +182,16 @@ RecOwl 嚴格遵守以下技術邊界：
 
 ## ⚖️ 免責聲明
 
-1. **本機運作與隱私保護**：**RecOwl** 為本機優先（Local-First）應用程式，所有螢幕錄影、音訊擷取、影片資料庫與剪輯匯出均在您的本機電腦完成，不會將錄影檔案或個人資料上傳至任何開發者伺服器；僅於自動更新檢查或讀取公開英雄／版本資料時向 GitHub／Riot Data Dragon 發起唯讀請求。
-2. **遊戲相容與防作弊原則**：RecOwl 僅透過作業系統標準擷取介面（DXGI / WGC / WASAPI）及遊戲公開或本機記錄介面運作，**不會**進行 DLL 注入、記憶體修改或外掛行為。然各家遊戲廠商與反作弊系統政策仍可能調整，使用者應自行遵守相關遊戲之服務條款（ToS），並自行承擔執行錄影工具之風險。
+1. **本機運作與隱私保護**：**Owl.Rec** 為本機優先（Local-First）應用程式，所有螢幕錄影、音訊擷取、影片資料庫與剪輯匯出均在您的本機電腦完成，不會將錄影檔案或個人資料上傳至任何開發者伺服器；僅於自動更新檢查或讀取公開英雄／版本資料時向 GitHub／Riot Data Dragon 發起唯讀請求。
+2. **遊戲相容與防作弊原則**：Owl.Rec 僅透過作業系統標準擷取介面（DXGI / WGC / WASAPI）及遊戲公開或本機記錄介面運作，**不會**進行 DLL 注入、記憶體修改或外掛行為。然各家遊戲廠商與反作弊系統政策仍可能調整，使用者應自行遵守相關遊戲之服務條款（ToS），並自行承擔執行錄影工具之風險。
 3. **內容版權與合法使用**：透過本軟體錄製、剪輯或分享之畫面、音訊與第三方遊戲素材，其智慧財產權歸屬各自原權利人所有；請僅用於個人紀錄、學習交流與合理使用，嚴禁非法散布或侵權用途。
 4. **系統穩定性與檔案保管**：螢幕編碼、FFmpeg 處理與儲存空間配額清理功能受限於硬體效能、驅動程式與磁碟狀況，開發者不對錄影失敗、影像遺失或磁碟容量滿載負任何擔保或賠償責任；建議使用者自行定期備份重要影片與專案資料。
-5. **現狀提供與無擔保條款**：本軟體依「現狀（AS IS）」與「可取得性」提供，不附帶任何明示或默示之擔保。繼續安裝或使用 RecOwl 即表示您已閱讀、理解並同意本免責聲明之全部條款。
-6. **永久免費聲明**：**本軟體永久免費且從不在任何地方收費使用，如果你是付費獲得本軟體，那你被騙啦！** 請務必僅透過官方 GitHub 倉庫（`XiaoMo-1119/RecOwl`）免費下載使用。
+5. **現狀提供與無擔保條款**：本軟體依「現狀（AS IS）」與「可取得性」提供，不附帶任何明示或默示之擔保。繼續安裝或使用 Owl.Rec 即表示您已閱讀、理解並同意本免責聲明之全部條款。
+6. **永久免費聲明**：**本軟體永久免費且從不在任何地方收費使用，如果你是付費獲得本軟體，那你被騙啦！** 請務必僅透過官方 GitHub 倉庫（`XiaoMo-1119/Owl.Rec`）免費下載使用。
 
 ## 🙏 致謝與支持
 
-RecOwl 建置於優秀的開源生態之上：[FFmpeg](https://ffmpeg.org/)、[.NET 8 & WPF](https://dotnet.microsoft.com/)、[React](https://react.dev/)、[Lucide Icons](https://lucide.dev/)、[Microsoft Edge WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) 與 [Inno Setup](https://jrsoftware.org/isinfo.php)。
+Owl.Rec 建置於優秀的開源生態之上：[FFmpeg](https://ffmpeg.org/)、[.NET 8 & WPF](https://dotnet.microsoft.com/)、[React](https://react.dev/)、[Lucide Icons](https://lucide.dev/)、[Microsoft Edge WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) 與 [Inno Setup](https://jrsoftware.org/isinfo.php)。
 
 <a name="credits"></a>
 
@@ -207,13 +207,13 @@ RecOwl 建置於優秀的開源生態之上：[FFmpeg](https://ffmpeg.org/)、[.
   </tr>
 </table>
 
-歡迎透過 [GitHub Issues](https://github.com/XiaoMo-1119/RecOwl/issues) 回報問題或建議支援的新遊戲；如果這款免費軟體對您有幫助，也歡迎請作者喝杯咖啡：
+歡迎透過 [GitHub Issues](https://github.com/XiaoMo-1119/Owl.Rec/issues) 回報問題或建議支援的新遊戲；如果這款免費軟體對您有幫助，也歡迎請作者喝杯咖啡：
 
 <div align="center">
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/xiaomo1119)
 
 <br>
-<sub>RecOwl · 輕量本機遊戲錄影與精華剪輯套件 · XiaoMo-1119</sub>
+<sub>Owl.Rec · 輕量本機遊戲錄影與精華剪輯套件 · XiaoMo-1119</sub>
 
 </div>

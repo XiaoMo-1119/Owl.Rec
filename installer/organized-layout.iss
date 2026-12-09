@@ -38,7 +38,7 @@ end;
 procedure RegisterExtraCloseApplicationsResources;
 begin
   RegisterOldExecutable(ExpandConstant('{app}\OwlRec.exe'));
-  RegisterOldExecutable(ExpandConstant('{app}\app\OwlRec.exe'));
+  RegisterOldExecutable(ExpandConstant('{app}\app\RecOwl.exe'));
 end;
 
 function SafeInstallLayout: Boolean;
@@ -87,7 +87,7 @@ var
   I: Integer;
 begin
   Root := ExpandConstant('{app}');
-  NewExe := AddBackslash(Root) + 'app\RecOwl.exe';
+  NewExe := AddBackslash(Root) + 'app\OwlRec.exe';
   Inventory := AddBackslash(Root) + 'app\owlrec-install-layout.v1';
   if not FileExists(NewExe) or not FileExists(Inventory) or
      LayoutHasReparseComponent(NewExe) or LayoutHasReparseComponent(Inventory) then Exit;
@@ -111,10 +111,10 @@ var
 begin
   if not FileExists(ShortcutPath) or LayoutHasReparseComponent(ShortcutPath) then Exit;
   Root := ExpandConstant('{app}');
-  NewExecutable := AddBackslash(Root) + 'app\RecOwl.exe';
+  NewExecutable := AddBackslash(Root) + 'app\OwlRec.exe';
   if not FileExists(NewExecutable) or LayoutHasReparseComponent(NewExecutable) then Exit;
   OldFlat := AddBackslash(Root) + 'OwlRec.exe';
-  OldApp := AddBackslash(Root) + 'app\OwlRec.exe';
+  OldApp := AddBackslash(Root) + 'app\RecOwl.exe';
   try
     Shell := CreateOleObject('WScript.Shell');
     Link := Shell.CreateShortcut(ShortcutPath);

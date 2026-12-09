@@ -11,9 +11,9 @@ public sealed class InstallationLayoutTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "owlrec-layout-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
-    public void RecOwlKeepsLegacyDataButNeverReusesItsStagedUpdates()
+    public void OwlRecKeepsLegacyDataButNeverReusesItsStagedUpdates()
     {
-        Assert.Equal(Path.Combine(_root, "RecOwl"), AppPaths.ResolveDataRoot(_root));
+        Assert.Equal(Path.Combine(_root, "OwlRec"), AppPaths.ResolveDataRoot(_root));
         var oldDb = Write(_root, "OwlRec/owlrec.db", "existing library");
         Write(_root, "OwlRec/settings.json", "custom settings");
         Write(_root, "OwlRec/updates/pending.exe", "beta staging");
@@ -22,6 +22,13 @@ public sealed class InstallationLayoutTests : IDisposable
         Assert.Equal("custom settings", File.ReadAllText(paths.SettingsPath));
         Assert.False(File.Exists(Path.Combine(paths.UpdatesDir, "pending.exe")));
         Assert.True(File.Exists(Path.Combine(paths.DataRoot, "updates", "pending.exe")));
+        Directory.CreateDirectory(Path.Combine(_root, "RecOwl"));
+        Assert.Equal(paths.DataRoot, AppPaths.ResolveDataRoot(_root));
+        var interim = Write(_root, "RecOwl/owlrec.db", "interim library");
+        var interimPaths = new AppPaths(AppPaths.ResolveDataRoot(_root));
+        Assert.Equal(interim, interimPaths.DatabasePath);
+        Assert.NotEqual(Path.Combine(interimPaths.DataRoot, "recowl-updates"), interimPaths.UpdatesDir);
+        Assert.True(File.Exists(oldDb));
     }
 
     [Fact]
@@ -93,7 +100,7 @@ public sealed class InstallationLayoutTests : IDisposable
         var backup = Path.Combine(_root, "backup");
 
         Write(app, InstallationLayout.LayoutMarkerFileName, "app");
-        var oldApp = Write(app, "RecOwl.dll", "old app");
+        var oldApp = Write(app, "OwlRec.dll", "old app");
         var oldCore = Write(app, "OwlRec.Core.dll", "old core");
         var obsolete = Write(app, "x64/obsolete.dll", "old dependency");
         var tweaked = Write(app, "custom.dll", "user edited");
@@ -105,12 +112,12 @@ public sealed class InstallationLayoutTests : IDisposable
 
         string Line(string file, string name) => GitHubUpdateService.ComputeFileSha256Hex(file) + " " + name;
         var oldList = string.Join("\n",
-            Line(oldApp, "RecOwl.dll"), Line(oldCore, "OwlRec.Core.dll"), Line(obsolete, "x64/obsolete.dll"),
+            Line(oldApp, "OwlRec.dll"), Line(oldCore, "OwlRec.Core.dll"), Line(obsolete, "x64/obsolete.dll"),
             Line(original, "custom.dll"), Line(shared, "keep.dll"));
         var inventory = Write(app, InstallationLayout.InventoryFileName, oldList);
 
-        var newApp = Write(source, "RecOwl.dll", "new app");
-        var newList = string.Join("\n", Line(newApp, "RecOwl.dll"), Line(oldCore, "OwlRec.Core.dll"), Line(shared, "keep.dll"));
+        var newApp = Write(source, "OwlRec.dll", "new app");
+        var newList = string.Join("\n", Line(newApp, "OwlRec.dll"), Line(oldCore, "OwlRec.Core.dll"), Line(shared, "keep.dll"));
         Write(source, InstallationLayout.InventoryFileName, newList);
 
         var restart = restartWorks

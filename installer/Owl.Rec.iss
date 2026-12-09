@@ -4,25 +4,25 @@
 
 [Setup]
 AppId={{A9C4F1E2-5B7D-4E81-9C3A-2D8F6E1B4C90}
-AppName=RecOwl
+AppName=Owl.Rec
 AppVersion={#MyAppVersion}
-AppVerName=RecOwl v{#MyAppVersion}
+AppVerName=Owl.Rec v{#MyAppVersion}
 AppPublisher=XiaoMo
-AppPublisherURL=https://github.com/XiaoMo-1119/RecOwl
-AppSupportURL=https://github.com/XiaoMo-1119/RecOwl/issues
-AppUpdatesURL=https://github.com/XiaoMo-1119/RecOwl/releases
+AppPublisherURL=https://github.com/XiaoMo-1119/Owl.Rec
+AppSupportURL=https://github.com/XiaoMo-1119/Owl.Rec/issues
+AppUpdatesURL=https://github.com/XiaoMo-1119/Owl.Rec/releases
 PrivilegesRequired=admin
 UsePreviousAppDir=yes
 UsePreviousGroup=no
 DisableDirPage=no
 AlwaysShowDirOnReadyPage=yes
-DefaultDirName={commonpf32}\RecOwl
-DefaultGroupName=RecOwl
+DefaultDirName={commonpf32}\Owl.Rec
+DefaultGroupName=Owl.Rec
 AllowNoIcons=yes
 OutputDir=..\dist\releases
-OutputBaseFilename=RecOwl-v{#MyAppVersion}-Setup
+OutputBaseFilename=Owl.Rec-v{#MyAppVersion}-Setup
 SetupIconFile=..\src\OwlRec.App\Assets\owlrec.ico
-UninstallDisplayIcon={app}\app\RecOwl.exe
+UninstallDisplayIcon={app}\app\OwlRec.exe
 Compression=lzma2/ultra64
 LZMAUseSeparateProcess=yes
 SolidCompression=yes
@@ -40,7 +40,7 @@ Name: "zh_cn"; MessagesFile: "Languages\ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
-english.UninstallApp=Uninstall RecOwl
+english.UninstallApp=Uninstall Owl.Rec
 english.UnsafeInstallLayout=Choose an installation folder that does not use junctions or symbolic links for the program, recordings, or FFmpeg folders.
 zh_tw.UnsafeInstallLayout=請選擇未對程式、錄影或 FFmpeg 資料夾使用目錄連接或符號連結的安裝位置。
 zh_cn.UnsafeInstallLayout=请选择未对程序、录像或 FFmpeg 文件夹使用目录联接或符号链接的安装位置。
@@ -50,20 +50,20 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "legacy-flat-files.txt"; Flags: dontcopy
-Source: "..\dist\RecOwl\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\Owl.Rec\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Dirs]
 Name: "{app}\Videos"; Permissions: users-modify
 Name: "{app}\tools\ffmpeg"; Permissions: users-modify
 
 [Icons]
-Name: "{group}\RecOwl"; Filename: "{app}\app\RecOwl.exe"; IconFilename: "{app}\app\RecOwl.exe"; WorkingDir: "{app}\app"
+Name: "{group}\Owl.Rec"; Filename: "{app}\app\OwlRec.exe"; IconFilename: "{app}\app\OwlRec.exe"; WorkingDir: "{app}\app"
 Name: "{group}\{cm:UninstallApp}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\RecOwl"; Filename: "{app}\app\RecOwl.exe"; IconFilename: "{app}\app\RecOwl.exe"; WorkingDir: "{app}\app"; Tasks: desktopicon
+Name: "{autodesktop}\Owl.Rec"; Filename: "{app}\app\OwlRec.exe"; IconFilename: "{app}\app\OwlRec.exe"; WorkingDir: "{app}\app"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\app\RecOwl.exe"; Description: "{cm:LaunchProgram,RecOwl}"; Flags: nowait postinstall skipifsilent runasoriginaluser
-Filename: "{app}\app\RecOwl.exe"; Flags: nowait postinstall skipifnotsilent runasoriginaluser
+Filename: "{app}\app\OwlRec.exe"; Description: "{cm:LaunchProgram,Owl.Rec}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\app\OwlRec.exe"; Flags: nowait postinstall skipifnotsilent runasoriginaluser
 
 [Code]
 #include "organized-layout.iss"
@@ -80,6 +80,8 @@ begin
     { Never scan or relocate another installation or its recordings. The shared AppId keeps the previous install directory by default. }
     ArchiveFlatProgramFiles();
     RepairLegacyShortcut(ExpandConstant('{commondesktop}\Owl.Rec.lnk'));
+    RepairLegacyShortcut(ExpandConstant('{commondesktop}\RecOwl.lnk'));
     RepairLegacyShortcut(ExpandConstant('{commonprograms}\Owl.Rec\Owl.Rec.lnk'));
+    RepairLegacyShortcut(ExpandConstant('{commonprograms}\RecOwl\RecOwl.lnk'));
   end;
 end;

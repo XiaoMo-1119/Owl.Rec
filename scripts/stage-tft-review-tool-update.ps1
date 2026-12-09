@@ -24,7 +24,7 @@ if (($Revision -gt 1 -and (!$PreviousIndex -or !$PreviousSignature)) -or
 $hostPath = (Resolve-Path -LiteralPath $VerifiedHostDirectory).Path
 $descriptorPath = Join-Path $hostPath 'wwwroot/tft-ui-manifest.json'
 $descriptor = Get-Content -LiteralPath $descriptorPath -Raw -Encoding utf8 | ConvertFrom-Json
-$version = ([Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $hostPath 'RecOwl.dll')).ProductVersion).Split('+')[0]
+$version = ([Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $hostPath 'OwlRec.dll')).ProductVersion).Split('+')[0]
 if ($version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or
     $descriptor.appVersion -cne $version -or $descriptor.schema -ne 1) {
     throw 'Expected an exact released host and matching UI descriptor.'

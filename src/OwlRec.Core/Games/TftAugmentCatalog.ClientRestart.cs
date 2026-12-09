@@ -6,7 +6,7 @@ namespace OwlRec.Core.Games;
 internal sealed partial class TftAugmentCatalog
 {
     // This token is only a delay, never evidence that a DLL or a process is trusted.
-    // Keep it outside version staging so restarting RecOwl cannot forget it.
+    // Keep it outside version staging so restarting Owl.Rec cannot forget it.
     private string ClientRestartMarkerPath => Path.Combine(CachePluginDirectory, ".pending-tft-client-restart");
 
     internal TftStandaloneLobbyEvidence.ClientInstance? ReadClientRestartDeferral()

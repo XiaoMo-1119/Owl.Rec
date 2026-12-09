@@ -210,7 +210,7 @@ internal sealed partial class TftAugmentCatalog
         Action<string, int, int, int> report, CancellationToken ct)
     {
         if (!CanLoadDistributionModule)
-            throw new InvalidDataException("The installed RecOwl build does not provide a valid TFT Helper checksum.");
+            throw new InvalidDataException("The installed Owl.Rec build does not provide a valid TFT Helper checksum.");
 
         // Version-scoped bytes never race a newer host or pair a cached manifest with a
         // different DLL. Releases predating the archive only have the latest alias.
@@ -229,7 +229,7 @@ internal sealed partial class TftAugmentCatalog
         var manifest = JsonSerializer.Deserialize<TftPluginManifest>(manifestBytes, OwlJsonOptions.Default)
             ?? throw new InvalidDataException("Invalid TFT plugin manifest.");
         if (!MatchesInstalledDistribution(manifest))
-            throw new InvalidDataException("The available TFT plugin was built for a different version of RecOwl.");
+            throw new InvalidDataException("The available TFT plugin was built for a different version of Owl.Rec.");
         if (!string.Equals(manifest.FileName, DefaultPluginFileName, StringComparison.Ordinal) ||
             manifest.Size is <= 0 or > MaxModuleSize || manifest.Sha256 is not { Length: 64 } sha ||
             !sha.All(Uri.IsHexDigit))

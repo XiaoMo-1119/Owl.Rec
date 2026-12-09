@@ -839,8 +839,8 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             System.Windows.MessageBox.Show(
-                $"RecOwl 初始化失敗：{ex.Message}\n請確認系統已安裝 Microsoft Edge WebView2 Runtime。",
-                "RecOwl",
+                $"Owl.Rec 初始化失敗：{ex.Message}\n請確認系統已安裝 Microsoft Edge WebView2 Runtime。",
+                "Owl.Rec",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
@@ -931,7 +931,7 @@ public partial class MainWindow : Window
                 else
                 {
                     webView.NavigateToString(
-                        "<html><body style='background:#0A0B0E;color:#F4F5F7;font-family:sans-serif;padding:40px'><h2>RecOwl 前端尚未建置</h2><p>請先執行 scripts/build-release.ps1 或 scripts/dev.ps1。</p></body></html>");
+                        "<html><body style='background:#0A0B0E;color:#F4F5F7;font-family:sans-serif;padding:40px'><h2>Owl.Rec 前端尚未建置</h2><p>請先執行 scripts/build-release.ps1 或 scripts/dev.ps1。</p></body></html>");
                 }
             }
         }
@@ -944,8 +944,8 @@ public partial class MainWindow : Window
                 try { webView.Dispose(); } catch { }
             }
             System.Windows.MessageBox.Show(
-                $"RecOwl 初始化失敗：{ex.Message}\n請確認系統已安裝 Microsoft Edge WebView2 Runtime。",
-                "RecOwl",
+                $"Owl.Rec 初始化失敗：{ex.Message}\n請確認系統已安裝 Microsoft Edge WebView2 Runtime。",
+                "Owl.Rec",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }

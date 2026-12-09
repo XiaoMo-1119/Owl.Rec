@@ -4,7 +4,7 @@ using System.Media;
 namespace OwlRec.App.Services;
 
 /// <summary>
-/// Synthesizes soft harmonic frosted-glass UI chime cues matched to RecOwl's visual palette.
+/// Synthesizes soft harmonic frosted-glass UI chime cues matched to Owl.Rec's visual palette.
 /// </summary>
 public sealed class SoundFeedbackService
 {

@@ -4,7 +4,7 @@ Revision 1 is an authoring input for the [reference-pack protocol](tft-reference
 
 | Contents | Source and limits |
 | --- | --- |
-| 50 traits | Existing reviewed RecOwl descriptions, breakpoints, effect tables and notes in all three locales. Keep launch and Dec 8 adjustments as written. Data Dragon verifies the exact ID inventory, not the effect values. |
+| 50 traits | Existing reviewed Owl.Rec descriptions, breakpoints, effect tables and notes in all three locales. Keep launch and Dec 8 adjustments as written. Data Dragon verifies the exact ID inventory, not the effect values. |
 | 94 champions | Riot localized names, shop cost and tier. These are distinct fields: Smeech costs 7 gold but is tier 5. No champion ability is invented or inferred. |
 | 32 unlockable champions | The extra localized conditions from Riot are joined to the 94 champions by **exact ID**. Includes a positive required player level and a post-combat check when specified. If Riot lists multiple condition texts without a logical operator, the display does not invent “all” or “any.” |
 | 345 augments | Static names and descriptions from the normal live-set augment export, not the retired hero-augments file. All published IDs are preserved, even a returning augment whose name contains 18, or a separate ID ending in a literal plus. This list is not proof that any augment was offered or selected during a recording. |

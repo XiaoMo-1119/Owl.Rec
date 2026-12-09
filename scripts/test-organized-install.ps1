@@ -1,7 +1,7 @@
 param([Parameter(Mandatory)][string]$InnoCompiler)
 $ErrorActionPreference = 'Stop'
 $compiler = (Resolve-Path -LiteralPath $InnoCompiler).Path
-$releaseInstaller = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../installer/RecOwl.iss')
+$releaseInstaller = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../installer/Owl.Rec.iss')
 if ($releaseInstaller -notmatch '(?m)^DisableDirPage=no\r?$' -or $releaseInstaller -notmatch '(?m)^UsePreviousAppDir=yes\r?$' -or
     $releaseInstaller -notmatch '(?m)^Name: "\{app\}\\Videos"; Permissions: users-modify\r?$') {
     throw 'Setup must show the directory chooser, keep the previous path, and create Videos in the selected directory.'
@@ -22,26 +22,26 @@ function Write-Fixture([string]$root, [string]$relative, [string]$content) {
 try {
     $old = Write-Fixture $target 'System.Example.dll' 'known old program bytes'
     $oldExe = Write-Fixture $target 'OwlRec.exe' 'old program entrypoint'
-    $oldOrganizedExe = Write-Fixture $target 'app\OwlRec.exe' 'known organized beta entrypoint'
+    $oldOrganizedExe = Write-Fixture $target 'app\RecOwl.exe' 'known interim entrypoint'
     $null = Write-Fixture $target 'app\owlrec-install-layout.v1' 'app'
     $shell = New-Object -ComObject WScript.Shell
     $oldLink = $shell.CreateShortcut((Join-Path $target 'legacy-link.lnk'))
-    $oldLink.TargetPath = Join-Path $target 'app\OwlRec.exe'
+    $oldLink.TargetPath = Join-Path $target 'app\RecOwl.exe'
     $oldLink.Arguments = '--minimized'
     $oldLink.Save()
     $same = Write-Fixture $target 'Microsoft.Example.dll' 'same distributed bytes'
     $preserved = @{
         'UserOnly.dll' = 'unknown dll'
         'Modified.dll' = 'user changed the old DLL'
-        'app\OwlRec.dll' = 'customized old DLL must survive'
+        'app\RecOwl.dll' = 'customized old DLL must survive'
         'Videos\my recording.mp4' = 'recording fixture'
         'Config\darktide_patterns.json' = 'custom patterns fixture'
         'Plugins\tft-augments\user.cache' = 'plugin data fixture'
         'tools\ffmpeg\pair-pointer.txt' = 'ffmpeg fixture'
     }
     foreach ($file in $preserved.Keys) { $null = Write-Fixture $target $file $preserved[$file] }
-    $null = Write-Fixture $scratch 'legacy-flat-files.txt' "$old System.Example.dll$([char]10)$oldExe OwlRec.exe$([char]10)$old Modified.dll$([char]10)$same Microsoft.Example.dll$([char]10)$oldOrganizedExe app\OwlRec.exe$([char]10)$old app\OwlRec.dll"
-    $null = Write-Fixture $scratch 'payload\app\RecOwl.exe' 'new program entrypoint'
+    $null = Write-Fixture $scratch 'legacy-flat-files.txt' "$old System.Example.dll$([char]10)$oldExe OwlRec.exe$([char]10)$old Modified.dll$([char]10)$same Microsoft.Example.dll$([char]10)$oldOrganizedExe app\RecOwl.exe$([char]10)$old app\RecOwl.dll"
+    $null = Write-Fixture $scratch 'payload\app\OwlRec.exe' 'new program entrypoint'
     $null = Write-Fixture $scratch 'payload\app\Microsoft.Example.dll' 'same distributed bytes'
     $null = Write-Fixture $scratch 'payload\app\owlrec-install-layout.v1' 'app'
     $null = Write-Fixture $scratch 'payload\app\wwwroot\index.html' 'new content'
@@ -50,7 +50,7 @@ try {
     $iss = @'
 [Setup]
 AppId=OwlRec.OrganizedLayout.Fixture
-AppName=RecOwl Layout Fixture
+AppName=Owl.Rec Layout Fixture
 AppVersion=1.0
 DefaultDirName={tmp}\OwlRecLayoutFixture
 PrivilegesRequired=lowest
@@ -64,7 +64,7 @@ Name: "{app}\Videos"
 Source: "legacy-flat-files.txt"; Flags: dontcopy
 Source: "payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 [Icons]
-Name: "{app}\RecOwl fixture"; Filename: "{app}\app\RecOwl.exe"; WorkingDir: "{app}\app"
+Name: "{app}\Owl.Rec fixture"; Filename: "{app}\app\OwlRec.exe"; WorkingDir: "{app}\app"
 [Code]
 #include "LAYOUT_CODE_PATH"
 function PrepareToInstall(var NeedsRestart: Boolean): string;
@@ -99,7 +99,7 @@ end;
     # install into a distinct Unicode path and verify the actual files there.
     $unicodePath = Join-Path $scratch '自訂 影片錄製安裝位置'
     Run-FixtureSetup $unicodePath 'unicode'
-    foreach ($file in @('app\RecOwl.exe','app\owlrec-install-layout.v1','RecOwl fixture.lnk')) {
+    foreach ($file in @('app\OwlRec.exe','app\owlrec-install-layout.v1','Owl.Rec fixture.lnk')) {
         if (!(Test-Path -LiteralPath (Join-Path $unicodePath $file) -PathType Leaf)) {
             throw "Expected installed file missing at the Unicode destination: $file"
         }
@@ -111,21 +111,21 @@ end;
     foreach ($removed in @('System.Example.dll', 'Microsoft.Example.dll', 'OwlRec.exe')) {
         if (Test-Path -LiteralPath (Join-Path $target $removed)) { throw "Verified flat program file remained: $removed" }
     }
-    if (Test-Path -LiteralPath (Join-Path $target 'app\OwlRec.exe')) { throw 'Known beta exe still launchable' }
+    if (Test-Path -LiteralPath (Join-Path $target 'app\RecOwl.exe')) { throw 'Known interim exe still launchable' }
     $checkedLink = $shell.CreateShortcut((Join-Path $target 'legacy-link.lnk'))
-    if ($checkedLink.TargetPath -ne (Join-Path $target 'app\RecOwl.exe') -or $checkedLink.Arguments -ne '--minimized') { throw 'Could not repair the legacy shortcut without losing its arguments' }
-    $preserved[".owlrec-retired\$oldOrganizedExe\app\OwlRec.exe"] = 'known organized beta entrypoint'
+    if ($checkedLink.TargetPath -ne (Join-Path $target 'app\OwlRec.exe') -or $checkedLink.Arguments -ne '--minimized') { throw 'Could not repair the legacy shortcut without losing its arguments' }
+    $preserved[".owlrec-retired\$oldOrganizedExe\app\RecOwl.exe"] = 'known interim entrypoint'
     $preserved[".owlrec-retired\$old\System.Example.dll"] = 'known old program bytes'
     $preserved[".owlrec-retired\$oldExe\OwlRec.exe"] = 'old program entrypoint'
     $preserved[".owlrec-retired\$same\Microsoft.Example.dll"] = 'same distributed bytes'
-    $preserved['app\RecOwl.exe'] = 'new program entrypoint'
+    $preserved['app\OwlRec.exe'] = 'new program entrypoint'
     $preserved['app\wwwroot\index.html'] = 'new content'
     foreach ($file in $preserved.Keys) {
         if ([IO.File]::ReadAllText((Join-Path $target $file)) -cne $preserved[$file]) { throw "Unexpected bytes: $file" }
     }
     $shell = New-Object -ComObject WScript.Shell
-    $link = $shell.CreateShortcut((Join-Path $target 'RecOwl fixture.lnk'))
-    if ($link.TargetPath -ne (Join-Path $target 'app\RecOwl.exe') -or $link.WorkingDirectory -ne (Join-Path $target 'app')) {
+    $link = $shell.CreateShortcut((Join-Path $target 'Owl.Rec fixture.lnk'))
+    if ($link.TargetPath -ne (Join-Path $target 'app\OwlRec.exe') -or $link.WorkingDirectory -ne (Join-Path $target 'app')) {
         throw 'The shortcut does not target the organized application.'
     }
     'Verified install and reinstall, exact-hash legacy archival, custom data preservation, and the new shortcut.'

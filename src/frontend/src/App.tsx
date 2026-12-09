@@ -97,7 +97,7 @@ function StandaloneTftAugmentApp({ initialClipId }: { initialClipId: string }) {
   if (!settings || !canUseTftFeatures(tftPluginStatus)) {
     return (
       <div className="h-full dpm-ambient-bg flex items-center justify-center text-xs text-[#9B9C9E]">
-        正在載入 RecOwl...
+        正在載入 Owl.Rec...
       </div>
     );
   }
@@ -349,7 +349,7 @@ function MainApp() {
     const offUpdateAvail = bridge.on<UpdateCheckResult>('update:available', (res) => {
       setUpdateInfo(res);
       if (res.hasUpdate) {
-        notify(`發現新版本 RecOwl v${res.latestVersion}`);
+        notify(`發現新版本 Owl.Rec v${res.latestVersion}`);
       }
     });
     const offUpdateDl = bridge.on<DownloadProgress>('update:downloadProgress', (dp) => {
@@ -599,7 +599,7 @@ function MainApp() {
       } else if (res.hasUpdate) {
         notify(`發現新版本 v${res.latestVersion}`);
       } else {
-        notify(`RecOwl v${res.currentVersion} 已是最新版本`);
+        notify(`Owl.Rec v${res.currentVersion} 已是最新版本`);
       }
     } finally {
       setCheckingUpdates(false);
@@ -727,7 +727,7 @@ function MainApp() {
   if (!settings || !status) {
     return (
       <div className="h-full dpm-ambient-bg flex items-center justify-center text-xs text-[#9B9C9E]">
-        正在載入 RecOwl...
+        正在載入 Owl.Rec...
       </div>
     );
   }

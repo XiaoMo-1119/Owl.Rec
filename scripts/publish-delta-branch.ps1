@@ -1,11 +1,11 @@
 ﻿param(
     [string]$RemoteName = "origin",
-    [string]$BranchName = "recowl-updates",
+    [string]$BranchName = "owlrec-stable-updates",
     [string]$CommitMessage = ""
 )
 
 $ErrorActionPreference = "Stop"
-if ($BranchName -cne "recowl-updates") { throw "Stable releases may only publish the recowl-updates branch." }
+if ($BranchName -cne "owlrec-stable-updates") { throw "Stable releases may only publish the owlrec-stable-updates branch." }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $payloadDir = Join-Path $repoRoot "dist\updates-payload"
@@ -91,7 +91,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or ($confirmed -split "\s+")[0] -ne $publishedCommit) {
         throw "The verified updates commit is not at the head of the remote branch."
     }
-    Write-Host "[RecOwl] 已推送增量更新分支 '$BranchName' (v$appVersion)" -ForegroundColor Green
+    Write-Host "[Owl.Rec] 已推送增量更新分支 '$BranchName' (v$appVersion)" -ForegroundColor Green
 }
 finally {
     if ((Test-Path -LiteralPath $tempRepo) -and

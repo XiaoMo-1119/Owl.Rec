@@ -14,10 +14,10 @@ function Fixture() {
     language, fps: 60, resolution: 'P1080', videoBitrateKbps: 8000, startWithWindows: true,
     hotkeys: { saveReplay: 'F8', toggleRecording: 'Ctrl+F4' }, audio: { captureSystemAudio: true,
       captureMicrophone: true, systemVolume: 1, microphoneVolume: 1, systemDeviceId: '', microphoneDeviceId: '',
-      trackMode: 'DualTrack' }, maxStorageGb: 50, trashRetentionDays: 7, outputDirectory: 'C:\\RecOwl\\Videos',
+      trackMode: 'DualTrack' }, maxStorageGb: 50, trashRetentionDays: 7, outputDirectory: 'C:\\Owl.Rec\\Videos',
     replayBufferSeconds: 60, replayPostSeconds: 5, uiZoomPercent: 125,
   } as AppSettings);
-  const status = { ffmpegReady: true, ffmpegPath: 'C:\\RecOwl\\tools\\ffmpeg\\ffmpeg.exe',
+  const status = { ffmpegReady: true, ffmpegPath: 'C:\\Owl.Rec\\tools\\ffmpeg\\ffmpeg.exe',
     availableEncoders: ['h264_nvenc','h264_qsv','libx264','hevc_nvenc','hevc_qsv','libx265'] } as RecorderStatusSnapshot;
   return <I18nProvider language={language}><div className="dpm-ambient-bg h-screen">
     <SettingsPage section={(q.get('section') ?? 'general') as SettingsSection}

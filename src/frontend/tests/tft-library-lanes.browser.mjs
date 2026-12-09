@@ -667,7 +667,7 @@ try {
     await load(false,'&example=withoutHelper&language=zh-TW');
     await eventually(() => evaluate(() => document.querySelectorAll('.match-thumb img').length===5 &&
       [...document.querySelectorAll('.match-thumb img')].every(img=>img.complete && img.naturalWidth>0)), 'all five offline synthetic thumbnails');
-    assert.ok(await evaluate(() => document.querySelector('aside')?.textContent.includes('RecOwl') &&
+    assert.ok(await evaluate(() => document.querySelector('aside')?.textContent.includes('Owl.Rec') &&
       document.querySelector('[data-testid=tft-library-placement]')?.textContent==='第 3 名' &&
       document.querySelectorAll('[data-testid=tft-library-placement]').length===1 &&
       !document.querySelector('[data-testid=tft-library-summary]') && !document.documentElement.dataset.tftRequests &&
@@ -675,7 +675,7 @@ try {
       document.body.innerText.includes('Warhammer 40,000: Darktide') &&
       [...document.querySelectorAll('.match-row')].every(row=>row.getBoundingClientRect().bottom<=innerHeight)));
     const { data } = await cdp('Page.captureScreenshot',{format:'png'});
-    await writeFile(join(screenshots,'RecOwl-影片庫-未安裝TFT輔助-示意.png'),Buffer.from(data,'base64'));
+    await writeFile(join(screenshots,'Owl.Rec-影片庫-未安裝TFT輔助-示意.png'),Buffer.from(data,'base64'));
   }
   console.log('PASS: canonical current and grouped TFT rank in the LoL column, distinct localized ordinal, no rank guessed from custom titles/results/conflicts, narrow and absent Helper, no change in LoL outcome/KDA.');
   console.log('PASS: shared mixed-game column geometry, long/empty/dense evidence, always-visible size below the same three actions, overflow, keyboard activation and trash controls.');

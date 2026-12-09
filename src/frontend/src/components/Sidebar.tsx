@@ -78,7 +78,7 @@ export function Sidebar({
       >
         <img
           src="./owlrec-logo.png"
-          alt="RecOwl"
+          alt="Owl.Rec"
           draggable={false}
           onDragStart={(e) => e.preventDefault()}
           className={`${
@@ -88,7 +88,7 @@ export function Sidebar({
         {!collapsed && (
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 pointer-events-none">
-              <span className="text-[17px] font-extrabold tracking-[0.04em] text-white leading-none">RecOwl</span>
+              <span className="text-[17px] font-extrabold tracking-[0.04em] text-white leading-none">Owl.Rec</span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 mt-1">
               <p className="text-xs font-mono-stats text-[#82DBF7] font-bold">v{appVersion}</p>
@@ -115,7 +115,7 @@ export function Sidebar({
           <div className="space-y-1">
             {!collapsed && (
               <p className="px-2.5 text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">
-                RECOWL CORE
+                OWL.REC CORE
               </p>
             )}
             <button

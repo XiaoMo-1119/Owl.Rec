@@ -285,7 +285,7 @@ public sealed class FfmpegProvisioner
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(10));
         using var http = new HttpClient();
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("RecOwl");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Owl.Rec");
         progress?.Report(new(1, 0, null, "FFmpeg: downloading"));
         using var response = await http.GetAsync(ArchiveUrl, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
         response.EnsureSuccessStatusCode();

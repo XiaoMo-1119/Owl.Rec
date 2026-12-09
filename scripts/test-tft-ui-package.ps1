@@ -25,7 +25,7 @@ try {
     foreach ($ordinary in @('index.html', 'owlrec-logo.png', 'assets/index-12345678.js', 'assets/index-12345678.css')) {
         [IO.File]::WriteAllText((Join-Path $web $ordinary), 'fixture', $utf8)
     }
-    $iss = Join-Path (Split-Path -Parent $PSScriptRoot) 'installer/RecOwl.iss'
+    $iss = Join-Path (Split-Path -Parent $PSScriptRoot) 'installer/Owl.Rec.iss'
     Assert-TftLegacyUiMigration $web $iss
     $collision = Join-Path $web 'assets/index-D51R49Uo.js'
     [IO.File]::WriteAllText($collision, 'collision fixture', $utf8)

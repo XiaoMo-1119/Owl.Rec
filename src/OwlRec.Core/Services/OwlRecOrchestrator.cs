@@ -236,9 +236,9 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         {
             var (title, detail) = _settings.Language switch
             {
-                "en" => ("Some audio sources are unavailable", "Recording continues while RecOwl retries the selected apps."),
-                "zh-CN" => ("部分音频来源无法使用", "录制会继续，RecOwl 会重试捕获所选应用程序的音频。"),
-                _ => ("部分音訊來源無法使用", "錄影會繼續，RecOwl 會重試擷取所選程式的音訊。"),
+                "en" => ("Some audio sources are unavailable", "Recording continues while Owl.Rec retries the selected apps."),
+                "zh-CN" => ("部分音频来源无法使用", "录制会继续，Owl.Rec 会重试捕获所选应用程序的音频。"),
+                _ => ("部分音訊來源無法使用", "錄影會繼續，Owl.Rec 會重試擷取所選程式的音訊。"),
             };
             ToastRequested?.Invoke(new ToastNotificationEvent(title, detail, "info"));
         };
@@ -1159,7 +1159,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         {
             if (!_settings.DisclaimerAccepted)
             {
-                ToastRequested?.Invoke(new ToastNotificationEvent("請先同意免責聲明", "開啟 RecOwl 視窗並同意條款後即可開始錄影", "error"));
+                ToastRequested?.Invoke(new ToastNotificationEvent("請先同意免責聲明", "開啟 Owl.Rec 視窗並同意條款後即可開始錄影", "error"));
                 return;
             }
 
@@ -1324,7 +1324,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
 
             if (!_settings.DisclaimerAccepted)
             {
-                ToastRequested?.Invoke(new ToastNotificationEvent("請先同意免責聲明", "開啟 RecOwl 視窗並同意條款後即可開始錄影", "error"));
+                ToastRequested?.Invoke(new ToastNotificationEvent("請先同意免責聲明", "開啟 Owl.Rec 視窗並同意條款後即可開始錄影", "error"));
                 return;
             }
 
@@ -1443,12 +1443,12 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         {
             var (title, hint) = (_settings.Language, _settings.DisclaimerAccepted) switch
             {
-                ("en", true) => ("FFmpeg unavailable", "Install FFmpeg in RecOwl settings."),
-                ("zh-CN", true) => ("找不到 FFmpeg", "请在 RecOwl 设置中安装 FFmpeg。"),
-                (_, true) => ("找不到 FFmpeg", "請在 RecOwl 設定中安裝 FFmpeg。"),
-                ("en", false) => ("Recording is unavailable", "Open RecOwl and accept the recording terms."),
-                ("zh-CN", false) => ("无法录制", "请开启 RecOwl 并同意录制条款。"),
-                _ => ("無法錄影", "請開啟 RecOwl 並同意錄影條款。")
+                ("en", true) => ("FFmpeg unavailable", "Install FFmpeg in Owl.Rec settings."),
+                ("zh-CN", true) => ("找不到 FFmpeg", "请在 Owl.Rec 设置中安装 FFmpeg。"),
+                (_, true) => ("找不到 FFmpeg", "請在 Owl.Rec 設定中安裝 FFmpeg。"),
+                ("en", false) => ("Recording is unavailable", "Open Owl.Rec and accept the recording terms."),
+                ("zh-CN", false) => ("无法录制", "请开启 Owl.Rec 并同意录制条款。"),
+                _ => ("無法錄影", "請開啟 Owl.Rec 並同意錄影條款。")
             };
             ToastRequested?.Invoke(new ToastNotificationEvent(title, hint, "error"));
             return null;
@@ -1665,13 +1665,13 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             dir = Path.Combine(_paths.DataRoot, "Clipboard");
             Directory.CreateDirectory(dir);
             // The clipboard holds a file reference. Keep it available for later paste.
-            foreach (var old in new DirectoryInfo(dir).EnumerateFiles("RecOwl-*.mp4"))
+            foreach (var old in new DirectoryInfo(dir).EnumerateFiles("Owl.Rec-*.mp4"))
             {
                 try { if (old.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-1)) old.Delete(); }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
-            name = $"RecOwl-{id}.mp4";
+            name = $"Owl.Rec-{id}.mp4";
         }
         else
         {
@@ -3702,9 +3702,9 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         IProgress<TftPluginInstallProgress>? progress = null,
         string? progressFilePath = null)
     {
-        var executable = Path.Combine(AppContext.BaseDirectory, "RecOwl.exe");
+        var executable = Path.Combine(AppContext.BaseDirectory, "OwlRec.exe");
         if (!string.Equals(Environment.ProcessPath, executable, StringComparison.OrdinalIgnoreCase))
-            throw new UnauthorizedAccessException("RecOwl could not open the plugin directory.");
+            throw new UnauthorizedAccessException("Owl.Rec could not open the plugin directory.");
 
         using var process = Process.Start(new ProcessStartInfo(executable,
             install ? "--install-tft-plugin" : "--remove-tft-plugin")
@@ -4310,7 +4310,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
 
     // Shares the closed/verified-lobby and recorder guard of host repair, but
     // does not set that channel's TFT-client restart marker. A signed package
-    // is only ever selected by a new RecOwl process.
+    // is only ever selected by a new Owl.Rec process.
     private string? GetSignedTftUpdateBlocker() =>
         GetTftHostRefreshBlocker(out _) is null ? null : "waitingForIdle";
 

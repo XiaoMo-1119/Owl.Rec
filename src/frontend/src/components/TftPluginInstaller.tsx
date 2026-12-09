@@ -91,7 +91,7 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
               </span>
             )}
             {status?.hostVersion && <span className="font-mono-stats text-[11px] text-[#B6C1D2]" data-testid="tft-update-host">
-              RecOwl {status.hostVersion}
+              Owl.Rec {status.hostVersion}
             </span>}
           </div>
           <p className={`text-[11px] leading-relaxed ${shownState === 'error' || shownState === 'updateRejected' || shownState === 'repairRequired' || shownState === 'hostUpdateRequired' || shownState === 'standardLaunchRequired' || shownState === 'restartTftRequired'

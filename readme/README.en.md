@@ -1,15 +1,15 @@
 <div align="center">
 
-<img src="../docs/images/logo.png" width="112" height="112" alt="RecOwl Logo">
+<img src="../docs/images/logo.png" width="112" height="112" alt="Owl.Rec Logo">
 
-# RecOwl
+# Owl.Rec
 
 **Lightweight, Local-First, 100% Anti-Cheat Safe Game Clipping & Highlight Editor for Windows**
 
 [繁體中文](../README.md) · [简体中文](README.zh-CN.md) · **English**
 
-[![Latest Release](https://img.shields.io/github/v/release/XiaoMo-1119/RecOwl?label=Latest%20Release&color=2f80ed)](https://github.com/XiaoMo-1119/RecOwl/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/XiaoMo-1119/RecOwl/total?label=Downloads&color=2ea44f)](https://github.com/XiaoMo-1119/RecOwl/releases/latest)
+[![Latest Release](https://img.shields.io/badge/stable-v1.0.0-2f80ed)](https://github.com/XiaoMo-1119/Owl.Rec/releases/tag/v1.0.0)
+[![Downloads](https://img.shields.io/github/downloads/XiaoMo-1119/Owl.Rec/total?label=Downloads&color=2ea44f)](https://github.com/XiaoMo-1119/Owl.Rec/releases/tag/v1.0.0)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D4)](#-system-requirements)
 [![Stack](https://img.shields.io/badge/Stack-.NET%208%20%2B%20React-7c3aed)](#-architecture--anti-cheat-guarantee)
 [![Anti-Cheat Safe](https://img.shields.io/badge/Anti--Cheat-Zero%20DLL%20Injection-10b981)](#-architecture--anti-cheat-guarantee)
@@ -22,23 +22,23 @@
 
 <br>
 
-<img src="../docs/images/screenshot-main.png" alt="RecOwl Library view showing League of Legends, Counter-Strike 2, Apex Legends, Rainbow Six Siege, PUBG, and Teamfight Tactics clips with match stats, event pills, and storage quota.">
+<img src="../docs/images/screenshot-main.png" alt="Owl.Rec Library view showing League of Legends, Counter-Strike 2, Apex Legends, Rainbow Six Siege, PUBG, and Teamfight Tactics clips with match stats, event pills, and storage quota.">
 
 <br>
 
-**RecOwl** is built with .NET 8 and React, capturing gameplay strictly from the outside via standard Windows APIs (DXGI / WGC / WASAPI) alongside official local game APIs, local logs, or native Windows OCR — with **zero DLL injection, zero process memory reading, and zero API hooking**. Enjoy low-overhead instant replay buffering, automatic multi-event match highlights across 10 games, lossless timeline trimming, and a cross-match montage editor in a sleek dark esports UI.
+**Owl.Rec** is built with .NET 8 and React, capturing gameplay strictly from the outside via standard Windows APIs (DXGI / WGC / WASAPI) alongside official local game APIs, local logs, or native Windows OCR — with **zero DLL injection, zero process memory reading, and zero API hooking**. Enjoy low-overhead instant replay buffering, automatic multi-event match highlights across 10 games, lossless timeline trimming, and a cross-match montage editor in a sleek dark esports UI.
 
 > [!IMPORTANT]
-> **Free Forever Statement**: **RecOwl is completely free forever and is never sold or charged anywhere. If you paid to obtain this software, you have been scammed!** Always download it for free exclusively from the official GitHub repository ([`XiaoMo-1119/RecOwl`](https://github.com/XiaoMo-1119/RecOwl/releases/latest)).
+> **Free Forever Statement**: **Owl.Rec is completely free forever and is never sold or charged anywhere. If you paid to obtain this software, you have been scammed!** Always download it for free exclusively from the official GitHub repository ([`XiaoMo-1119/Owl.Rec`](https://github.com/XiaoMo-1119/Owl.Rec/releases/tag/v1.0.0)).
 
 ## ⭐ Star History
 
-If **RecOwl** helped you save an unforgettable clutch or pentakill, consider giving it a Star on GitHub!
+If **Owl.Rec** helped you save an unforgettable clutch or pentakill, consider giving it a Star on GitHub!
 
-<a href="https://www.star-history.com/#XiaoMo-1119/RecOwl&Date">
+<a href="https://www.star-history.com/#XiaoMo-1119/Owl.Rec&Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=XiaoMo-1119/RecOwl&type=Date&theme=dark">
-    <img src="https://api.star-history.com/svg?repos=XiaoMo-1119/RecOwl&type=Date" alt="RecOwl Star History">
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=XiaoMo-1119/Owl.Rec&type=Date&theme=dark">
+    <img src="https://api.star-history.com/svg?repos=XiaoMo-1119/Owl.Rec&type=Date" alt="Owl.Rec Star History">
   </picture>
 </a>
 
@@ -58,7 +58,7 @@ If **RecOwl** helped you save an unforgettable clutch or pentakill, consider giv
 <td width="50%" valign="top"><img src="../docs/images/features/audio-encoder.svg" width="410" alt="Hardware GPU Encoding and Game+Discord WASAPI Audio Isolation"><br><b>GPU Hardware Encoding & Audio Isolation</b>: Zero-copy DXGI capture powered by NVENC / AMF / QSV (H.264 & H.265 up to 4K 144FPS), with Game-Only or Game + Discord WASAPI isolation to exclude browser/system noise.</td>
 </tr>
 <tr>
-<td colspan="2" valign="top"><img src="../docs/images/features/anticheat-pipeline.svg" width="840" alt="RecOwl 100% External Anti-Cheat Safe Architecture"><br><b>100% External Anti-Cheat Safe & Local-First</b>: All video encoding, audio mixing, game event parsing, and clip storage stay locally on your PC — zero DLL injection, zero memory reads, and zero DirectX hooks.</td>
+<td colspan="2" valign="top"><img src="../docs/images/features/anticheat-pipeline.svg" width="840" alt="Owl.Rec 100% External Anti-Cheat Safe Architecture"><br><b>100% External Anti-Cheat Safe & Local-First</b>: All video encoding, audio mixing, game event parsing, and clip storage stay locally on your PC — zero DLL injection, zero memory reads, and zero DirectX hooks.</td>
 </tr>
 </table>
 
@@ -110,9 +110,9 @@ If **RecOwl** helped you save an unforgettable clutch or pentakill, consider giv
 
 ## 📦 Download & Installation
 
-1. Visit [**GitHub Releases**](https://github.com/XiaoMo-1119/RecOwl/releases/latest) and download **`RecOwl-vX.X.X-Setup.exe`** (regular users do **not** need `-patch.zip`).
+1. Visit [**GitHub Releases**](https://github.com/XiaoMo-1119/Owl.Rec/releases/tag/v1.0.0) and download **`Owl.Rec-v1.0.0-Setup.exe`** (regular users do **not** need `-patch.zip`).
 2. If Windows Defender SmartScreen appears, click **More info → Run anyway**.
-3. Install to the default **`C:\Program Files (x86)\RecOwl`** or any custom drive such as `D:\RecOwl` (recordings default to `<InstallDir>\Videos` and FFmpeg lives cleanly inside `<InstallDir>\tools\ffmpeg\`).
+3. Install to the default **`C:\Program Files (x86)\Owl.Rec`** or any custom drive such as `D:\Owl.Rec` (recordings default to `<InstallDir>\Videos` and FFmpeg lives cleanly inside `<InstallDir>\tools\ffmpeg\`).
 
 ## 💻 System Requirements
 
@@ -122,7 +122,7 @@ If **RecOwl** helped you save an unforgettable clutch or pentakill, consider giv
 
 ## 🚀 Quick Start
 
-1. **Accept Disclaimer & Auto-Scan**: Review and accept the Free-Forever & Local-First disclaimer; RecOwl scans Steam and Riot games automatically.
+1. **Accept Disclaimer & Auto-Scan**: Review and accept the Free-Forever & Local-First disclaimer; Owl.Rec scans Steam and Riot games automatically.
 2. **Pick Your Mode In-Game (<kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>5</kbd>)**: On first launch of any game, choose one of the 5 modes in the top-right overlay and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to confirm.
 3. **Save, Trim & Share**: Press <kbd>F8</kbd> anytime to capture instant replays (or let auto highlights stitch full match reels), trim losslessly in Library, and paste directly into Discord.
 
@@ -150,7 +150,7 @@ Requires **.NET 8 SDK**, **Node.js 20+**, and **Inno Setup 6**:
 
 ## 🛡️ Architecture & Anti-Cheat Guarantee
 
-RecOwl strictly enforces:
+Owl.Rec strictly enforces:
 - **Zero DLL Injection**
 - **Zero Process Memory Reading**
 - **Zero DirectX / API Hooking**
@@ -161,18 +161,18 @@ All video/audio capture uses standard OS APIs (DXGI / WGC / WASAPI), while game 
 
 ## ⚖️ Disclaimer
 
-1. **Local-First Processing & Privacy**: **RecOwl** is a local-first desktop application. All screen capture, audio recording, video databases, and montage exports run locally on your machine and are never uploaded to developer servers. Network requests are strictly read-only for GitHub update checks and public champion/manifest assets.
-2. **Anti-Cheat Safety & Compliance**: RecOwl relies solely on standard Windows capture APIs (DXGI / WGC / WASAPI) and public/local game integration interfaces, with **zero DLL injection** or game memory tampering. Because third-party anti-cheat and Terms of Service policies may evolve over time, users remain responsible for complying with applicable game rules and use this software at their own discretion.
+1. **Local-First Processing & Privacy**: **Owl.Rec** is a local-first desktop application. All screen capture, audio recording, video databases, and montage exports run locally on your machine and are never uploaded to developer servers. Network requests are strictly read-only for GitHub update checks and public champion/manifest assets.
+2. **Anti-Cheat Safety & Compliance**: Owl.Rec relies solely on standard Windows capture APIs (DXGI / WGC / WASAPI) and public/local game integration interfaces, with **zero DLL injection** or game memory tampering. Because third-party anti-cheat and Terms of Service policies may evolve over time, users remain responsible for complying with applicable game rules and use this software at their own discretion.
 3. **Copyright & Responsible Sharing**: All intellectual property rights for captured game footage, audio, and assets belong to their respective owners. Use recordings responsibly for personal archival, review, and fair-use sharing only.
 4. **System Reliability & Backups**: Video encoding, disk quota cleanup, and file operations depend on hardware, drivers, and storage health. The author makes no guarantee against missed captures, corrupted files, or data loss; please back up important clips independently.
-5. **Provided "AS IS"**: RecOwl is provided on an "AS IS" and "AS AVAILABLE" basis without warranties of any kind, express or implied. By installing or using RecOwl, you acknowledge and agree to these terms.
-6. **Free Forever Statement**: **RecOwl is completely free forever and is never sold or charged anywhere. If you paid to obtain this software, you have been scammed!** Always download it for free exclusively from the official GitHub repository (`XiaoMo-1119/RecOwl`).
+5. **Provided "AS IS"**: Owl.Rec is provided on an "AS IS" and "AS AVAILABLE" basis without warranties of any kind, express or implied. By installing or using Owl.Rec, you acknowledge and agree to these terms.
+6. **Free Forever Statement**: **Owl.Rec is completely free forever and is never sold or charged anywhere. If you paid to obtain this software, you have been scammed!** Always download it for free exclusively from the official GitHub repository (`XiaoMo-1119/Owl.Rec`).
 
 <div align="center">
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/xiaomo1119)
 
 <br>
-<sub>RecOwl · Lightweight Local Game Recorder & Highlight Editor · XiaoMo-1119</sub>
+<sub>Owl.Rec · Lightweight Local Game Recorder & Highlight Editor · XiaoMo-1119</sub>
 
 </div>
