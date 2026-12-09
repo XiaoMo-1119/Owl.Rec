@@ -279,6 +279,27 @@ try {
   const seekStage = selector('data-event-jump','stage-three');
   const shelf = query('tft-replay-event-lane');
   const allButtons = `[...(${shelf}).querySelectorAll('[data-event-jump]')]`;
+  const tooltip = `document.querySelector('.tft-event-tooltip[role="tooltip"]')`;
+  const eventLabel = `b => [b.getAttribute('aria-label'), b.getAttribute('aria-description') ??
+    document.getElementById(b.getAttribute('aria-describedby'))?.getAttribute('aria-label')].join(' · ')`;
+  const iconGeometry = scroll => js(`(() => {
+    const lane=${shelf}, rail=lane.querySelector('[role=group]'), box=lane.closest('section').getBoundingClientRect();
+    const r=rail.getBoundingClientRect(), buttons=${allButtons}, boxes=buttons.map(el=>el.getBoundingClientRect());
+    return lane.dataset.layout===${JSON.stringify(scroll ? 'scroll' : 'positioned')} &&
+      (${scroll} ? rail.scrollWidth > rail.clientWidth : rail.scrollWidth <= rail.clientWidth + 1) &&
+      r.left>=box.left-1 && r.right<=box.right+1 &&
+      boxes.every((b,i)=>(${scroll} || b.left>=r.left-1 && b.right<=r.right+1) &&
+        b.width>=28 && b.height>=28 && (i===0 || boxes[i-1].right<=b.left+1)) &&
+      buttons.every(b=>!b.textContent.trim() && !b.title && b.querySelector('svg') &&
+        b.firstElementChild.getBoundingClientRect().width===18);
+  })()`);
+  const hoverId = async id => {
+    const target = selector('data-event-jump', id);
+    const {x,y} = await until(async () => { const p=await point(target); return p?.hits && p; }, 'hovered icon hit');
+    await cdp('Input.dispatchMouseEvent', {type:'mouseMoved',x,y});
+    await until(() => js(`(${target}).getAttribute('aria-describedby') === (${tooltip})?.id &&
+      getComputedStyle(${tooltip}).visibility==='visible'`), 'hover shows the matching accessible event tooltip');
+  };
   const seekId = async id => {
     const direct = selector('data-event-jump',id);
     await js(`(${direct}).scrollIntoView({block:'nearest', inline:'nearest'}); true`);
@@ -290,15 +311,22 @@ try {
     await resize(width,height);
     await cdp('Page.navigate', {url:jumpPath});
     await until(() => js(`location.href===${JSON.stringify(jumpPath)} && ${ready} && !!(${seekStage})`), 'new decoded replay and direct stage');
-    assert.match(await js(`(${seekStage}).getAttribute('aria-label')`), /Video 00:10 · Match 02:30 · Source file 00:12$/);
+    assert.match(await js(`(${eventLabel})(${seekStage})`), /Video 00:10 · Match 02:30 · Source file 00:12$/);
     assert.equal(await noPickers(), true);
-    assert.ok(await js(`(() => {
-      const lane=${shelf}, rail=lane.querySelector('[role=group]'), box=lane.closest('section').getBoundingClientRect();
-      const rect=rail.getBoundingClientRect(), buttons=${allButtons}, boxes=buttons.map(el=>el.getBoundingClientRect());
-      return lane.dataset.layout==='scroll' && rect.left>=box.left-1 && rect.right<=box.right+1 &&
-        (${width} !== 510 || rail.scrollWidth > rail.clientWidth) &&
-        boxes.every((r,i)=>r.width>=24 && (i===0 || boxes[i-1].right<=r.left+1));
-    })()`), 'collision strip stays bounded with separate nonoverlapping hit targets and narrow scroll');
+    await until(() => iconGeometry(false), 'all ordinary markers fit as 18px icons with honest, separate 28px targets');
+    await hoverId('near-stage-two');
+    assert.match(await js(`(${tooltip}).innerText`), /Shop refresh.*Video 00:01\.9/s);
+    const tipPoint = await js(`(() => {
+      const r=(${tooltip}).getBoundingClientRect();
+      return {x:r.left+r.width/2,y:r.top+r.height/2,
+        fits:r.left>=7 && r.right<=innerWidth-7 && r.top>=7 && r.bottom<=innerHeight-7};
+    })()`);
+    assert.equal(tipPoint.fits, true, 'tooltip stays inside the viewport beside the left edge');
+    await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',x:tipPoint.x,y:tipPoint.y});
+    await delay(160);
+    assert.ok(await js(`!!(${tooltip})`), 'a pointer can cross into the tooltip to read it');
+    await key('Escape','Escape',27);
+    await until(() => js(`!(${tooltip})`), 'Escape dismisses the hovered tooltip without requiring focus');
     await seekId('stage-three');
     await sought(12, 'direct stage click at file 12, not compressed 10');
     await js(`(${selector('data-event-jump','stage-two')}).focus(); true`);
@@ -312,7 +340,12 @@ try {
     await key('ArrowRight','ArrowRight',39);
     assert.equal(await js('document.activeElement.dataset.eventJump'), 'near-stage-three');
     await sought(12,'moving focus to a nearby event does not scrub the video');
-    assert.match(await js('document.activeElement.getAttribute("aria-label")'), /Video 00:10\.2 · Match 02:30\.2 · Source file 00:12\.2$/);
+    await until(() => js(`document.activeElement.getAttribute('aria-describedby') === (${tooltip})?.id &&
+      getComputedStyle(${tooltip}).visibility==='visible'`), 'keyboard focus shows the same tooltip');
+    assert.match(await js(`(${eventLabel})(document.activeElement)`), /Video 00:10\.2 · Match 02:30\.2 · Source file 00:12\.2$/);
+    await key('Escape','Escape',27);
+    await until(() => js(`!(${tooltip}) && document.activeElement.dataset.eventJump==='near-stage-three'`),
+      'Escape dismisses the tooltip while leaving focus and the one-key seek available');
     await key('Enter','Enter',13);
     await sought(12.2,'the augment at the neighboring marker uses its own source frame');
     await key('End','End',35);
@@ -349,6 +382,17 @@ try {
       await until(() => js(`JSON.parse(document.documentElement.dataset.exportCalls ?? '[]').some(x=>x.args.ranges[0].startSeconds>0)`),'trim save keeps edited source ranges');
     }
   }
+  const overflow = `${jumpPath}&timelineOverflow`;
+  await cdp('Page.navigate',{url:overflow});
+  await until(() => js(`location.href===${JSON.stringify(overflow)} && ${ready} && !!(${seekStage})`), 'narrow dense recording');
+  await until(() => iconGeometry(true), 'only unusually dense recordings use a contained scrollbar without losing icon hit targets');
+  assert.equal(await js(`${allButtons}.length`), 51);
+  await seekId('dense-bookmark-41');
+  await sought(11.55, 'a far-offscreen dense icon can be revealed and clicked directly');
+  await key('End','End',35);
+  assert.equal(await js('document.activeElement.dataset.eventJump'), 'last-augment');
+  await key('Enter','Enter',13);
+  await sought(16.95, 'keyboard also reaches and seeks the final dense icon');
   await cdp('Page.navigate',{url:`${jumpPath}&fileMissing=true`});
   await until(() => js(`location.search.includes('fileMissing=true') && !!(${seekStage})`),'missing media still lists markers');
   assert.ok(await js(`${allButtons}.every(b=>b.disabled)`));
@@ -371,7 +415,7 @@ try {
   await cdp('Page.navigate',{url:empty});
   await until(() => js(`location.href===${JSON.stringify(empty)} && ${ready} && !!(${replayTimeline})`), 'empty TFT recording still has its playback controls');
   assert.equal(await js(`!(${shelf})`),true,'no saved events means no fabricated milestone controls');
-  console.log('PASS: individual pointer and keyboard event seeks, distinct adjacent frames, narrow scroll, physical/clock gap rejection, unavailable media, trim drag/export, and unchanged ordinary playback.');
+  console.log('PASS: compact icons, bounded hover/focus tooltips, individual pointer/touch/keyboard seeks, true dense overflow, gap rejection, unavailable media, trim and ordinary playback.');
 
   await resize(1020,710);
   const augmentPath = `${jumpPath.replace('progress=ready','progress=busy')}&augmentTimeline&timelineEvidence`;
@@ -380,7 +424,7 @@ try {
   assert.equal(await js(`!!document.querySelector('[data-event-jump^="tft-review-"]')`),false);
   await js(`window.dispatchEvent(new CustomEvent('fixture:analysisReady')); true`);
   await until(() => js(`!!document.querySelector('[data-event-jump="tft-review-shop:8.5"]') && !document.body.innerText.includes('93%')`), 'ready review hydrates existing replay');
-  const reviewed = new Map(await js(`${allButtons}.map(b=>[b.dataset.eventJump,b.getAttribute('aria-label')])`));
+  const reviewed = new Map(await js(`${allButtons}.map(b=>[b.dataset.eventJump,(${eventLabel})(b)])`));
   assert.deepEqual([...reviewed.keys()].filter(id=>id.startsWith('tft-review-')).sort(), [
     'tft-review-augment:2-1:offered','tft-review-augment:2-1:selected',
     'tft-review-augment:3-2:offered','tft-review-augment:3-2:replacement:11.25','tft-review-augment:3-2:selected','tft-review-augment:4-2:offered',
@@ -404,6 +448,10 @@ try {
   }
   assert.equal(await noPickers(), true);
   assert.equal(await js('document.documentElement.dataset.reviewLoads'),'2','the existing panel loads once per Ready update, no extra timeline request');
+  for (const [width,height] of [[1420,860],[690,830]]) {
+    await resize(width,height);
+    await until(() => iconGeometry(false), `all review markers fit without scrolling at ${width}px`);
+  }
   const dir = process.env.OWLREC_REVIEW_SCREENSHOTS;
   if (dir) {
     await resize(1420,860);
@@ -412,13 +460,23 @@ try {
     await until(() => js(`location.href===${JSON.stringify(screenshotPath)}&&${ready}&&!!document.querySelector('[data-event-jump="tft-review-shop:9.5"]')`), 'localized screenshot with direct playback');
     await seekId('tft-review-shop:9.5');
     await sought(9.5,'illustrated shop frame for screenshot');
+    await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',x:5,y:5});
+    await until(() => js(`!(${tooltip})`), 'wide preview shows only event icons');
     const shot = await cdp('Page.captureScreenshot',{format:'png'});
-    await writeFile(join(dir,'04-tft-timeline-direct-events.png'),Buffer.from(shot.data,'base64'));
+    await writeFile(join(dir,'04-tft-timeline-event-icons-wide.png'),Buffer.from(shot.data,'base64'));
     await resize(690,830);
+    await until(() => iconGeometry(false), 'compact preview has finished repacking the visible icons');
     await seekId('tft-review-augment:3-2:selected');
     await sought(12.6,'separate augment frame in the compact layout');
+    await hoverId('tft-review-augment:3-2:selected');
+    await until(() => js(`(() => {
+      const icon=(${selector('data-event-jump','tft-review-augment:3-2:selected')}).getBoundingClientRect();
+      const bubble=(${tooltip}).getBoundingClientRect();
+      const wanted=Math.max(8, Math.min(icon.left+(icon.width-bubble.width)/2,document.documentElement.clientWidth-8-bubble.width));
+      return Math.abs(bubble.left-wanted)<1;
+    })()`), 'the compact tooltip stays anchored to its actual icon after repacking');
     const compactShot = await cdp('Page.captureScreenshot',{format:'png'});
-    await writeFile(join(dir,'05-tft-timeline-direct-events-compact.png'),Buffer.from(compactShot.data,'base64'));
+    await writeFile(join(dir,'05-tft-timeline-event-icons-compact.png'),Buffer.from(compactShot.data,'base64'));
   }
   await js(`window.dispatchEvent(new CustomEvent('fixture:helperAvailability',{detail:false})); true`);
   await until(() => js(`!(${shelf}) && ${ready}`), 'review-only markers disappear without the optional Helper');
