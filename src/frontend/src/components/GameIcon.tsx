@@ -24,6 +24,22 @@ export function bumpGameIconVersion() {
   for (const fn of listeners) fn();
 }
 
+// The plugin always uses the bundled mark: TFT shares a desktop executable with League.
+export function TftGameMark({ size = 15, className = '' }: Pick<GameIconProps, 'size' | 'className'>) {
+  return (
+    <span
+      aria-hidden="true"
+      data-game-mark="tft"
+      style={{ width: size, height: size }}
+      className={`shrink-0 inline-flex items-center justify-center rounded-[3px] bg-[#1D160B] border border-[#FFD47D]/65 ${className}`}
+    >
+      <svg viewBox="0 0 24 24" className="w-[78%] h-[78%]" fill="none">
+        <path d="M5 6h14v3.2h-5.3V19h-3.4V9.2H5V6z" fill="#FFD47D" />
+      </svg>
+    </span>
+  );
+}
+
 export function GameIcon({ gameId, size = 15, className = '' }: GameIconProps) {
   const [tick, setTick] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
@@ -75,16 +91,7 @@ export function GameIcon({ gameId, size = 15, className = '' }: GameIconProps) {
   }
 
   if (gameId === 'tft') {
-    return (
-      <span
-        style={{ width: size, height: size }}
-        className={`shrink-0 inline-flex items-center justify-center rounded-[3px] bg-[#1D160B] border border-[#FFD47D]/65 ${className}`}
-      >
-        <svg viewBox="0 0 24 24" className="w-[78%] h-[78%]" fill="none">
-          <path d="M5 6h14v3.2h-5.3V19h-3.4V9.2H5V6z" fill="#FFD47D" />
-        </svg>
-      </span>
-    );
+    return <TftGameMark size={size} className={className} />;
   }
 
   if (gameId === 'riot_valorant') {

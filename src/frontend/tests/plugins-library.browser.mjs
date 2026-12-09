@@ -93,6 +93,19 @@ try {
     assert.equal(await js("document.querySelector('aside [role=group] button').getAttribute('aria-current')"), 'page');
     assert.equal(await js("document.querySelector('aside .lucide-lock') === null"), true);
 
+    const heading = '[...document.querySelectorAll("section h2")].find(h=>h.textContent===' + JSON.stringify(card) + ')';
+    const mark = heading + '?.querySelector("[data-game-mark=tft]")';
+    const missingMarkup = await js(mark + '?.outerHTML');
+    assert.ok(missingMarkup && await js(mark + '?.getAttribute("aria-hidden")==="true"'), 'TFT mark beside the plugin name before installation');
+    assert.equal(await js(mark + '.getBoundingClientRect().width'), 18);
+    // Exercise both installed states. Recognition must not depend on an enabled optional module.
+    for (const plugin of ['outdated', 'ready']) {
+      await load('tft-settings-fixture.html?' + new URLSearchParams({language, plugin, sidebar:''}),
+        'document.querySelector("[data-testid=tft-review-tool-update]") !== null');
+      assert.equal(await js(mark + '?.outerHTML'), missingMarkup);
+      assert.equal(await js("!!document.querySelector('aside [role=group][aria-label=ADDONS] .lucide-puzzle')"), true);
+    }
+
     for (const width of [1400, 970, 700, 490, 390]) {
       await resize(width);
       await load('tft-library-fixture.html?language=' + language + '&modeTime&age=33m', "document.querySelectorAll('.match-recording').length >= 7");
