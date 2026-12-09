@@ -1,14 +1,15 @@
 import type { AppLanguage } from '../types/models';
+import { set19EffectDetails } from './tftSet19EffectDetails.ts';
 
 type ReferenceRow = Record<AppLanguage, string> & { breakpoints: readonly number[] | null };
-type LocalizedText = Record<AppLanguage, string>;
 export type TftReferenceEffects = {
   intro: string;
+  basis: 'units' | 'stars' | 'unique' | 'related';
   columns: readonly string[];
   rows: readonly { at: number; values: readonly string[] }[];
+  notes: readonly { label: string; text: string }[];
+  dec8: boolean;
 };
-
-const words = (tw: string, cn: string, en: string): LocalizedText => ({ 'zh-TW': tw, 'zh-CN': cn, en });
 
 // Original paraphrases of Riot's Prismatic Tour overview and Chapter I rules,
 // cross-checked against the 19.1 game-client tooltip export. None of these
@@ -271,81 +272,35 @@ const reference: Record<string, ReferenceRow> = {
   },
 };
 
-const byId = new Map(Object.entries(reference).map(([id, row]) => [id.toLowerCase(), row]));
+const byId = new Map(Object.entries(reference).map(([id, row]) => [
+  id.toLowerCase(), { row, details: set19EffectDetails[id] },
+]));
 
-// Pinned 19.1 standard game-client reference; these are not reconstructed from
-// a clip or a later live site. Values cross-checked against MetaTFT and the
-// 19.1.0.6056524 game-client extract (tft.ninja/sets/19/traits/{trait}).
-// Riot's Dec 7/8 19.1 patch notes did not change these traits.
-const tiersById = new Map<string, {
-  intro: LocalizedText;
-  columns: readonly LocalizedText[];
-  rows: readonly { at: number; values: readonly (string | LocalizedText)[] }[];
-}>([
-  ['da_frontman19', {
-    intro: words('全隊 +100 生命。主唱自己的生命加成會在首次施法後提高。',
-      '全队 +100 生命值。主唱自身的生命加成会在首次施法后提高。',
-      'The team gains 100 Health. Frontmen increase their own Health bonus after their first cast.'),
-    columns: [words('首次施法前', '首次施法前', 'Before first cast'), words('首次施法後', '首次施法后', 'After first cast')],
-    rows: [{ at: 2, values: ['15%', '25%'] }, { at: 4, values: ['22%', '40%'] }, { at: 6, values: ['35%', '60%'] }],
-  }],
-  ['da_arcanist19', {
-    intro: words('全隊獲得魔法攻擊；奧術大師的加成較高。', '全队获得法术强度；法师自身的加成更高。',
-      'The team gains Ability Power; Arcanists receive a larger bonus.'),
-    // The launch extract and MetaTFT agree on the team bonus. The provider's
-    // class-only placeholders are incomplete, so do not add that column.
-    columns: [words('全隊魔攻', '全队法强', 'Team AP')],
-    rows: [{ at: 2, values: ['12%'] }, { at: 4, values: ['18%'] }, { at: 6, values: ['30%'] }],
-  }],
-  ['da_bodyguard19', {
-    intro: words('只要一名保鑣存活，其他友軍就有 +15 物防與魔防。', '只要一名护卫生存，其他友军就有 +15 护甲和魔抗。',
-      'While one Bodyguard survives, other allies gain 15 Armor and Magic Resist.'),
-    columns: [words('保鑣羈絆加成（雙防）', '护卫羁绊加成（双抗）', 'Bodyguard trait bonus (both)')],
-    rows: [{ at: 2, values: ['22'] }, { at: 4, values: ['55'] }, { at: 6, values: ['105'] }],
-  }],
-  ['da_choreographer19', {
-    intro: words('開戰站前兩排拿護盾，後排獲得傷害增幅；編舞者享有雙倍效果。',
-      '开战时前两排获得护盾，后排获得伤害增幅；编舞者获得双倍效果。',
-      'The front two rows gain a shield; the back two gain Damage Amp. Choreographers get twice their bonus.'),
-    columns: [words('前兩排護盾', '前两排护盾', 'Front rows shield'), words('後兩排傷害增幅', '后两排伤害增幅', 'Back rows damage')],
-    rows: [{ at: 2, values: ['150', '6%'] }, { at: 3, values: ['225', '9%'] }, { at: 4, values: ['375', '13%'] },
-      { at: 5, values: ['550', '18%'] }],
-  }],
-  ['da_jazz19', {
-    intro: words('全隊按已啟動的羈絆種類獲得加成；獨有羈絆不算。', '全队按已激活的羁绊种类获得加成；独有羁绊不算。',
-      'The team gets these bonuses for each distinct active trait, excluding unique traits.'),
-    columns: [words('生命加成', '生命值加成', 'Health'), words('傷害增幅', '伤害增幅', 'Damage Amp')],
-    rows: [{ at: 2, values: ['1%', '1%'] }, { at: 3, values: ['1.5%', '1.5%'] }, { at: 4, values: ['2%', '1.75%'] }],
-  }],
-  ['da_heartsteel19', {
-    intro: words('上場成員為全隊提供不同加成；稜鏡效果要另外完成任務。', '上场成员为全队提供不同加成；棱彩效果需要另外完成任务。',
-      'Fielded members grant different team bonuses. The Prismatic effect has a separate quest.'),
-    columns: [words('階段效果', '档位效果', 'Tier effect')],
-    rows: [
-      { at: 1, values: [words('啟動成員給全隊的加成', '激活成员给全队的加成', 'Fielded members grant team bonuses')] },
-      { at: 3, values: [words('指定一位偏好，強化該成員技能', '指定一名偏好，强化该成员技能', 'Choose a Bias and upgrade their ability')] },
-      { at: 5, values: [words('可再指定第二位偏好', '可再指定第二名偏好', 'Choose a second Bias')] },
-      { at: 7, values: [words('心鋼成員多獲得 120% 已啟動的心鋼加成', '心钢成员额外获得 120% 已激活的心钢加成',
-        'Heartsteel units gain an additional 120% of active Heartsteel bonuses')] },
-    ],
-  }],
-]);
+function getSet19Entry(apiName: string, recordedSet?: number | null) {
+  // Exact IDs identify Set 19 when older recording metadata has no set field.
+  // An explicit conflicting set always wins. No localized-name guessing.
+  if (typeof apiName !== 'string' || (recordedSet != null && recordedSet !== 19)) return undefined;
+  return byId.get(apiName.toLowerCase());
+}
+
+export function tftReferenceBasis(apiName: string, recordedSet?: number | null) {
+  return getSet19Entry(apiName, recordedSet)?.details?.basis;
+}
 
 export function getTftTraitReference(apiName: string, language: AppLanguage, recordedSet?: number | null) {
-  // Exact Set 19 IDs are proof when the older recording has no set field.
-  // A known conflicting set wins even over an apparently valid identifier.
-  if (typeof apiName !== 'string' || (recordedSet != null && recordedSet !== 19)) return null;
-  const key = apiName.toLowerCase();
-  const row = byId.get(key);
-  const description = row?.[language];
-  if (!row || !description) return null;
-  const values = tiersById.get(key);
-  const effects: TftReferenceEffects | null = values ? {
-    intro: values.intro[language],
-    columns: values.columns.map(text => text[language]),
-    rows: values.rows.map(({ at, values: cells }) => ({
+  const entry = getSet19Entry(apiName, recordedSet);
+  if (!entry || !['zh-TW', 'zh-CN', 'en'].includes(language)) return null;
+  const { row, details } = entry;
+  const description = row[language];
+  const effects: TftReferenceEffects | null = details ? {
+    intro: details.intro?.[language] ?? (details.basis === 'unique' || details.basis === 'related' ? '' : description),
+    basis: details.basis ?? 'units',
+    columns: details.columns?.map(text => text[language]) ?? [],
+    rows: details.rows?.map(([at, ...cells]) => ({
       at, values: cells.map(cell => typeof cell === 'string' ? cell : cell[language]),
-    })),
+    })) ?? [],
+    notes: details.notes?.map(([label, text]) => ({ label: label[language], text: text[language] })) ?? [],
+    dec8: details.dec8 === true,
   } : null;
   return { description, breakpoints: row.breakpoints, effects };
 }

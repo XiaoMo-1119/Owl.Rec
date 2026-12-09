@@ -55,12 +55,12 @@ export function TftCompactTraitIcon({ trait, mediaServerBaseUrl }: {
   </span>;
 }
 
-export function TftObservedTraitBadge({ trait, mediaServerBaseUrl }: {
-  trait: TftFinalTrait; mediaServerBaseUrl: string;
+export function TftObservedTraitBadge({ trait, mediaServerBaseUrl, hideCount = false }: {
+  trait: TftFinalTrait; mediaServerBaseUrl: string; hideCount?: boolean;
 }) {
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const source = cachedTftTraitIcon(mediaServerBaseUrl, trait.iconFile);
-  const count = tftTraitBadgeCount(trait);
+  const count = hideCount ? null : tftTraitBadgeCount(trait);
   return <span title={count === null ? trait.name : `${trait.name} · ${count}`}
     className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded border px-1.5 text-[11px] leading-[18px] ${traitTier(trait.activeStyle)}`}>
     {source && <span aria-hidden="true" className="size-3.5 shrink-0">

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hasComparableTftBoard, tftProviderHasCatalog, tftTraitBadgeCount } from '../src/components/tftReviewPresentation.ts';
 import { getTftTraitReference } from '../src/components/tftOfficialTraitReference.ts';
+import { set19EffectDetails } from '../src/components/tftSet19EffectDetails.ts';
+import { readFileSync } from 'node:fs';
 
 const rail = (apiName, count, extra = {}) => ({
   apiName, count, name: 'Localized title', source: 'left_bar_name', breakpoints: [1], activeStyle: 0, offsetSeconds: 12,
@@ -67,10 +69,10 @@ test('exact Riot IDs can identify old Set 19 saves but cannot override a conflic
   assert.equal(getTftTraitReference('DA_IonicSpark19', 'fr', 19), null);
 });
 
-test('pinned trait effect tables agree with canonical thresholds and never claim unverified splits', () => {
+test('pinned effect tables preserve the verified 19.1 values', () => {
   const expected = {
     DA_Frontman19: [['15%', '25%'], ['22%', '40%'], ['35%', '60%']],
-    DA_Arcanist19: [['12%'], ['18%'], ['30%']],
+    DA_Arcanist19: [['12%', '25%'], ['18%', '50%'], ['30%', '75%']],
     DA_Bodyguard19: [['22'], ['55'], ['105']],
     DA_Choreographer19: [['150', '6%'], ['225', '9%'], ['375', '13%'], ['550', '18%']],
     DA_Jazz19: [['1%', '1%'], ['1.5%', '1.5%'], ['2%', '1.75%']],
@@ -87,6 +89,45 @@ test('pinned trait effect tables agree with canonical thresholds and never claim
   }
   assert.match(getTftTraitReference('DA_Frontman19', 'zh-TW', 19).effects.intro, /100/);
   assert.match(getTftTraitReference('DA_Heartsteel19', 'en', 19).effects.rows.at(-1).values[0], /120%/);
-  assert.equal(getTftTraitReference('DA_KDA19', 'zh-TW', 19).effects, null);
   assert.equal(getTftTraitReference('Frontman', 'en', undefined), null);
+});
+
+test('all 50 official Set 19 IDs have localized effect coverage and no invented independent tiers', () => {
+  const { ids } = JSON.parse(readFileSync(new URL('./fixtures/riot-tft-traits-16.24.1.json', import.meta.url), 'utf8'));
+  assert.equal(new Set(ids).size, 50);
+  assert.deepEqual(Object.keys(set19EffectDetails).sort(), ids);
+  const describe = [];
+  for (const language of ['zh-TW', 'zh-CN', 'en']) {
+    for (const id of ids) {
+      const { breakpoints, effects } = getTftTraitReference(id, language, 19);
+      assert.ok(effects, id + ' missing in ' + language);
+      assert.ok(effects.intro || effects.notes.length > 0, id);
+      assert.ok(effects.notes.every(note => note.label && note.text), id);
+      assert.equal(getTftTraitReference(id, language, 18), null);
+      if (effects.basis === 'unique' || effects.basis === 'related') {
+        assert.deepEqual(breakpoints, effects.basis === 'unique' ? [1] : null, id);
+        assert.equal(effects.rows.length, 0, id);
+      } else {
+        assert.deepEqual(effects.rows.map(row => row.at), breakpoints, id);
+        assert.ok(effects.rows.length > 0 && effects.columns.every(Boolean), id);
+        assert.ok(effects.rows.every(row => row.values.length === effects.columns.length && row.values.every(Boolean)), id);
+      }
+      if (language === 'en') describe.push(effects.basis);
+    }
+  }
+  assert.deepEqual(describe.reduce((counts, kind) => ({ ...counts, [kind]: (counts[kind] ?? 0) + 1 }), {}),
+    { units: 27, stars: 1, unique: 21, related: 1 });
+});
+
+test('single-trait effects, star tiers, and Dec 8 changes stay distinct from observed counts', () => {
+  const effects = id => getTftTraitReference(id, 'en', 19).effects;
+  assert.equal(effects('DA_Garen19_UniqueTrait').basis, 'unique');
+  assert.match(effects('DA_Garen19_UniqueTrait').notes.map(n => n.text).join(' '), /35%.*50% → 40%.*6 s → 4 s/);
+  assert.equal(effects('DA_MysticInstrument19').basis, 'related');
+  assert.match(effects('DA_Seraphine19_SuperstarTrait').notes[0].text, /four/);
+  assert.deepEqual(effects('DA_Illbeats19').rows.map(row => row.values), [['10', '—'], ['15 → 16', '—'], ['18', '+65% → +50%']]);
+  assert.equal(effects('DA_KDA19').basis, 'stars');
+  assert.match(effects('DA_KDA19').rows[0].values[0], /10% → 8%/);
+  assert.equal(effects('DA_KDA19').dec8, true);
+  assert.equal(effects('DA_Frontman19').dec8, false);
 });

@@ -147,6 +147,17 @@ try {
       scope:box('.library-game-scope'), search:box('.library-search'), select:box('.library-select') };
   });
   const tooltipText = () => evaluate(() => document.querySelector('[role="tooltip"]:not([hidden])')?.innerText);
+  const inspectVisibleTrait = label => eventually(async () => {
+    const selector = JSON.stringify('[data-testid=tft-visible-traits] button[aria-label^="' + label + '"]');
+    const { result } = await cdp('Runtime.evaluate', { expression: `(() => {
+      const badge = document.querySelector(${selector});
+      if (!badge) return false;
+      badge.focus({ preventScroll:true });
+      badge.click();
+      return true;
+    })()`, returnByValue:true });
+    return result.value;
+  }, 'visible trait after lane resize: ' + label);
   const moveToFirstTrait = async () => {
     const point = await evaluate(() => {
       const r = document.querySelector('[data-testid=tft-visible-traits] button').getBoundingClientRect();
@@ -288,7 +299,7 @@ try {
     await writeFile(join(screenshots,'library-frontman-effect.png'),Buffer.from(data,'base64'));
   }
   await evaluate(() => document.querySelector('[aria-label^="K/DA"]').focus());
-  await eventually(async () => (await tooltipText())?.includes('分階效果數值未核實'), 'generic mechanics preserved for a trait with no verified values');
+  await eventually(async () => (await tooltipText())?.includes('10% → 8%'), 'K/DA separates 19.1 launch and the Dec 8 value');
   await load(true, '&details=tier-effects&evidence=deduced&language=en');
   await cdp('Emulation.setDeviceMetricsOverride',{width:500,height:480,deviceScaleFactor:1,mobile:false});
   await eventually(() => evaluate(() => document.querySelector('[data-testid=tft-visible-traits]')?.childElementCount >= 2), 'narrow trait rail');
@@ -303,6 +314,54 @@ try {
     const { data } = await cdp('Page.captureScreenshot',{format:'png'});
     await writeFile(join(screenshots,'library-frontman-effect-narrow.png'),Buffer.from(data,'base64'));
   }
+  await cdp('Emulation.setDeviceMetricsOverride',{width:350,height:392,deviceScaleFactor:1,mobile:false});
+  await load(true, '&details=all-effects');
+  await inspectVisibleTrait('K/DA');
+  await eventually(() => evaluate(() => !!document.querySelector('[role=tooltip] [data-testid=tft-trait-hotfix]')),
+    'long star-tier tooltip opens');
+  assert.ok(await evaluate(() => {
+    const tip = document.querySelector('[role=tooltip]');
+    return tip.scrollHeight > tip.clientHeight;
+  }), 'long star-tier tooltip is scrollable');
+  assert.ok(await evaluate(() => {
+    const tip = document.querySelector('[role=tooltip]'), box = tip.getBoundingClientRect();
+    return tip.innerText.includes('星等') &&
+      tip.innerText.includes('10% → 8%') && !tip.querySelector('[aria-current=true]') &&
+      box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+  }), 'clamped star tooltip does not claim an observed unit tier');
+  if (screenshots) {
+    const { data } = await cdp('Page.captureScreenshot',{format:'png'});
+    await writeFile(join(screenshots,'library-kda-350.png'),Buffer.from(data,'base64'));
+  }
+  await key('End',35);
+  assert.ok(await evaluate(() => document.activeElement.getAttribute('aria-label').startsWith('K/DA') &&
+    document.querySelector('[role=tooltip]').scrollTop > 0), 'keyboard can reach the bottom while retaining the anchor');
+  if (screenshots) {
+    const { data } = await cdp('Page.captureScreenshot',{format:'png'});
+    await writeFile(join(screenshots,'library-kda-350-bottom.png'),Buffer.from(data,'base64'));
+  }
+  await key('Escape',27);
+  await eventually(async () => !(await tooltipText()), 'long tooltip still dismisses with Escape');
+
+  await cdp('Emulation.setDeviceMetricsOverride',{width:500,height:520,deviceScaleFactor:1,mobile:false});
+  await inspectVisibleTrait('合成波');
+  await eventually(async () => (await tooltipText())?.includes('50% → 40%'), 'unique effect exposes exact shield changes');
+  assert.ok(await evaluate(() => {
+    const tip = document.querySelector('[role=tooltip]');
+    return tip.innerText.includes('6 秒 → 4 秒') && !tip.innerText.includes('數量：1') &&
+      !tip.querySelector('table') && !!tip.querySelector('dl');
+  }), 'unique effect is an explanation, never a synthetic tier');
+  if (screenshots) {
+    const { data } = await cdp('Page.captureScreenshot',{format:'png'});
+    await writeFile(join(screenshots,'library-synthwave-500.png'),Buffer.from(data,'base64'));
+  }
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1422,height:710,deviceScaleFactor:1,mobile:false});
+  await inspectVisibleTrait('神祕樂器');
+  await eventually(async () => (await tooltipText())?.includes('非獨立的人數羈絆'), 'related mechanic explained without its own tier');
+  assert.ok(await evaluate(() => !document.querySelector('[role=tooltip] table')));
+  await inspectVisibleTrait('電子舞曲');
+  await eventually(async () => (await tooltipText())?.includes('50／75／115%'), 'single regular tier has both champion-specific effects');
+  assert.ok((await tooltipText()).includes('15%'));
   await load(false);
   assert.equal(await evaluate(() => document.querySelectorAll('[data-testid=tft-library-summary],.match-row--tft').length),0);
   await load(true);

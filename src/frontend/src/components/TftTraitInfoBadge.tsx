@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useI18n } from '../i18n';
 import type { TftFinalTrait } from '../types/models';
 import { tftTraitBadgeCount } from './tftReviewPresentation';
-import { getTftTraitReference } from './tftOfficialTraitReference';
+import { getTftTraitReference, tftReferenceBasis } from './tftOfficialTraitReference';
 import { TftTraitEffectTable } from './TftTraitEffectTable';
 
 const gap = 6;
@@ -110,13 +110,17 @@ export function TftTraitInfoBadge({ trait, recordedSet, className, children, ope
   }, [open, inspect]);
 
   const count = tftTraitBadgeCount(trait);
-  const countLabel = count === null ? t('tftTraits.uniqueTrait')
+  const basis = inspect ? tftReferenceBasis(trait.apiName, recordedSet) : undefined;
+  const countLabel = basis === 'related' ? t('tftTraits.relatedEffect')
+    : count === null || basis === 'unique' ? t('tftTraits.uniqueTrait')
+    : basis === 'stars' ? t('tftTraits.starThreshold')
     : count === '?' ? t('tftTraits.countUnknown') : t('tftTraits.tooltipCount', { n: count });
   // Library lists may contain many visible traits. Only mount the currently
   // inspected tooltip; the playback variant keeps its existing full semantics.
   const reference = !inspect || open ? getTftTraitReference(trait.apiName, language, recordedSet) : null;
   const breakpoints = reference?.breakpoints ?? [];
   const effects = inspect ? reference?.effects : null;
+  const description = effects?.intro ?? reference?.description ?? t('tftTraits.descriptionUnavailable');
   return (
     <>
       <button
@@ -144,6 +148,21 @@ export function TftTraitInfoBadge({ trait, recordedSet, className, children, ope
           onOpen();
         }}
         onBlur={() => { focused.current = false; closeSoon(); }}
+        onKeyDown={event => {
+          const target = bubble.current;
+          if (!inspect || !open || !target || target.scrollHeight <= target.clientHeight) return;
+          // Keep focus on the inspected icon (Tab still moves to the next
+          // icon); allow reading a long, clamped tooltip without a mouse.
+          const amount = event.key === 'ArrowUp' ? -32 : event.key === 'ArrowDown' ? 32
+            : event.key === 'PageUp' ? -target.clientHeight : event.key === 'PageDown' ? target.clientHeight : 0;
+          if (amount) {
+            event.preventDefault();
+            target.scrollTop += amount;
+          } else if (event.key === 'Home' || event.key === 'End') {
+            event.preventDefault();
+            target.scrollTop = event.key === 'Home' ? 0 : target.scrollHeight;
+          }
+        }}
         className={className}
       >
         {children}
@@ -166,14 +185,15 @@ export function TftTraitInfoBadge({ trait, recordedSet, className, children, ope
             <p className={inspect ? 'text-[13px] font-semibold text-white' : 'font-semibold text-white'}>{trait.name}</p>
             {inspect && <span className="rounded bg-white/[0.065] px-1.5 text-[10px] font-medium text-[#C2CFEB]">{countLabel}</span>}
           </div>
-          <p className="mt-1 whitespace-pre-line text-[#CDCECF]">{effects?.intro ?? reference?.description ?? t('tftTraits.descriptionUnavailable')}</p>
+          {description && <p className="mt-1 whitespace-pre-line text-[#CDCECF]">{description}</p>}
           {effects && <TftTraitEffectTable effects={effects} trait={trait} recordedSet={recordedSet} />}
           <ul className={inspect
             ? 'mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[#AFC0E6] empty:hidden'
             : 'mt-2 flex flex-wrap gap-x-3 gap-y-0.5 border-t border-white/10 pt-1.5 text-[#AFC0E6]'}>
             {!inspect && <li>{countLabel}</li>}
             {!effects && count !== null && breakpoints.length > 0 && <li>{t('tftTraits.referenceBreakpoints', { n: breakpoints.join(' / ') })}</li>}
-            {count !== null && (trait.nextBreakpoint ?? 0) > 0 && <li>{t('tftTraits.tooltipNextBreakpoint', { n: trait.nextBreakpoint! })}</li>}
+            {count !== null && basis === undefined && (trait.nextBreakpoint ?? 0) > 0 &&
+              <li>{t('tftTraits.tooltipNextBreakpoint', { n: trait.nextBreakpoint! })}</li>}
             {trait.source === 'deduced' && <li>{t('tftTraits.sourceDeduced')}</li>}
           </ul>
           {reference && <p className="mt-1 text-[10px] text-[#A8AFBE]">{t(effects ? 'tftTraits.effectReference'
