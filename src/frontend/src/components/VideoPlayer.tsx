@@ -37,6 +37,71 @@ interface VideoPlayerProps {
 
 const SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4];
 
+function ReviewSeekBar({ currentTime, duration, seekDisabled, onSeek }: {
+  currentTime: number; duration: number; seekDisabled: boolean; onSeek: (time: number) => void;
+}) {
+  const { t } = useI18n();
+  const [seekFocusedByPointer, setSeekFocusedByPointer] = useState(false);
+  const clock = Math.min(duration, Math.max(0, currentTime));
+  const toPercent = (seconds: number) => seconds / duration * 100;
+  const seekPointer = (input: HTMLInputElement, x: number) => {
+    const { left, width } = input.getBoundingClientRect();
+    const fraction = Math.max(0, Math.min(1, (x - left) / Math.max(1, width)));
+    onSeek(fraction * duration);
+  };
+
+  return (
+    <div data-testid="tft-video-progress" className="relative -mt-4 h-10">
+      <input type="range" min={0} max={duration} step="any" value={clock} disabled={seekDisabled}
+        aria-label={t('clip.tftVideoProgress')}
+        aria-valuetext={`${formatDuration(clock)} / ${formatDuration(duration)}`}
+        onClick={event => event.stopPropagation()}
+        onDoubleClick={event => event.stopPropagation()}
+        onBlur={() => setSeekFocusedByPointer(false)}
+        onKeyDown={event => {
+          setSeekFocusedByPointer(false);
+          const step = event.shiftKey ? 10 : 5;
+          const direction = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1
+            : event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : 0;
+          if (direction === 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onSeek(Math.min(duration, Math.max(0, clock + direction * step)));
+        }}
+        onChange={event => onSeek(event.currentTarget.valueAsNumber)}
+        onPointerDown={event => {
+          if (!event.isPrimary || event.button !== 0) return;
+          // A drag can continue outside the overlay without clicking the video.
+          event.preventDefault();
+          setSeekFocusedByPointer(true);
+          event.currentTarget.focus({ preventScroll: true });
+          event.currentTarget.setPointerCapture(event.pointerId);
+          seekPointer(event.currentTarget, event.clientX);
+        }}
+        onPointerMove={event => {
+          if (event.currentTarget.hasPointerCapture(event.pointerId))
+            seekPointer(event.currentTarget, event.clientX);
+        }}
+        onPointerUp={event => {
+          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+          seekPointer(event.currentTarget, event.clientX);
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }}
+        className="peer absolute inset-0 z-10 m-0 h-full w-full touch-none cursor-pointer opacity-0 active:cursor-ew-resize disabled:cursor-default"
+        data-testid="tft-video-seek" />
+      <div data-testid="tft-video-visible-track" aria-hidden="true"
+        className={`pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-white/[0.16] transition-[height,background-color] peer-hover:h-1.5 peer-hover:bg-white/[0.22] peer-active:h-1.5 ${seekFocusedByPointer
+          ? '' : 'peer-focus-visible:ring-1 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-[#82DBF7] peer-focus-visible:ring-offset-[#0A0D16]'}`}>
+        <span className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#818CF8] via-[#A6B0F2] to-[#82DBF7]" style={{ width: `${toPercent(clock)}%` }} />
+      </div>
+      <span aria-hidden="true"
+        className={`pointer-events-none absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white opacity-45 transition-[opacity,scale] peer-hover:scale-125 peer-hover:opacity-100 peer-active:scale-150 peer-active:opacity-100 ${seekFocusedByPointer
+          ? '' : 'peer-focus-visible:scale-125 peer-focus-visible:opacity-100'}`}
+        style={{ left: `${toPercent(clock)}%` }} />
+    </div>
+  );
+}
+
 export function VideoPlayer({
   src,
   reviewLayout,
@@ -145,12 +210,13 @@ export function VideoPlayer({
   };
 
   useEffect(() => {
+    if (reviewLayout) return;
     bumpActivity();
     return () => {
       if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing]);
+  }, [playing, reviewLayout]);
 
   const skip = (deltaSec: number) => {
     onSeek(currentTime + deltaSec);
@@ -214,8 +280,8 @@ export function VideoPlayer({
     <div
       ref={containerRef}
       data-testid="clip-video-player"
-      onMouseMove={bumpActivity}
-      onMouseLeave={() => playing && setControlsVisible(false)}
+      onMouseMove={reviewLayout ? undefined : bumpActivity}
+      onMouseLeave={reviewLayout ? undefined : () => playing && setControlsVisible(false)}
       className={`group/player relative ${reviewLayout
         ? `@container/player aspect-video w-full min-h-0 shrink-0 mx-auto ${isFullscreen ? '' : reviewLayout === 'compact'
           ? 'max-w-[44rem]' : 'max-w-[min(100%,calc((100dvh-7rem)*1.7778))]'}`
@@ -318,12 +384,13 @@ export function VideoPlayer({
       <div
         onClick={(e) => e.stopPropagation()}
         className={`absolute video-control-surface rounded-lg transition-opacity duration-200 ${reviewLayout && !isFullscreen
-          ? 'inset-x-1.5 bottom-1.5 px-2 py-1.5' : 'bottom-3 left-3 right-3 px-3.5 py-2.5 space-y-2'} ${
-          controlsVisible || !playing ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          ? 'inset-x-1.5 bottom-1.5 px-2 py-1.5' : `bottom-3 left-3 right-3 px-3.5 py-2.5 ${reviewLayout ? '' : 'space-y-2'}`} ${
+          reviewLayout || controlsVisible || !playing ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
-        {/* Sleek Seek Bar */}
-        {(!reviewLayout || isFullscreen) && <div
+        {reviewLayout && <ReviewSeekBar currentTime={currentTime} duration={safeDuration} seekDisabled={showMissingOverlay} onSeek={onSeek} />}
+        {/* Standard player seek bar is unchanged. */}
+        {!reviewLayout && <div
           ref={progressRef}
           onMouseDown={startScrub}
           className="relative h-2.5 flex items-center cursor-pointer group/seek"
@@ -395,10 +462,10 @@ export function VideoPlayer({
               />
             </div>
 
-            {(!reviewLayout || isFullscreen) && <span className={`ml-2 font-mono-stats text-[11px] text-[#E8E8E8] ${reviewLayout ? 'whitespace-nowrap @max-[25rem]/player:ml-0.5' : ''}`}>
+            <span className={`ml-2 font-mono-stats text-[11px] text-[#E8E8E8] ${reviewLayout ? 'whitespace-nowrap @max-[25rem]/player:ml-0.5 @max-[16rem]/player:hidden' : ''}`}>
               {formatDuration(currentTime)} <span className="text-[#686B6E]">/</span>{' '}
               <span className="text-[#9B9C9E]">{formatDuration(safeDuration)}</span>
-            </span>}
+            </span>
           </div>
 
           <div className="flex items-center gap-1.5">

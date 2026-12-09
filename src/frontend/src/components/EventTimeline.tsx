@@ -78,7 +78,6 @@ export function EventTimeline({
   const [instantTooltip, setInstantTooltip] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [seekFocusedByPointer, setSeekFocusedByPointer] = useState(false);
   const [activeClusterId, setActiveClusterId] = useState<string | null>(null);
   const detailsId = useId();
   const clusterId = useId();
@@ -89,7 +88,6 @@ export function EventTimeline({
   const trimDragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    setSeekFocusedByPointer(false);
     return () => {
       scrubCleanupRef.current?.();
       trimDragCleanupRef.current?.();
@@ -326,7 +324,6 @@ export function EventTimeline({
   })();
 
   if (compact && !trimEnabled) {
-    const clock = Math.min(timelineTotal, Math.max(0, currentTime));
     const hasSegments = chapters.length > 1;
     const control = 'inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-[#CBD3E2] hover:bg-white/[0.08] hover:text-white focus-visible:outline focus-visible:outline-[#82DBF7] cursor-pointer';
     const clusterWidth = Math.max(1, Math.min(320, trackWidth));
@@ -336,63 +333,17 @@ export function EventTimeline({
     const groupTimes = (start: number, end: number) => formatDuration(start) === formatDuration(end)
       ? formatDuration(start) : `${formatDuration(start)}–${formatDuration(end)}`;
     return (
-      <section aria-label={t('clip.tftVideoProgress')} data-testid="tft-replay-timeline"
-        className="relative rounded-lg bg-[#0E1420] px-2.5 pb-1.5 sm:px-3"
+      <section aria-label={t('clip.timelineEvents')} data-testid="tft-replay-timeline"
+        className="relative rounded-lg bg-[#0E1420] py-1"
         onKeyDown={e => {
           if (e.key !== 'Escape' || !activeCluster) return;
           e.preventDefault();
           e.stopPropagation();
           dismissCluster(true);
         }}>
-        <div className="mx-3">
-          <div ref={trackRef} data-testid="tft-video-progress" className="relative h-10">
-            <input type="range" min={0} max={timelineTotal} step="any" value={clock} disabled={seekDisabled}
-              aria-label={t('clip.tftVideoProgress')}
-              aria-valuetext={`${formatDuration(clock)} / ${formatDuration(timelineTotal)}`}
-              onBlur={() => setSeekFocusedByPointer(false)}
-              onKeyDown={event => {
-                setSeekFocusedByPointer(false);
-                const step = event.shiftKey ? 10 : 5;
-                const direction = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1
-                  : event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : 0;
-                if (direction === 0) return;
-                event.preventDefault();
-                event.stopPropagation();
-                seekTimeline(Math.min(timelineTotal, Math.max(0, clock + direction * step)));
-              }}
-              onChange={event => seekTimeline(event.currentTarget.valueAsNumber)}
-              onPointerDown={event => {
-                if (!event.isPrimary || event.button !== 0) return;
-                // Capture the whole hit area, not only the native thumb. A drag
-                // keeps scrubbing even if it crosses into the event row.
-                event.preventDefault();
-                setSeekFocusedByPointer(true);
-                event.currentTarget.focus({ preventScroll: true });
-                event.currentTarget.setPointerCapture(event.pointerId);
-                seekTimeline(clientXToTimelineTime(event.clientX));
-              }}
-              onPointerMove={event => {
-                if (event.currentTarget.hasPointerCapture(event.pointerId))
-                  seekTimeline(clientXToTimelineTime(event.clientX));
-              }}
-              onPointerUp={event => {
-                if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-                seekTimeline(clientXToTimelineTime(event.clientX));
-                event.currentTarget.releasePointerCapture(event.pointerId);
-              }}
-              className="peer absolute inset-0 z-10 m-0 h-full w-full touch-none cursor-pointer opacity-0 active:cursor-ew-resize disabled:cursor-default"
-              data-testid="tft-video-seek" />
-            <div data-testid="tft-video-visible-track" aria-hidden="true"
-              className={`pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-white/[0.16] transition-[height,background-color] peer-hover:h-1.5 peer-hover:bg-white/[0.22] peer-active:h-1.5 ${seekFocusedByPointer
-                ? '' : 'peer-focus-visible:ring-1 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-[#82DBF7] peer-focus-visible:ring-offset-[#0E1420]'}`}>
-              <span className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#818CF8] via-[#A6B0F2] to-[#82DBF7]" style={{ width: `${toPercent(clock)}%` }} />
-            </div>
-            <span aria-hidden="true"
-              className={`pointer-events-none absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white opacity-45 transition-[opacity,scale] peer-hover:scale-125 peer-hover:opacity-100 peer-active:scale-150 peer-active:opacity-100 ${seekFocusedByPointer
-                ? '' : 'peer-focus-visible:scale-125 peer-focus-visible:opacity-100'}`}
-              style={{ left: `${toPercent(clock)}%` }} />
-          </div>
-          {compactMarkerGroups.length > 0 && <div data-testid="tft-replay-event-lane" className="relative -mt-1 h-7">
+        {/* Match the player's horizontal inset: frame and overlay borders + inset + padding. */}
+        <div ref={trackRef} className="mx-[calc(2px+0.375rem+0.5rem)]">
+          {compactMarkerGroups.length > 0 && <div data-testid="tft-replay-event-lane" className="relative h-7">
             {compactMarkerGroups.map(group => {
               const [{ event, time }] = group;
               const grouped = group.length > 1;
@@ -458,10 +409,9 @@ export function EventTimeline({
             </div>}
           </div>}
         </div>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-0.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 sm:px-3">
           <div className="mr-auto flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] text-[#AAB6CA]">
-            <span className="whitespace-nowrap font-mono-stats"><strong className="text-[12px] font-semibold text-[#EDF3FE]">{formatDuration(clock)}</strong> / {formatDuration(timelineTotal)}</span>
-            {matchTime != null && Number.isFinite(matchTime) && <span className="whitespace-nowrap border-l border-white/15 pl-2 text-[10px] text-[#9FAEC6]">
+            {matchTime != null && Number.isFinite(matchTime) && <span className="whitespace-nowrap text-[10px] text-[#9FAEC6]">
               {t('clip.matchLabel')} <span className="font-mono-stats">{formatDuration(matchTime)}</span>
             </span>}
           </div>
@@ -478,7 +428,7 @@ export function EventTimeline({
           {compactActions}
         </div>
         {hasSegments && <div id={detailsId} hidden={!detailsOpen}>
-          <div className="flex gap-1.5 overflow-x-auto border-t border-white/[0.09] py-1.5">
+          <div className="flex gap-1.5 overflow-x-auto border-t border-white/[0.09] px-2.5 py-1.5 sm:px-3">
             {chapters.map((chapter, index) => (
               <button key={chapter.id} type="button" disabled={seekDisabled} onClick={() => onSeek(chapter.startSeconds)}
                 className={`${control} border border-white/10`}>
@@ -559,8 +509,8 @@ export function EventTimeline({
       <div className="pt-2">
         <div
           ref={trackRef}
-          onMouseDown={startScrubPlayhead}
-          className={`relative h-[38px] rounded bg-[#0A0C0F] border border-white/[0.08] overflow-visible ${matchTimeline ? '' : 'cursor-pointer'}`}
+          onMouseDown={compact ? undefined : startScrubPlayhead}
+          className={`relative h-[38px] rounded bg-[#0A0C0F] border border-white/[0.08] overflow-visible ${matchTimeline || compact ? '' : 'cursor-pointer'}`}
         >
           {/* Highlight chapters on the video timeline */}
           {matchTimeline ? matchTimeline.segments.map((segment) => {
@@ -664,8 +614,8 @@ export function EventTimeline({
             </div>
           )}
 
-          {/* Crimson Playhead Needle (non-blocking) + Bottom Draggable Grab Tab */}
-          <div
+          {/* TFT's trim editor keeps its handles without adding a second playback rail. */}
+          {!compact && <div
             style={{ left: `${toPercent(matchTimeline ? matchTime ?? 0 : currentTime)}%` }}
             className="absolute top-0 bottom-0 -ml-px w-[2px] bg-[#E51E52] pointer-events-none z-15"
           >
@@ -675,7 +625,7 @@ export function EventTimeline({
                 isScrubbing ? 'bg-[#FB6589]' : 'bg-[#E51E52] hover:bg-[#F84C76]'
               }`}
             />
-          </div>
+          </div>}
         </div>
 
         {/* Compact Time Ruler Ticks & Labels */}
