@@ -53,6 +53,8 @@ public sealed class ApexEventParser
 
     private readonly Dictionary<string, DateTimeOffset> _cooldowns = new(StringComparer.OrdinalIgnoreCase);
     private DateTimeOffset? _matchStartUtc;
+    private bool _confirmedStart;
+    private bool _hasLocalTelemetry;
     private bool _resultBannerConsumed;
     private DateTimeOffset _recentKillUtc = DateTimeOffset.MinValue;
     private int _killStreak;
@@ -64,6 +66,8 @@ public sealed class ApexEventParser
     private string? _localPlayerName;
     private readonly Dictionary<string, string> _selectedLegends = new(StringComparer.OrdinalIgnoreCase);
     private string? _hudNameCandidate;
+    private bool _hudSpectatingObserved;
+    private bool _localNameFromHud;
     internal string? CharacterName { get; private set; }
 
     public ApexParsedFrame ParseLiveApiJsonLine(string jsonLine, DateTimeOffset timestampUtc)
@@ -84,10 +88,19 @@ public sealed class ApexEventParser
             var details = RiotLocalClient.Property(root, "eventDetails");
             if (details.ValueKind != JsonValueKind.Object) details = root;
 
+            // Observer switches identify the person being watched, not this player.
+            var eventType = category.ToLowerInvariant();
+            if (eventType == "observerswitched") return new ApexParsedFrame(null, [], null);
+
             if (RiotLocalClient.Text(details, "localPlayerName") is { Length: > 0 } localName)
             {
+                if (!IsSelf(localName) || _localNameFromHud)
+                    CharacterName = _selectedLegends.GetValueOrDefault(localName);
+                _localNameFromHud = false;
+                _hasLocalTelemetry = true;
                 _localPlayerName = localName;
-                if (_selectedLegends.TryGetValue(localName, out var knownLegend)) CharacterName = knownLegend;
+                if (CharacterName is null && _selectedLegends.TryGetValue(localName, out var knownLegend))
+                    CharacterName = knownLegend;
             }
             if (RiotLocalClient.Text(details, "map") is { Length: > 0 } map)
             {
@@ -102,22 +115,18 @@ public sealed class ApexEventParser
             MatchInfo? started = null;
             MatchResultInfo? ended = null;
 
-            var eventType = category.ToLowerInvariant();
-            if (eventType != "observerswitched")
-            {
-                // LiveAPI includes the current character in Player snapshots, even if selection was missed.
-                ObserveLegend(RiotLocalClient.Property(details, "player"), details, eventType == "characterselected");
-                ObserveLegend(RiotLocalClient.Property(details, "attacker"), default);
-                ObserveLegend(RiotLocalClient.Property(details, "victim"), default);
-                ObserveLegend(RiotLocalClient.Property(details, "assistant"), default);
-            }
+            // LiveAPI includes the current character in Player snapshots, even if selection was missed.
+            ObserveLegend(RiotLocalClient.Property(details, "player"), details, eventType == "characterselected");
+            ObserveLegend(RiotLocalClient.Property(details, "attacker"), default);
+            ObserveLegend(RiotLocalClient.Property(details, "victim"), default);
+            ObserveLegend(RiotLocalClient.Property(details, "assistant"), default);
 
             switch (eventType)
             {
                 case "matchsetup":
                 case "matchstatestart":
                     _resultBannerConsumed = false;
-                    started = EnsureMatchStarted(timestampUtc);
+                    started = EnsureMatchStarted(timestampUtc, confirmed: eventType == "matchstatestart" && _hasLocalTelemetry);
                     break;
 
                 case "playerdowned":
@@ -201,7 +210,7 @@ public sealed class ApexEventParser
 
                 case "matchstateend":
                 case "winnerdetermined":
-                    if (AllowEvent("matchEnd", timestampUtc, 15))
+                    if (_matchStartUtc.HasValue)
                     {
                         var won = details.TryGetProperty("localPlayerWon", out var w) && w.ValueKind == JsonValueKind.True;
                         _resultBannerConsumed = true;
@@ -241,12 +250,11 @@ public sealed class ApexEventParser
         // Strict precedence: win/loss & self-elimination banners checked BEFORE enemy kill tokens.
         if (ChampionBanner.IsMatch(text))
         {
-            if ((!_resultBannerConsumed || _matchStartUtc.HasValue) && AllowEvent("matchEnd", timestampUtc, 20))
+            if (!_resultBannerConsumed && _matchStartUtc.HasValue && AllowEvent("matchEnd", timestampUtc, 20))
             {
                 _resultBannerConsumed = true;
-                started ??= EnsureMatchStarted(timestampUtc);
                 events.Add(BuildEvent(TimelineEventType.Objective, "APEX 冠軍", timestampUtc));
-                ended = EndMatch(timestampUtc, "Win", completed: true);
+                if (!_confirmedStart) ended = EndMatch(timestampUtc, "Win", completed: true, estimated: true);
             }
             return new ApexParsedFrame(started, events, ended);
         }
@@ -255,7 +263,7 @@ public sealed class ApexEventParser
         {
             var isSquadWipeLoss = text.Contains("SQUAD", StringComparison.OrdinalIgnoreCase) ||
                                   text.Contains("小隊") || text.Contains("小队");
-            if (isSquadWipeLoss && _resultBannerConsumed && !_matchStartUtc.HasValue)
+            if (isSquadWipeLoss && (!_matchStartUtc.HasValue || _resultBannerConsumed))
             {
                 return new ApexParsedFrame(null, [], null);
             }
@@ -270,7 +278,7 @@ public sealed class ApexEventParser
             if (isSquadWipeLoss && AllowEvent("matchEnd", timestampUtc, 20))
             {
                 _resultBannerConsumed = true;
-                ended = EndMatch(timestampUtc, "Lose", completed: true);
+                if (!_confirmedStart) ended = EndMatch(timestampUtc, "Lose", completed: true, estimated: true);
             }
             return new ApexParsedFrame(started, events, ended);
         }
@@ -327,7 +335,7 @@ public sealed class ApexEventParser
         return new ApexParsedFrame(started, events, ended);
     }
 
-    internal MatchResultInfo? EndMatch(DateTimeOffset now, string? result = null, bool completed = true)
+    internal MatchResultInfo? EndMatch(DateTimeOffset now, string? result = null, bool completed = true, bool estimated = false)
     {
         if (!_matchStartUtc.HasValue) return null;
 
@@ -341,6 +349,8 @@ public sealed class ApexEventParser
         if (meta.Result is "Win") title += " (APEX 冠軍)";
 
         _matchStartUtc = null;
+        _confirmedStart = false;
+        _hasLocalTelemetry = false;
         _recentKillUtc = DateTimeOffset.MinValue;
         _killStreak = 0;
         _kills = 0;
@@ -351,20 +361,21 @@ public sealed class ApexEventParser
         CharacterName = null;
         _selectedLegends.Clear();
         _hudNameCandidate = null;
+        _hudSpectatingObserved = false;
+        if (_localNameFromHud) _localPlayerName = null;
+        _localNameFromHud = false;
 
-        return new MatchResultInfo(Id, Name, title, meta, now, meta.MatchDurationSeconds);
+        return new MatchResultInfo(Id, Name, title, meta, now, meta.MatchDurationSeconds) { IsEstimatedBoundary = estimated };
     }
 
-    private MatchInfo EnsureMatchStarted(DateTimeOffset now)
+    private MatchInfo? EnsureMatchStarted(DateTimeOffset now, bool confirmed = false)
     {
-        if (_matchStartUtc.HasValue)
-        {
-            return new MatchInfo(Id, Name, Name, BuildMetadata(now), now, (now - _matchStartUtc.Value).TotalSeconds);
-        }
+        if (_matchStartUtc.HasValue && (_confirmedStart || !confirmed)) return null;
+        _confirmedStart = confirmed;
 
         _matchStartUtc = now;
         var title = string.IsNullOrWhiteSpace(_mapName) ? Name : $"{Name} · {_mapName}";
-        return new MatchInfo(Id, Name, title, BuildMetadata(now), now, 0);
+        return new MatchInfo(Id, Name, title, BuildMetadata(now), now, 0) { IsEstimatedBoundary = !confirmed };
     }
 
     private void RecordKillAndStreak(List<DetectedGameEvent> events, string killLabel, DateTimeOffset now)
@@ -418,6 +429,8 @@ public sealed class ApexEventParser
             (confirmedSelection && RiotLocalClient.Property(details, "is_local").ValueKind == JsonValueKind.True))
         {
             _localPlayerName = playerName;
+            _localNameFromHud = false;
+            _hasLocalTelemetry = true;
             CharacterName = _selectedLegends.GetValueOrDefault(playerName);
         }
 
@@ -431,9 +444,20 @@ public sealed class ApexEventParser
         if (IsSelf(playerName)) CharacterName = _selectedLegends[playerName];
     }
 
+    internal void ObserveSpectatorHud()
+    {
+        _hudSpectatingObserved = true;
+        _hudNameCandidate = null;
+        if (!_localNameFromHud) return;
+        _localPlayerName = null;
+        _localNameFromHud = false;
+        CharacterName = null;
+    }
+
     internal void ObserveOwnHudName(string text)
     {
-        if (_localPlayerName is not null || _selectedLegends.Count == 0) return;
+        if (_hudSpectatingObserved || !_matchStartUtc.HasValue ||
+            _localPlayerName is not null || _selectedLegends.Count == 0) return;
         var candidates = text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             .Where(name => _selectedLegends.ContainsKey(name)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (candidates.Length != 1)
@@ -445,6 +469,7 @@ public sealed class ApexEventParser
         if (string.Equals(_hudNameCandidate, name, StringComparison.OrdinalIgnoreCase))
         {
             _localPlayerName = name;
+            _localNameFromHud = true;
             CharacterName = _selectedLegends[name];
         }
         _hudNameCandidate = name;
@@ -552,7 +577,6 @@ public sealed class ApexLegendsIntegration : IGameIntegration
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             "Saved Games", "Respawn", "Apex", "assets", "temp", "live_api");
 
-        var matchEmitStart = false;
         while (!ct.IsCancellationRequested)
         {
             try
@@ -563,12 +587,13 @@ public sealed class ApexLegendsIntegration : IGameIntegration
                     await tail.ReadNewLinesAsync(newest, line =>
                     {
                         var frame = _parser.ParseLiveApiJsonLine(line, DateTimeOffset.UtcNow);
-                        EmitFrame(frame, ref matchEmitStart);
+                        EmitFrame(frame);
                     }, ct);
                 }
 
                 var hudTexts = await _ocr.ScanProcessRegionsIndexedAsync(processId, HudRegions, ct);
                 var spectating = hudTexts.Any(item => SpectatorBanner.IsMatch(item.Text));
+                if (spectating) _parser.ObserveSpectatorHud();
                 foreach (var (index, text, unchanged) in hudTexts)
                 {
                     if (index == 2)
@@ -578,7 +603,7 @@ public sealed class ApexLegendsIntegration : IGameIntegration
                     }
                     if (unchanged) continue;
                     var frame = _parser.ParseHudText(text, DateTimeOffset.UtcNow);
-                    EmitFrame(frame, ref matchEmitStart);
+                    EmitFrame(frame);
                 }
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
@@ -594,11 +619,10 @@ public sealed class ApexLegendsIntegration : IGameIntegration
         }
     }
 
-    private void EmitFrame(ApexParsedFrame frame, ref bool matchEmitStart)
+    private void EmitFrame(ApexParsedFrame frame)
     {
-        if (frame.MatchStarted is not null && !matchEmitStart)
+        if (frame.MatchStarted is not null)
         {
-            matchEmitStart = true;
             MatchStarted?.Invoke(frame.MatchStarted);
         }
 
@@ -609,7 +633,6 @@ public sealed class ApexLegendsIntegration : IGameIntegration
 
         if (frame.MatchEnded is not null)
         {
-            matchEmitStart = false;
             MatchEnded?.Invoke(frame.MatchEnded);
         }
     }

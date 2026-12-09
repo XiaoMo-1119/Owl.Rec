@@ -603,9 +603,9 @@ export function ClipDetailPage({
       standardClass: 'text-white text-right font-mono-stats', compactClass: 'text-white font-mono-stats' },
     ...(clip.metadata?.encoderUsed ? [{ label: t('clip.encoder'), value: clip.metadata.encoderUsed,
       standardClass: 'text-[#A6B0F2] text-right font-mono-stats', compactClass: 'text-[#A6B0F2] font-mono-stats' }] : []),
-    ...(characterName ? [{ label: t(clip.gameId === 'darktide' ? 'clip.characterClass' : 'clip.character'), value: characterName,
+    ...(characterName ? [{ label: t(clip.gameId === 'riot_lor' ? 'clip.deckChampions' : clip.gameId === 'darktide' ? 'clip.characterClass' : 'clip.character'), value: characterName,
       standardClass: 'text-right text-white', compactClass: 'text-white' }] : []),
-    ...(clip.metadata?.championName ? [{ label: t('clip.championKda'),
+    ...(clip.gameId === 'lol' && clip.metadata?.championName ? [{ label: t('clip.championKda'),
       value: `${clip.metadata.championName} (${clip.metadata.kills ?? 0}/${clip.metadata.deaths ?? 0}/${clip.metadata.assists ?? 0})`,
       standardClass: 'text-white text-right font-mono-stats', compactClass: 'text-white font-mono-stats' }] : []),
   ];

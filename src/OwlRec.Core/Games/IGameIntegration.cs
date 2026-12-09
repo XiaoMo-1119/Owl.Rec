@@ -10,7 +10,11 @@ public sealed record MatchInfo(
     ClipMetadata? Metadata,
     DateTimeOffset TimestampUtc,
     double? GameTimeSeconds = null
-);
+)
+{
+    [JsonIgnore]
+    internal bool IsEstimatedBoundary { get; init; }
+}
 
 public sealed record MatchResultInfo(
     string GameId,
@@ -23,6 +27,12 @@ public sealed record MatchResultInfo(
 {
     [JsonIgnore]
     public TftLocalMatchObservation? TftLocalMatch { get; init; }
+
+    [JsonIgnore]
+    internal bool IsEstimatedBoundary { get; init; }
+
+    [JsonIgnore]
+    internal bool IsAbandonedBoundary { get; init; }
 
     [JsonIgnore]
     internal string? ConfirmedTftQueueMode { get; init; }

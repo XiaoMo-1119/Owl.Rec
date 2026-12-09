@@ -22,9 +22,13 @@ public sealed class LorEventParser
     private readonly HashSet<string> _leveledChampions = new(StringComparer.OrdinalIgnoreCase);
     private DateTimeOffset? _matchStartUtc;
     private DateTimeOffset? _pendingResultSinceUtc;
-    private string? _playerName;
+    private DateTimeOffset? _lastConfirmedActiveUtc;
+    private static readonly TimeSpan ResultGrace = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan MissingStateGrace = TimeSpan.FromSeconds(8);
     private string? _opponentName;
     private string? _deckSummary;
+    private sealed record DeckEvidence(string Names, DateTimeOffset MatchStartedUtc);
+    private volatile DeckEvidence? _deckEvidence;
     private bool _initialSnapshotSeen;
     private int _lastLocalBoardCount;
     private int _lastEnemyBoardCount;
@@ -34,49 +38,83 @@ public sealed class LorEventParser
 
     public bool IsPendingResult => _pendingResultSinceUtc.HasValue && _matchStartUtc.HasValue;
 
-    public void ParseDecklistJson(string json)
+    // Riot documents static-decklist as the local player's own active deck.
+    // Never identify the player from cards on the board (which may be copied or generated).
+    private volatile bool _canReadPlayerDeck;
+    internal bool CanReadPlayerDeck => _canReadPlayerDeck;
+    internal string? CharacterName => _canReadPlayerDeck ? _deckEvidence?.Names : null;
+
+    internal string? GetCharacterNameForRecording(DateTimeOffset recordedAtUtc) =>
+        _canReadPlayerDeck && _deckEvidence is { } evidence && recordedAtUtc >= evidence.MatchStartedUtc
+            ? evidence.Names : null;
+
+    public bool ParseDecklistJson(string json)
     {
+        if (!CanReadPlayerDeck || _matchStartUtc is not { } startedAt) return false;
         try
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return;
-
-            var cardsObj = RiotLocalClient.Property(root, "CardsInDeck");
-            if (cardsObj.ValueKind == JsonValueKind.Object)
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            var deckCode = RiotLocalClient.Text(root, "DeckCode");
+            var cards = RiotLocalClient.Property(root, "CardsInDeck");
+            if (string.IsNullOrWhiteSpace(deckCode) || deckCode.Length > 512 ||
+                cards.ValueKind != JsonValueKind.Object)
             {
-                var total = 0;
-                foreach (var prop in cardsObj.EnumerateObject())
-                {
-                    if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetInt32(out var count))
-                    {
-                        total += count;
-                    }
-                }
-                if (total > 0)
-                {
-                    _deckSummary = $"{total} 張牌組";
-                }
+                return false;
             }
+
+            var names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            var total = 0;
+            foreach (var card in cards.EnumerateObject())
+            {
+                if (card.Value.ValueKind != JsonValueKind.Number ||
+                    !card.Value.TryGetInt32(out var count) || count is <= 0 or > 255)
+                {
+                    continue;
+                }
+                total += count;
+                if (LorDeckChampions.Find(card.Name) is { } name) names.Add(name);
+            }
+
+            if (total == 0) return false;
+            _deckSummary = $"{total} 張牌組";
+            _deckEvidence = names.Count == 0 ? null : new DeckEvidence(string.Join(" / ", names), startedAt);
+            return true;
         }
-        catch (JsonException) { }
+        catch (JsonException) { return false; }
     }
 
-    public void SeedLastGameResultJson(string json)
+    internal ClipMetadata SnapshotMetadata(DateTimeOffset now) => BuildMetadata(now);
+
+    internal MatchResultInfo? MarkFrameUnavailable(DateTimeOffset now)
     {
+        _canReadPlayerDeck = false;
+        if (IsPendingResult) return TryFinalizeStalePendingMatch(now);
+        return _lastConfirmedActiveUtc is { } last && now - last >= MissingStateGrace
+            ? EndMatch(last, completed: false)
+            : null;
+    }
+
+    internal MatchResultInfo? StopAtObservedBoundary(DateTimeOffset now) =>
+        EndMatch(_pendingResultSinceUtc ?? _lastConfirmedActiveUtc ?? now, completed: false);
+
+    public void SeedLastGameResultJson(string? json)
+    {
+        _lastSeenGameId = null;
+        if (json is null) return;
         try
         {
             using var doc = JsonDocument.Parse(json);
-            if (RiotLocalClient.Integer(doc.RootElement, "GameID") is int gameId)
-            {
+            if (RiotLocalClient.Integer(doc.RootElement, "GameID") is int gameId && gameId >= 0)
                 _lastSeenGameId = gameId;
-            }
         }
         catch (JsonException) { }
     }
 
     public LorParsedFrame? ParsePositionalRectanglesJson(string json, DateTimeOffset timestampUtc)
     {
+        _canReadPlayerDeck = false;
         try
         {
             using var doc = JsonDocument.Parse(json);
@@ -88,19 +126,22 @@ public sealed class LorEventParser
 
             var player = RiotLocalClient.Text(root, "PlayerName");
             var opponent = RiotLocalClient.Text(root, "OpponentName");
-            if (!string.IsNullOrWhiteSpace(player)) _playerName = player;
-            if (!string.IsNullOrWhiteSpace(opponent)) _opponentName = opponent;
 
-            if (!string.Equals(state, "InProgress", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(state, "Menus", StringComparison.OrdinalIgnoreCase))
             {
-                if (_matchStartUtc.HasValue && !_pendingResultSinceUtc.HasValue)
-                {
-                    _pendingResultSinceUtc = timestampUtc;
-                }
+                if (_matchStartUtc.HasValue) _pendingResultSinceUtc ??= timestampUtc;
                 return new LorParsedFrame(null, [], null);
             }
 
-            _pendingResultSinceUtc = null;
+            // Unknown states and incomplete active frames are not match or menu boundaries.
+            if (!string.Equals(state, "InProgress", StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(player)) return null;
+
+            // A sampled menu boundary separates decks and recordings even without a result.
+            var previousMatch = _pendingResultSinceUtc is { } menuUtc ? EndMatch(menuUtc) : null;
+            if (!string.IsNullOrWhiteSpace(opponent)) _opponentName = opponent;
+            _lastConfirmedActiveUtc = timestampUtc;
+            _canReadPlayerDeck = true;
             MatchInfo? started = null;
             var isFirstFrame = false;
             if (!_matchStartUtc.HasValue)
@@ -168,7 +209,7 @@ public sealed class LorEventParser
             _lastEnemyBoardCount = enemyCount;
             _initialSnapshotSeen = true;
 
-            return new LorParsedFrame(started, events, null);
+            return new LorParsedFrame(started, events, previousMatch);
         }
         catch (JsonException)
         {
@@ -184,27 +225,31 @@ public sealed class LorEventParser
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
 
-            if (RiotLocalClient.Integer(root, "GameID") is not int gameId) return null;
-            if (_lastSeenGameId == gameId) return null;
+            // GameID counts completed games and has no link to the board endpoint.
+            // Require an observed menu boundary and exactly one new completion from this match's baseline.
+            if (RiotLocalClient.Integer(root, "GameID") is not int gameId ||
+                _lastSeenGameId is not { } baseline || (long)gameId != (long)baseline + 1 ||
+                _pendingResultSinceUtc is not { } endUtc || !_matchStartUtc.HasValue)
+                return null;
 
-            _lastSeenGameId = gameId;
             if (!root.TryGetProperty("LocalPlayerWon", out var wonEl) ||
                 wonEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             {
                 return null;
             }
 
+            _lastSeenGameId = gameId;
             var won = wonEl.GetBoolean();
             var label = won ? "對局勝利" : "對局落敗";
             var events = new List<DetectedGameEvent>();
             if (_matchStartUtc.HasValue)
             {
-                var evtMeta = BuildMetadata(timestampUtc);
+                var evtMeta = BuildMetadata(endUtc);
                 evtMeta.Result = won ? "Win" : "Lose";
-                events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, label, timestampUtc, evtMeta, evtMeta.MatchDurationSeconds));
+                events.Add(new DetectedGameEvent(Id, TimelineEventType.Objective, label, endUtc, evtMeta, evtMeta.MatchDurationSeconds));
             }
 
-            var ended = EndMatch(timestampUtc, won, completed: true);
+            var ended = EndMatch(endUtc, won, completed: true);
             return new LorParsedFrame(null, events, ended);
         }
         catch (JsonException)
@@ -215,9 +260,9 @@ public sealed class LorEventParser
 
     public MatchResultInfo? TryFinalizeStalePendingMatch(DateTimeOffset now)
     {
-        if (!_pendingResultSinceUtc.HasValue || !_matchStartUtc.HasValue) return null;
-        if ((now - _pendingResultSinceUtc.Value).TotalSeconds < 5) return null;
-        return EndMatch(now, localPlayerWon: null, completed: true);
+        if (_pendingResultSinceUtc is not { } menuUtc || !_matchStartUtc.HasValue) return null;
+        if (now - menuUtc < ResultGrace) return null;
+        return EndMatch(menuUtc, localPlayerWon: null, completed: true);
     }
 
     internal MatchResultInfo? EndMatch(DateTimeOffset now, bool? localPlayerWon = null, bool completed = true)
@@ -238,8 +283,11 @@ public sealed class LorEventParser
 
         _matchStartUtc = null;
         _pendingResultSinceUtc = null;
+        _lastConfirmedActiveUtc = null;
         _opponentName = null;
         _deckSummary = null;
+        _deckEvidence = null;
+        _canReadPlayerDeck = false;
         _leveledChampions.Clear();
         _initialSnapshotSeen = false;
         _lastLocalBoardCount = 0;
@@ -254,7 +302,7 @@ public sealed class LorEventParser
 
     private ClipMetadata BuildMetadata(DateTimeOffset now) => new()
     {
-        ChampionName = _playerName,
+        CharacterName = _deckEvidence?.Names,
         GameMode = _deckSummary ?? "LoR 對戰",
         MissionName = _opponentName,
         MatchDurationSeconds = _matchStartUtc is { } start ? Math.Max(0, (now - start).TotalSeconds) : null
@@ -273,11 +321,13 @@ public sealed class LegendsOfRuneterraIntegration : IGameIntegration
 
     private readonly HttpClient _http = RiotLocalClient.CreateHttpClient();
     private readonly RiotMonitoringTask _monitor = new();
-    private LorEventParser _parser = new();
+    private volatile LorEventParser _parser = new();
     private bool _deckFetchedForMatch;
-    private bool _resultSeeded;
+    private DateTimeOffset _nextDeckReadUtc;
 
     public string GameId => LorEventParser.Id;
+    internal string? GetCharacterNameForRecording(DateTimeOffset recordedAtUtc) =>
+        _parser.GetCharacterNameForRecording(recordedAtUtc);
     public event Action<MatchInfo>? MatchStarted;
     public event Action<MatchResultInfo>? MatchEnded;
     public event Action<DetectedGameEvent>? GameEventDetected;
@@ -287,14 +337,13 @@ public sealed class LegendsOfRuneterraIntegration : IGameIntegration
         await StopMonitoringAsync();
         _parser = new LorEventParser();
         _deckFetchedForMatch = false;
-        _resultSeeded = false;
         _monitor.Start(PollAsync, ct);
     }
 
     public async Task StopMonitoringAsync()
     {
         await _monitor.StopAsync();
-        if (_parser.EndMatch(DateTimeOffset.UtcNow, completed: false) is { } end)
+        if (_parser.StopAtObservedBoundary(DateTimeOffset.UtcNow) is { } end)
         {
             MatchEnded?.Invoke(end);
         }
@@ -306,35 +355,33 @@ public sealed class LegendsOfRuneterraIntegration : IGameIntegration
         {
             try
             {
-                if (!_resultSeeded)
-                {
-                    if (await TryGetStringAsync($"{BaseUrl}/game-result", ct) is { } seedJson)
-                    {
-                        _parser.SeedLastGameResultJson(seedJson);
-                        _resultSeeded = true;
-                    }
-                }
+
+                if (_parser.IsPendingResult) await PollPendingResultAsync(ct);
 
                 if (await TryGetStringAsync($"{BaseUrl}/positional-rectangles", ct) is { } rectJson &&
                     _parser.ParsePositionalRectanglesJson(rectJson, DateTimeOffset.UtcNow) is { } frame)
                 {
+                    if (frame.MatchEnded is { } previous) MatchEnded?.Invoke(previous);
+
                     if (frame.MatchStarted is not null)
                     {
+                        _parser.SeedLastGameResultJson(await TryGetStringAsync($"{BaseUrl}/game-result", ct));
                         _deckFetchedForMatch = false;
-                        if (await TryGetStringAsync($"{BaseUrl}/static-decklist", ct) is { } deckJson)
-                        {
-                            _parser.ParseDecklistJson(deckJson);
-                            _deckFetchedForMatch = true;
-                        }
-                        MatchStarted?.Invoke(frame.MatchStarted);
+                        _nextDeckReadUtc = default;
                     }
-                    else if (!_deckFetchedForMatch && frame.NewEvents.Count > 0)
+
+                    if (!_deckFetchedForMatch && _parser.CanReadPlayerDeck && DateTimeOffset.UtcNow >= _nextDeckReadUtc)
                     {
+                        _nextDeckReadUtc = DateTimeOffset.UtcNow.AddSeconds(2);
                         if (await TryGetStringAsync($"{BaseUrl}/static-decklist", ct) is { } deckJson)
                         {
-                            _parser.ParseDecklistJson(deckJson);
-                            _deckFetchedForMatch = true;
+                            _deckFetchedForMatch = _parser.ParseDecklistJson(deckJson);
                         }
+                    }
+
+                    if (frame.MatchStarted is { } started)
+                    {
+                        MatchStarted?.Invoke(started with { Metadata = _parser.SnapshotMetadata(started.TimestampUtc) });
                     }
 
                     foreach (var ev in frame.NewEvents)
@@ -342,19 +389,9 @@ public sealed class LegendsOfRuneterraIntegration : IGameIntegration
                         GameEventDetected?.Invoke(ev);
                     }
                 }
-
-                if (_parser.IsPendingResult)
+                else if (_parser.MarkFrameUnavailable(DateTimeOffset.UtcNow) is { } disconnected)
                 {
-                    if (await TryGetStringAsync($"{BaseUrl}/game-result", ct) is { } resJson &&
-                        _parser.ParseGameResultJson(resJson, DateTimeOffset.UtcNow) is { } resFrame)
-                    {
-                        foreach (var ev in resFrame.NewEvents) GameEventDetected?.Invoke(ev);
-                        if (resFrame.MatchEnded is not null) MatchEnded?.Invoke(resFrame.MatchEnded);
-                    }
-                    else if (_parser.TryFinalizeStalePendingMatch(DateTimeOffset.UtcNow) is { } staleEnd)
-                    {
-                        MatchEnded?.Invoke(staleEnd);
-                    }
+                    MatchEnded?.Invoke(disconnected);
                 }
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
@@ -368,6 +405,20 @@ public sealed class LegendsOfRuneterraIntegration : IGameIntegration
             {
                 break;
             }
+        }
+    }
+
+    private async Task PollPendingResultAsync(CancellationToken ct)
+    {
+        if (await TryGetStringAsync($"{BaseUrl}/game-result", ct) is { } json &&
+            _parser.ParseGameResultJson(json, DateTimeOffset.UtcNow) is { } frame)
+        {
+            foreach (var ev in frame.NewEvents) GameEventDetected?.Invoke(ev);
+            if (frame.MatchEnded is { } end) MatchEnded?.Invoke(end);
+        }
+        else if (_parser.TryFinalizeStalePendingMatch(DateTimeOffset.UtcNow) is { } staleEnd)
+        {
+            MatchEnded?.Invoke(staleEnd);
         }
     }
 

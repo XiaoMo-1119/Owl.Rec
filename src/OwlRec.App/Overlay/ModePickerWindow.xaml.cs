@@ -77,7 +77,7 @@ public partial class ModePickerWindow : Window
     public void ShowPrompt(string gameName, bool supportsAutoEvents, bool supportsMatchBoundaries, string language, bool supportsFullGame = true, bool allowManualReplayBuffer = false)
     {
         _supportsAutoEvents = supportsAutoEvents || allowManualReplayBuffer;
-        _supportsMatchBoundaries = supportsMatchBoundaries || supportsAutoEvents;
+        _supportsMatchBoundaries = supportsMatchBoundaries;
         _supportsFullGame = supportsFullGame;
         _language = language;
         _selectedChoice = null;

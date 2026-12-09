@@ -581,6 +581,29 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         }
     }
 
+    internal async Task<bool> AbandonBufferedAutomaticMatchAsync(string gameId)
+    {
+        await _lifecycleGate.WaitAsync();
+        try
+        {
+            if (_isManualCapture || _currentMode != RecordingMode.FullMatch || !_fullMatchStartUtc.HasValue ||
+                !string.Equals(_currentGameId, gameId, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            _fullMatchPin?.Dispose();
+            _fullMatchPin = null;
+            _fullMatchStartUtc = null;
+            _currentMode = RecordingMode.ReplayBufferAndHighlights;
+            return true;
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
     internal async Task<bool> BeginBufferedManualRecordingAsync(DateTimeOffset startUtc)
     {
         await _lifecycleGate.WaitAsync();

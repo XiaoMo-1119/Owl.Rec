@@ -22,6 +22,10 @@ public sealed class PubgEventParser
         @"\bBETTER\s+LUCK\s+NEXT\s+TIME\b|\bYOU\s+WERE\s+KILLED\b|再接再[厲厉]|你已被淘汰|你被.{1,24}[擊击][殺杀]|小[隊队]已被消[滅灭]|已被消[滅灭]",
         HudOptions);
 
+    // A personal death is not a squad result: teammates can still revive or win.
+    private static readonly Regex DefeatScreen = new(
+        @"\bBETTER\s+LUCK\s+NEXT\s+TIME\b|再接再[厲厉]|小[隊队]已被消[滅灭]", HudOptions);
+
     private static readonly Regex SelfKnockedBanner = new(
         @"\bYOU\s+WERE\s+KNOCKED\b|你已被?[擊击]倒|已被[擊击]倒",
         HudOptions);
@@ -81,14 +85,14 @@ public sealed class PubgEventParser
 
             if (AllowEvent("death", timestampUtc, 15))
             {
-                _resultBannerConsumed = true;
                 started ??= EnsureMatchStarted(timestampUtc);
                 _deaths++;
                 events.Add(BuildEvent(TimelineEventType.Death, "已被淘汰", timestampUtc));
-                if (AllowEvent("matchEnd", timestampUtc, 20))
-                {
-                    ended = EndMatch(timestampUtc, "Lose", completed: true);
-                }
+            }
+            if (DefeatScreen.IsMatch(text) && AllowEvent("matchEnd", timestampUtc, 20))
+            {
+                _resultBannerConsumed = true;
+                ended = EndMatch(timestampUtc, "Lose", completed: true);
             }
             return new PubgParsedFrame(started, events, ended);
         }
@@ -173,18 +177,21 @@ public sealed class PubgEventParser
         _assists = 0;
         _killStreak = 0;
         _lastStreakKillUtc = null;
-        return new MatchResultInfo(Id, Name, title, meta, now, meta.MatchDurationSeconds);
+        // The first observed combat banner is never proof of the opening of a PUBG match.
+        return new MatchResultInfo(Id, Name, title, meta, now, meta.MatchDurationSeconds)
+            { IsEstimatedBoundary = true };
     }
 
     private MatchInfo EnsureMatchStarted(DateTimeOffset now)
     {
         if (_matchStartUtc.HasValue)
         {
-            return new MatchInfo(Id, Name, Name, BuildMetadata(now), now, (now - _matchStartUtc.Value).TotalSeconds);
+            return new MatchInfo(Id, Name, Name, BuildMetadata(now), now, (now - _matchStartUtc.Value).TotalSeconds)
+                { IsEstimatedBoundary = true };
         }
 
         _matchStartUtc = now;
-        return new MatchInfo(Id, Name, Name, BuildMetadata(now), now, 0);
+        return new MatchInfo(Id, Name, Name, BuildMetadata(now), now, 0) { IsEstimatedBoundary = true };
     }
 
     private bool AllowEvent(string key, DateTimeOffset now, double cooldownSeconds)

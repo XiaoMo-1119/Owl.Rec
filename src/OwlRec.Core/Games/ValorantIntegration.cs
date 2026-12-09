@@ -20,17 +20,20 @@ public sealed class ValorantEventParser
     private const string TitleName = "特戰英豪";
     private const RegexOptions LogOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private static readonly Regex MapLoad = new(@"\bLogLoad:\s*LoadMap\b\s*:?\s*['""]?([\w/.-]+)", LogOptions);
-    private static readonly Regex MatchEnd = new(@"\b(?:Transitioning\s+to\s+MainMenu|PREGAME|Match\s+Ended)\b", LogOptions);
+    private static readonly Regex MatchEnd = new(@"\b(?:Transitioning\s+to\s+MainMenu|Match\s+Ended)\b", LogOptions);
     private static readonly Regex AgentLockPath = new(
-        @"/pregame/v1/matches/[a-f0-9-]+/lock/(?<agent>[a-f0-9-]{36})\b", LogOptions);
+        @"/pregame/v1/matches/(?<match>[a-f0-9-]{36})/lock/(?<agent>[a-f0-9-]{36})(?![a-f0-9/-])", LogOptions);
+    private static readonly Regex AgentLockPost = new(@"\bPOST\b", LogOptions);
     private static readonly Regex AgentLockStatus = new(
         @"\b(?:HTTP/\d(?:\.\d)?|(?:response(?:\s*code)?|status(?:\s*code)?))\s*[:=]?\s*(?<status>[1-5]\d\d)\b", LogOptions);
 
     private DateTimeOffset? _matchStartUtc;
     private bool _presenceInGame;
+    private bool _estimatedStart;
     private string? _map;
     private string? _queue;
     private string? _pendingAgent;
+    private readonly Queue<Guid> _recentAcceptedLocks = new();
     internal string? CharacterName { get; private set; }
     private (int? Ally, int? Enemy) _score;
 
@@ -139,7 +142,7 @@ public sealed class ValorantEventParser
             if (_matchStartUtc.HasValue && (string.IsNullOrWhiteSpace(map) || GetFriendlyMapName(map) == _map))
                 UpdateScore(ally, enemy);
 
-            var ended = EndMatch(timestampUtc);
+            var ended = EndMatch(timestampUtc, estimated: !isSelf);
             if (state == "MENUS") _pendingAgent = null;
             return new ValorantParsedFrame(null, [], ended);
         }
@@ -160,7 +163,7 @@ public sealed class ValorantEventParser
         var previous = _score;
         UpdateScore(ally, enemy);
 
-        var started = StartMatch(timestampUtc);
+        var started = StartMatch(timestampUtc, estimated: !isSelf);
         var events = new List<DetectedGameEvent>();
         if (started is null)
         {
@@ -203,12 +206,21 @@ public sealed class ValorantEventParser
             : null;
     }
 
+    internal MatchResultInfo? EndEstimatedMatchFromMenuMap(DateTimeOffset now) =>
+        _estimatedStart ? EndMatch(now, completed: false, estimated: true) : null;
+
     internal void ObserveAgentLock(string line)
     {
         var path = AgentLockPath.Match(line);
-        if (!path.Success || ValorantAgentNames.Resolve(path.Groups["agent"].Value) is not { } agent) return;
+        if (!path.Success || !AgentLockPost.IsMatch(line) ||
+            !Guid.TryParseExact(path.Groups["match"].Value, "D", out var match) ||
+            ValorantAgentNames.Resolve(path.Groups["agent"].Value) is not { } agent) return;
         var status = AgentLockStatus.Match(line);
-        if (!status.Success || status.Groups["status"].Value[0] != '2') return;
+        if (!status.Success || status.Groups["status"].Value[0] != '2' || _recentAcceptedLocks.Contains(match)) return;
+
+        // A repeated success for a previous match must not populate the next one.
+        if (_recentAcceptedLocks.Count == 8) _recentAcceptedLocks.Dequeue();
+        _recentAcceptedLocks.Enqueue(match);
         if (_matchStartUtc.HasValue) CharacterName ??= agent;
         else _pendingAgent = agent;
     }
@@ -218,19 +230,20 @@ public sealed class ValorantEventParser
         if (_matchStartUtc.HasValue) return null;
         _map = map;
         _presenceInGame = true;
-        return StartMatch(timestampUtc);
+        return StartMatch(timestampUtc, estimated: true);
     }
 
-    private MatchInfo? StartMatch(DateTimeOffset now)
+    private MatchInfo? StartMatch(DateTimeOffset now, bool estimated)
     {
-        if (_matchStartUtc.HasValue) return null;
+        if (_matchStartUtc.HasValue && (!_estimatedStart || estimated)) return null;
+        _estimatedStart = estimated;
         CharacterName ??= _pendingAgent;
         _pendingAgent = null;
         _matchStartUtc = now;
-        return new MatchInfo(Id, Name, GetTitle(), GetMetadata(now), now, 0);
+        return new MatchInfo(Id, Name, GetTitle(), GetMetadata(now), now, 0) { IsEstimatedBoundary = estimated };
     }
 
-    internal MatchResultInfo? EndMatch(DateTimeOffset now, bool completed = true)
+    internal MatchResultInfo? EndMatch(DateTimeOffset now, bool completed = true, bool estimated = false)
     {
         if (!_matchStartUtc.HasValue) return null;
 
@@ -247,7 +260,7 @@ public sealed class ValorantEventParser
         _queue = null;
         CharacterName = null;
         _score = default;
-        return new MatchResultInfo(Id, Name, title, metadata, now, metadata.MatchDurationSeconds);
+        return new MatchResultInfo(Id, Name, title, metadata, now, metadata.MatchDurationSeconds) { IsEstimatedBoundary = estimated };
     }
 
     private void UpdateScore(int? ally, int? enemy)
@@ -333,7 +346,7 @@ public sealed class ValorantIntegration : IGameIntegration
             await tail.ReadNewLinesAsync(new FileInfo(log), line =>
             {
                 _parser.ObserveAgentLock(line);
-                if (presence is not null) return;
+                // An explicit local log exit still matters while presence is stuck at INGAME.
                 if (_parser.ParseShooterLogLine(line, DateTimeOffset.UtcNow) is not { } logEvent) return;
 
                 if (logEvent.EventType == TimelineEventType.MissionStart)
@@ -341,9 +354,9 @@ public sealed class ValorantIntegration : IGameIntegration
                     if (logEvent.Label.Equals("MainMenu", StringComparison.OrdinalIgnoreCase) ||
                         logEvent.Label.Equals("Lobby", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (_parser.EndMatch(logEvent.TimestampUtc) is { } end) MatchEnded?.Invoke(end);
+                        if (presence is null && _parser.EndEstimatedMatchFromMenuMap(logEvent.TimestampUtc) is { } end) MatchEnded?.Invoke(end);
                     }
-                    else if (_parser.StartMatchFromLog(logEvent.Label, logEvent.TimestampUtc) is { } start)
+                    else if (presence is null && _parser.StartMatchFromLog(logEvent.Label, logEvent.TimestampUtc) is { } start)
                     {
                         MatchStarted?.Invoke(start);
                     }

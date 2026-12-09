@@ -285,7 +285,7 @@ public class LorApexOverwatchIntegrationTests
         var apex = Assert.Single(settings.GameProfiles, g => g.GameId == "apex_legends");
         Assert.Contains("r5apex", apex.ProcessNames);
         Assert.Contains("r5apex_dx12", apex.ProcessNames);
-        Assert.Equal(RecordingMode.FullMatch, apex.RecordingMode);
+        Assert.Equal(RecordingMode.ManualOnly, apex.RecordingMode);
 
         var ow2 = Assert.Single(settings.GameProfiles, g => g.GameId == "overwatch2");
         Assert.Equal("鬥陣特攻 2 (Overwatch 2)", ow2.DisplayName);

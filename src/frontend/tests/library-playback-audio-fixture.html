@@ -35,6 +35,12 @@ if (new URLSearchParams(location.search).has('chapters')) {
     { id: 'second', label: 'Finishing play', startSeconds: 1.5, endSeconds: 3 },
   ];
 }
+if (new URLSearchParams(location.search).has('roles')) {
+  Object.assign(clips[0], { gameId: 'riot_lor', gameName: 'Legends of Runeterra' });
+  clips[0].metadata.characterName = 'Jinx / Vi';
+  Object.assign(clips[1], { gameId: 'riot_lor', gameName: 'Legends of Runeterra' });
+  clips[1].metadata.championName = 'Legacy player alias';
+}
 const originalBootstrap = api.getBootstrap;
 api.getBootstrap = async () => {
   const boot = await originalBootstrap();

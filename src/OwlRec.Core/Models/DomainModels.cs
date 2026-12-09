@@ -340,16 +340,25 @@ public sealed class GameProfile
         proposed != RecordingMode.FullGame || SupportsFullGameRecording(gameId) ? proposed :
             previous is { } retained && retained != RecordingMode.FullGame ? retained : RecordingMode.ReplayBufferAndHighlights;
 
+    // For these games, current standalone signals can mark highlights but cannot reliably start an entire match.
+    internal static bool HasUnverifiedFullMatchBoundaries(string? gameId) =>
+        gameId?.ToLowerInvariant() is "apex_legends" or "pubg" or "r6_siege";
+
+    internal static bool HasUnverifiedFullMatchBoundaries(GameProfile profile) =>
+        HasUnverifiedFullMatchBoundaries(profile.GameId) ||
+        HasUnverifiedFullMatchBoundaries(TryResolveCanonicalGame(null, profile.ExecutablePath)?.GameId) ||
+        profile.ProcessNames.Any(p => HasUnverifiedFullMatchBoundaries(TryResolveCanonicalGame(p, null)?.GameId));
+
     public static bool SupportsMatchBoundaries(string? gameId)
     {
-        if (string.IsNullOrWhiteSpace(gameId)) return false;
+        if (string.IsNullOrWhiteSpace(gameId) || HasUnverifiedFullMatchBoundaries(gameId)) return false;
         return SupportsAutoEvents(gameId) ||
                gameId.Equals("darktide", StringComparison.OrdinalIgnoreCase);
     }
 
     public static bool SupportsMatchBoundaries(GameProfile? profile)
     {
-        if (profile is null) return false;
+        if (profile is null || HasUnverifiedFullMatchBoundaries(profile)) return false;
         return SupportsMatchBoundaries(profile.GameId) || SupportsAutoEvents(profile);
     }
 
@@ -779,7 +788,7 @@ public sealed class AppSettings
                 if (!GameProfile.SupportsMatchBoundaries(profile) &&
                     profile.RecordingMode == RecordingMode.FullMatch)
                 {
-                    profile.RecordingMode = RecordingMode.FullGame;
+                    profile.RecordingMode = GameProfile.HasUnverifiedFullMatchBoundaries(profile) ? RecordingMode.ManualOnly : RecordingMode.FullGame;
                 }
             }
 
@@ -844,7 +853,7 @@ public sealed class AppSettings
             if (!GameProfile.SupportsMatchBoundaries(profile) &&
                 profile.RecordingMode == RecordingMode.FullMatch)
             {
-                profile.RecordingMode = RecordingMode.FullGame;
+                profile.RecordingMode = GameProfile.HasUnverifiedFullMatchBoundaries(profile) ? RecordingMode.ManualOnly : RecordingMode.FullGame;
             }
         }
     }

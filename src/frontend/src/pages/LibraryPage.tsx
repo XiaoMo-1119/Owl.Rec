@@ -179,7 +179,7 @@ function MatchRow({
   const result = getMatchResult(clip);
   const isWin = result === 'Win';
   const resultText = result ? t(isWin ? 'library.victory' : 'library.defeat') : '';
-  const characterLabel = clip.metadata?.championName?.trim()
+  const characterLabel = (clip.gameId === 'lol' ? clip.metadata?.championName?.trim() : undefined)
     || getCharacterDisplayName(clip.gameId, clip.metadata?.characterName, language)?.trim()
     || '';
   const displayTitle = getRecordingTitle(clip, characterLabel, resultText);

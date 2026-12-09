@@ -6,7 +6,7 @@ import { GamesPage } from '../src/pages/GamesPage';
 import type { AppLanguage, AppSettings, GameProfile, RecorderStatusSnapshot } from '../src/types/models';
 
 const language = (new URLSearchParams(location.search).get('language') || 'zh-TW') as AppLanguage;
-const profiles = ['generic', 'darktide', 'tft'].map(gameId => ({
+const profiles = ['generic', 'darktide', 'tft', 'lol', 'riot_valorant', 'riot_lor', 'cs2', 'overwatch2', 'apex_legends', 'pubg', 'r6_siege'].map(gameId => ({
   gameId, displayName: gameId, processNames: [], isBuiltIn: true, recordingMode: 'ManualOnly',
   eventFilter: {},
 }) as GameProfile);

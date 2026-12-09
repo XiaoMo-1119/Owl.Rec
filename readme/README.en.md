@@ -6,7 +6,7 @@
 
 **Local-First Game Recorder & Highlight Editor for Windows**
 
-**[Download Windows installer · v1.0.1 (x64)](https://github.com/XiaoMo-1119/Owl.Rec/releases/download/v1.0.1/Owl.Rec-v1.0.1-Setup.exe)** · [Release notes](https://github.com/XiaoMo-1119/Owl.Rec/releases/tag/v1.0.1)
+**[Download Windows installer · v1.0.2 (x64)](https://github.com/XiaoMo-1119/Owl.Rec/releases/download/v1.0.2/Owl.Rec-v1.0.2-Setup.exe)** · [Release notes](https://github.com/XiaoMo-1119/Owl.Rec/releases/tag/v1.0.2)
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/xiaomo1119)
 

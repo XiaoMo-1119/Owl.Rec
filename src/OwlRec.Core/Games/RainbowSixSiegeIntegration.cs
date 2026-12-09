@@ -22,6 +22,10 @@ public sealed class R6EventParser
         @"\bMATCH\s+DEFEAT\b|\bDEFEAT\b|比[賽赛]落[敗败]|對局落[敗败]|落[敗败]|[戰战][敗败]",
         HudOptions);
 
+    private static readonly Regex ExplicitMatchResult = new(
+        @"^\s*(?:(?<win>(?:MATCH|FLAWLESS)\s+VICTORY|(?:比[賽赛]|[對对]局)[勝胜]利)|MATCH\s+DEFEAT|(?:比[賽赛]|[對对]局)落[敗败])[\s!！.。]*$",
+        HudOptions | RegexOptions.Multiline);
+
     private static readonly Regex RoundWonBanner = new(
         @"\bROUND\s+\d*\s*WON\b|回合[勝胜]利|本回合[獲获][勝胜]",
         HudOptions);
@@ -65,9 +69,10 @@ public sealed class R6EventParser
     private int _assists;
     private int _roundKills;
     private DateTimeOffset? _lastRoundKillUtc;
-    private bool _resultBannerConsumed;
 
-    public R6ParsedFrame ParseHudText(string text, DateTimeOffset timestampUtc)
+    public R6ParsedFrame ParseHudText(string text, DateTimeOffset timestampUtc) => ParseHudText(text, timestampUtc, true);
+
+    internal R6ParsedFrame ParseHudText(string text, DateTimeOffset timestampUtc, bool matchBannerRegion)
     {
         if (string.IsNullOrWhiteSpace(text)) return new R6ParsedFrame(null, [], null);
 
@@ -75,51 +80,46 @@ public sealed class R6EventParser
         MatchInfo? started = null;
         MatchResultInfo? ended = null;
 
-        // Strict precedence: Round / Match outcomes & self-death checked BEFORE personal kill popups.
-        if (RoundWonBanner.IsMatch(text))
+        var explicitResult = matchBannerRegion ? ExplicitMatchResult.Match(text) : Match.Empty;
+        // A match-specific result wins over a round result in the same OCR crop.
+        if (matchBannerRegion && !explicitResult.Success && RoundWonBanner.IsMatch(text))
         {
             _roundKills = 0;
             if (AllowEvent("roundResult", timestampUtc, 15))
             {
-                _resultBannerConsumed = false;
                 started ??= EnsureMatchStarted(timestampUtc);
                 events.Add(BuildEvent(TimelineEventType.Objective, "回合勝利", timestampUtc));
             }
             return new R6ParsedFrame(started, events, ended);
         }
 
-        if (RoundLostBanner.IsMatch(text))
+        if (matchBannerRegion && !explicitResult.Success && RoundLostBanner.IsMatch(text))
         {
             _roundKills = 0;
             if (AllowEvent("roundResult", timestampUtc, 15))
             {
-                _resultBannerConsumed = false;
                 started ??= EnsureMatchStarted(timestampUtc);
                 events.Add(BuildEvent(TimelineEventType.Death, "回合失利", timestampUtc));
             }
             return new R6ParsedFrame(started, events, ended);
         }
 
-        if (MatchVictoryBanner.IsMatch(text))
+        if (matchBannerRegion && (explicitResult.Success ? explicitResult.Groups["win"].Success : MatchVictoryBanner.IsMatch(text)))
         {
-            if ((!_resultBannerConsumed || _matchStartUtc.HasValue) && AllowEvent("matchEnd", timestampUtc, 20))
+            if (_matchStartUtc.HasValue)
             {
-                _resultBannerConsumed = true;
-                started ??= EnsureMatchStarted(timestampUtc);
                 events.Add(BuildEvent(TimelineEventType.Objective, "對局勝利", timestampUtc));
-                ended = EndMatch(timestampUtc, "Win", completed: true);
+                ended = EndMatch(timestampUtc, "Win", completed: true, estimatedBoundary: !explicitResult.Success);
             }
             return new R6ParsedFrame(started, events, ended);
         }
 
-        if (MatchDefeatBanner.IsMatch(text))
+        if (matchBannerRegion && (explicitResult.Success || MatchDefeatBanner.IsMatch(text)))
         {
-            if ((!_resultBannerConsumed || _matchStartUtc.HasValue) && AllowEvent("matchEnd", timestampUtc, 20))
+            if (_matchStartUtc.HasValue)
             {
-                _resultBannerConsumed = true;
-                started ??= EnsureMatchStarted(timestampUtc);
                 events.Add(BuildEvent(TimelineEventType.Death, "對局落敗", timestampUtc));
-                ended = EndMatch(timestampUtc, "Lose", completed: true);
+                ended = EndMatch(timestampUtc, "Lose", completed: true, estimatedBoundary: !explicitResult.Success);
             }
             return new R6ParsedFrame(started, events, ended);
         }
@@ -128,7 +128,6 @@ public sealed class R6EventParser
         {
             if (AllowEvent("death", timestampUtc, 10))
             {
-                _resultBannerConsumed = false;
                 _roundKills = 0;
                 started ??= EnsureMatchStarted(timestampUtc);
                 _deaths++;
@@ -139,14 +138,12 @@ public sealed class R6EventParser
 
         if (MatchPointBanner.IsMatch(text) && AllowEvent("matchPoint", timestampUtc, 35))
         {
-            _resultBannerConsumed = false;
             started ??= EnsureMatchStarted(timestampUtc);
             events.Add(BuildEvent(TimelineEventType.Objective, "賽點 / 延長賽", timestampUtc));
         }
 
         if (ObjectiveDefuser.IsMatch(text) && AllowEvent("defuser", timestampUtc, 18))
         {
-            _resultBannerConsumed = false;
             started ??= EnsureMatchStarted(timestampUtc);
             var label = text.Contains("DISABLED", StringComparison.OrdinalIgnoreCase) ||
                         text.Contains("DEFUSED", StringComparison.OrdinalIgnoreCase) ||
@@ -160,7 +157,6 @@ public sealed class R6EventParser
         {
             if (AllowEvent("kill", timestampUtc, 6))
             {
-                _resultBannerConsumed = false;
                 started ??= EnsureMatchStarted(timestampUtc);
                 _kills++;
                 var isHs = PersonalHeadshot.IsMatch(text);
@@ -192,14 +188,12 @@ public sealed class R6EventParser
         }
         else if (PersonalInjure.IsMatch(text) && AllowEvent("injure", timestampUtc, 6))
         {
-            _resultBannerConsumed = false;
             started ??= EnsureMatchStarted(timestampUtc);
             events.Add(BuildEvent(TimelineEventType.Kill, "擊傷對手", timestampUtc));
         }
 
         if (PersonalAssist.IsMatch(text) && AllowEvent("assist", timestampUtc, 6))
         {
-            _resultBannerConsumed = false;
             started ??= EnsureMatchStarted(timestampUtc);
             _assists++;
             events.Add(BuildEvent(TimelineEventType.Assist, "助攻", timestampUtc));
@@ -208,7 +202,7 @@ public sealed class R6EventParser
         return new R6ParsedFrame(started, events, ended);
     }
 
-    public MatchResultInfo? EndMatch(DateTimeOffset now, string? result = null, bool completed = false)
+    public MatchResultInfo? EndMatch(DateTimeOffset now, string? result = null, bool completed = false, bool estimatedBoundary = false)
     {
         if (!_matchStartUtc.HasValue) return null;
         var meta = BuildMetadata(now);
@@ -226,18 +220,15 @@ public sealed class R6EventParser
         _assists = 0;
         _roundKills = 0;
         _lastRoundKillUtc = null;
-        return new MatchResultInfo(Id, Name, title, meta, now, meta.MatchDurationSeconds);
+        return new MatchResultInfo(Id, Name, title, meta, now, meta.MatchDurationSeconds) { IsEstimatedBoundary = estimatedBoundary };
     }
 
-    private MatchInfo EnsureMatchStarted(DateTimeOffset now)
+    private MatchInfo? EnsureMatchStarted(DateTimeOffset now)
     {
-        if (_matchStartUtc.HasValue)
-        {
-            return new MatchInfo(Id, Name, Name, BuildMetadata(now), now, (now - _matchStartUtc.Value).TotalSeconds);
-        }
+        if (_matchStartUtc.HasValue) return null;
 
         _matchStartUtc = now;
-        return new MatchInfo(Id, Name, Name, BuildMetadata(now), now, 0);
+        return new MatchInfo(Id, Name, Name, BuildMetadata(now), now, 0) { IsEstimatedBoundary = true };
     }
 
     private bool AllowEvent(string key, DateTimeOffset now, double cooldownSeconds)
@@ -339,11 +330,13 @@ public sealed class RainbowSixSiegeIntegration : IGameIntegration
         {
             try
             {
-                var hudTexts = await _ocr.ScanProcessRegionsAsync(processId, HudRegions, ct);
+                var hudTexts = await _ocr.ScanProcessRegionsIndexedAsync(processId, HudRegions, ct);
                 foreach (var hudText in hudTexts)
                 {
-                    var frame = _parser.ParseHudText(hudText, DateTimeOffset.UtcNow);
+                    if (hudText.Unchanged || string.IsNullOrWhiteSpace(hudText.Text)) continue;
+                    var frame = _parser.ParseHudText(hudText.Text, DateTimeOffset.UtcNow, matchBannerRegion: hudText.RegionIndex == 0);
                     EmitFrame(frame, ref matchEmitStart);
+                    if (frame.MatchEnded is not null) break;
                 }
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }

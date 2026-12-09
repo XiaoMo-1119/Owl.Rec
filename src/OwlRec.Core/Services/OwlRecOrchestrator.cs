@@ -2387,6 +2387,9 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
 
     internal static RecordingMode ResolveGameLaunchMode(GameProfile profile)
     {
+        if (profile.RecordingMode == RecordingMode.FullMatch && GameProfile.HasUnverifiedFullMatchBoundaries(profile))
+            return RecordingMode.ManualOnly;
+
         var mode = GameProfile.ResolveSupportedRecordingMode(profile.GameId, profile.RecordingMode);
         return mode == RecordingMode.FullMatch &&
             (UsesBufferedFullMatch(profile.GameId) || !GameProfile.SupportsFullGameRecording(profile.GameId))
@@ -2477,6 +2480,13 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                 if (integration is ITftLiveGameIntegration tft) result ??= tft.LastMatchResult;
             }
 
+            if (result is { IsAbandonedBoundary: true } abandoned &&
+                _currentGame?.Profile.RecordingMode == RecordingMode.FullMatch && !_isManualRecording)
+            {
+                await _recorder.AbandonBufferedAutomaticMatchAsync(abandoned.GameId);
+                result = null;
+            }
+
             CompleteGameMatchClock(result, result?.TimestampUtc ?? DateTimeOffset.UtcNow);
             await UpdatePendingMatchClipsAsync(CancellationToken.None);
 
@@ -2505,7 +2515,11 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
 
             if (result is not null) await SaveCompletedTftMatchEvidenceAsync(result);
 
-            void CaptureResult(MatchResultInfo end) => result = end;
+            void CaptureResult(MatchResultInfo end)
+            {
+                if (end.IsAbandonedBoundary || CanApplyMatchBoundary(_currentGame?.Profile.RecordingMode, end.IsEstimatedBoundary))
+                    result = end;
+            }
         }
         catch (Exception ex)
         {
@@ -2572,6 +2586,10 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         UsesRiotMatchBuffer(gameId) || IsContinuousOcrSessionGame(gameId) ||
         gameId.Equals("lol", StringComparison.OrdinalIgnoreCase) ||
         gameId.Equals("darktide", StringComparison.OrdinalIgnoreCase);
+
+    // Match-only recording must not use lobby or partial-game hints that are useful for highlights.
+    internal static bool CanApplyMatchBoundary(RecordingMode? mode, bool isEstimatedBoundary) =>
+        mode != RecordingMode.FullMatch || !isEstimatedBoundary;
 
     private bool IsCurrentGame(string gameId) =>
         string.Equals(_currentGame?.Profile.GameId, gameId, StringComparison.OrdinalIgnoreCase);
@@ -2671,6 +2689,8 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             if (_currentGame is null || !IsCurrentGame(info.GameId) || !_ffmpegLocation.IsReady) return;
             if (_currentGame.Profile.RecordingMode == RecordingMode.Disabled) return;
 
+            if (!CanApplyMatchBoundary(_currentGame.Profile.RecordingMode, info.IsEstimatedBoundary)) return;
+
             var matchStartUtc = info.TimestampUtc.AddSeconds(-(info.GameTimeSeconds ?? 0));
             if (info.GameId == "lol" && _recorder.GameMatchClock is { GameId: "lol", DurationSeconds: null } currentClock &&
                 Math.Abs((matchStartUtc - currentClock.StartUtc).TotalSeconds) <= 2)
@@ -2769,6 +2789,19 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         try
         {
             if (!IsCurrentGame(result.GameId)) return;
+            if (result.IsAbandonedBoundary && _currentGame?.Profile.RecordingMode == RecordingMode.FullMatch)
+            {
+                if (!_isManualRecording)
+                {
+                    await _recorder.AbandonBufferedAutomaticMatchAsync(result.GameId);
+                    _recorder.GameMatchClock = null;
+                    _clipsWaitingForMatchDuration.Clear();
+                    await ApplyConfiguredEncoderToBufferAsync(CancellationToken.None);
+                    PublishStatus();
+                }
+                return;
+            }
+            if (!CanApplyMatchBoundary(_currentGame?.Profile.RecordingMode, result.IsEstimatedBoundary)) return;
             CompleteGameMatchClock(result, result.TimestampUtc);
             if (result.GameId == "lol") await UpdatePendingMatchClipsAsync(CancellationToken.None);
             if (_currentGame?.Profile.RecordingMode == RecordingMode.ManualOnly)
@@ -2890,7 +2923,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             await FlushHighlightsAsync(result.GameId is "tft" or "overwatch2" ? result.TimestampUtc : null);
             if (_currentGame?.Profile.RecordingMode == RecordingMode.FullMatch && _recorder.MatchStartUtc.HasValue && !_isManualRecording)
             {
-                var endUtc = keepBufferRunning || result.GameId == "tft" ? result.TimestampUtc : (DateTimeOffset?)null;
+                var endUtc = keepBufferRunning || result.GameId is "tft" or "riot_lor" ? result.TimestampUtc : (DateTimeOffset?)null;
                 var saved = await _recorder.FinalizeMatchAsync(result.TitleHint, result.Metadata, endUtc, keepBufferRunning);
                 if (saved is not null)
                 {
@@ -3415,6 +3448,8 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                 {
                     "riot_valorant" => _valorantIntegration.CharacterName,
                     "apex_legends" => _apexIntegration.CharacterName,
+                    "riot_lor" when clip.ClipType == ClipType.ManualReplay && metadata.RecordedAtUtc is { } recordedAtUtc
+                        => _lorIntegration.GetCharacterNameForRecording(recordedAtUtc),
                     "darktide" when clip.ClipType == ClipType.ManualReplay || metadata.RecordingMode == RecordingMode.ManualOnly
                         => _darktideIntegration.CurrentArchetype,
                     _ => null,

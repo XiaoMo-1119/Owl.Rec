@@ -17,8 +17,8 @@ public sealed class Cs2EventParser
     internal const string Name = "Counter-Strike 2";
     private const RegexOptions HudOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
-    private static readonly Regex HudMatchVictory = new(@"\bMATCH\s+VICTORY\b|\bVICTORY\b|比賽[勝胜]利|對局[勝胜]利", HudOptions);
-    private static readonly Regex HudMatchDefeat = new(@"\bMATCH\s+DEFEAT\b|\bDEFEAT\b|比賽落[敗败]|對局落[敗败]|戰[敗败]", HudOptions);
+    private static readonly Regex HudMatchVictory = new(@"\bMATCH\s+VICTORY\b|比賽[勝胜]利|對局[勝胜]利", HudOptions);
+    private static readonly Regex HudMatchDefeat = new(@"\bMATCH\s+DEFEAT\b|比賽落[敗败]|對局落[敗败]|戰[敗败]", HudOptions);
     private static readonly Regex HudAce = new(@"\bACE\b|五[殺杀]", HudOptions);
     private static readonly Regex HudMvp = new(@"\bMVP\b|最有價值玩家", HudOptions);
     private static readonly Regex HudBombPlanted = new(@"\bBOMB\s+HAS\s+BEEN\s+PLANTED\b|炸[彈弹]已(?:安[置装]|部署)", HudOptions);
@@ -35,7 +35,9 @@ public sealed class Cs2EventParser
     private string? _lastRoundPhase;
     private string? _lastBombState;
     private bool _roundEndEmitted;
-    private bool _matchEndEmitted;
+    private bool _openingConfirmed;
+    private bool _gsiPhaseKnown;
+    private bool _sawWarmup;
     private int _prevKills;
     private int _prevDeaths;
     private int _prevAssists;
@@ -71,6 +73,39 @@ public sealed class Cs2EventParser
             var bombState = RiotLocalClient.Text(round, "bomb");
             var winTeam = RiotLocalClient.Text(round, "win_team");
 
+            bool Phase(string value) => string.Equals(mapPhase, value, StringComparison.OrdinalIgnoreCase);
+            if (string.IsNullOrWhiteSpace(mapName) && string.IsNullOrWhiteSpace(mapPhase) &&
+                !string.IsNullOrWhiteSpace(RiotLocalClient.Text(
+                    RiotLocalClient.Property(RiotLocalClient.Property(root, "previously"), "map"), "name")))
+            {
+                // GSI is a full snapshot; the previous map disappeared. This is an
+                // interrupted recording, not proof of the competitive match result.
+                _sawWarmup = false;
+                _gsiPhaseKnown = true;
+                return new Cs2ParsedFrame(null, [], AbandonGsiMatch(timestampUtc));
+            }
+            if (Phase("warmup"))
+            {
+                // Round-over/win_team can be present during warmup. Never treat it as a live round.
+                _sawWarmup = true;
+                _gsiPhaseKnown = true;
+                return new Cs2ParsedFrame(null, [], AbandonGsiMatch(timestampUtc));
+            }
+            if (_matchStartUtc.HasValue && !string.IsNullOrWhiteSpace(_mapName) &&
+                !string.IsNullOrWhiteSpace(mapName) && !string.Equals(mapName, _mapName, StringComparison.OrdinalIgnoreCase))
+            {
+                // The previous map disappeared without a final score. Do not attach
+                // the new map's result to that abandoned session.
+                _sawWarmup = false;
+                return new Cs2ParsedFrame(null, [], AbandonGsiMatch(timestampUtc));
+            }
+            if (!Phase("live") && !Phase("gameover")) return new Cs2ParsedFrame(null, [], null);
+            _gsiPhaseKnown = true;
+            if (Phase("gameover") && !_matchStartUtc.HasValue)
+            {
+                _sawWarmup = false;
+                return new Cs2ParsedFrame(null, [], null);
+            }
             if (!string.IsNullOrWhiteSpace(mapName)) _mapName = mapName;
             if (!string.IsNullOrWhiteSpace(mode)) _mode = mode;
 
@@ -115,11 +150,13 @@ public sealed class Cs2EventParser
 
             if (string.Equals(mapPhase, "live", StringComparison.OrdinalIgnoreCase))
             {
-                _matchEndEmitted = false;
-                if (!_matchStartUtc.HasValue)
-                {
-                    started = EnsureMatchStarted(timestampUtc);
-                }
+                // A live heartbeat in round 8 proves gameplay, not the start of this match.
+                var opening = roundNum == 0 && !string.IsNullOrWhiteSpace(providerSteamId) &&
+                    string.Equals(providerSteamId, playerSteamId, StringComparison.OrdinalIgnoreCase) &&
+                    (_playerTeam is "CT" or "T") &&
+                    (_sawWarmup || string.Equals(roundPhase, "freezetime", StringComparison.OrdinalIgnoreCase));
+                started = EnsureMatchStarted(timestampUtc, opening);
+                _sawWarmup = false;
             }
 
             var isLiveOrRoundOver = string.Equals(mapPhase, "live", StringComparison.OrdinalIgnoreCase) ||
@@ -149,7 +186,6 @@ public sealed class Cs2EventParser
 
                 if (killDelta > 0)
                 {
-                    started ??= EnsureMatchStarted(timestampUtc);
                     var killLabel = hsDelta > 0 ? "爆頭擊殺" : "擊殺敵人";
                     events.Add(BuildEvent(TimelineEventType.Kill, killLabel, timestampUtc));
 
@@ -169,19 +205,16 @@ public sealed class Cs2EventParser
 
                 if (deathDelta > 0)
                 {
-                    started ??= EnsureMatchStarted(timestampUtc);
                     events.Add(BuildEvent(TimelineEventType.Death, "陣亡", timestampUtc));
                 }
 
                 if (assistDelta > 0)
                 {
-                    started ??= EnsureMatchStarted(timestampUtc);
                     events.Add(BuildEvent(TimelineEventType.Assist, "助攻", timestampUtc));
                 }
 
                 if (mvpDelta > 0)
                 {
-                    started ??= EnsureMatchStarted(timestampUtc);
                     events.Add(BuildEvent(TimelineEventType.Objective, "回合 MVP", timestampUtc));
                 }
             }
@@ -192,12 +225,10 @@ public sealed class Cs2EventParser
                 _lastBombState = bombState;
                 if (string.Equals(bombState, "planted", StringComparison.OrdinalIgnoreCase))
                 {
-                    started ??= EnsureMatchStarted(timestampUtc);
                     events.Add(BuildEvent(TimelineEventType.Objective, "安裝 C4", timestampUtc));
                 }
                 else if (string.Equals(bombState, "defused", StringComparison.OrdinalIgnoreCase))
                 {
-                    started ??= EnsureMatchStarted(timestampUtc);
                     events.Add(BuildEvent(TimelineEventType.Objective, "拆除 C4", timestampUtc));
                 }
             }
@@ -208,7 +239,6 @@ public sealed class Cs2EventParser
                 !string.IsNullOrWhiteSpace(_playerTeam))
             {
                 _roundEndEmitted = true;
-                started ??= EnsureMatchStarted(timestampUtc);
                 var wonRound = string.Equals(winTeam, _playerTeam, StringComparison.OrdinalIgnoreCase);
                 events.Add(BuildEvent(
                     wonRound ? TimelineEventType.Objective : TimelineEventType.Death,
@@ -216,10 +246,8 @@ public sealed class Cs2EventParser
                     timestampUtc));
             }
 
-            if (string.Equals(mapPhase, "gameover", StringComparison.OrdinalIgnoreCase) && !_matchEndEmitted)
+            if (string.Equals(mapPhase, "gameover", StringComparison.OrdinalIgnoreCase))
             {
-                _matchEndEmitted = true;
-                started ??= EnsureMatchStarted(timestampUtc);
                 var ctScore = RiotLocalClient.Integer(RiotLocalClient.Property(map, "team_ct"), "score");
                 var tScore = RiotLocalClient.Integer(RiotLocalClient.Property(map, "team_t"), "score");
                 string? result = null;
@@ -253,13 +281,17 @@ public sealed class Cs2EventParser
 
     public Cs2ParsedFrame ParseHudText(string text, DateTimeOffset timestampUtc)
     {
-        if (string.IsNullOrWhiteSpace(text)) return new Cs2ParsedFrame(null, [], null);
+        if (string.IsNullOrWhiteSpace(text) || (_gsiPhaseKnown && !_matchStartUtc.HasValue))
+            return new Cs2ParsedFrame(null, [], null);
 
         var events = new List<DetectedGameEvent>();
         MatchInfo? started = null;
         MatchResultInfo? ended = null;
 
-        if (HudMatchVictory.IsMatch(text) && AllowEvent("matchEnd", timestampUtc, 20))
+        if (!_gsiPhaseKnown && !_matchStartUtc.HasValue && (HudMatchVictory.IsMatch(text) || HudMatchDefeat.IsMatch(text)))
+            return new Cs2ParsedFrame(null, [], null);
+
+        if (!_gsiPhaseKnown && HudMatchVictory.IsMatch(text) && AllowEvent("matchEnd", timestampUtc, 20))
         {
             started ??= EnsureMatchStarted(timestampUtc);
             events.Add(BuildEvent(TimelineEventType.Objective, "對局勝利", timestampUtc));
@@ -267,7 +299,7 @@ public sealed class Cs2EventParser
             return new Cs2ParsedFrame(started, events, ended);
         }
 
-        if (HudMatchDefeat.IsMatch(text) && AllowEvent("matchEnd", timestampUtc, 20))
+        if (!_gsiPhaseKnown && HudMatchDefeat.IsMatch(text) && AllowEvent("matchEnd", timestampUtc, 20))
         {
             started ??= EnsureMatchStarted(timestampUtc);
             events.Add(BuildEvent(TimelineEventType.Death, "對局落敗", timestampUtc));
@@ -327,16 +359,23 @@ public sealed class Cs2EventParser
                 _ => $"CS2 · {_mapName}"
             };
 
-        if (completed || result is not null)
-        {
-            ResetMatchCounters();
-            _matchStartUtc = null;
-            return new MatchResultInfo(Id, Name, title, meta, now, meta.MatchDurationSeconds);
-        }
-
+        var estimated = !completed || !_openingConfirmed;
         ResetMatchCounters();
         _matchStartUtc = null;
-        return new MatchResultInfo(Id, Name, title, meta, now, meta.MatchDurationSeconds);
+        _openingConfirmed = false;
+        _playerTeam = null;
+        _mapName = null;
+        _mode = null;
+        _cooldowns.Clear();
+        return new MatchResultInfo(Id, Name, title, meta, now, meta.MatchDurationSeconds)
+            { IsEstimatedBoundary = estimated };
+    }
+
+    private MatchResultInfo? AbandonGsiMatch(DateTimeOffset now)
+    {
+        var wasConfirmed = _openingConfirmed;
+        var end = EndMatch(now);
+        return end is null ? null : end with { IsAbandonedBoundary = wasConfirmed };
     }
 
     private void ResetMatchCounters()
@@ -353,16 +392,13 @@ public sealed class Cs2EventParser
         _prevRoundKillHs = 0;
     }
 
-    private MatchInfo EnsureMatchStarted(DateTimeOffset now)
+    private MatchInfo? EnsureMatchStarted(DateTimeOffset now, bool confirmed = false)
     {
-        if (_matchStartUtc.HasValue)
-        {
-            return new MatchInfo(Id, Name, _mapName ?? Name, BuildMetadata(now), now, (now - _matchStartUtc.Value).TotalSeconds);
-        }
-
+        if (_matchStartUtc.HasValue && (_openingConfirmed || !confirmed)) return null;
+        _openingConfirmed = confirmed;
         _matchStartUtc = now;
         var title = string.IsNullOrWhiteSpace(_mapName) ? Name : $"CS2 · {_mapName}";
-        return new MatchInfo(Id, Name, title, BuildMetadata(now), now, 0);
+        return new MatchInfo(Id, Name, title, BuildMetadata(now), now, 0) { IsEstimatedBoundary = !confirmed };
     }
 
     private bool AllowEvent(string key, DateTimeOffset now, double cooldownSeconds)
@@ -411,7 +447,6 @@ public sealed class Cs2Integration : IGameIntegration
     private CancellationTokenSource? _httpCts;
     private Task? _httpTask;
     private long _lastGsiPacketTicks;
-    private bool _matchEmitStart;
     private bool _disposed;
 
     public string GameId => Cs2EventParser.Id;
@@ -435,7 +470,6 @@ public sealed class Cs2Integration : IGameIntegration
             _parser = new Cs2EventParser();
             _ocr.Reset();
             _lastGsiPacketTicks = 0;
-            _matchEmitStart = false;
 
             StartGsiListener();
             _ocrMonitor.Start(token => PollOcrFallbackAsync(processId, token), ct);
@@ -487,7 +521,6 @@ public sealed class Cs2Integration : IGameIntegration
 
         if (_parser.EndMatch(DateTimeOffset.UtcNow, completed: false) is { } end)
         {
-            _matchEmitStart = false;
             MatchEnded?.Invoke(end);
         }
     }
@@ -584,7 +617,7 @@ public sealed class Cs2Integration : IGameIntegration
             try
             {
                 var ctx = await listener.GetContextAsync().WaitAsync(ct);
-                _ = Task.Run(() => HandleGsiContextAsync(ctx), CancellationToken.None);
+                await HandleGsiContextAsync(ctx, ct);
             }
             catch (OperationCanceledException)
             {
@@ -602,19 +635,18 @@ public sealed class Cs2Integration : IGameIntegration
         }
     }
 
-    private async Task HandleGsiContextAsync(HttpListenerContext ctx)
+    private async Task HandleGsiContextAsync(HttpListenerContext ctx, CancellationToken ct)
     {
         try
         {
             if (ctx.Request.HttpMethod == "POST")
             {
                 using var reader = new StreamReader(ctx.Request.InputStream, ctx.Request.ContentEncoding ?? Encoding.UTF8);
-                var body = await reader.ReadToEndAsync();
+                var body = await reader.ReadToEndAsync(ct);
                 if (!string.IsNullOrWhiteSpace(body) && HasValidToken(body))
                 {
                     Volatile.Write(ref _lastGsiPacketTicks, DateTimeOffset.UtcNow.UtcTicks);
-                    var frame = _parser.ParseGsiJson(body, DateTimeOffset.UtcNow);
-                    EmitFrame(frame);
+                    lock (_emitGate) EmitFrame(_parser.ParseGsiJson(body, DateTimeOffset.UtcNow));
                 }
             }
             ctx.Response.StatusCode = 200;
@@ -656,8 +688,7 @@ public sealed class Cs2Integration : IGameIntegration
                     var hudTexts = await _ocr.ScanProcessRegionsAsync(processId, HudRegions, ct);
                     foreach (var hudText in hudTexts)
                     {
-                        var frame = _parser.ParseHudText(hudText, DateTimeOffset.UtcNow);
-                        EmitFrame(frame);
+                        lock (_emitGate) EmitFrame(_parser.ParseHudText(hudText, DateTimeOffset.UtcNow));
                     }
                 }
             }
@@ -676,32 +707,13 @@ public sealed class Cs2Integration : IGameIntegration
 
     private readonly object _emitGate = new();
 
+    // The parser emits each actual transition once (and can upgrade an estimated
+    // opening). Keep parse and delivery in order across the GSI and OCR readers.
     private void EmitFrame(Cs2ParsedFrame frame)
     {
-        MatchInfo? startToEmit = null;
-        List<DetectedGameEvent> eventsToEmit;
-        MatchResultInfo? endToEmit = null;
-
-        lock (_emitGate)
-        {
-            if (frame.MatchStarted is not null && !_matchEmitStart)
-            {
-                _matchEmitStart = true;
-                startToEmit = frame.MatchStarted;
-            }
-
-            eventsToEmit = frame.NewEvents.ToList();
-
-            if (frame.MatchEnded is not null)
-            {
-                _matchEmitStart = false;
-                endToEmit = frame.MatchEnded;
-            }
-        }
-
-        if (startToEmit is not null) MatchStarted?.Invoke(startToEmit);
-        foreach (var ev in eventsToEmit) GameEventDetected?.Invoke(ev);
-        if (endToEmit is not null) MatchEnded?.Invoke(endToEmit);
+        if (frame.MatchStarted is not null) MatchStarted?.Invoke(frame.MatchStarted);
+        foreach (var ev in frame.NewEvents) GameEventDetected?.Invoke(ev);
+        if (frame.MatchEnded is not null) MatchEnded?.Invoke(frame.MatchEnded);
     }
 
     public async ValueTask DisposeAsync()

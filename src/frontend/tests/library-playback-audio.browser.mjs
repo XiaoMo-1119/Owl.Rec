@@ -165,6 +165,11 @@ async function checkThumbnails() {
 try {
   await server.listen(); await startBrowser();
   await checkThumbnails();
+  await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.httpServer.address().port+'/tests/library-playback-audio-fixture.html?roles'});
+  await until(()=>js("document.querySelector('.clip-card [data-testid=library-character-label]')?.textContent.trim() === 'Jinx / Vi'"),'stored deck champions label');
+  assert.equal(await js("document.querySelectorAll('.clip-card [data-testid=library-character-label]').length"),1,'unknown role must not display a guessed label');
+  await open('Alpha');
+  assert.ok(await js("document.body.innerText.includes('Deck champions') && document.body.innerText.includes('Jinx / Vi')"),'all own deck champions shown as deck champions, not one played character');
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.httpServer.address().port+'/tests/library-playback-audio-fixture.html?chapters'});
   await until(()=>js("document.querySelectorAll('.clip-card').length === 2"),'multi-kill fixture loaded');
   const leagueCard = "[...document.querySelectorAll('.clip-card')].find(e=>e.textContent.includes('Playback fixture Alpha'))";

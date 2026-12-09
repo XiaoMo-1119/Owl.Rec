@@ -757,7 +757,7 @@ export function GamesPage({
               <div className="max-w-full min-w-0 overflow-x-auto p-0.5 -m-0.5" data-testid="recording-mode-scroll">
               <div className="grid min-w-[40rem] grid-cols-5 gap-2" data-testid="recording-mode-row">
                 {modeOptions.map((opt) => {
-                  const hasMatchBoundaries = hasRichEvents || gid === 'darktide';
+                  const hasMatchBoundaries = (hasRichEvents || gid === 'darktide') && !['apex_legends', 'pubg', 'r6_siege'].includes(gid);
                   const tftFullGameUnsupported = gid === 'tft' && opt.value === 'FullGame';
                   const unsupported = tftFullGameUnsupported ||
                     (opt.value === 'ReplayBufferAndHighlights' && !hasRichEvents && gid !== 'tft') ||

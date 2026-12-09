@@ -72,7 +72,9 @@ try {
 
   for (const language of ['zh-TW','zh-CN','en']) {
     await cdp('Page.navigate', { url: fixture+'?language='+language });
-    await until(() => js("document.querySelectorAll('[data-testid=recording-mode-row]').length === 3"), 'recording rules');
+    await until(() => js("document.querySelectorAll('[data-testid=recording-mode-row]').length === 11"), 'recording rules');
+    const matches = await js(`Object.fromEntries([...document.querySelectorAll('[data-testid=recording-mode-row]')].map(row=>[row.closest('.neon-edge-left').querySelector('h2').textContent, !row.querySelectorAll('button')[1].disabled]))`);
+    assert.deepEqual(matches, { generic: false, darktide: true, tft: true, lol: true, riot_valorant: true, riot_lor: true, cs2: true, overwatch2: true, apex_legends: false, pubg: false, r6_siege: false });
     for (const width of [1450, 1020, 900, 730, 550, 400]) {
       await cdp('Emulation.setDeviceMetricsOverride', {width,height:940,deviceScaleFactor:1.25,mobile:false});
       await js('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
