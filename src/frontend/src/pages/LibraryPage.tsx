@@ -32,6 +32,7 @@ import { getCharacterDisplayName } from '../utils/characterPortraits';
 import { getClipTypeLabel } from '../utils/clipTypeLabel';
 import { groupGameSessionClips, type LibraryEntry } from '../utils/gameSessions';
 import { formatEventLabel } from '../utils/eventLabels';
+import { getRecordingTitle } from '../utils/recordingTitle';
 
 const TftLibrarySummary = lazy(() => import('../components/TftLibrarySummary').then(m => ({ default: m.TftLibrarySummary })));
 
@@ -159,6 +160,11 @@ function MatchRow({
   })();
   const result = getMatchResult(clip);
   const isWin = result === 'Win';
+  const resultText = result ? t(isWin ? 'library.victory' : 'library.defeat') : '';
+  const characterLabel = clip.metadata?.championName?.trim()
+    || getCharacterDisplayName(clip.gameId, clip.metadata?.characterName, language)?.trim()
+    || '';
+  const displayTitle = getRecordingTitle(clip, characterLabel, resultText);
   const hasKda = clip.metadata?.kills !== undefined && clip.metadata?.kills !== null;
   const isTft = clip.gameId.toLowerCase() === 'tft';
   const showTft = isTft && tftSummariesEnabled;
@@ -226,7 +232,7 @@ function MatchRow({
           {thumbUrl ? (
             <img
               src={thumbUrl}
-              alt={clip.title}
+              alt={displayTitle}
               className={`w-full h-full object-cover ${clip.fileMissing ? 'opacity-35 grayscale' : ''}`}
               loading="lazy"
             />
@@ -254,7 +260,7 @@ function MatchRow({
           ? 'w-fit max-w-[clamp(6.5rem,21cqw,13rem)] shrink-0 @max-[32rem]:max-w-[clamp(4rem,27cqw,7rem)]'
           : 'flex-1'}`}>
           <div className="flex items-center gap-2">
-            <span className="text-[13px] font-bold text-white truncate" title={clip.title}>{clip.title}</span>
+            <span className="text-[13px] font-bold text-white truncate" title={displayTitle}>{displayTitle}</span>
             {clip.isFavorite && <Star className="w-3.5 h-3.5 text-[#FFD47D] fill-current shrink-0" />}
             {clip.fileMissing && (
               <span className="inline-flex items-center gap-1 px-1.5 py-px rounded bg-[#F03A38]/20 border border-[#F03A38]/45 text-[10px] font-semibold text-[#FCA5A5] shrink-0">
@@ -266,18 +272,14 @@ function MatchRow({
           <div className="relative">
             <div className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px]">
               <span className="match-game inline-flex min-w-0 items-center gap-1 text-[#CDCECF] font-medium">
-                {clip.gameId === 'lol' && <GameIcon gameId={clip.gameId} size={13} className="match-game-logo" />}
+                <GameIcon gameId={clip.gameId} size={13} />
                 <span className="truncate">{clip.gameName}</span>
                 <span className="text-[#686B6E]">·</span>
               </span>
               <span className={`match-type shrink-0 px-1.5 py-px rounded bg-white/[0.06] text-[10px] font-semibold ${typeTextColor[clip.clipType]}`}>
                 {typeText}
               </span>
-              {(clip.metadata?.championName || clip.metadata?.characterName) && (
-                <span className="truncate px-1.5 py-px rounded bg-[#0D0F10]/80 border border-white/[0.08] text-[#E8E8E8] text-[10px] font-semibold">
-                  {clip.metadata.championName ?? getCharacterDisplayName(clip.gameId, clip.metadata.characterName, language)}
-                </span>
-              )}
+
               {!isTft && <span className="match-time shrink-0 text-[#9B9C9E] font-mono-stats">{relTime}</span>}
             </div>
             {isTft && (
@@ -298,8 +300,17 @@ function MatchRow({
           </div>
         )}
 
-        {/* KDA / Result */}
+        {/* Character / KDA / Result */}
         <div className={`flex flex-col items-center justify-center whitespace-nowrap shrink-0 ${hasTftSummary ? 'w-12 @max-[40rem]:w-10' : 'match-stats'}`}>
+          {characterLabel && (
+            <span
+              data-testid="library-character-label"
+              title={characterLabel}
+              className="max-w-full truncate px-1.5 py-px rounded bg-[#0D0F10]/80 border border-white/[0.08] text-white text-[10px] font-semibold"
+            >
+              {characterLabel}
+            </span>
+          )}
           {hasKda && (
             <span className="max-w-full truncate text-sm font-bold font-mono-stats text-white">
               {clip.metadata?.kills}
@@ -315,7 +326,7 @@ function MatchRow({
                 isWin ? 'bg-[#82DBF7]/15 text-[#82DBF7]' : 'bg-[#F03A38]/15 text-[#F03A38]'
               }`}
             >
-              {isWin ? t('library.victory') : t('library.defeat')}
+              {resultText}
             </span>
           )}
         </div>
@@ -376,7 +387,7 @@ function MatchRow({
               </button>
               <button
                 type="button"
-                title={t('clip.copyNamed', { title: clip.title })}
+                title={t('clip.copyNamed', { title: displayTitle })}
                 disabled={clip.fileMissing || copying}
                 onClick={async (e) => {
                   e.stopPropagation();

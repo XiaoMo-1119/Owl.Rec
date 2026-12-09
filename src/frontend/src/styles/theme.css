@@ -134,10 +134,6 @@
     flex: none;
   }
 
-  /* Avoid repeating the logo beside the game name when the portrait falls back. */
-  .match-content:has(span.match-portrait) .match-game-logo {
-    display: none;
-  }
 
   .match-stats {
     width: 88px;
@@ -177,7 +173,7 @@
     .match-events:has(.match-event:nth-child(5)) .match-event:nth-child(n+4) { display: none; }
     .match-events:has(.match-event:nth-child(5)) .match-more { display: flex; }
     .match-row .match-thumb { width: 82px; height: 48px; }
-    .match-row .match-game, .match-row .match-arrow, .match-row .match-expiry { display: none; }
+    .match-row .match-arrow, .match-row .match-expiry { display: none; }
     .match-stats { width: 76px; }
   }
 
