@@ -179,7 +179,7 @@ function MatchRow({
     : null;
   const hasTftSummary = tftTraits.length > 0 || Boolean(finalBoard?.units?.length);
   // Keep horizontal truncation without clipping the lowered timestamp.
-  const clipMetaOverflow = hasTftSummary ? 'overflow-x-clip overflow-y-visible' : 'overflow-hidden';
+  const clipMetaOverflow = isTft ? 'overflow-x-clip overflow-y-visible' : 'overflow-hidden';
 
   const typeText = getClipTypeLabel(clip, t, members);
 
@@ -262,21 +262,29 @@ function MatchRow({
               </span>
             )}
           </div>
-          <div className={`flex items-center gap-1.5 text-[11px] whitespace-nowrap ${clipMetaOverflow}`}>
-            <span className="match-game inline-flex min-w-0 items-center gap-1 text-[#CDCECF] font-medium">
-              {clip.gameId === 'lol' && <GameIcon gameId={clip.gameId} size={13} className="match-game-logo" />}
-              <span className="truncate">{clip.gameName}</span>
-              <span className="text-[#686B6E]">·</span>
-            </span>
-            <span className={`match-type shrink-0 px-1.5 py-px rounded bg-white/[0.06] text-[10px] font-semibold ${typeTextColor[clip.clipType]}`}>
-              {typeText}
-            </span>
-            {(clip.metadata?.championName || clip.metadata?.characterName) && (
-              <span className="truncate px-1.5 py-px rounded bg-[#0D0F10]/80 border border-white/[0.08] text-[#E8E8E8] text-[10px] font-semibold">
-                {clip.metadata.championName ?? getCharacterDisplayName(clip.gameId, clip.metadata.characterName, language)}
+          <div className="relative">
+            <div className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px]">
+              <span className="match-game inline-flex min-w-0 items-center gap-1 text-[#CDCECF] font-medium">
+                {clip.gameId === 'lol' && <GameIcon gameId={clip.gameId} size={13} className="match-game-logo" />}
+                <span className="truncate">{clip.gameName}</span>
+                <span className="text-[#686B6E]">·</span>
               </span>
+              <span className={`match-type shrink-0 px-1.5 py-px rounded bg-white/[0.06] text-[10px] font-semibold ${typeTextColor[clip.clipType]}`}>
+                {typeText}
+              </span>
+              {(clip.metadata?.championName || clip.metadata?.characterName) && (
+                <span className="truncate px-1.5 py-px rounded bg-[#0D0F10]/80 border border-white/[0.08] text-[#E8E8E8] text-[10px] font-semibold">
+                  {clip.metadata.championName ?? getCharacterDisplayName(clip.gameId, clip.metadata.characterName, language)}
+                </span>
+              )}
+              {!isTft && <span className="match-time shrink-0 text-[#9B9C9E] font-mono-stats">{relTime}</span>}
+            </div>
+            {isTft && (
+              <time dateTime={clip.createdAtUtc} data-testid="tft-library-recorded-time"
+                className="absolute left-0 top-full mt-px max-w-full truncate text-[11px] leading-[14px] text-[#9B9C9E] font-mono-stats">
+                {relTime}
+              </time>
             )}
-            <span className={`match-time shrink-0 text-[#9B9C9E] font-mono-stats ${hasTftSummary ? 'translate-y-[3px]' : ''}`}>{relTime}</span>
           </div>
         </div>
 

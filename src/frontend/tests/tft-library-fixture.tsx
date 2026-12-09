@@ -6,9 +6,13 @@ import '../src/styles/theme.css';
 
 const params = new URLSearchParams(window.location.search);
 const enabled = params.get('plugin') === 'ready' && params.get('enabled') !== 'false';
+const relativeAge = params.get('age');
+const createdAtUtc = relativeAge === '33m' || relativeAge === '11h'
+  ? new Date(Date.now() - (relativeAge === '33m' ? 33.5 : 11.5 * 60) * 60_000).toISOString()
+  : '2026-12-01T00:00:00Z';
 const base: ClipRecord = {
   id: 'tft-one', gameId: 'tft', gameName: '聯盟戰棋', title: '戰棋精華（測試資料）',
-  filePath: 'fixture.webm', thumbnailPath: '', createdAtUtc: '2026-12-01T00:00:00Z',
+  filePath: 'fixture.webm', thumbnailPath: '', createdAtUtc,
   durationSeconds: 72.5, fileSizeBytes: 63800000, clipType: 'AutoHighlight', isFavorite: false,
   events: [{
     id: 'one', eventType: 'Objective', label: 'Stage 4-1', timestampUtc: '2026-12-01T00:00:10Z', offsetSeconds: 10,
