@@ -10,6 +10,7 @@ import { EventIcon, getEventVisual, leagueMultikillCount } from './EventIcon';
 
 interface EventTimelineProps {
   compact?: boolean;
+  showChapterShortcuts?: boolean;
   seekDisabled?: boolean;
   compactActions?: React.ReactNode;
   gameId?: string;
@@ -47,6 +48,7 @@ function formatRulerTick(seconds: number): string {
 
 export function EventTimeline({
   compact = false,
+  showChapterShortcuts = true,
   seekDisabled = false,
   compactActions,
   gameId,
@@ -362,7 +364,7 @@ export function EventTimeline({
   })();
 
   if (compact && !trimEnabled) {
-    const hasSegments = chapters.length > 1;
+    const hasSegments = showChapterShortcuts && chapters.length > 1;
     const control = 'inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-[#CBD3E2] hover:bg-white/[0.08] hover:text-white focus-visible:outline focus-visible:outline-[#82DBF7] cursor-pointer';
     const groupTimes = (start: number, end: number) => formatDuration(start) === formatDuration(end)
       ? formatDuration(start) : `${formatDuration(start)}–${formatDuration(end)}`;
@@ -705,7 +707,7 @@ export function EventTimeline({
             </button>
           ))}
         </div>
-      ) : chapters.length > 1 && (
+      ) : showChapterShortcuts && chapters.length > 1 && (
         <div className="flex items-center gap-1.5 overflow-x-auto pt-1 border-t border-white/[0.06]">
           {chapters.map((ch, idx) => (
             <button

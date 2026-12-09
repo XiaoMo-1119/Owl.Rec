@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import './tftReviewPlayback.css';
 import {
@@ -75,6 +75,8 @@ export function ClipDetailPage({
   const { t, language } = useI18n();
   const videoRef = useRef<HTMLVideoElement>(null);
   const playbackToolsRef = useRef<HTMLDivElement>(null);
+  const timelineToolsRef = useRef<HTMLDivElement>(null);
+  const playbackDetailsRef = useRef<HTMLDivElement>(null);
   const reviewPaneRef = useRef<HTMLDivElement>(null);
   const paneIds = useId();
   const [sideView, setSideView] = useState<'review' | 'export'>('review');
@@ -116,6 +118,8 @@ export function ClipDetailPage({
     // Preserve a review's scroll through progress/results updates, but don't
     // inherit a different media item's or the standard player's offsets.
     if (playbackToolsRef.current) playbackToolsRef.current.scrollTop = 0;
+    if (timelineToolsRef.current) timelineToolsRef.current.scrollTop = 0;
+    if (playbackDetailsRef.current) playbackDetailsRef.current.scrollTop = 0;
     if (reviewPaneRef.current) reviewPaneRef.current.scrollTop = 0;
   }, [clip.id, tftReviewLayout]);
   useLayoutEffect(() => {
@@ -356,7 +360,7 @@ export function ClipDetailPage({
       if (!vid) return;
 
       if (e.code === 'Space') {
-        if (target?.closest('button, a, select')) return;
+        if (target?.closest('button, a, select, summary')) return;
         e.preventDefault();
         togglePlayback();
       } else if (e.code === 'ArrowLeft') {
@@ -517,6 +521,43 @@ export function ClipDetailPage({
   const characterName = getCharacterDisplayName(clip.gameId, clip.metadata?.characterName, language);
   const videoSrc = session?.src ??
     `${mediaServerBaseUrl}/media/${clip.id}?v=${encodeURIComponent(clip.filePath)}_${Math.round(clip.fileSizeBytes)}_${retryTick}`;
+
+  const clipFacts = [
+    { label: t('clip.game'), value: <><GameIcon gameId={clip.gameId} size={13} /><span className="truncate">{clip.gameName}</span></>,
+      standardClass: 'text-white font-semibold text-right inline-flex items-center justify-end gap-1.5 truncate', compactClass: 'inline-flex items-center gap-1.5 text-white font-semibold' },
+    { label: t('clip.fileSize'), value: formatBytes(sessionClips?.reduce((total, item) => total + item.fileSizeBytes, 0) ?? clip.fileSizeBytes),
+      standardClass: 'text-[#82DBF7] text-right font-mono-stats', compactClass: 'text-[#82DBF7] font-mono-stats' },
+    { label: t('clip.duration'), value: formatDuration(session?.duration ?? duration),
+      standardClass: 'text-white text-right font-mono-stats', compactClass: 'text-white font-mono-stats' },
+    ...(clip.metadata?.encoderUsed ? [{ label: t('clip.encoder'), value: clip.metadata.encoderUsed,
+      standardClass: 'text-[#A6B0F2] text-right font-mono-stats', compactClass: 'text-[#A6B0F2] font-mono-stats' }] : []),
+    ...(characterName ? [{ label: t(clip.gameId === 'darktide' ? 'clip.characterClass' : 'clip.character'), value: characterName,
+      standardClass: 'text-right text-white', compactClass: 'text-white' }] : []),
+    ...(clip.metadata?.championName ? [{ label: t('clip.championKda'),
+      value: `${clip.metadata.championName} (${clip.metadata.kills ?? 0}/${clip.metadata.deaths ?? 0}/${clip.metadata.assists ?? 0})`,
+      standardClass: 'text-white text-right font-mono-stats', compactClass: 'text-white font-mono-stats' }] : []),
+  ];
+  const hasHighlights = !visibleMatchTimeline && chapters.length > 1;
+  const chapterControls = (ch: typeof chapters[number], index: number, compact: boolean) => {
+    const title = `#${index + 1} ${formatEventLabel(ch.label, language, clip.gameId)}`;
+    return <>
+      <button type="button" disabled={compact && mediaClip.fileMissing}
+        onClick={() => seekPlayer(ch.startSeconds)}
+        className={compact
+          ? 'min-w-0 flex-1 cursor-pointer rounded text-left focus-visible:outline focus-visible:outline-[#82DBF7] disabled:cursor-default disabled:opacity-50'
+          : 'text-left min-w-0 flex-1 cursor-pointer'}
+        title={compact ? title : undefined}>
+        <p className="text-xs font-semibold text-white truncate hover:text-[#A6B0F2]">{title}</p>
+        <p className="text-[10px] font-mono-stats text-[#9B9C9E]">
+          {formatDuration(ch.startSeconds)} - {formatDuration(ch.endSeconds)}
+        </p>
+      </button>
+      <button type="button" disabled={compact && mediaClip.fileMissing} onClick={() => selectChapter(ch)}
+        className="btn-press shrink-0 px-2 py-1 rounded bg-[#A6B0F2]/15 hover:bg-[#A6B0F2]/25 border border-[#A6B0F2]/30 text-[10px] font-semibold text-[#A6B0F2] cursor-pointer focus-visible:outline focus-visible:outline-[#82DBF7] disabled:cursor-default disabled:opacity-50">
+        {t('clip.selectSegment')}
+      </button>
+    </>;
+  };
 
   const recentContents = () => <>
     {!recentExports.length && <p className="text-xs text-[#9B9C9E]">{t('clip.emptyRecent')}</p>}
@@ -681,10 +722,12 @@ export function ClipDetailPage({
           />
 
            <div ref={playbackToolsRef} data-testid={tftReviewLayout ? 'tft-review-player-tools' : undefined}
-             className={tftReviewLayout ? 'tft-review-player-tools min-h-0 overflow-y-auto overscroll-contain' : 'contents'}>
+             className={tftReviewLayout ? 'tft-review-player-tools min-h-0 overscroll-contain' : 'contents'}>
+           <div ref={timelineToolsRef} className={tftReviewLayout ? 'tft-review-timeline-tools min-h-0 min-w-0' : 'contents'}>
            <div className={isTftPlayback && isTrimming ? 'isolate' : 'contents'}>
           <EventTimeline
             compact={tftReviewLayout}
+            showChapterShortcuts={!tftReviewLayout}
             seekDisabled={mediaClip.fileMissing}
             compactActions={tftReviewLayout && (
               <nav aria-label={t('tftAugment.title')} className="flex flex-wrap items-center gap-1">
@@ -756,6 +799,33 @@ export function ClipDetailPage({
             {isTrimming && (
               <span><kbd className="font-mono-stats text-white">I / O</kbd> {t('clip.shortcutTrim')}</span>
             )}
+          </div>}
+          </div>
+          {tftReviewLayout && <div ref={playbackDetailsRef} data-testid="tft-review-playback-details"
+            className="tft-review-playback-details min-h-0 min-w-0">
+            <section aria-labelledby={`${paneIds}-info`} data-testid="tft-playback-clip-info" className="tft-playback-clip-info">
+              <h4 id={`${paneIds}-info`}>{t('clip.infoSection')}</h4>
+              <dl>
+                {clipFacts.map(({ label, value, compactClass }) => <div key={label}>
+                  <dt>{label}</dt>
+                  <dd className={compactClass}>{value}</dd>
+                </div>)}
+              </dl>
+            </section>
+            {hasHighlights && <details key={clip.id} data-testid="tft-highlight-chapters" className="tft-playback-chapters">
+              <summary>
+                <ChevronDown size={14} aria-hidden="true" />
+                <span>{t('clip.chapters')}</span>
+                <span className="tft-highlight-count">{chapters.length}</span>
+              </summary>
+              <ol>
+                {chapters.map((ch, index) => (
+                  <li key={ch.id} data-testid="tft-highlight-chapter">
+                    {chapterControls(ch, index, true)}
+                  </li>
+                ))}
+              </ol>
+            </details>}
           </div>}
         </div>
         </div>
@@ -881,81 +951,33 @@ export function ClipDetailPage({
             )}
           </div>
 
-          {/* Match / Technical Metadata */}
-          <div className={tftReviewLayout ? 'review-side-card review-video-info' : 'border-t border-white/[0.08] pt-4 space-y-2'}>
-            <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.infoSection')}</h4>
-            <div className="dpm-glass rounded-md p-3 grid grid-cols-2 gap-y-1.5 text-xs">
-              <span className="text-[#9B9C9E]">{t('clip.game')}</span>
-              <span className="text-white font-semibold text-right inline-flex items-center justify-end gap-1.5 truncate">
-                <GameIcon gameId={clip.gameId} size={13} />
-                <span className="truncate">{clip.gameName}</span>
-              </span>
-              <span className="text-[#9B9C9E]">{t('clip.fileSize')}</span>
-              <span className="text-[#82DBF7] text-right font-mono-stats">
-                {formatBytes(sessionClips?.reduce((total, item) => total + item.fileSizeBytes, 0) ?? clip.fileSizeBytes)}
-              </span>
-              <span className="text-[#9B9C9E]">{t('clip.duration')}</span>
-              <span className="text-white text-right font-mono-stats">{formatDuration(session?.duration ?? duration)}</span>
-              {clip.metadata?.encoderUsed && (
-                <>
-                  <span className="text-[#9B9C9E]">{t('clip.encoder')}</span>
-                  <span className="text-[#A6B0F2] text-right font-mono-stats">{clip.metadata.encoderUsed}</span>
-                </>
-              )}
-              {characterName && (
-                <>
-                  <span className="text-[#9B9C9E]">{t(clip.gameId === 'darktide' ? 'clip.characterClass' : 'clip.character')}</span>
-                  <span className="text-right text-white">{characterName}</span>
-                </>
-              )}
-              {clip.metadata?.championName && (
-                <>
-                  <span className="text-[#9B9C9E]">{t('clip.championKda')}</span>
-                  <span className="text-white text-right font-mono-stats">
-                    {clip.metadata.championName} ({clip.metadata.kills ?? 0}/{clip.metadata.deaths ?? 0}/
-                    {clip.metadata.assists ?? 0})
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Stitched Match Highlight Chapters */}
-          {!visibleMatchTimeline && chapters.length > 1 && (
-            <div className={tftReviewLayout ? 'review-side-card' : 'border-t border-white/[0.08] pt-4 space-y-2'}>
-              <div className="flex items-center justify-between">
-                <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.chapters')}</h4>
-                <span className="text-[11px] font-mono-stats text-[#A6B0F2]">{chapters.length}</span>
-              </div>
-              <div className="space-y-1.5">
-                {chapters.map((ch, idx) => (
-                  <div
-                    key={ch.id}
-                    className="dpm-glass flex items-center justify-between gap-2 px-2.5 py-2 rounded-md"
-                  >
-                    <button
-                      onClick={() => seekPlayer(ch.startSeconds)}
-                      className="text-left min-w-0 flex-1 cursor-pointer"
-                    >
-                      <p className="text-xs font-semibold text-white truncate hover:text-[#A6B0F2]">
-                        #{idx + 1} {formatEventLabel(ch.label, language, clip.gameId)}
-                      </p>
-                      <p className="text-[10px] font-mono-stats text-[#9B9C9E]">
-                        {formatDuration(ch.startSeconds)} - {formatDuration(ch.endSeconds)}
-                      </p>
-                    </button>
-                    <button
-                      onClick={() => selectChapter(ch)}
-                      className="btn-press shrink-0 px-2 py-1 rounded bg-[#A6B0F2]/15 hover:bg-[#A6B0F2]/25 border border-[#A6B0F2]/30 text-[10px] font-semibold text-[#A6B0F2] cursor-pointer"
-                    >
-                      {t('clip.selectSegment')}
-                    </button>
-                  </div>
-                ))}
+          {/* The standard player keeps its existing metadata and chapter controls. */}
+          {!tftReviewLayout && <>
+            <div className="border-t border-white/[0.08] pt-4 space-y-2">
+              <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.infoSection')}</h4>
+              <div className="dpm-glass rounded-md p-3 grid grid-cols-2 gap-y-1.5 text-xs">
+                {clipFacts.map(({ label, value, standardClass }) => <Fragment key={label}>
+                  <span className="text-[#9B9C9E]">{label}</span>
+                  <span className={standardClass}>{value}</span>
+                </Fragment>)}
               </div>
             </div>
-          )}
-
+            {hasHighlights && (
+              <div className="border-t border-white/[0.08] pt-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.chapters')}</h4>
+                  <span className="text-[11px] font-mono-stats text-[#A6B0F2]">{chapters.length}</span>
+                </div>
+                <div className="space-y-1.5">
+                  {chapters.map((ch, index) => (
+                    <div key={ch.id} className="dpm-glass flex items-center justify-between gap-2 px-2.5 py-2 rounded-md">
+                      {chapterControls(ch, index, false)}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>}
 
           {/* TFT has its own horizontal event lane; avoid a duplicate global list. */}
           {!tftReviewLayout && <div className="border-t border-white/[0.08] pt-4 space-y-2">

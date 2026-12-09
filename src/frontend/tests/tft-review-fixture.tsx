@@ -62,6 +62,15 @@ if (gameId === 'tft' && params.get('timeline') === 'physicalGap') {
     { id: 'late-bookmark', eventType: 'Bookmark', label: 'Late bookmark', offsetSeconds: 16, timestampUtc: '2026-12-01T00:02:36Z' },
   );
 }
+const chapterScenario = params.get('chapters');
+if (clip.metadata && chapterScenario === 'none') clip.metadata.chapters = [];
+if (clip.metadata && chapterScenario === 'long') {
+  clip.metadata.chapters = Array.from({ length: 14 }, (_, idx) => ({
+    id: `stress-chapter-${idx}`, label: `Stage ${2 + Math.floor(idx / 5)}-${1 + idx % 5}`,
+    startSeconds: idx * 1.2, endSeconds: idx * 1.2 + 1,
+    gameStartSeconds: 50 + idx * 11, gameEndSeconds: 51 + idx * 11,
+  }));
+}
 const augment = { name: '測試增幅：前線支援', offsetSeconds: 12, category: 'combat' };
 const review: TftAugmentReview = {
   state: params.get('progress') === 'busy' ? 'Queued' : 'Ready',
