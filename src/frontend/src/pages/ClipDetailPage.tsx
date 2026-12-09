@@ -565,6 +565,7 @@ export function ClipDetailPage({
 
       {/* Main Split Content */}
       <div data-testid="clip-playback-layout" data-layout={tftReviewLayout ? 'tft-review' : 'standard'}
+        style={tftReviewLayout ? { containerType: 'size' } : undefined}
         className={tftReviewLayout ? '@container/clip-body flex-1 min-h-0 overflow-hidden' : 'flex-1 min-h-0 flex overflow-hidden'}>
         <div data-testid={tftReviewLayout ? 'tft-review-dock' : undefined} className={tftReviewLayout
           ? 'grid h-full min-h-0 grid-cols-1 content-start overflow-x-hidden overflow-y-auto @[58rem]/clip-body:grid-cols-[minmax(0,1.75fr)_minmax(21rem,1fr)] @[58rem]/clip-body:grid-rows-[minmax(0,1fr)] @[58rem]/clip-body:overflow-hidden'
@@ -573,11 +574,12 @@ export function ClipDetailPage({
         <div data-testid={tftReviewLayout ? 'tft-review-playback-pane' : undefined} className={tftReviewLayout
           ? 'min-w-0 px-2.5 py-2 sm:px-3.5 @[58rem]/clip-body:min-h-0 @[58rem]/clip-body:overflow-y-auto @[58rem]/clip-body:overscroll-contain'
           : 'flex-1 min-w-0 p-5 flex flex-col gap-3.5 overflow-y-auto'}>
-          <div className={tftReviewLayout
-            ? `mx-auto flex min-w-0 flex-col gap-1.5 ${videoExpanded
-              ? 'max-w-[min(100%,calc((100dvh-7rem)*1.7778))] @[58rem]/clip-body:max-w-[min(100%,calc(max(13rem,100dvh-11rem)*1.7778))]'
-              : 'max-w-[44rem] @[58rem]/clip-body:max-w-[min(44rem,calc(max(13rem,100dvh-11rem)*1.7778))]'}`
-            : 'contents'}>
+          {/* Size the 16:9 player against the actual body, not the app's title/tool bars.
+              Leave room for the event markers and keep enough headroom on tall screens. */}
+          <div className={tftReviewLayout ? 'mx-auto flex min-w-0 flex-col gap-1.5' : 'contents'}
+            style={tftReviewLayout ? {
+              maxWidth: `min(100%, ${videoExpanded ? '' : '44rem, '}calc(min(62dvh, 640px, max(9rem, 100cqh - 6rem)) * 16 / 9))`,
+            } : undefined}>
           <VideoPlayer
             reviewLayout={tftReviewLayout ? (videoExpanded ? 'expanded' : 'compact') : undefined}
             src={videoSrc}
