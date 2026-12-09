@@ -5,6 +5,8 @@ import { useI18n } from '../i18n';
 import type { TftBoardUnit, TftFinalTrait } from '../types/models';
 import { cachedTftBoardItemIcon, cachedTftBoardPortrait, cachedTftTraitIcon, readableTftId, tftBoardEquipmentSet, tftBoardUnitName } from './tftBoardAssetPaths';
 import { tftTraitBadgeCount } from './tftReviewPresentation';
+import type { TftContentReference } from './tftContentReference';
+import { useTftContentReference } from './useTftContentReference';
 
 export function TftPortrait({ name, source, small, championId }: {
   name: string; source?: string | null; small?: boolean; championId: string;
@@ -72,14 +74,16 @@ export function TftObservedTraitBadge({ trait, mediaServerBaseUrl, hideCount = f
   </span>;
 }
 
-export function TftCompactUnit({ unit, setNumber, mediaServerBaseUrl, measure }: {
+export function TftCompactUnit({ unit, setNumber, mediaServerBaseUrl, measure, content }: {
   unit: TftBoardUnit; setNumber?: number | null; mediaServerBaseUrl: string; measure?: boolean;
+  content?: TftContentReference | null;
 }) {
   const { t, language } = useI18n();
-  const name = tftBoardUnitName(unit.championId, setNumber, language);
+  const row = content?.champions.get(unit.championId)?.[language];
+  const name = row?.name ?? tftBoardUnitName(unit.championId, setNumber, language);
   const stars = t('library.tftFinalBoardStars', { n: unit.stars });
   const starCount = Number.isInteger(unit.stars) ? Math.max(0, Math.min(unit.stars, 4)) : 0;
-  return <span title={`${name} · ${stars}`} data-testid="tft-library-champion"
+  return <span title={[`${name} · ${stars}`, row?.description].filter(Boolean).join('\n')} data-testid="tft-library-champion"
     className="relative inline-flex shrink-0 pt-[5px]">
     <TftPortrait name={name} championId={unit.championId} source={measure ? null : cachedTftBoardPortrait(mediaServerBaseUrl, unit.championId, setNumber)} small />
     {starCount > 0 && <span aria-hidden="true" data-testid="tft-library-champion-stars"
@@ -92,6 +96,7 @@ export function TftCompactUnit({ unit, setNumber, mediaServerBaseUrl, measure }:
 type TftBoardProps = {
   units: readonly TftBoardUnit[];
   setNumber?: number | null;
+  gamePatch?: string | null;
   mediaServerBaseUrl: string;
 };
 
@@ -137,8 +142,9 @@ function TftBoardItems({ items, setNumber, mediaServerBaseUrl, artRevision, read
   </ul>;
 }
 
-export function TftBoardGrid({ units, setNumber, mediaServerBaseUrl, openedClipId }: TftBoardProps & { openedClipId?: string }) {
+export function TftBoardGrid({ units, setNumber, gamePatch, mediaServerBaseUrl, openedClipId }: TftBoardProps & { openedClipId?: string }) {
   const { t, language } = useI18n();
+  const content = useTftContentReference(setNumber, gamePatch);
   const [artRevision, setArtRevision] = useState(0);
   const [readyItems, setReadyItems] = useState<ReadonlySet<string>>(() => new Set());
   const hasSet19Equipment = units.some(unit => unit.itemIds?.length && tftBoardEquipmentSet(unit.championId, setNumber) === 19);
@@ -169,14 +175,15 @@ export function TftBoardGrid({ units, setNumber, mediaServerBaseUrl, openedClipI
   }, [hasSet19Equipment, mediaServerBaseUrl, units]);
   return <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(5rem,100%),1fr))] gap-1.5" data-testid="tft-board-grid">
     {units.map((unit, index) => {
-      const name = tftBoardUnitName(unit.championId, setNumber, language);
+      const row = content?.champions.get(unit.championId)?.[language];
+      const name = row?.name ?? tftBoardUnitName(unit.championId, setNumber, language);
       const stars = t('library.tftFinalBoardStars', { n: unit.stars });
       return <li key={`${unit.championId}:${index}`} className="flex min-w-0 flex-col items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.025] px-1.5 py-1.5 text-center">
         <span aria-label={stars} role="img" className="flex h-3 items-center gap-px text-[#FFD47D]" title={stars}>
           {Array.from({ length: Math.max(0, Math.min(unit.stars, 4)) }, (_, i) => <Star key={i} aria-hidden="true" className="size-2.5 fill-current" />)}
         </span>
         <TftPortrait name={name} championId={unit.championId} source={cachedTftBoardPortrait(mediaServerBaseUrl, unit.championId, setNumber)} />
-        <span className="w-full break-words text-[11px] font-semibold leading-tight text-[#E8E8E8]" title={name}>{name}</span>
+        <span className="w-full break-words text-[11px] font-semibold leading-tight text-[#E8E8E8]" title={row?.description || name}>{name}</span>
         <TftBoardItems items={unit.itemIds} setNumber={tftBoardEquipmentSet(unit.championId, setNumber)}
           mediaServerBaseUrl={mediaServerBaseUrl} artRevision={artRevision} readyItems={readyItems} />
       </li>;

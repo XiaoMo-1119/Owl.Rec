@@ -50,6 +50,8 @@ export interface TftBoardUnit {
 export interface TftFinalBoard {
   units: TftBoardUnit[];
   setNumber?: number | null;
+  /** Explicit same-match client major.minor; absent in older recordings. */
+  gamePatch?: string | null;
 }
 
 export interface ClipMetadata {

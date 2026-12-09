@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nProvider } from '../src/i18n';
 import { Sidebar } from '../src/components/Sidebar';
@@ -7,6 +7,7 @@ import type { AppLanguage, AppSettings, ClipRecord, RecorderStatusSnapshot, TftF
 import '../src/styles/theme.css';
 
 const params = new URLSearchParams(window.location.search);
+const ReferenceReview = lazy(() => import('../src/components/TftAugmentTools').then(m => ({ default: m.TftAugmentReviewStandaloneView })));
 const enabled = params.get('plugin') === 'ready' && params.get('enabled') !== 'false';
 const presentation = params.get('example') === 'withoutHelper';
 const uniformExample = params.get('example') === 'uniformCards';
@@ -32,6 +33,7 @@ const base: ClipRecord = {
 };
 if (params.has('spacing')) base.title = '心鋼之聲 · 決勝回合雙升星精華 · 第 3 名';
 // Match a late-game board without using the user's library, account, or media.
+if (params.has('content') && params.get('content') !== 'unknown') base.metadata!.tftFinalBoard!.gamePatch = '16.24';
 if (params.has('lanes')) base.metadata!.tftFinalBoard!.units.push(
   { championId: 'DA_Alune19', stars: 2, itemIds: [] },
   { championId: 'DA_19_Ahri', stars: 2, itemIds: [] },
@@ -47,6 +49,11 @@ const clips: ClipRecord[] = [
     { id: 'lol-event', eventType: 'Kill', label: 'Kill', timestampUtc: '2026-12-01T00:00:10Z', offsetSeconds: 10 },
   ] },
 ];
+if (params.get('content') === 'split') {
+  const match = { gameSessionId: 'synthetic-split', matchStartedAtUtc: createdAtUtc };
+  clips.push({ ...base, id: 'tft-content-board', clipType: 'FullMatch', metadata: { ...base.metadata, ...match } });
+  base.metadata = { ...base.metadata, ...match, tftFinalBoard: null };
+}
 if (params.has('placement')) {
   const end = (clipId: string, label: string) => ({ id: `${clipId}:${label}`, clipId, eventType: 'MissionEnd' as const,
     label, timestampUtc: createdAtUtc, offsetSeconds: 40 });
@@ -188,11 +195,47 @@ if (params.get('traits') === 'unique') {
   );
 }
 let fromHost: ((event: { data: unknown }) => void) | undefined;
+let contentRevision = 1;
+// Synthetic native replies only. This fixture never contacts the real feed or reads an installed Helper.
+window.addEventListener('fixture:nextContent', () => {
+  contentRevision++;
+  fromHost?.({ data: { event: 'tft-content:changed', payload: { setNumber: 19, gamePatch: '16.24' } } });
+});
+window.addEventListener('fixture:otherContent', () => {
+  fromHost?.({ data: { event: 'tft-content:changed', payload: { setNumber: 19, gamePatch: '16.25' } } });
+});
 window.chrome ??= {};
 window.chrome.webview = {
   addEventListener(_name, listener) { fromHost = listener; },
   postMessage(payload) {
     const { id, method, params: args } = payload as { id: string; method: string; params?: unknown };
+    if (params.get('preview') === 'contentReview' && method !== 'tft-content:get') {
+      const augmented = { name: 'Synthetic selection', description: 'Verified augment r' + contentRevision, offsetSeconds: 12 };
+      const calls = JSON.parse(document.documentElement.dataset.reviewMethods ?? '[]');
+      document.documentElement.dataset.reviewMethods = JSON.stringify([...calls, method]);
+      const result = method === 'clips:get' ? base : method === 'tft-augments:review' ? {
+        state: 'Ready', rounds: [{stage:'3-2', offsetSeconds:10, selected:augmented, slots:[{slot:1,initial:augmented,replacements:[]}]}],
+      } : null;
+      queueMicrotask(() => fromHost?.({ data: { id, result } }));
+      return;
+    }
+    if (method === 'tft-content:get') {
+      const requests = JSON.parse(document.documentElement.dataset.contentReads ?? '[]') as unknown[];
+      document.documentElement.dataset.contentReads = JSON.stringify([...requests, args]);
+      const en = { name: 'Reference Nunu r' + contentRevision, description: 'Synthetic ability' };
+      const localized = <T,>(value: T) => ({ en: value, 'zh-TW': value, 'zh-CN': value });
+      const pack = {
+        schema: 1, channel: 'owlrec-tft-reference-v1', revision: contentRevision, setNumber: 19,
+        gamePatch: params.get('content') === 'mismatch' ? '16.23' : '16.24',
+        traits: [{ id: 'DA_Heartsteel19', locales: localized({ description: 'Patch-specific fixture',
+          breakpoints: [3, 6], effects: { intro: 'Signed fixture tier r' + contentRevision, basis: 'units',
+            columns: ['Bonus'], rows: [{ at: 3, values: ['Synthetic value'] }], notes: [] } }) }],
+        champions: [{ id: 'DA_Nunu19', locales: localized(en) }],
+        augments: [{ id: 'DA_SyntheticAugment', locales: localized({ name: 'Synthetic augment', description: 'Fixture text' }) }],
+      };
+      queueMicrotask(() => fromHost?.({ data: { id, result: pack } }));
+      return;
+    }
     if (method === 'tft-augments:libraryTraitDetails') {
       const keys = JSON.parse(document.documentElement.dataset.traitDetailsRequests ?? '[]') as string[];
       const clipId = (args as { clipId?: string } | undefined)?.clipId;
@@ -241,5 +284,6 @@ function Fixture() {
 }
 createRoot(document.getElementById('root')!).render(
 <I18nProvider language={(params.get('language') ?? 'zh-TW') as AppLanguage}>
-  <Fixture />
+  {params.get('preview') === 'contentReview' && enabled
+    ? <Suspense fallback={null}><ReferenceReview initialClipId={base.id} mediaServerBaseUrl="" /></Suspense> : <Fixture />}
 </I18nProvider>);

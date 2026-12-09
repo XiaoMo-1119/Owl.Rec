@@ -5,6 +5,7 @@ import type { TftFinalTrait } from '../types/models';
 import { tftTraitBadgeCount } from './tftReviewPresentation';
 import { getTftTraitReference, tftReferenceBasis } from './tftOfficialTraitReference';
 import { TftTraitEffectTable } from './TftTraitEffectTable';
+import { findContentTrait, type TftContentReference } from './tftContentReference';
 
 const gap = 6;
 const margin = 8;
@@ -12,6 +13,7 @@ const margin = 8;
 type TftTraitInfoBadgeProps = {
   trait: TftFinalTrait;
   recordedSet?: number | null;
+  content?: TftContentReference | null;
   className: string;
   children: ReactNode;
   open: boolean;
@@ -22,7 +24,7 @@ type TftTraitInfoBadgeProps = {
   | { intent: 'inspect'; canSeek?: never; onSeek?: never }
 );
 
-export function TftTraitInfoBadge({ trait, recordedSet, className, children, open, onOpen, onClose, intent, canSeek, onSeek }: TftTraitInfoBadgeProps) {
+export function TftTraitInfoBadge({ trait, recordedSet, content, className, children, open, onOpen, onClose, intent, canSeek, onSeek }: TftTraitInfoBadgeProps) {
   const { t, language } = useI18n();
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -110,17 +112,20 @@ export function TftTraitInfoBadge({ trait, recordedSet, className, children, ope
   }, [open, inspect]);
 
   const count = tftTraitBadgeCount(trait);
-  const basis = inspect ? tftReferenceBasis(trait.apiName, recordedSet) : undefined;
+  const packed = findContentTrait(content, trait.apiName, language);
+  const source = packed && content ? t('tftTraits.dataReference', { set: content.setNumber, patch: content.gamePatch, rev: content.revision }) : undefined;
+  const basis = inspect ? (packed ? packed.effects?.basis : tftReferenceBasis(trait.apiName, recordedSet)) : undefined;
   const countLabel = basis === 'related' ? t('tftTraits.relatedEffect')
     : count === null || basis === 'unique' ? t('tftTraits.uniqueTrait')
     : basis === 'stars' ? t('tftTraits.starThreshold')
     : count === '?' ? t('tftTraits.countUnknown') : t('tftTraits.tooltipCount', { n: count });
   // Library lists may contain many visible traits. Only mount the currently
   // inspected tooltip; the playback variant keeps its existing full semantics.
-  const reference = !inspect || open ? getTftTraitReference(trait.apiName, language, recordedSet) : null;
+  const reference = !inspect || open ? packed ?? getTftTraitReference(trait.apiName, language, recordedSet) : null;
   const breakpoints = reference?.breakpoints ?? [];
-  const effects = inspect ? reference?.effects : null;
-  const description = effects?.intro ?? reference?.description ?? t('tftTraits.descriptionUnavailable');
+  const effects = inspect || packed ? reference?.effects : null;
+  const description = packed ? (packed.effects?.intro || packed.description)
+    : effects?.intro ?? reference?.description ?? t('tftTraits.descriptionUnavailable');
   return (
     <>
       <button
@@ -186,17 +191,17 @@ export function TftTraitInfoBadge({ trait, recordedSet, className, children, ope
             {inspect && <span className="rounded bg-white/[0.065] px-1.5 text-[10px] font-medium text-[#C2CFEB]">{countLabel}</span>}
           </div>
           {description && <p className="mt-1 whitespace-pre-line text-[#CDCECF]">{description}</p>}
-          {effects && <TftTraitEffectTable effects={effects} trait={trait} recordedSet={recordedSet} />}
+          {effects && <TftTraitEffectTable effects={effects} trait={trait} recordedSet={recordedSet} contentCaption={source} />}
           <ul className={inspect
             ? 'mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[#AFC0E6] empty:hidden'
             : 'mt-2 flex flex-wrap gap-x-3 gap-y-0.5 border-t border-white/10 pt-1.5 text-[#AFC0E6]'}>
             {!inspect && <li>{countLabel}</li>}
-            {!effects && count !== null && breakpoints.length > 0 && <li>{t('tftTraits.referenceBreakpoints', { n: breakpoints.join(' / ') })}</li>}
+            {!effects && count !== null && breakpoints.length > 0 && <li>{t(source ? 'tftTraits.dataThresholds' : 'tftTraits.referenceBreakpoints', { n: breakpoints.join(' / ') })}</li>}
             {count !== null && basis === undefined && (trait.nextBreakpoint ?? 0) > 0 &&
               <li>{t('tftTraits.tooltipNextBreakpoint', { n: trait.nextBreakpoint! })}</li>}
             {trait.source === 'deduced' && <li>{t('tftTraits.sourceDeduced')}</li>}
           </ul>
-          {reference && <p className="mt-1 text-[10px] text-[#A8AFBE]">{t(effects ? 'tftTraits.effectReference'
+          {reference && <p className="mt-1 text-[10px] text-[#A8AFBE]">{source ?? t(effects ? 'tftTraits.effectReference'
             : inspect && breakpoints.length > 1 ? 'tftTraits.effectNumbersNotVerified' : 'tftTraits.referenceSource')}</p>}
         </div>,
         document.body,

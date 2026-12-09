@@ -95,6 +95,10 @@ public sealed class WebBridgeService
         _orchestrator.TftPluginInstallProgressChanged += progress => PushEvent("tft-augments:installProgress", progress);
         _orchestrator.TftPluginAvailabilityChanged += PublishTftPluginStatus;
         _orchestrator.TftReviewToolUpdateStatusChanged += status => PushEvent("tft-augments:update-statusChanged", status);
+        _orchestrator.TftReferenceChanged += (setNumber, gamePatch, revision) =>
+        {
+            if (_orchestrator.TftPluginFeaturesAvailable) PushEvent("tft-content:changed", new { setNumber, gamePatch, revision });
+        };
         _orchestrator.ClipDeleted += id => PushEvent("clip:deleted", new { clipId = id });
         _orchestrator.ToastRequested += toast => PushEvent("toast:event", toast);
         _orchestrator.SettingsUpdated += settings => PushEvent("settings:updated", settings);
@@ -282,10 +286,10 @@ public sealed class WebBridgeService
                 SendResponse(senderWindow, targetWebView, requestId, false, null);
                 return;
             }
-            if (method == "tft-augments:requestBoardArt" &&
+            if ((method == "tft-augments:requestBoardArt" || method == "tft-content:get") &&
                 (sender is not CoreWebView2 artView || !_tftOptionalUi.CanServe(artView) || !IsTrustedDesktopPlannerPage(e.Source)))
             {
-                SendResponse(senderWindow, targetWebView, requestId, false, null);
+                SendResponse(senderWindow, targetWebView, requestId, method == "tft-content:get" ? null : false, null);
                 return;
             }
             if (method == "window:center" &&
@@ -571,6 +575,12 @@ public sealed class WebBridgeService
 
             case "settings:get":
                 return _orchestrator.CurrentSettings;
+
+            case "tft-content:get":
+                return p.ValueKind == JsonValueKind.Object && p.TryGetProperty("setNumber", out var scopeSet) &&
+                    scopeSet.ValueKind == JsonValueKind.Number && scopeSet.TryGetInt32(out var setNumber) &&
+                    p.TryGetProperty("gamePatch", out var scopePatch) && scopePatch.ValueKind == JsonValueKind.String
+                    ? await _orchestrator.GetTftReferenceAsync(setNumber, scopePatch.GetString()) : null;
 
             case "tft-augments:update-status":
                 return _orchestrator.GetTftReviewToolUpdateStatus();

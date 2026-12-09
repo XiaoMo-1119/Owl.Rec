@@ -74,6 +74,26 @@ public class TftFinalBoardIntegrationTests
     }
 
     [Theory]
+    [InlineData("16.24.1.700", "16.24")]
+    [InlineData(null, null)]
+    public async Task ReferencePatchPersistsOnlyWhenTheSameVerifiedMatchSuppliesIt(string? recorded, string? expected)
+    {
+        await using var game = new TeamfightTacticsIntegration(new OwlRec.Plugin.TftAugments.TftOptionalCaptureExtras());
+        var t = DateTimeOffset.UtcNow;
+        game.ProcessStandaloneLogLine(TeamBuilder, t);
+        game.ProcessStandaloneLogLine(Entry, t);
+        const string unit = """[{"championName":"DA_18_Veigar","starLevel":2}]""";
+        static string Stamp(string json, string patch) => json.Replace("\"queueId\":", $"\"gameVersion\":\"{patch}\",\"queueId\":", StringComparison.Ordinal);
+        game.ProcessStandaloneStatsSnapshot(Stamp(Snapshot(unit, match: GameId + 1), "17.4.9"), t.AddMinutes(1));
+        Assert.Null(game.LastMatchResult);
+        game.ProcessStandaloneStatsSnapshot(recorded is null ? Snapshot(unit) : Stamp(Snapshot(unit), recorded), t.AddMinutes(5));
+        var board = Assert.IsType<TftFinalBoard>(game.LastMatchResult?.Metadata?.TftFinalBoard);
+        Assert.Equal(18, board.SetNumber);
+        Assert.Equal(expected, JsonSerializer.Deserialize<TftFinalBoard>(JsonSerializer.Serialize(board, OwlJsonOptions.Default),
+            OwlJsonOptions.Default)!.GamePatch);
+    }
+
+    [Theory]
     [InlineData("null")]
     [InlineData("[]")]
     [InlineData("[{\"championName\":\"DA_18_Veigar\",\"starLevel\":0}]")]

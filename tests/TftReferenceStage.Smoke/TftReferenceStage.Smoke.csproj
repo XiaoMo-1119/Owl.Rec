@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <StartupObject>Smoke</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../scripts/TftReferenceStage/Program.cs" Link="ReleaseStage.cs" />
+    <Compile Include="../../scripts/TftReferenceStage/OfflineAssembly.cs" Link="OfflineAssembly.cs" />
+    <Compile Include="../../src/OwlRec.Core/Services/TftReferenceProtocol.cs" Link="TftReferenceProtocol.cs" />
+    <None Include="../fixtures/tft-reference/fixture-only.json" Link="fixture-only.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

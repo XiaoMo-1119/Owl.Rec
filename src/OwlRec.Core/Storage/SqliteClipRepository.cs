@@ -585,6 +585,29 @@ public sealed class SqliteClipRepository
 
     public const int TftLibraryTraitsBatchLimit = 100;
 
+    internal async Task<IReadOnlyList<(int, string)>> GetRecentTftReferenceScopesAsync(CancellationToken ct)
+    {
+        // Do not open any recording or contact Riot. Read only metadata for a bounded recent
+        // window, and send the feed no player, account, clip ID, or match ID.
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            WITH recent AS MATERIALIZED (
+                SELECT metadata_json AS m FROM clips WHERE game_id = 'tft' AND deleted_at_utc IS NULL
+                ORDER BY created_at_utc DESC LIMIT 48
+            )
+            SELECT CASE WHEN json_valid(m) AND length(m)<=65536 THEN json_extract(m,'$.tftFinalBoard.setNumber') END,
+                   CASE WHEN json_valid(m) AND length(m)<=65536 THEN json_extract(m,'$.tftFinalBoard.gamePatch') END FROM recent
+            """;
+        var scopes = new List<(int, string)>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (scopes.Count < 4 && await reader.ReadAsync(ct))
+            if (reader.GetValue(0) is long n and >= 1 and <= 999 && reader.GetValue(1) is string patch &&
+                Services.TftReferenceProtocol.IsScope((int)n, patch) && !scopes.Contains(((int)n, patch)))
+                scopes.Add(((int)n, patch));
+        return scopes;
+    }
+
     internal async Task<string[]> GetRecentTftBoardItemIdsAsync(CancellationToken ct) =>
         (await GetRecentTftBoardArtIdsAsync(ct)).Items;
 
