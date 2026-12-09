@@ -99,6 +99,10 @@ public sealed class WebBridgeService
         {
             if (_orchestrator.TftPluginFeaturesAvailable) PushEvent("tft-content:changed", new { setNumber, gamePatch, revision });
         };
+        _orchestrator.TftReferenceStatusChanged += () =>
+        {
+            if (_orchestrator.TftPluginFeaturesAvailable) PushEvent("tft-content:update-statusChanged", null);
+        };
         _orchestrator.ClipDeleted += id => PushEvent("clip:deleted", new { clipId = id });
         _orchestrator.ToastRequested += toast => PushEvent("toast:event", toast);
         _orchestrator.SettingsUpdated += settings => PushEvent("settings:updated", settings);
@@ -290,6 +294,13 @@ public sealed class WebBridgeService
                 (sender is not CoreWebView2 artView || !_tftOptionalUi.CanServe(artView) || !IsTrustedDesktopPlannerPage(e.Source)))
             {
                 SendResponse(senderWindow, targetWebView, requestId, method == "tft-content:get" ? null : false, null);
+                return;
+            }
+            if (method == "tft-content:update-status" &&
+                (sender is not CoreWebView2 referenceView || !ReferenceEquals(referenceView, _webView) ||
+                    !_tftOptionalUi.CanServe(referenceView) || !IsTrustedDesktopPlannerPage(e.Source)))
+            {
+                SendResponse(senderWindow, targetWebView, requestId, null, null);
                 return;
             }
             if (method == "window:center" &&
@@ -581,6 +592,9 @@ public sealed class WebBridgeService
                     scopeSet.ValueKind == JsonValueKind.Number && scopeSet.TryGetInt32(out var setNumber) &&
                     p.TryGetProperty("gamePatch", out var scopePatch) && scopePatch.ValueKind == JsonValueKind.String
                     ? await _orchestrator.GetTftReferenceAsync(setNumber, scopePatch.GetString()) : null;
+
+            case "tft-content:update-status":
+                return await _orchestrator.GetTftReferenceDataStatusAsync();
 
             case "tft-augments:update-status":
                 return _orchestrator.GetTftReviewToolUpdateStatus();

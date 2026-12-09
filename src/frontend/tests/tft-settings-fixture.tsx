@@ -6,6 +6,7 @@ import { SettingsPage } from '../src/pages/SettingsPage';
 import { Sidebar, type NavTab } from '../src/components/Sidebar';
 import type { AppLanguage, AppSettings, RecorderStatusSnapshot, TftReviewToolUpdateState } from '../src/types/models';
 import { useTftPluginStatus } from '../src/utils/useTftPluginStatus';
+import type { TftReferenceDataStatus } from '../src/utils/tftReferenceDataStatus';
 
 const params = new URLSearchParams(window.location.search);
 const language = (params.get('language') ?? 'zh-TW') as AppLanguage;
@@ -15,7 +16,7 @@ let fromHost: ((event: { data: unknown }) => void) | undefined;
 let updateState = (params.get('update') ?? 'idle') as TftReviewToolUpdateState;
 const signedChannel = params.has('signedChannel');
 const activeHelper = params.get('activeHelper');
-const hostVersion = '2.10.17';
+const hostVersion = params.get('hostVersion') ?? '2.10.17';
 const updatePayload = () => ({
   state: installed ? updateState : 'notInstalled',
   // An older host can emit a stale label with an unverified state; Settings
@@ -29,6 +30,15 @@ const updatePayload = () => ({
   independentUpdatesSupported: signedChannel,
 });
 const pushUpdate = () => fromHost?.({ data: { event: 'tft-augments:update-statusChanged', payload: updatePayload() } });
+const revision = (n: number) => ({ setNumber: 19, gamePatch: '19.1', revision: n });
+let reference: TftReferenceDataStatus = params.get('reference') === 'verified'
+  ? { state: 'verified', revisions: [revision(1)], hasFallbackScopes: false }
+  : { state: params.get('reference') === 'missing' ? 'missing' : 'noScope', revisions: [], hasFallbackScopes: false };
+const pushReference = () => fromHost?.({ data: { event: 'tft-content:update-statusChanged' } });
+window.addEventListener('fixture:referenceRace', () => {
+  reference = { state: 'updated', revisions: [revision(2)], hasFallbackScopes: false };
+  pushReference();
+});
 window.addEventListener('fixture:tftBackgroundUpdate', () => {
   if (!installed) return;
   updateState = 'available';
@@ -61,11 +71,30 @@ window.chrome.webview = {
       case 'tft-augments:update-status':
         result = updatePayload();
         break;
+      case 'tft-content:update-status':
+        result = installed && uiAvailable ? reference : null;
+        if (params.has('referenceRace') && requests.every(key => key !== method)) {
+          const delayed = result;
+          window.setTimeout(() => fromHost?.({ data: { id, result: delayed } }), 800);
+          return;
+        }
+        break;
       case 'tft-augments:check-update':
       case 'tft-augments:apply-update': {
         const applying = method === 'tft-augments:apply-update';
         updateState = applying ? 'installing' : 'checking';
         pushUpdate();
+        if (params.has('reference') && installed && uiAvailable) {
+          reference = { ...reference, state: 'checking' };
+          pushReference();
+          window.setTimeout(() => {
+            if (!installed || !uiAvailable) return;
+            reference = applying && params.has('deferData')
+              ? { ...reference, state: 'deferred' }
+              : { state: 'updated', revisions: [revision(applying ? 3 : 2)], hasFallbackScopes: false };
+            pushReference();
+          }, 750);
+        }
         window.setTimeout(() => {
           updateState = applying ? 'restartRequired' : (params.get('check') ?? 'upToDate') as TftReviewToolUpdateState;
           if (updateState === 'hostCompatible' && !uiAvailable) {
@@ -115,13 +144,13 @@ function Fixture() {
   const [section, setSection] = useState<'general' | 'about' | 'tft'>(params.get('section') === 'general' ? 'general' : params.get('section') === 'about' ? 'about' : 'tft');
   const fixtureStatus = { availableEncoders: [] } as unknown as RecorderStatusSnapshot;
   return <I18nProvider language={language}><div className="dpm-ambient-bg h-screen flex">
-    {params.has('sidebar') && <Sidebar appVersion="2.10.13" isLocalTestBuild={false} updateInfo={null}
+    {params.has('sidebar') && <Sidebar appVersion={hostVersion} isLocalTestBuild={false} updateInfo={null}
       activeTab={('settings-' + section) as NavTab} collapsed={params.has('collapsed')} status={fixtureStatus}
       onSelectTab={tab => { if (tab === 'settings-tft') setSection('tft'); }}
       settings={settings} usedStorageBytes={0} />}
     <div className="min-w-0 flex-1">
     <SettingsPage section={section} tftPluginStatus={status}
-      onRefreshTftPluginStatus={refresh} onOpenDisclaimer={noop} appVersion="2.9.23"
+      onRefreshTftPluginStatus={refresh} onOpenDisclaimer={noop} appVersion={hostVersion}
       settings={settings}
       status={{} as RecorderStatusSnapshot} monitors={[]} playbackDevices={[]} recordingDevices={[]} usedStorageBytes={0}
       ffmpegDownloading={null} updateInfo={null} checkingUpdates={false} updateDownloading={null}

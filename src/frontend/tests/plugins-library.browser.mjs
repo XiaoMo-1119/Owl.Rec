@@ -1,7 +1,7 @@
 // Run from frontend with Node 22+ and Chromium.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -236,6 +236,64 @@ try {
     'document.body.innerText.includes("Teamfight Tactics Match Review")');
   assert.equal(await js(updateControl + ' === null'), true);
   assert.equal(await js(requests + '.some(m=>m.endsWith("update-status")||m.endsWith("check-update")||m.endsWith("apply-update"))'), false);
+  const dataRow = 'document.querySelector("[data-testid=tft-reference-data-status]")';
+  const dataText = `(${dataRow})?.querySelector('[role=status]')?.textContent`;
+  const dataVersion = `(${dataRow})?.querySelector('[data-testid=tft-reference-data-version]')?.textContent`;
+  for (const [language, title, expected] of [
+    ['zh-TW','羈絆、英雄與海克斯資料','賽季 19 · 19.1 · r1'],
+    ['zh-CN','羁绊、英雄与海克斯资料','赛季 19 · 19.1 · r1'],
+    ['en','Traits, champions and augments','Set 19 · 19.1 · r1'],
+  ]) {
+    await resize(390);
+    await load('tft-settings-fixture.html?' + new URLSearchParams({ language, plugin:'ready', reference:'verified', activeHelper:'1.0.0-beta', signedChannel:'' }),
+      `${dataVersion}===${JSON.stringify(expected)}`);
+    assert.equal(await js(`(${dataRow}).querySelector('h3').textContent`), title);
+    assert.ok(await js(`(${dataRow}).closest('section') === (${updateControl}).closest('section') &&
+      !(${dataRow}).querySelector('button') && document.querySelectorAll('[data-testid=tft-review-tool-update]').length===1 &&
+      (${dataRow}).scrollWidth <= (${dataRow}).clientWidth + 1`), 'two status rows, one control on the same narrow card');
+    assert.equal(await js(`${requests}.filter(m=>m==='tft-content:update-status').length`),1);
+    assert.equal(await js(`${requests}.some(m=>m.endsWith('check-update')||m.endsWith('apply-update'))`),false);
+  }
+  const screenshotDir = process.env.OWLREC_TFT_SETTINGS_PROOF;
+  if (screenshotDir) {
+    await mkdir(screenshotDir,{recursive:true});
+    for (const [width, sidebar] of [[1115,'&sidebar'],[480,'']]) {
+      await resize(width);
+      await load('tft-settings-fixture.html?language=zh-TW&plugin=ready&reference=verified&signedChannel&hostVersion=2.10.22' + sidebar,
+        `${dataVersion}?.includes('r1')`);
+      const shot = await cdp('Page.captureScreenshot',{format:'png'});
+      await writeFile(join(screenshotDir,`tft-helper-data-${width}.png`),Buffer.from(shot.data,'base64'));
+    }
+  }
+  await resize(630);
+  await load('tft-settings-fixture.html?language=en&plugin=ready&reference=verified&signedChannel&check=available&deferData',
+    `${dataVersion}?.endsWith('r1')`);
+  await js(updateControl + '.click()');
+  await until(() => js(`${dataText}?.includes('Checking reference data')`), 'shared Check starts data discovery');
+  await until(() => js(`(${updateControl}).textContent.trim()==='Update TFT Helper'`), 'binary candidate can be ready before data');
+  await until(() => js(`${dataVersion}?.endsWith('r2') && ${dataText}?.includes('No restart needed for the data')`),
+    'data revision advances without making a native restart claim');
+  await js(updateControl + '.click()');
+  await until(() => js(`(${updateControl}).textContent.trim()==='Ready for next launch' &&
+    ${dataText}?.includes('when the game or recorder is idle')`), 'shared Apply separates staged executable from deferred reference data');
+  assert.equal(await js(`${dataVersion}`), 'Set 19 · 19.1 · r2');
+  assert.deepEqual(await js(`${requests}.filter(m=>m.endsWith('check-update')||m.endsWith('apply-update'))`),
+    ['tft-augments:check-update','tft-augments:apply-update']);
+  await load('tft-settings-fixture.html?language=en&plugin=ready&reference=verified&referenceRace',
+    `${requests}.includes('tft-content:update-status')`);
+  await js("window.dispatchEvent(new Event('fixture:referenceRace')); true");
+  await until(() => js(`${dataVersion}?.endsWith('r2')`), 'pushed invalidation reads the newer data revision');
+  await delay(900);
+  assert.equal(await js(`${dataVersion}`), 'Set 19 · 19.1 · r2', 'late first read cannot replace a newer verified revision');
+  await load('tft-settings-fixture.html?language=en&plugin=ready&reference=missing',
+    `${dataText}?.includes('Using the built-in reference')`);
+  assert.equal(await js(`!!(${dataVersion})`), false);
+  await load('tft-settings-fixture.html?language=en&plugin=outdated&reference=verified', `!!(${updateControl})`);
+  assert.equal(await js(`!(${dataRow}) && !${requests}.includes('tft-content:update-status')`), true);
+  await load('tft-settings-fixture.html?language=en&plugin=missing&reference=verified',
+    'document.body.innerText.includes("Teamfight Tactics Match Review")');
+  assert.equal(await js(`!(${dataRow}) && !${requests}.includes('tft-content:update-status')`), true);
+  console.log('PASS: one Check and Apply workflow, verified separate reference revisions, truthful independent waiting, stale reply protection, and no data requests without a ready Helper.');
   console.log('PASS: only a verified in-match deferral asks for TFT restart; Settings localizes the notice and ordinary idle repair remains available.');
   console.log('PASS: standalone beta and exact host labels; no request until Check, explicit staging, full Owl.Rec exit, no incompatible Apply, and no updater UI for an absent Helper.');
   console.log('PASS: Addons navigation and Plugins page in three languages; adjacent mode/dot/time across five widths and all four recording modes.');

@@ -7,15 +7,59 @@ import { useI18n } from '../i18n';
 import type { TftPluginInstallProgress, TftPluginStatus, TftReviewToolUpdateStatus } from '../types/models';
 import { canUseTftFeatures, isTftPluginInstalled } from '../utils/tftPluginAvailability';
 import { createTftReviewToolUpdates, isTftReviewToolUpdateBusy } from '../utils/tftReviewToolUpdates';
+import { parseTftReferenceDataStatus, type TftReferenceDataStatus } from '../utils/tftReferenceDataStatus';
 
 const buttonClass = 'rounded-md border px-2.5 py-1.5 text-xs disabled:opacity-45';
 const neutralButton = 'border-white/15 bg-white/[0.04] text-[#CDCECF] hover:bg-white/10';
 const accentButton = 'border-[#82DBF7]/45 bg-[#82DBF7]/[0.10] font-semibold text-[#82DBF7] hover:bg-[#82DBF7]/[0.18]';
 
-function TftReviewToolUpdateRow({ status, verifiedReady, blocked, onAction }: {
+function TftReferenceDataRow() {
+  const { t } = useI18n();
+  const [summary, setSummary] = useState<TftReferenceDataStatus | null>();
+  useEffect(() => {
+    let closed = false;
+    let newest = 0;
+    const read = async () => {
+      const request = ++newest;
+      const result = await api.getTftReferenceDataStatus().catch(() => null);
+      if (!closed && request === newest) setSummary(parseTftReferenceDataStatus(result));
+    };
+    const offStatus = bridge.on('tft-content:update-statusChanged', () => void read());
+    const offResume = bridge.on('window:resumed', () => void read());
+    void read();
+    return () => { closed = true; offStatus(); offResume(); };
+  }, []);
+
+  const state = summary?.state ?? (summary === undefined ? 'loading' : 'unknown');
+  return (
+    <div data-testid="tft-reference-data-status" className="space-y-1 border-t border-white/10 pt-3">
+      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+        <h3 className="font-semibold text-[#E8E8E8]">{t('settings.tftData.title')}</h3>
+        {!!summary?.revisions.length && (
+          <ul className="flex min-w-0 flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-[#B6C1D2]">
+            {summary.revisions.map(({setNumber, gamePatch, revision}) => (
+              <li key={`${setNumber}:${gamePatch}`} data-testid="tft-reference-data-version">
+                {t('settings.tftData.version', { set: setNumber, patch: gamePatch, revision })}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <p role="status" className={`text-[11px] leading-relaxed ${state === 'deferred' || state === 'unavailable'
+        ? 'text-[#FFD47D]' : 'text-[#CDCECF]'}`}>
+        {t(`settings.tftData.status.${state}`)}
+        {summary?.hasFallbackScopes ? ` ${t('settings.tftData.fallback')}` : ''}
+      </p>
+      <p className="text-[11px] leading-relaxed text-[#9B9C9E]">{t('settings.tftData.shared')}</p>
+    </div>
+  );
+}
+
+function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceStatus, onAction }: {
   status: TftReviewToolUpdateStatus | null;
   verifiedReady: boolean;
   blocked: boolean;
+  showReferenceStatus: boolean;
   onAction: (action: 'check' | 'apply') => void;
 }) {
   const { t } = useI18n();
@@ -33,26 +77,29 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, onAction }: {
       ? 'requiresExactHost' : state;
   const Icon = busy ? Loader2 : available ? Download : RefreshCw;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-t border-white/10 pt-3">
-      <div className="min-w-0 space-y-1">
-        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-          <h3 className="font-semibold text-[#E8E8E8]">{t('settings.tftUpdate.title')}</h3>
-          {verifiedReady && status?.installedVersion && (
-            <span className="font-mono-stats text-[11px] text-[#9B9C9E]">
-              {status.installedSource === 'hostPinned' ? t('settings.tftUpdate.hostPinned')
-                : t('settings.tftUpdate.version', { version: status.installedVersion })}
-            </span>
-          )}
-          {status?.hostVersion && <span className="font-mono-stats text-[11px] text-[#B6C1D2]" data-testid="tft-update-host">
-            Owl.Rec {status.hostVersion}
-          </span>}
+    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2.5 border-t border-white/10 pt-3">
+      <div className={`min-w-0 flex-1 basis-60 ${showReferenceStatus ? 'space-y-3' : ''}`}>
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+            <h3 className="font-semibold text-[#E8E8E8]">{t('settings.tftUpdate.title')}</h3>
+            {verifiedReady && status?.installedVersion && (
+              <span className="font-mono-stats text-[11px] text-[#9B9C9E]">
+                {status.installedSource === 'hostPinned' ? t('settings.tftUpdate.hostPinned')
+                  : t('settings.tftUpdate.version', { version: status.installedVersion })}
+              </span>
+            )}
+            {status?.hostVersion && <span className="font-mono-stats text-[11px] text-[#B6C1D2]" data-testid="tft-update-host">
+              Owl.Rec {status.hostVersion}
+            </span>}
+          </div>
+          <p className={`text-[11px] leading-relaxed ${state === 'error' || state === 'updateRejected' || state === 'repairRequired' || state === 'hostUpdateRequired' || state === 'standardLaunchRequired' || state === 'restartTftRequired'
+            ? 'text-[#FFD47D]' : available ? 'text-[#82DBF7]' : 'text-[#CDCECF]'}`} role="status">
+            {t(`settings.tftUpdate.status.${statusKey}`, { version: status?.availableVersion ?? '', host: status?.compatibleHostVersion ?? '' })}
+          </p>
+          <p className="text-[11px] leading-relaxed text-[#9B9C9E]">{t(status?.independentUpdatesSupported === false
+            ? 'settings.tftUpdate.hostOnlyNote' : 'settings.tftUpdate.note')}</p>
         </div>
-        <p className={`text-[11px] leading-relaxed ${state === 'error' || state === 'updateRejected' || state === 'repairRequired' || state === 'hostUpdateRequired' || state === 'standardLaunchRequired' || state === 'restartTftRequired'
-          ? 'text-[#FFD47D]' : available ? 'text-[#82DBF7]' : 'text-[#CDCECF]'}`} role="status">
-          {t(`settings.tftUpdate.status.${statusKey}`, { version: status?.availableVersion ?? '', host: status?.compatibleHostVersion ?? '' })}
-        </p>
-        <p className="text-[11px] leading-relaxed text-[#9B9C9E]">{t(status?.independentUpdatesSupported === false
-          ? 'settings.tftUpdate.hostOnlyNote' : 'settings.tftUpdate.note')}</p>
+        {showReferenceStatus && <TftReferenceDataRow />}
       </div>
       <button
         type="button"
@@ -189,6 +236,7 @@ export function TftPluginManager({ pluginStatus, onRefreshPluginStatus, children
           </div>
         </div>
         {installed && <TftReviewToolUpdateRow status={update} verifiedReady={pluginStatus === 'ready'} blocked={operation !== null}
+          showReferenceStatus={pluginStatus === 'ready' && operation !== 'remove'}
           onAction={action => { if (!operation) void updateController.current?.invoke(action); }} />}
         {operation === 'install' && installProgress && (
           <div className="space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-3 py-2">

@@ -3641,6 +3641,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         }
         if (drain is not null) await drain;
         _tftReferences.ClearMemory();
+        ResetReferencePhase();
         _tftReviewProgress.Clear();
         _pendingTftReviewScopes.Clear();
         _inProgressTftReviews.Clear();
@@ -4277,22 +4278,32 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
     public async Task<TftReviewToolUpdateStatus> CheckTftReviewToolUpdateAsync()
     {
         var shutdown = _tickCts?.Token ?? CancellationToken.None;
-        StartReferenceDiscovery(shutdown, manual: true);
-        if (!ObserveActiveTftPackage(verifyBytes: true) || NeedsInstalledTftCaptureExtras())
-            return await RefreshInstalledTftPluginAsync(shutdown);
-        // No production signer is provisioned in ordinary builds. A verified
-        // working Helper is still compatible; don't claim we queried that feed.
+        var verified = ObserveActiveTftPackage(verifyBytes: true);
+        if (verified) StartReferenceDiscovery(shutdown, manual: true);
+        if (!verified || NeedsInstalledTftCaptureExtras())
+        {
+            var repaired = await RefreshInstalledTftPluginAsync(shutdown);
+            if (!verified && TftPluginFeaturesAvailable) StartReferenceDiscovery(shutdown, manual: true);
+            return repaired;
+        }
+        // Compatibility is not proof that the independently signed binary feed was queried.
         if (!_tftReviewToolUpdater.CanCheckAutomatically) return ReportTftHostStatus("hostCompatible");
         if (_tftReviewToolUpdater.Status is { State: "restartRequired" } staged) return staged;
         if (GetSignedTftUpdateBlocker() is { } blocker) return ReportTftHostStatus(blocker);
         return VisibleTftUpdateStatus(await _tftReviewToolUpdater.CheckAsync(shutdown));
     }
 
-    public async Task<TftReviewToolUpdateStatus> ApplyTftReviewToolUpdateAsync() =>
-        ObserveActiveTftPackage(verifyBytes: true)
-            ? VisibleTftUpdateStatus(await _tftReviewToolUpdater.ApplyAsync(_opGate, _tftPackageGate,
-                GetSignedTftUpdateBlocker, _tickCts?.Token ?? CancellationToken.None))
-            : VisibleTftUpdateStatus(_tftReviewToolUpdater.Status);
+    public async Task<TftReviewToolUpdateStatus> ApplyTftReviewToolUpdateAsync()
+    {
+        if (!ObserveActiveTftPackage(verifyBytes: true)) return VisibleTftUpdateStatus(_tftReviewToolUpdater.Status);
+        var shutdown = _tickCts?.Token ?? CancellationToken.None;
+        // One UI action covers both verified channels, but neither waits for
+        // the other's download or claims its completion. Reuse in-flight data work.
+        if (_tftReviewToolUpdater.Status is { State: "available", HostVersion: { } host, CompatibleHostVersion: { } compatible }
+            && string.Equals(host, compatible, StringComparison.Ordinal))
+            StartReferenceDiscovery(shutdown, manual: true);
+        return VisibleTftUpdateStatus(await _tftReviewToolUpdater.ApplyAsync(_opGate, _tftPackageGate, GetSignedTftUpdateBlocker, shutdown));
+    }
 
     // Shares the closed/verified-lobby and recorder guard of host repair, but
     // does not set that channel's TFT-client restart marker. A signed package
