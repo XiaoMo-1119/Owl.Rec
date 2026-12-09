@@ -8,6 +8,7 @@ import { matchEventTime, segmentAt, type MatchSegment, type MatchTimeline } from
 import type { ReplayMarker } from './tftAugmentReplayEvents';
 import { EventIcon, getEventVisual, leagueMultikillCount } from './EventIcon';
 import { TftDirectEventRail } from './TftDirectEventRail';
+import { TftReplayScrubber, type TftReplayScrubControl } from './TftReplayScrubber';
 
 interface EventTimelineProps {
   compact?: boolean;
@@ -33,6 +34,7 @@ interface EventTimelineProps {
   onSelectSegment: (segment: MatchSegment, gameTime: number, play: boolean) => void;
   onSeek: (videoTime: number) => void;
   onSelectCompactEvent?: (event: ReplayMarker) => void;
+  compactScrub?: TftReplayScrubControl;
   onTrimChange: (startVideoSec: number, endVideoSec: number) => void;
   onToggleTrim?: () => void;
   onSaveTrim?: () => void;
@@ -72,6 +74,7 @@ export function EventTimeline({
   onSelectSegment,
   onSeek,
   onSelectCompactEvent,
+  compactScrub,
   onTrimChange,
   onToggleTrim,
   onSaveTrim,
@@ -301,9 +304,11 @@ export function EventTimeline({
     };
     return (
       <section aria-label={t('clip.timelineEvents')} data-testid="tft-replay-timeline"
-        className="relative rounded-lg bg-[#0E1420] py-1">
+        className="relative rounded-lg bg-[#0E1420] py-0.5">
         {/* Match the player's horizontal inset: frame and overlay borders + inset + padding. */}
         <div ref={trackRef} className="mx-[calc(2px+0.375rem+0.5rem)]">
+          {compactScrub && <TftReplayScrubber key={compactScrub.identity} control={compactScrub}
+            markers={compactMarkers} duration={timelineTotal} currentTime={currentTime} disabled={seekDisabled} />}
           <TftDirectEventRail markers={compactMarkers} width={trackWidth} duration={timelineTotal} currentTime={currentTime}
             gameId={gameId} disabled={seekDisabled} onSelect={selectEvent} />
         </div>

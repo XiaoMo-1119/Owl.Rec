@@ -268,12 +268,12 @@ try {
     await cdp('Input.dispatchMouseEvent', {type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});
     await cdp('Input.dispatchMouseEvent', {type:'mouseReleased',x,y,button:'left',buttons:0,clickCount:1});
   };
-  const sought = async (time, label) => {
+  const sought = async (time, label, tolerance = .035) => {
     const readState = () => js(`(() => { const v=document.querySelector('video'); return {
       time:v.currentTime,seeking:v.seeking,paused:v.paused,focus:document.activeElement.outerHTML.slice(0,180),
     }; })()`);
     try {
-      await until(async () => { const state=await readState(); return !state.seeking && state.paused && Math.abs(state.time-time)<.035; }, label);
+      await until(async () => { const state=await readState(); return !state.seeking && state.paused && Math.abs(state.time-time)<tolerance; }, label);
     } catch(error) { throw new Error(`${error.message}: ${JSON.stringify(await readState())}`,{cause:error}); }
   };
   const seekStage = selector('data-event-jump','stage-three');
@@ -307,6 +307,18 @@ try {
   };
   const noPickers = () => js("!document.querySelector('[data-event-cluster],[data-event-choice],[data-testid=tft-replay-event-details]')");
   const jumpPath = `${fixture}?plugin=ready&progress=ready&language=en&timeline=jump&exportProof`;
+  const scrubber = query('tft-replay-scrubber');
+  const scrubGeometry = async () => {
+    await until(async () => (await point(scrubber))?.hits,'the new scrubber is a distinct visible target');
+    return js(`(() => {
+      const r=${scrubber}.getBoundingClientRect(), icons=(${shelf}).querySelector('[role=group]').getBoundingClientRect();
+      return { left:r.left,width:r.width,y:r.top+r.height/2,height:r.height,iconsTop:icons.top,bottom:r.bottom };
+    })()`);
+  };
+  const mouseDown = p => cdp('Input.dispatchMouseEvent',{type:'mousePressed',...p,button:'left',buttons:1,clickCount:1});
+  const mouseMove = p => cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...p,button:'left',buttons:1});
+  const mouseUp = p => cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...p,button:'left',buttons:0,clickCount:1});
+  const scrubPoint = (rect, fraction) => ({x:rect.left+rect.width*fraction,y:rect.y});
   for (const [width,height] of [[1420,780],[510,660]]) {
     await resize(width,height);
     await cdp('Page.navigate', {url:jumpPath});
@@ -314,6 +326,78 @@ try {
     assert.match(await js(`(${eventLabel})(${seekStage})`), /Video 00:10 · Match 02:30 · Source file 00:12$/);
     assert.equal(await noPickers(), true);
     await until(() => iconGeometry(false), 'all ordinary markers fit as 18px icons with honest, separate 28px targets');
+    if (width === 1420) {
+      const rect = await scrubGeometry();
+      const at = seconds => scrubPoint(rect,seconds/15);
+      assert.ok(rect.height >= 18 && rect.height <= 24 && rect.bottom <= rect.iconsTop,
+        'compact scrub hit area does not overlap any direct event button');
+      assert.deepEqual(await js(`[${scrubber}.getAttribute('aria-label'),${scrubber}.getAttribute('aria-valuetext')]`),
+        ['Video Timeline','00:00 / 00:15']);
+      await js(`window.fixtureScrubFrames=[]; document.querySelector('video').addEventListener('seeking', e =>
+        window.fixtureScrubFrames.push(e.currentTarget.currentTime)); true`);
+      await mouseDown(at(3.2));
+      await sought(3.2,'mouse down starts a seek before passing the cut',.08);
+      await mouseMove(at(4.6));
+      await sought(4.6,'mouse moves still update the paused preview in the first slice',.08);
+      await mouseMove(at(5.4));
+      await sought(7.4,'continuous dragging crosses to the next included physical frame',.08);
+      await mouseMove(at(9.1));
+      await sought(11.1,'continuous dragging previews a second position without release',.08);
+      await mouseUp({x:rect.left+rect.width+90,y:rect.y+40});
+      await sought(16.999,'pointer capture clamps the release outside to the last playable frame');
+      assert.ok(await js(`document.querySelector('video').currentTime < 17 &&
+        window.fixtureScrubFrames.length >= 5 &&
+        window.fixtureScrubFrames.every(s => s>=0 && (s<5 || (s>=7 && s<17)))`),
+        'no scrub request lands in the omitted source gap or tail');
+      assert.equal(await js(`${scrubber}.getAttribute('aria-valuetext')`),'00:15 / 00:15');
+      assert.equal(await js(`document.activeElement === ${scrubber}`),true);
+      await key('Home','Home',36);
+      await sought(0,'Home selects the first playable position');
+      for (let i=0; i<5; i++) {
+        await key('ArrowRight','ArrowRight',39);
+        await sought(i===4 ? 7 : i+1, 'one-second keyboard steps follow the compressed reel');
+      }
+      await key('End','End',35);
+      await sought(16.999,'End stays inside the kept footage');
+
+      await mouseDown(at(2));
+      await sought(2, 'mouse starts another gesture after keyboard use',.08);
+      await js("window.dispatchEvent(new Event('blur')); true");
+      await mouseMove(at(8)); await mouseUp(at(8));
+      await sought(2,'losing focus clears capture and ignores the stale release',.08);
+      await pointer(scrubber);
+      await sought(9.5,'an ordinary track click works after cancellation',.08);
+
+      await seekId('stage-two');
+      await sought(2,'known source time before starting playback');
+      await js("(async () => { const v=document.querySelector('video'); v.muted=true; await v.play(); return true; })()");
+      await until(() => js(`!document.querySelector('video').paused && Number(${scrubber}.getAttribute('aria-valuenow'))>2.05`),
+        'scrubber playhead follows real video playback');
+      const playingRect = await scrubGeometry();
+      const startDrag = scrubPoint(playingRect,3/15);
+      assert.equal(await js(`${scrubber}.contains(document.elementFromPoint(${startDrag.x},${startDrag.y}))`),true,
+        'the previous icon tooltip cannot cover the ruler hit area');
+      await mouseDown(startDrag);
+      await sought(3,'a drag pauses a video that was playing',.08);
+      await mouseUp(scrubPoint(playingRect,7/15));
+      await until(() => js(`!document.querySelector('video').paused && document.querySelector('video').currentTime >= 8.92`),
+        'release resumes only the previously playing video from its new position');
+      await js("document.querySelector('video').pause(); true");
+    } else {
+      const rect = await scrubGeometry();
+      const from = scrubPoint(rect,.22), to = scrubPoint(rect,.62);
+      await cdp('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+      await cdp('Input.dispatchTouchEvent',{type:'touchStart', touchPoints:[from]});
+      await sought(0,'touch down alone cannot seek while intent is unknown');
+      await cdp('Input.dispatchTouchEvent',{type:'touchMove', touchPoints:[to]});
+      await sought(11.3,'horizontal touch drag updates the compressed preview',.12);
+      await cdp('Input.dispatchTouchEvent',{type:'touchEnd', touchPoints:[]});
+      await sought(11.3,'touch release keeps a paused video paused',.12);
+      await cdp('Input.dispatchTouchEvent',{type:'touchStart', touchPoints:[from]});
+      await cdp('Input.dispatchTouchEvent',{type:'touchEnd', touchPoints:[]});
+      await sought(3.3,'touch tap still seeks directly on the ruler',.12);
+      await cdp('Emulation.setTouchEmulationEnabled',{enabled:false});
+    }
     await hoverId('near-stage-two');
     assert.match(await js(`(${tooltip}).innerText`), /Shop refresh.*Video 00:01\.9/s);
     const tipPoint = await js(`(() => {
@@ -472,10 +556,22 @@ try {
   await until(async () => (await scrollState()).top > 0, 'native vertical scroll over a non-overflowing rail');
   assert.equal((await scrollState()).left,0);
   await sought(0,'vertical scrolling a fitting rail never seeks');
+  await resetScroll(0);
+  const shortScrub = await scrubGeometry();
+  const swipe = scrubPoint(shortScrub,.5);
+  await cdp('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+  await cdp('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[swipe]});
+  for (const distance of [18,38,65]) await cdp('Input.dispatchTouchEvent',
+    {type:'touchMove',touchPoints:[{x:swipe.x,y:swipe.y-distance}]});
+  await cdp('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await cdp('Emulation.setTouchEmulationEnabled',{enabled:false});
+  await until(async () => (await scrollState()).top > 0,'vertical touch motion over the slider still scrolls the tools');
+  await sought(0,'a touch swipe that scrolls the viewport never seeks');
   console.log('PASS: trusted wheel pans 51 overflowing icons without seeking, hands off at both edges, and leaves native horizontal and fitting-rail scroll alone.');
   await cdp('Page.navigate',{url:`${jumpPath}&fileMissing=true`});
   await until(() => js(`location.search.includes('fileMissing=true') && !!(${seekStage})`),'missing media still lists markers');
   assert.ok(await js(`${allButtons}.every(b=>b.disabled)`));
+  assert.deepEqual(await js(`[${scrubber}.getAttribute('aria-disabled'),${scrubber}.tabIndex]`),['true',-1]);
   assert.equal(await noPickers(),true);
   await cdp('Page.navigate',{url:`${jumpPath}&game=generic`});
   await until(() => js(`location.search.includes('game=generic') && ${ready}`),'ordinary generic clip');
@@ -495,6 +591,9 @@ try {
   await cdp('Page.navigate',{url:empty});
   await until(() => js(`location.href===${JSON.stringify(empty)} && ${ready} && !!(${replayTimeline})`), 'empty TFT recording still has its playback controls');
   assert.equal(await js(`!(${shelf})`),true,'no saved events means no fabricated milestone controls');
+  await pointer(scrubber);
+  await sought(8.5,'a recording with zero event markers still has a working continuous scrubber',.08);
+  console.log('PASS: the independent compact ruler drags/clicks/taps through kept footage, preserves playback state, handles keyboard and lost focus, and lets vertical touch scroll through.');
   console.log('PASS: compact icons, bounded hover/focus tooltips, individual pointer/touch/keyboard seeks, true dense overflow, gap rejection, unavailable media, trim and ordinary playback.');
 
   await resize(1020,710);
