@@ -72,14 +72,14 @@ test('active progress messages do not suppress a final request reply', async () 
 });
 
 test('Settings Check can repair the current host package without exposing a separate Apply action', async () => {
-  const outcomes = ['waitingForIdle', 'standardLaunchRequired', 'hostCompatible'];
+  const outcomes = ['waitingForIdle', 'standardLaunchRequired', 'captureUnavailable', 'hostCompatible'];
   const { controller, calls, state } = harness(undefined, async () => status(outcomes.shift()));
-  for (const expected of ['waitingForIdle', 'standardLaunchRequired', 'hostCompatible']) {
+  for (const expected of ['waitingForIdle', 'standardLaunchRequired', 'captureUnavailable', 'hostCompatible']) {
     await controller.invoke('check');
     assert.equal(state(), expected);
     await controller.invoke('apply');
   }
-  assert.deepEqual(calls, ['check', 'check', 'check']);
+  assert.deepEqual(calls, ['check', 'check', 'check', 'check']);
 });
 
 test('unsupported or malformed host data is not treated as an authentic or available update', async () => {

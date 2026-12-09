@@ -933,6 +933,7 @@ public sealed class RecorderStatusSnapshot
     public double BufferDurationSeconds { get; set; }
     public double MatchElapsedSeconds { get; set; }
     public bool IsManualRecording { get; set; }
+    public bool TftAutoCaptureUnavailable { get; set; }
     public bool IsSavingReplay { get; set; }
     public string? LastError { get; set; }
     public bool FfmpegReady { get; set; }

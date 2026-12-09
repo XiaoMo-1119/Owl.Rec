@@ -2,7 +2,7 @@ import type { TftReviewToolUpdateState, TftReviewToolUpdateStatus } from '../typ
 
 const states = new Set<TftReviewToolUpdateState>([
   'idle', 'notInstalled', 'checking', 'upToDate', 'available', 'installing',
-  'restartRequired', 'hostUpdateRequired', 'hostCompatible', 'waitingForIdle', 'standardLaunchRequired', 'unavailable', 'error',
+  'restartRequired', 'hostUpdateRequired', 'hostCompatible', 'waitingForIdle', 'captureUnavailable', 'standardLaunchRequired', 'unavailable', 'error',
 ]);
 
 export function isTftReviewToolUpdateBusy(state?: TftReviewToolUpdateState) {

@@ -345,7 +345,8 @@ export interface TftLibraryTraits {
 export type TftPluginStatus = 'checking' | 'ready' | 'missing' | 'unknown' | 'updateRequired' | 'uiUnknown';
 
 export type TftReviewToolUpdateState = 'idle' | 'notInstalled' | 'checking' | 'upToDate' | 'available' | 'installing'
-  | 'restartRequired' | 'hostUpdateRequired' | 'hostCompatible' | 'waitingForIdle' | 'standardLaunchRequired' | 'unavailable' | 'error';
+  | 'restartRequired' | 'hostUpdateRequired' | 'hostCompatible' | 'waitingForIdle' | 'captureUnavailable'
+  | 'standardLaunchRequired' | 'unavailable' | 'error';
 
 export interface TftReviewToolUpdateStatus {
   state: TftReviewToolUpdateState;
@@ -424,6 +425,7 @@ export interface RecorderStatusSnapshot {
   bufferDurationSeconds: number;
   matchElapsedSeconds: number;
   isManualRecording: boolean;
+  tftAutoCaptureUnavailable?: boolean;
   isSavingReplay?: boolean;
   lastError?: string | null;
   ffmpegReady: boolean;

@@ -32,6 +32,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private readonly SqliteClipRepository _clipRepo;
     private readonly TftAugmentCatalog _tftAugmentCatalog;
     private readonly TftReviewToolUpdater _tftReviewToolUpdater;
+    private readonly Func<ActiveGameProcess?, bool> _tftHostRefreshProcessIdle;
+    private readonly Func<ITftLiveGameIntegration, ActiveGameProcess, CancellationToken, Task> _startTftLobbyObserver;
     private TftReviewToolUpdater.TrustedModule? _startupReviewToolModule;
     private Task? _tftUpdateCheckTask;
     private DateTimeOffset _nextTftReviewToolCheckUtc;
@@ -199,7 +201,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public OwlRecOrchestrator(AppPaths paths) : this(paths, null) { }
 
-    internal OwlRecOrchestrator(AppPaths paths, TftAugmentCatalog? tftAugmentCatalog, TftReviewToolUpdater? reviewToolUpdater = null)
+    internal OwlRecOrchestrator(AppPaths paths, TftAugmentCatalog? tftAugmentCatalog,
+        TftReviewToolUpdater? reviewToolUpdater = null, Func<ActiveGameProcess?, bool>? tftHostRefreshProcessIdle = null,
+        Func<ITftLiveGameIntegration, ActiveGameProcess, CancellationToken, Task>? startTftLobbyObserver = null)
     {
         _paths = paths;
         _paths.EnsureDirectories();
@@ -210,6 +214,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         _tftAugmentCatalog = tftAugmentCatalog ??
             new TftAugmentCatalog(_paths.TftAugmentCatalogPath, _paths.LegacyTftAugmentCatalogPath, _paths.TftCacheDir);
         _tftReviewToolUpdater = reviewToolUpdater ?? new TftReviewToolUpdater(_tftAugmentCatalog, AppContext.BaseDirectory);
+        _tftHostRefreshProcessIdle = tftHostRefreshProcessIdle ?? TftStandaloneLobbyEvidence.IsRefreshIdle;
+        _startTftLobbyObserver = startTftLobbyObserver ?? ((live, lobby, ct) => live.StartMonitoringAsync(
+            lobby.ProcessId, lobby.ExecutablePath ?? lobby.Profile.ExecutablePath, standaloneClient: true,
+            () => (_settings.TftRerollHotkey, _settings.TftBuyXpHotkey), ct));
         _tftReviewToolUpdater.Changed += status => TftReviewToolUpdateStatusChanged?.Invoke(status);
         _quotaCleaner = new StorageQuotaCleaner(_clipRepo);
         _ffmpegProvisioner = new FfmpegProvisioner(_paths);
@@ -314,6 +322,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             BufferDurationSeconds = _recorder.CurrentBufferedSeconds,
             MatchElapsedSeconds = matchElapsed,
             IsManualRecording = _isManualRecording,
+            TftAutoCaptureUnavailable = IsTftAutoCaptureUnavailable(),
             IsSavingReplay = Volatile.Read(ref _replayOrBookmarkPending) != 0,
             LastError = _lastError,
             FfmpegReady = _ffmpegLocation.IsReady,
@@ -2369,6 +2378,17 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             RecordingMode.FullMatch => $"僅限對局待機 · 開局自動錄影，按 {_settings.Hotkeys.SaveReplay} 存重播",
             _ => $"精華模式 · 自動偵測事件，按 {_settings.Hotkeys.SaveReplay} 存重播 / {_settings.Hotkeys.ToggleRecording} 手動錄影"
         };
+        if (IsTftAutoCaptureUnavailable())
+        {
+            var notice = _settings.Language switch
+            {
+                "en" => ("TFT automatic highlights are unavailable", "Save replays manually. For automatic highlights, check that TFT Helper is installed, enabled, and compatible in Settings."),
+                "zh-CN" => ("云顶之弈自动集锦未启用", "仍可手动保存回放。若要自动保存集锦，请到设置确认 TFT 辅助已安装、启用且版本相符。"),
+                _ => ("戰棋自動精華未啟用", "仍可手動儲存重播。若要自動儲存精華，請到設定確認 TFT 輔助已安裝、啟用且版本相符。")
+            };
+            ToastRequested?.Invoke(new ToastNotificationEvent(notice.Item1, notice.Item2, "info", Category: ToastCategory.Detection));
+            return;
+        }
         ToastRequested?.Invoke(new ToastNotificationEvent(
             $"偵測到 {game.Profile.DisplayName}", message,
             launchMode is RecordingMode.FullGame or RecordingMode.FullMatch ? "record" : "info",
@@ -2387,6 +2407,13 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     }
 
     private static bool IsTftGame(string gameId) => string.Equals(gameId, "tft", StringComparison.OrdinalIgnoreCase);
+
+    private bool IsTftAutoCaptureUnavailable() => !_isManualRecording &&
+        IsCurrentGame("tft") && _currentGame?.Profile.RecordingMode is RecordingMode.ReplayBufferAndHighlights or RecordingMode.FullMatch &&
+        _activeIntegration is not ITftLiveGameIntegration;
+
+    private bool NeedsInstalledTftLobbyObserver() => IsTftAutoCaptureUnavailable() &&
+        _settings.TftAugmentReviewEnabled && TftAugmentCatalogInstalled;
     private bool SupportsRuntimeAutoEvents(GameProfile profile) => GameProfile.SupportsAutoEvents(profile) &&
         (!IsTftGame(profile.GameId) || TftLiveFeaturesEnabled);
     private bool SupportsRuntimeMatchBoundaries(GameProfile profile) => GameProfile.SupportsMatchBoundaries(profile) &&
@@ -4162,7 +4189,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public Task<TftReviewToolUpdateStatus> CheckTftReviewToolUpdateAsync()
     {
         var shutdown = _tickCts?.Token ?? CancellationToken.None;
-        if (!TftPluginFeaturesAvailable) return RefreshInstalledTftPluginAsync(shutdown);
+        if (!TftPluginFeaturesAvailable || NeedsInstalledTftLobbyObserver()) return RefreshInstalledTftPluginAsync(shutdown);
         // No production signer is provisioned in ordinary builds. A verified
         // working Helper is still compatible; don't claim we queried that feed.
         return _tftReviewToolUpdater.CanCheckAutomatically ? _tftReviewToolUpdater.CheckAsync(shutdown) :
@@ -4187,8 +4214,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private void StartInstalledTftPluginRefresh(CancellationToken shutdown)
     {
-        if (TftPluginFeaturesAvailable || !TftHostRefreshIsIdle() || !_tftAugmentCatalog.ShouldRefreshInstalledModule)
-            return;
+        if (TftPluginFeaturesAvailable ? !NeedsInstalledTftLobbyObserver() : !_tftAugmentCatalog.ShouldRefreshInstalledModule) return;
         lock (_tftPluginRefreshSync)
         {
             if (_tftPluginRefreshTask is { IsCompleted: false } || DateTimeOffset.UtcNow < _nextTftPluginRefreshUtc) return;
@@ -4196,8 +4222,16 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
-    private bool TftHostRefreshIsIdle() => _currentGame is null && !IsTftReviewPausedByActiveMatch &&
-        Volatile.Read(ref _replayOrBookmarkPending) == 0;
+    private bool TryGetTftHostRefreshScope(out ActiveGameProcess? game)
+    {
+        game = _currentGame;
+        if (IsTftReviewPausedByActiveMatch || Volatile.Read(ref _replayOrBookmarkPending) != 0 ||
+            _pendingModePromptGame is not null) return false;
+        if (_gameDetector.CurrentGame is { } detected && detected.ProcessId != game?.ProcessId) return false;
+        if (game is not null && (!_settings.TftAugmentReviewEnabled || !IsTftGame(game.Profile.GameId) ||
+            !game.ProcessName.Equals(TftStandaloneLobbyEvidence.ProcessName, StringComparison.OrdinalIgnoreCase))) return false;
+        return _tftHostRefreshProcessIdle(game);
+    }
 
     internal Task<TftReviewToolUpdateStatus> RefreshInstalledTftPluginAsync(CancellationToken shutdown)
     {
@@ -4214,9 +4248,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         try
         {
             if (!TftAugmentCatalogInstalled) return _tftReviewToolUpdater.ReportHostStatus("notInstalled");
-            if (TftPluginFeaturesAvailable) return _tftReviewToolUpdater.ReportHostStatus("hostCompatible");
-            if (!TftHostRefreshIsIdle()) return _tftReviewToolUpdater.ReportHostStatus("waitingForIdle");
-            if (_tftAugmentCatalog.ShouldRefreshInstalledModule)
+            var packageAvailable = TftPluginFeaturesAvailable;
+            if (packageAvailable && !NeedsInstalledTftLobbyObserver())
+                return _tftReviewToolUpdater.ReportHostStatus("hostCompatible");
+            if (!TryGetTftHostRefreshScope(out _)) return _tftReviewToolUpdater.ReportHostStatus("waitingForIdle");
+            if (!packageAvailable && _tftAugmentCatalog.ShouldRefreshInstalledModule)
             {
                 _tftReviewToolUpdater.ReportHostStatus("checking");
                 if (!await _tftAugmentCatalog.RefreshInstalledModuleAsync(shutdown))
@@ -4228,9 +4264,18 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             await _opGate.WaitAsync(shutdown);
             try
             {
-                if (!TftHostRefreshIsIdle() || !await _tftPackageGate.WaitAsync(0, shutdown))
+                if (!await _tftPackageGate.WaitAsync(0, shutdown))
                     return _tftReviewToolUpdater.ReportHostStatus("waitingForIdle");
-                try { ActivateInstalledTftPlugin(); }
+                try
+                {
+                    // The game may have entered or left a match during the file download.
+                    if (!TryGetTftHostRefreshScope(out var lobby))
+                        return _tftReviewToolUpdater.ReportHostStatus("waitingForIdle");
+                    ActivateInstalledTftPlugin();
+                    if (lobby is not null && TftPluginFeaturesAvailable && NeedsInstalledTftLobbyObserver() &&
+                        !await AttachRefreshedTftLobbyObserverAsync(lobby, shutdown))
+                        return _tftReviewToolUpdater.ReportHostStatus("captureUnavailable");
+                }
                 finally { _tftPackageGate.Release(); }
             }
             finally { _opGate.Release(); }
@@ -4242,6 +4287,35 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         {
             Debug.WriteLine($"Couldn't activate refreshed TFT Helper: {ex.Message}");
             return _tftReviewToolUpdater.ReportHostStatus("error");
+        }
+    }
+
+    private async Task<bool> AttachRefreshedTftLobbyObserverAsync(ActiveGameProcess lobby, CancellationToken shutdown)
+    {
+        var previous = _activeIntegration;
+        if (!_ffmpegLocation.IsReady || !TftLiveFeaturesEnabled || previous is not (null or GenericGameIntegration) ||
+            _tftIntegration is not null || TftAugmentPluginLoader.TryCreateLiveIntegration(LoadVerifiedTftAnalyzer()) is not { } live)
+            return false;
+
+        // The compatibility repair must not restart the replay buffer or discard
+        // the manually saved clips. Replace only the inert game's observer.
+        AttachIntegration(live);
+        try
+        {
+            await _startTftLobbyObserver(live, lobby, shutdown);
+            if (previous is not null) DetachIntegration(previous);
+            _tftIntegration = live;
+            _activeIntegration = live;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            DetachIntegration(live);
+            try { await live.DisposeAsync(); }
+            catch (Exception cleanup) { Debug.WriteLine(cleanup); }
+            if (shutdown.IsCancellationRequested) throw;
+            Debug.WriteLine($"TFT automatic capture observer is not yet available: {ex.Message}");
+            return false;
         }
     }
 
