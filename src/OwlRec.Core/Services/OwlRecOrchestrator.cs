@@ -2533,6 +2533,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         integration.MatchStarted += OnMatchStarted;
         integration.MatchEnded += OnMatchEnded;
         integration.GameEventDetected += OnGameEventDetected;
+        if (integration is TeamfightTacticsIntegration tft)
+            tft.StandaloneFinalBoardAvailable += OnTftStandaloneFinalBoardAvailable;
     }
 
     private void DetachIntegration(IGameIntegration integration)
@@ -2540,6 +2542,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         integration.MatchStarted -= OnMatchStarted;
         integration.MatchEnded -= OnMatchEnded;
         integration.GameEventDetected -= OnGameEventDetected;
+        if (integration is TeamfightTacticsIntegration tft)
+            tft.StandaloneFinalBoardAvailable -= OnTftStandaloneFinalBoardAvailable;
     }
 
     private static bool UsesRiotMatchBuffer(string gameId) =>
@@ -2828,6 +2832,30 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         {
             Debug.WriteLine("Private TFT match link could not be saved; media recording was kept.");
         }
+    }
+
+    private async void OnTftStandaloneFinalBoardAvailable(TeamfightTacticsIntegration source, TftLateFinalBoard evidence)
+    {
+        await _opGate.WaitAsync();
+        try
+        {
+            if (!ReferenceEquals(_activeIntegration, source) || !IsCurrentGame("tft") ||
+                !TftLiveFeaturesEnabled || !source.HasCaptureExtras) return;
+            var candidates = _tftLocalMatchCapture.TakeLateBoard(evidence);
+            foreach (var id in await _clipRepo.SaveLateTftFinalBoardAsync(candidates, evidence))
+            {
+                if (await _clipRepo.GetClipByIdAsync(id) is not { } clip) continue;
+                ClipUpdated?.Invoke(clip);
+                // INSERT OR IGNORE preserves an analysis that already has OCR evidence.
+                // Existing reviews can now re-match from this board without scanning the video.
+                await QueueTftAugmentReviewAsync(clip);
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Late TFT final board could not be saved: {ex.GetType().Name}");
+        }
+        finally { _opGate.Release(); }
     }
 
     private async Task FinalizeMatchAsync(MatchResultInfo result, bool keepBufferRunning)
@@ -4345,6 +4373,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             var clip = await _clipRepo.GetClipByIdAsync(id, ct);
             if (clip is null || clip.DeletedAtUtc.HasValue) return;
             TftAugmentReview result;
+            var finalBoard = clip.Metadata?.TftFinalBoard;
             try
             {
                 var initialProgress = new TftAugmentReviewProgress(id, "Preparing", 2);
@@ -4387,7 +4416,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
                     var explicitlyReanalyzed = _pendingTftReviewScopes.TryGetValue(id, out var pending);
                     var (scope, existingReview) = explicitlyReanalyzed ? pending : (TftReviewScope.All, null);
-                    var finalBoard = clip.Metadata?.TftFinalBoard;
                     var anchor = HostTraitEvidence.FinalBoardAnchor(clip);
 
                     void PublishPartial(TftAugmentReview partial)
@@ -4447,6 +4475,13 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
                     catalogs = await GetCatalogsAsync();
 
+                    // The saved clip may receive its verified board while video OCR is running.
+                    // Use it for composition without restarting that OCR or replacing its traits.
+                    if (finalBoard is null && composition is not null && clip.Metadata?.MatchStartedAtUtc is { } start &&
+                        await _clipRepo.GetClipByIdAsync(id, ct) is { DeletedAtUtc: null, Metadata: { } latest } &&
+                        latest.MatchStartedAtUtc == start)
+                        finalBoard = latest.TftFinalBoard;
+
                     result = composition is null ? HostTraitEvidence.RemoveLegacyEstimates(result)
                         : TftCompSources.WithCatalogRefresh(composition.Analyze(result, catalogs, traits, champions,
                             anchor, finalBoard), catalogs);
@@ -4462,7 +4497,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             await _clipRepo.SaveTftAugmentReviewAsync(id, result, ct);
             _pendingTftReviewScopes.TryRemove(id, out _);
             _inProgressTftReviews.TryRemove(id, out _);
-            PrewarmTftReview(result, result.State == "Ready" ? clip.Metadata?.TftFinalBoard : null);
+            PrewarmTftReview(result, result.State == "Ready" ? finalBoard : null);
             _nextTftReviewCheckUtc = DateTimeOffset.MinValue;
             TftAugmentReviewUpdated?.Invoke(id);
         }

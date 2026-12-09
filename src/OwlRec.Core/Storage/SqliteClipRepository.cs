@@ -319,6 +319,60 @@ public sealed class SqliteClipRepository
         await tx.CommitAsync(ct);
     }
 
+    internal async Task<IReadOnlyList<string>> SaveLateTftFinalBoardAsync(IReadOnlyList<string> clipIds, TftLateFinalBoard evidence,
+        CancellationToken ct = default)
+    {
+        if (clipIds.Count == 0 || evidence.Board.Units.Count == 0 ||
+            evidence.Link is not { GameId: > 0, QueueId: > 0, Platform: null, ConfirmedFromStats: true } link ||
+            link.SetNumber is <= 0)
+            return [];
+
+        await using var conn = OpenConnection();
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+        await using var update = conn.CreateCommand();
+        update.Transaction = tx;
+        update.CommandText = """
+            UPDATE clips AS c SET metadata_json = json_set(metadata_json, '$.tftFinalBoard', json($board))
+            WHERE c.id = $id AND c.game_id = 'tft' AND c.deleted_at_utc IS NULL
+              AND c.clip_type IN ('AutoHighlight', 'FullMatch', 'ManualReplay')
+              AND json_extract(metadata_json, '$.matchStartedAtUtc') = $start
+              AND coalesce(json_array_length(metadata_json, '$.tftFinalBoard.units'), 0) = 0
+              AND NOT EXISTS (SELECT 1 FROM tft_local_match_links AS m WHERE m.clip_id = c.id
+                  AND (m.riot_game_id <> $game OR m.queue_id <> $queue
+                       OR ($set IS NOT NULL AND m.set_number IS NOT NULL AND m.set_number <> $set)));
+            """;
+        update.Parameters.AddWithValue("$start", JsonSerializer.Serialize(evidence.StartedAtUtc, OwlJsonOptions.Default).Trim('"'));
+        update.Parameters.AddWithValue("$board", JsonSerializer.Serialize(evidence.Board, OwlJsonOptions.Default));
+        update.Parameters.AddWithValue("$game", link.GameId);
+        update.Parameters.AddWithValue("$queue", link.QueueId);
+        update.Parameters.AddWithValue("$set", (object?)link.SetNumber ?? DBNull.Value);
+        var updateId = update.Parameters.Add("$id", SqliteType.Text);
+
+        await using var confirm = conn.CreateCommand();
+        confirm.Transaction = tx;
+        confirm.CommandText = """
+            INSERT INTO tft_local_match_links (clip_id, riot_game_id, queue_id, set_number, confirmed_from_stats)
+            VALUES ($id, $game, $queue, $set, 1)
+            ON CONFLICT(clip_id) DO UPDATE SET confirmed_from_stats = 1,
+                set_number = coalesce(tft_local_match_links.set_number, excluded.set_number);
+            """;
+        confirm.Parameters.AddWithValue("$game", link.GameId);
+        confirm.Parameters.AddWithValue("$queue", link.QueueId);
+        confirm.Parameters.AddWithValue("$set", (object?)link.SetNumber ?? DBNull.Value);
+        var confirmId = confirm.Parameters.Add("$id", SqliteType.Text);
+        var updated = new List<string>();
+        foreach (var id in clipIds)
+        {
+            updateId.Value = id;
+            if (await update.ExecuteNonQueryAsync(ct) == 0) continue;
+            confirmId.Value = id;
+            await confirm.ExecuteNonQueryAsync(ct);
+            updated.Add(id);
+        }
+        await tx.CommitAsync(ct);
+        return updated;
+    }
+
     internal async Task<TftLocalMatchLink?> GetTftLocalMatchLinkAsync(string clipId, CancellationToken ct = default,
         bool includeProvisional = false)
     {

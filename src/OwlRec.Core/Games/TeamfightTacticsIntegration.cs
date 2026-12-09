@@ -768,7 +768,12 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
     private const string Endpoint = "https://127.0.0.1:2999/liveclientdata/allgamedata";
     private const string StandaloneTeamBuilderResource = "for resource 'teambuilder/v1/tbdGameDtoV1/tft' service 'teambuilder' payload '";
     private enum StandaloneBoundary { None, EnteredMatch, LeftMatch }
-    private sealed record StandaloneMatchIdentity(long GameId, int QueueId, string Puuid, bool HasExplicitLocalSlot);
+    private sealed record StandaloneMatchIdentity(long GameId, int QueueId, string Puuid, bool HasExplicitLocalSlot,
+        DateTimeOffset? LoggedAtUtc);
+    private sealed record CompletedStandaloneMatch(StandaloneMatchIdentity Identity, DateTimeOffset StartedAtUtc,
+        DateTimeOffset EndedAtUtc, ITftCaptureExtras Extras);
+    // Standalone TFT may continue spectating for several minutes after a local elimination.
+    private static readonly TimeSpan LateStandaloneBoardWindow = TimeSpan.FromMinutes(12);
 
     private static readonly IReadOnlyList<NormalizedRect> HudRegions =
     [
@@ -798,6 +803,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
     private bool _inStandaloneMatch;
     private StandaloneMatchIdentity? _queuedStandaloneMatch;
     private StandaloneMatchIdentity? _activeStandaloneMatch;
+    private CompletedStandaloneMatch? _completedStandaloneMatch;
     private TftLocalMatchObservation? _confirmedStandaloneLink;
     private TftLocalMatchObservation? _provisionalStandaloneLink;
     private (long GameId, int QueueId, DateTimeOffset TimestampUtc)? _standaloneEntryEvidence;
@@ -887,6 +893,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
     public event Action<MatchInfo>? MatchStarted;
     public event Action<MatchResultInfo>? MatchEnded;
     public event Action<DetectedGameEvent>? GameEventDetected;
+    internal event Action<TeamfightTacticsIntegration, TftLateFinalBoard>? StandaloneFinalBoardAvailable;
 
     public Task StartMonitoringAsync(int processId, CancellationToken ct = default) =>
         StartMonitoringAsync(processId, executablePath: null, standaloneClient: false, ct);
@@ -968,6 +975,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
             _ocr.ReleaseCaptureResources();
             if (_matchStartUtc.HasValue)
                 CompleteMatch(_pendingEnd ?? BuildExitResult(DateTimeOffset.UtcNow));
+            _completedStandaloneMatch = null;
         }
     }
 
@@ -1111,6 +1119,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
         {
             case StandaloneBoundary.EnteredMatch when !_inStandaloneMatch:
                 _inStandaloneMatch = true;
+                _completedStandaloneMatch = null;
                 _activeStandaloneMatch = _queuedStandaloneMatch;
                 _queuedStandaloneMatch = null;
                 _confirmedStandaloneLink = null;
@@ -1135,7 +1144,6 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
                 break;
             case StandaloneBoundary.LeftMatch when _inStandaloneMatch:
                 _inStandaloneMatch = false;
-                _activeStandaloneMatch = null;
                 if (_matchStartUtc.HasValue)
                 {
                     var endedAt = ReadStandaloneLogTime(line) is { } loggedEnd && loggedEnd <= now ? loggedEnd : now;
@@ -1146,6 +1154,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
                         "對局結束", endedAt, result.Metadata, result.GameTimeSeconds));
                     CompleteMatch(result);
                 }
+                _activeStandaloneMatch = null;
                 break;
         }
     }
@@ -1183,7 +1192,8 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
                 if (RiotLocalClient.Integer(player, "cellId") == localCell &&
                     RiotLocalClient.Text(player, "puuid") is { Length: > 0 } puuid)
                     return new StandaloneMatchIdentity(gameId, queueId, puuid, spectating == JsonValueKind.False && localCell >= 0 &&
-                        team.EnumerateArray().Count(member => RiotLocalClient.Integer(member, "cellId") == localCell) == 1);
+                        team.EnumerateArray().Count(member => RiotLocalClient.Integer(member, "cellId") == localCell) == 1,
+                        ReadStandaloneLogTime(line));
             }
         }
         catch (JsonException) { }
@@ -1191,19 +1201,28 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
         return null;
     }
 
-    private async Task ReadStandaloneStatsAsync(string path, CancellationToken ct)
+    internal async Task ReadStandaloneStatsAsync(string path, CancellationToken ct)
     {
-        if (_activeStandaloneMatch is null || _matchStartUtc is not { } startedAt) return;
+        var now = DateTimeOffset.UtcNow;
+        if (_completedStandaloneMatch is { } completed &&
+            (now - completed.EndedAtUtc > LateStandaloneBoardWindow || !ReferenceEquals(completed.Extras, GetCaptureExtras())))
+            _completedStandaloneMatch = null;
+        var startedAt = _activeStandaloneMatch is not null && _matchStartUtc is { } activeStart
+            ? activeStart
+            : _completedStandaloneMatch?.EndedAtUtc;
+        if (startedAt is null) return;
 
         try
         {
             var lastWriteUtc = File.GetLastWriteTimeUtc(path);
-            if (lastWriteUtc <= _lastStandaloneStatsWriteUtc || lastWriteUtc < startedAt.UtcDateTime) return;
+            if (lastWriteUtc <= _lastStandaloneStatsWriteUtc || lastWriteUtc < startedAt.Value.UtcDateTime) return;
 
             using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete, bufferSize: 4096, useAsync: true));
             var json = await reader.ReadToEndAsync(ct);
-            var now = DateTimeOffset.UtcNow;
+            // The game writes the file in place. Don't attribute a changing snapshot to the older timestamp.
+            if (File.GetLastWriteTimeUtc(path) != lastWriteUtc) return;
+            now = DateTimeOffset.UtcNow;
             var observedAt = new DateTimeOffset(lastWriteUtc, TimeSpan.Zero);
             if (ProcessStandaloneStatsSnapshot(json, observedAt < now ? observedAt : now))
                 _lastStandaloneStatsWriteUtc = lastWriteUtc;
@@ -1214,7 +1233,13 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
 
     internal bool ProcessStandaloneStatsSnapshot(string json, DateTimeOffset timestampUtc)
     {
-        if (_activeStandaloneMatch is not { } match || _matchStartUtc is not { } startedAt || timestampUtc < startedAt)
+        var completed = _matchStartUtc is null ? _completedStandaloneMatch : null;
+        var match = completed?.Identity ?? _activeStandaloneMatch;
+        var startedAt = completed?.StartedAtUtc ?? _matchStartUtc;
+        if (match is null || startedAt is null || timestampUtc < startedAt ||
+            completed is not null && (timestampUtc < completed.EndedAtUtc ||
+                timestampUtc - completed.EndedAtUtc > LateStandaloneBoardWindow ||
+                !ReferenceEquals(completed.Extras, GetCaptureExtras())))
             return false;
 
         try
@@ -1225,7 +1250,8 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
                 RiotLocalClient.Integer(root, "queueId") is not { } knownQueue || knownQueue <= 0) return true;
             if (gameId != match.GameId || knownQueue != match.QueueId)
             {
-                _provisionalStandaloneLink = null; // Fresh local stats disagree; don't preserve the log-only suggestion.
+                if (completed is null)
+                    _provisionalStandaloneLink = null; // Fresh local stats disagree with the log-only suggestion.
                 return true;
             }
 
@@ -1233,14 +1259,16 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
             var roster = RiotLocalClient.Property(stats, "players");
             if (roster.ValueKind != JsonValueKind.Array) return true;
 
-            foreach (var player in roster.EnumerateArray())
+            bool IsLocalPlayer(JsonElement player) =>
+                string.Equals(RiotLocalClient.Text(player, "PUUID"), match.Puuid, StringComparison.OrdinalIgnoreCase);
+            if (roster.EnumerateArray().Count(IsLocalPlayer) == 1)
             {
-                if (!string.Equals(RiotLocalClient.Text(player, "PUUID"), match.Puuid, StringComparison.OrdinalIgnoreCase)) continue;
+                var player = roster.EnumerateArray().First(IsLocalPlayer);
                 // Same live capture: the fresh local result independently confirmed both
                 // numbers and the same local slot. The transient PUUID never leaves here.
                 var setCoreName = RiotLocalClient.Text(stats, "setCoreName");
-                if (GetCaptureExtras() is not null)
-                    _confirmedStandaloneLink = new TftLocalMatchObservation(startedAt, gameId, match.QueueId,
+                if (completed is null && GetCaptureExtras() is not null)
+                    _confirmedStandaloneLink = new TftLocalMatchObservation(startedAt.Value, gameId, match.QueueId,
                         ReadOptional(extras => extras.ReadSetNumber(setCoreName)));
                 if (RiotLocalClient.Integer(player, "partnerGroupId") is > 0 ||
                     RiotLocalClient.Integer(player, "ffaStanding") is not { } rank || rank is < 1 or > 8 ||
@@ -1252,13 +1280,21 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
                         string.Equals(RiotLocalClient.Text(other, "PUUID"), match.Puuid, StringComparison.OrdinalIgnoreCase) ||
                         RiotLocalClient.Number(other, "health") is <= 0)
                     : health <= 0;
-                if (placementIsFinal)
-                    EmitDetectedEvent(TftEventParser.CreatePlacementEvent(rank, timestampUtc),
-                        ReadOptional(extras => extras.ReadFinalBoard(player, setCoreName)));
+                if (!placementIsFinal) return true;
+                var board = ReadOptional(extras => extras.ReadFinalBoard(player, setCoreName));
+                if (completed is null)
+                    EmitDetectedEvent(TftEventParser.CreatePlacementEvent(rank, timestampUtc), board);
+                else if (board is { Units.Count: > 0 } && ReferenceEquals(completed.Extras, GetCaptureExtras()))
+                {
+                    _completedStandaloneMatch = null;
+                    var link = new TftLocalMatchLink(gameId, knownQueue, null, board.SetNumber);
+                    StandaloneFinalBoardAvailable?.Invoke(this,
+                        new TftLateFinalBoard(completed.StartedAtUtc, completed.EndedAtUtc, board, link));
+                }
                 return true;
             }
 
-            if (roster.GetArrayLength() > 0 && roster.EnumerateArray().All(player =>
+            if (completed is null && roster.GetArrayLength() > 0 && roster.EnumerateArray().All(player =>
                     RiotLocalClient.Text(player, "PUUID") is { Length: > 0 }))
                 _provisionalStandaloneLink = null;
             return true;
@@ -1446,8 +1482,17 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
         EmitPendingPhaseMarker(_augmentMarker);
         _carouselMarker.Reset();
         _augmentMarker.Reset();
-        if (GetCaptureExtras() is not null && (_confirmedStandaloneLink ?? _provisionalStandaloneLink) is { } link)
-            end = end with { TftLocalMatch = link };
+        if (GetCaptureExtras() is { } extras)
+        {
+            if ((_confirmedStandaloneLink ?? _provisionalStandaloneLink) is { } link)
+                end = end with { TftLocalMatch = link };
+            // HUD or the result screen may end capture before the official write.
+            // Retain only the immediately preceding, explicitly identified local match.
+            if (end.Metadata?.TftFinalBoard is null && _matchStartUtc is { } start && end.TimestampUtc > start &&
+                _activeStandaloneMatch is { HasExplicitLocalSlot: true, LoggedAtUtc: { } logged } match &&
+                logged <= start && start - logged <= TimeSpan.FromMinutes(2))
+                _completedStandaloneMatch = new(match, start, end.TimestampUtc, extras);
+        }
         _confirmedStandaloneLink = null;
         _provisionalStandaloneLink = null;
         _matchStartUtc = null;
