@@ -1,5 +1,5 @@
 {
-  "version": "2.10.9",
+  "version": "2.10.10",
   "baseUrl": "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/payload/",
   "files": [
     {
@@ -214,23 +214,23 @@
     },
     {
       "path": "OwlRec.Core.dll",
-      "size": 1253376,
-      "sha256": "8E72B5BD26616B635633162FADCC578FA6962A25D76426085996270732F52C18"
+      "size": 1256960,
+      "sha256": "CA7E79EB0CEE5ADACE8E5638B5EB9ED998DBC9C90E0635C005A13B0F52CCED2C"
     },
     {
       "path": "OwlRec.deps.json",
-      "size": 51274,
-      "sha256": "80E94F931D3F677B8350235B757F554890ADFF16B02D0278393921BCB2D1347A"
+      "size": 51276,
+      "sha256": "98B3108472FBBB759BA0458C6C07A02F28D2AE5F9A191429A425A7B11822C486"
     },
     {
       "path": "OwlRec.dll",
       "size": 394752,
-      "sha256": "12DBB019C44B2ECB846674A06DFDF1E732B12C7FEE653C3ED0E0633072133352"
+      "sha256": "F1EE0BAA8852AB1F02B142448301D1B8CEC29EB7AF0A94BCAB297FC28713CC59"
     },
     {
       "path": "OwlRec.exe",
       "size": 224768,
-      "sha256": "F90148ED8E5A58AB8A6DDD68F4C6DD943869EB424AE8FE024B186ACD31FCBB96"
+      "sha256": "CC3DCA3F3F928E9C647FEBFE3008C47BC7B216395279E59B6B6787842C8F0986"
     },
     {
       "path": "OwlRec.runtimeconfig.json",
@@ -1285,7 +1285,7 @@
     {
       "path": "tft-helper.sha256",
       "size": 65,
-      "sha256": "4EE52E9002CAA5C3937B116BD1322243D419EC4F233E8AA1307FDE6C306E6906"
+      "sha256": "84E0B5FE34D062936D2C0792F76F5F1EC368C85FF76A2E48286D6674E95FF7AE"
     },
     {
       "path": "UIAutomationClient.dll",
@@ -1375,7 +1375,7 @@
     {
       "path": "wwwroot/index.html",
       "size": 1012,
-      "sha256": "7619758F13C96D2F13714F2C82C4965F812DD5624C5C2B2CEDD85FCAABCB6AEB"
+      "sha256": "8A1AD7549EE5422D800D3847A629575F1265ABD38B18B37C1F3609F7F42A36C7"
     },
     {
       "path": "wwwroot/owlrec-logo.png",
@@ -1384,18 +1384,18 @@
     },
     {
       "path": "wwwroot/tft-ui-manifest.json",
-      "size": 531,
-      "sha256": "D28718438C4F6E699A1CC89264C1318866331A5DF08805127839D107CFB7C500"
+      "size": 532,
+      "sha256": "33BFC5CA4034777DACCED1E07DF1AB212C7E7FEA241B9CECBF1BF09BE8E9EDB6"
     },
     {
-      "path": "wwwroot/assets/dices-6eZeWb-B.js",
+      "path": "wwwroot/assets/dices-BIW381a6.js",
       "size": 1284,
-      "sha256": "B088FF0DA30AA94B4DB595657777E7F02F24A70896DF2C06AD52587E5499B68B"
+      "sha256": "3A28CF430F8B43DBD27E065318C447D8517CD590C7CCB1332249DBFABFFC225E"
     },
     {
-      "path": "wwwroot/assets/index-BCDHOfQl.js",
-      "size": 715378,
-      "sha256": "2846532CEDB5AC9DB1D26070784376EBF7D6BD2E3998990AA65416BBA2686468"
+      "path": "wwwroot/assets/index-CuixEV1l.js",
+      "size": 715827,
+      "sha256": "C99567F67EDCAD379530A0B441F38141873BB3D2B4F2F9FCFDC07340CD959A31"
     },
     {
       "path": "wwwroot/assets/index-Cy5aqf6b.css",
