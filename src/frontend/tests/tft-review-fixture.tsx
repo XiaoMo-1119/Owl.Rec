@@ -185,6 +185,28 @@ if (luckFixture === 'shopProofOld' || luckFixture === 'shopProofNew') {
   };
 }
 
+if (params.get('shopSlots') === 'ready') {
+  const slot = (number: number, name: string, id: string, cost: number, purchased = false) =>
+    ({ slot: number, name, cost, purchased, imageFile: id + '.png' });
+  const kenn = slot(1, '凱能', 'DA_Kennen19', 1);
+  const varus = slot(2, '法洛士', 'DA_Varus19', 1);
+  const gragas = slot(3, '古拉格斯', 'DA_Gragas19', 2, true);
+  const qiyana = slot(4, '姬亞娜', 'DA_Qiyana19', 2);
+  const amumu = slot(5, '阿姆姆', 'DA_Amumu19', 3);
+  review.shopRounds = [{
+    stage: '2-2', offsetSeconds: 2, level: 4, startGold: 5, endGold: 6,
+    rollCount: 3, rollGoldSpent: 4, totalGoldSpent: 4, isRollDown: false, starHits: [],
+    snapshots: [
+      { offsetSeconds: 2, rollIndex: 0, isFreeRoll: false, gold: 5, cards: [amumu, kenn, qiyana, gragas, varus] },
+      { offsetSeconds: 6, rollIndex: 1, isFreeRoll: true, gold: 5, cards: [amumu, varus, kenn, qiyana] },
+      { offsetSeconds: 9, rollIndex: 2, isFreeRoll: false, gold: 3, cards: [
+        kenn, { ...varus, slot: 1 }, gragas, qiyana, amumu, { ...kenn, slot: 0 }, { ...varus, slot: 6 },
+      ] },
+      { offsetSeconds: 12, rollIndex: 3, isFreeRoll: false, gold: 1, cards: [] },
+    ],
+  }];
+}
+
 let webViewListener: ((event: { data: unknown }) => void) | undefined;
 const fixturePush = (event: string, payload: unknown) => webViewListener?.({ data: { event, payload } });
 const fixtureProgress = (percent: number) => ({ clipId: clip.id, phase: 'AnalyzingTraits', percent, completedRounds: 3, totalRounds: 4 });

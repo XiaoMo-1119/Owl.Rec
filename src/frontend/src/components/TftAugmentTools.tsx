@@ -618,19 +618,6 @@ function shopCostBorder(cost: number): string {
   }
 }
 
-function shopCostFooterBar(cost: number): string {
-  switch (cost) {
-    case 1: return 'bg-[#2C3340] border-t border-[#8B95A5]/45';
-    case 2: return 'bg-[#12402C] border-t border-[#23B26D]/50';
-    case 3: return 'bg-[#133960] border-t border-[#2D9BF0]/55';
-    case 4: return 'bg-[#46185B] border-t border-[#C444E8]/55';
-    case 5:
-    case 6:
-    case 7: return 'bg-[#5B4111] border-t border-[#F5B942]/60';
-    default: return 'bg-black/45 border-t border-white/10';
-  }
-}
-
 function shopCostText(cost: number): string {
   switch (cost) {
     case 1: return 'text-slate-200';
@@ -685,170 +672,71 @@ function ChampionPortrait({
   );
 }
 
-function ChampionPortraitCard({
-  card,
-  mediaServerBaseUrl,
-  compact,
-}: {
-  card: TftShopCard;
-  mediaServerBaseUrl: string;
-  compact?: boolean;
-}) {
-  const { t } = useI18n();
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const src =
-    card.imageFile && mediaServerBaseUrl
-      ? `${mediaServerBaseUrl}/tft-champion-icon/${encodeURIComponent(card.imageFile)}`
-      : null;
-
-  if (compact) {
-    return (
-      <div
-        className={`relative min-w-0 flex items-center gap-1.5 rounded-md border px-1.5 py-1 transition-colors ${shopCostBorder(card.cost)} ${
-          card.purchased ? 'ring-1 ring-[#F5D08A]/85' : ''
-        }`}
-        title={card.purchased ? `${card.name} (${t('tftShop.boughtTag')})` : card.name}
-      >
-        <ChampionPortrait
-          name={card.name}
-          imageFile={card.imageFile}
-          cost={card.cost}
-          mediaServerBaseUrl={mediaServerBaseUrl}
-          size={24}
-        />
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-semibold text-white text-[10px]">
-            {card.name}
-          </div>
-          <div className="flex items-center gap-1">
-            {card.cost > 0 && (
-              <span className={`font-mono-stats text-[9px] font-semibold ${shopCostText(card.cost)}`}>
-                {card.cost}g
-              </span>
-            )}
-            {card.purchased && (
-              <span className="inline-flex items-center gap-0.5 rounded bg-[#F5D08A]/25 px-1 text-[8px] font-bold text-[#F5D08A]">
-                <Check className="h-2 w-2" />
-                {t('tftShop.boughtTag')}
-              </span>
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // Native TFT-style vertical shop card (portrait on top, cost-colored frame, name + cost bar below)
-  return (
-    <div
-      className={`group relative min-w-0 flex flex-col overflow-hidden rounded-lg border-2 transition-all ${shopCostBorder(card.cost)} ${
-        card.purchased ? 'ring-2 ring-[#F5D08A]/90 shadow-[0_0_12px_rgba(245,208,138,0.22)]' : ''
-      }`}
-      title={card.purchased ? `${card.name} (${t('tftShop.boughtTag')})` : card.name}
-    >
-      <div className="relative h-[86px] w-full shrink-0 overflow-hidden bg-black/35 flex items-center justify-center">
-        {src && failedSrc !== src ? (
-          <img
-            src={src}
-            alt={card.name}
-            decoding="async"
-            onError={() => setFailedSrc(src)}
-            className="block h-full w-full object-cover object-[50%_22%] transition-transform duration-200 group-hover:scale-105"
-          />
-        ) : (
-          <div className="flex flex-col items-center justify-center gap-0.5">
-            <span className={`text-2xl font-extrabold tracking-tight opacity-85 ${shopCostText(card.cost)}`}>
-              {card.name.slice(0, 2)}
-            </span>
-          </div>
-        )}
-
-        {card.purchased && (
-          <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 rounded bg-[#0B0E17]/85 border border-[#F5D08A]/70 px-1.5 py-0.5 text-[9px] font-bold text-[#F5D08A] shadow">
-            <Check className="h-2.5 w-2.5" />
-            {t('tftShop.boughtTag')}
-          </span>
-        )}
-      </div>
-
-      <div className={`flex items-center justify-between gap-1.5 px-2 py-1.5 ${shopCostFooterBar(card.cost)}`}>
-        <span className="truncate text-[11px] font-bold text-white drop-shadow-sm">
-          {card.name}
-        </span>
-        {card.cost > 0 && (
-          <span className={`inline-flex shrink-0 items-center gap-0.5 font-mono-stats text-[11px] font-bold ${shopCostText(card.cost)}`}>
-            <Coins className="h-3 w-3 opacity-90" />
-            {card.cost}
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function ShopCardsRow({
   cards,
-  keyPrefix,
   mediaServerBaseUrl,
-  compact,
 }: {
   cards: TftShopCard[];
-  keyPrefix: string;
   mediaServerBaseUrl: string;
-  compact?: boolean;
 }) {
   const { t } = useI18n();
-  if (cards.length === 0) {
-    return <span className="text-[10px] text-[#686B6E]">{t('tftShop.noCards')}</span>;
-  }
-
-  if (compact) {
-    return (
-      <div className="grid grid-cols-2 gap-1.5">
-        {cards.map((card, idx) => (
-          <ChampionPortraitCard
-            key={`${keyPrefix}-${card.slot}-${idx}-${card.name}`}
-            card={card}
-            mediaServerBaseUrl={mediaServerBaseUrl}
-            compact
-          />
-        ))}
-      </div>
-    );
-  }
-
-  // Always lock to fixed 5-slot columns (slots 1..5) so missing/purchased slots never shift neighboring cards left after rerolling.
-  const slots: Array<TftShopCard | null> = [null, null, null, null, null];
-  const overflow: TftShopCard[] = [];
-  for (const card of cards) {
-    const idx = card.slot >= 1 && card.slot <= 5 ? card.slot - 1 : -1;
-    if (idx >= 0 && slots[idx] === null) {
-      slots[idx] = card;
-    } else {
-      overflow.push(card);
-    }
-  }
-  for (const extra of overflow) {
-    const emptyIdx = slots.indexOf(null);
-    if (emptyIdx >= 0) slots[emptyIdx] = extra;
-  }
+  // Never promote a duplicated or invalid reading into a different shop slot.
+  const slots = Array.from({ length: 5 }, (_, index) => {
+    const candidates = cards.filter(card => card.slot === index + 1);
+    return candidates.length === 1 ? candidates[0] : null;
+  });
 
   return (
-    <div className="grid grid-cols-5 gap-2">
-      {slots.map((card, slotIdx) =>
-        card ? (
-          <ChampionPortraitCard
-            key={`${keyPrefix}-slot${slotIdx + 1}-${card.name}`}
-            card={card}
-            mediaServerBaseUrl={mediaServerBaseUrl}
-          />
-        ) : (
-          <div
-            key={`${keyPrefix}-empty${slotIdx + 1}`}
-            className="min-w-0 min-h-[118px] rounded-lg border border-dashed border-white/[0.06] bg-white/[0.015]"
-          />
-        ),
-      )}
+    <div className="@container/shop-snapshot min-w-0 max-w-3xl overflow-x-auto overscroll-x-contain rounded-sm focus-visible:outline focus-visible:outline-[#82DBF7] [scrollbar-width:thin]"
+      role="group" aria-label={t('tftShop.snapshotSlots')} tabIndex={0}
+      onKeyDown={event => {
+        const row = event.currentTarget;
+        if (row.scrollWidth <= row.clientWidth || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        row.scrollLeft += event.key === 'ArrowLeft' ? -48 : 48;
+      }}>
+      <ol role="list" data-testid="tft-shop-slots" className="grid min-w-[13rem] grid-cols-5 gap-1.5">
+        {slots.map((card, index) => {
+          const slot = index + 1;
+          if (!card) return (
+            <li key={slot} data-slot={slot} data-unread="true"
+              title={t('tftShop.snapshotUnreadSlot', { n: slot })}
+              aria-label={t('tftShop.snapshotUnreadSlot', { n: slot })}
+              className="grid h-[3.25rem] min-w-0 place-items-center rounded-md border border-dashed border-white/15 bg-white/[0.025] text-[11px] text-[#9B9C9E] @min-[28rem]/shop-snapshot:h-10">
+              <span aria-hidden="true">–</span>
+            </li>
+          );
+
+          const label = [t('tftShop.snapshotSlot', { n: slot, name: card.name }),
+            card.cost > 0 ? t('tftShop.goldUnit', { gold: card.cost }) : null,
+            card.purchased ? t('tftShop.boughtTag') : null].filter(Boolean).join(' · ');
+          return (
+            <li key={slot} data-slot={slot} aria-label={label} title={label}
+              className={`flex h-[3.25rem] min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-md border px-0.5 py-0.5 @min-[28rem]/shop-snapshot:h-10 @min-[28rem]/shop-snapshot:flex-row @min-[28rem]/shop-snapshot:gap-1.5 @min-[28rem]/shop-snapshot:px-1.5 ${shopCostBorder(card.cost)} ${card.purchased ? 'ring-1 ring-inset ring-[#F5D08A]/85' : ''}`}>
+              <span aria-hidden="true" className="inline-flex shrink-0">
+                <ChampionPortrait name={card.name} imageFile={card.imageFile} cost={card.cost}
+                  mediaServerBaseUrl={mediaServerBaseUrl} size={20} />
+              </span>
+              <div className="min-w-0 w-full text-center @min-[28rem]/shop-snapshot:w-auto @min-[28rem]/shop-snapshot:flex-1 @min-[28rem]/shop-snapshot:text-left">
+                <p className="truncate text-[10px] font-semibold leading-3 text-white">{card.name}</p>
+                <div className="flex min-w-0 items-center justify-center gap-0.5 leading-3 @min-[28rem]/shop-snapshot:justify-start @min-[28rem]/shop-snapshot:gap-1">
+                  {card.cost > 0 && (
+                    <span className={`shrink-0 font-mono-stats text-[9px] font-semibold ${shopCostText(card.cost)}`}>{card.cost}g</span>
+                  )}
+                  {card.purchased && (
+                    <span data-testid="tft-shop-slot-purchased" aria-hidden="true"
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[#F5D08A]/25 px-0.5 text-[8px] font-bold text-[#F5D08A] @min-[28rem]/shop-snapshot:px-1">
+                      <Check className="size-2" />
+                      <span className="hidden @min-[28rem]/shop-snapshot:inline">{t('tftShop.boughtTag')}</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }
@@ -1333,9 +1221,7 @@ function TftShopReviewView({
                       </div>
                       <ShopCardsRow
                         cards={initialSnap.cards}
-                        keyPrefix={`init-${round.stage}`}
                         mediaServerBaseUrl={mediaServerBaseUrl}
-                        compact={compact}
                       />
                     </div>
                   )}
@@ -1384,9 +1270,7 @@ function TftShopReviewView({
                               </div>
                               <ShopCardsRow
                                 cards={snap.cards}
-                                keyPrefix={`roll-${round.stage}-${snap.rollIndex}-${idx}`}
                                 mediaServerBaseUrl={mediaServerBaseUrl}
-                                compact={compact}
                               />
                             </div>
                           );
