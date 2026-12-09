@@ -184,7 +184,7 @@ try {
   // The actual Library receives inert, verified content via the synthetic WebView bridge.
   // Unknown metadata, mismatched native responses and an absent Helper must retain the stock path.
   await cdp('Emulation.setDeviceMetricsOverride',{width:1422,height:710,deviceScaleFactor:1,mobile:false});
-  const championTitle = () => evaluate(() => document.querySelector('[data-testid=tft-visible-units] [data-testid=tft-library-champion]')?.title);
+  const championTitle = () => evaluate(() => document.querySelector('[data-testid=tft-visible-units] [data-testid=tft-library-champion]')?.dataset.owlTip);
   const readLog = () => evaluate(() => JSON.parse(document.documentElement.dataset.contentReads ?? '[]'));
   const publishedScope = {setNumber:19,gamePatch:'16.24'};
   await load(true, '&content=exact&language=en');
@@ -198,7 +198,7 @@ try {
   await eventually(async () => (await tooltipText())?.includes('Signed fixture tier r2') && (await championTitle())?.includes('Reference Nunu r2'), 'visible trait and champion refresh in place');
   assert.deepEqual(await readLog(),[publishedScope,publishedScope]);
   await evaluate(() => document.querySelector('[data-testid=tft-library-summary] button[aria-expanded]').click());
-  await eventually(() => evaluate(() => [...document.querySelectorAll('[data-testid=tft-board-grid] span[title]')].some(el => el.title === 'Synthetic ability' && el.textContent === 'Reference Nunu r2')), 'expanded board uses same pack without replacing stars or item IDs');
+  await eventually(() => evaluate(() => [...document.querySelectorAll('[data-testid=tft-board-grid] span[data-owl-tip]')].some(el => el.dataset.owlTip === 'Synthetic ability' && el.textContent === 'Reference Nunu r2')), 'expanded board uses same pack without replacing stars or item IDs');
   assert.equal((await readLog()).length,2);
   for (const scenario of ['split','unknown','mismatch']) {
     await load(true, '&content='+scenario+'&language=en');

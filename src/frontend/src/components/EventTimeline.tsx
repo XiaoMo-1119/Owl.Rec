@@ -425,7 +425,7 @@ export function EventTimeline({
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={() => onSelectSegment(segment, segment.gameStart, true)}
                 aria-pressed={activeSegment?.id === segment.id}
-                title={`${label} (${formatDuration(segment.gameStart)} - ${formatDuration(segment.gameEnd)})`}
+                data-owl-tip={`${label} (${formatDuration(segment.gameStart)} - ${formatDuration(segment.gameEnd)})`} aria-label={`${label} (${formatDuration(segment.gameStart)} - ${formatDuration(segment.gameEnd)})`}
                 style={{ left: `${toPercent(segment.gameStart)}%`, width: `${toPercent(segment.gameEnd) - toPercent(segment.gameStart)}%` }}
                 className={`absolute top-1 bottom-0 cursor-pointer rounded-t-[3px] border-t border-x ${activeSegment?.id === segment.id
                   ? 'border-[#A6B0F2]/70 bg-[#A6B0F2]/24 hover:bg-[#A6B0F2]/35'
@@ -441,7 +441,7 @@ export function EventTimeline({
                   key={ch.id}
                   style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                   className="absolute top-1 bottom-0 bg-white/[0.11] hover:bg-white/[0.15] border-t border-x border-white/[0.16] rounded-t-[3px] transition-colors"
-                  title={`#${idx + 1} ${formatEventLabel(ch.label, language, gameId)} (${formatDuration(ch.startSeconds)} - ${formatDuration(ch.endSeconds)})`}
+                  data-owl-tip={`#${idx + 1} ${formatEventLabel(ch.label, language, gameId)} (${formatDuration(ch.startSeconds)} - ${formatDuration(ch.endSeconds)})`}
                 />
               );
             })
@@ -460,13 +460,13 @@ export function EventTimeline({
                 onMouseDown={startDragHandle('start')}
                 style={{ left: `${trimStartPct}%` }}
                 className="absolute top-0 bottom-0 -ml-1 w-2 bg-[#FFD47D]/95 hover:bg-[#FFD47D] rounded-l cursor-ew-resize z-30"
-                title={t('clip.dragTrimStart')}
+                data-owl-tip={t('clip.dragTrimStart')}
               />
               <div
                 onMouseDown={startDragHandle('end')}
                 style={{ left: `${trimEndPct}%` }}
                 className="absolute top-0 bottom-0 -ml-1 w-2 bg-[#FFD47D]/95 hover:bg-[#FFD47D] rounded-r cursor-ew-resize z-30"
-                title={t('clip.dragTrimEnd')}
+                data-owl-tip={t('clip.dragTrimEnd')}
               />
             </>
           )}
@@ -504,7 +504,7 @@ export function EventTimeline({
           {hoveredEvent && tooltipPlacementStyle && (
             <div
               style={tooltipPlacementStyle}
-              className={`video-control-surface absolute bottom-full mb-1.5 px-2.5 py-1 rounded text-[11px] font-semibold text-white whitespace-nowrap pointer-events-none z-35 flex items-center gap-1.5 max-w-[280px] ${
+              role="tooltip" className={`video-control-surface owl-hover-surface absolute bottom-full mb-1.5 px-2.5 py-1 rounded text-[11px] font-semibold text-white whitespace-nowrap pointer-events-none z-35 flex items-center gap-1.5 max-w-[280px] ${
                 instantTooltip ? 'duration-0' : 'transition-opacity duration-100'
               }`}
             >

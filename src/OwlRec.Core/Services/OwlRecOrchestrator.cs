@@ -1178,7 +1178,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
 
             ToastRequested?.Invoke(new ToastNotificationEvent(
                 "已啟動待機錄影",
-                $"按 {_settings.Hotkeys.SaveReplay} 儲存精彩重播（前 {_settings.ReplayBufferSeconds}s / 後 {_settings.ReplayPostSeconds}s）",
+                $"{_settings.Hotkeys.SaveReplay} 存重播 · 前 {_settings.ReplayBufferSeconds}s / 後 {_settings.ReplayPostSeconds}s",
                 "info"));
             PublishStatus();
         }
@@ -1348,13 +1348,9 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                     PauseTftReviewForActiveMatch();
 
                     var activeProfile = _currentGame?.Profile;
-                    var inHighlightsMode = activeProfile?.RecordingMode == RecordingMode.ReplayBufferAndHighlights ||
-                        (previousBufferMode == RecordingMode.ReplayBufferAndHighlights && activeProfile?.RecordingMode != RecordingMode.ManualOnly);
                     ToastRequested?.Invoke(new ToastNotificationEvent(
                         "開始手動錄影",
-                        inHighlightsMode
-                            ? $"精華模式持續待機中 · 按 {_settings.Hotkeys.SaveReplay} 標記書籤 · 按 {_settings.Hotkeys.ToggleRecording} 停止並儲存"
-                            : $"按 {_settings.Hotkeys.SaveReplay} 標記書籤 · 按 {_settings.Hotkeys.ToggleRecording} 停止並儲存",
+                        $"{_settings.Hotkeys.SaveReplay} 書籤 · {_settings.Hotkeys.ToggleRecording} 停止並儲存",
                         "record"));
                     PublishStatus();
                     return;
@@ -1393,7 +1389,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
 
             ToastRequested?.Invoke(new ToastNotificationEvent(
                 "開始螢幕錄影",
-                $"按 {_settings.Hotkeys.SaveReplay} 標記書籤 · 按 {_settings.Hotkeys.ToggleRecording} 停止並儲存",
+                $"{_settings.Hotkeys.SaveReplay} 書籤 · {_settings.Hotkeys.ToggleRecording} 停止並儲存",
                 "record"));
             PublishStatus();
         }
@@ -2298,7 +2294,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             {
                 RecordingMode.ReplayBufferAndHighlights when IsTftGame(savedProfile.GameId) && !supportsEvents =>
                     $"戰棋手動重播待機 · 按 {_settings.Hotkeys.SaveReplay} 存重播",
-                RecordingMode.ReplayBufferAndHighlights => $"精華模式 · 按 {_settings.Hotkeys.SaveReplay} 存重播 / {_settings.Hotkeys.ToggleRecording} 手動錄影",
+                RecordingMode.ReplayBufferAndHighlights => $"精華模式 · {_settings.Hotkeys.SaveReplay} 重播 / {_settings.Hotkeys.ToggleRecording} 錄影",
                 RecordingMode.FullMatch => isDeferredFullMatch
                     ? $"僅限對局待機 · 按 {_settings.Hotkeys.SaveReplay} 存重播"
                     : $"僅限對局 · 開錄後按 {_settings.Hotkeys.SaveReplay} 加書籤",
@@ -2374,12 +2370,12 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         }
         var message = game.Profile.RecordingMode switch
         {
-            RecordingMode.ManualOnly => $"僅手動模式 · 按 {_settings.Hotkeys.SaveReplay} 存重播 · {_settings.Hotkeys.ToggleRecording} 手動錄影",
-            RecordingMode.FullGame => $"完整遊戲錄影中 · 按 {_settings.Hotkeys.SaveReplay} 標記時間軸書籤",
+            RecordingMode.ManualOnly => $"僅手動 · {_settings.Hotkeys.SaveReplay} 重播 / {_settings.Hotkeys.ToggleRecording} 錄影",
+            RecordingMode.FullGame => $"遊戲錄影中 · {_settings.Hotkeys.SaveReplay} 書籤",
             RecordingMode.FullMatch when launchMode == RecordingMode.FullMatch
-                => $"僅限對局錄影中 · 按 {_settings.Hotkeys.SaveReplay} 加書籤",
-            RecordingMode.FullMatch => $"僅限對局待機 · 開局自動錄影，按 {_settings.Hotkeys.SaveReplay} 存重播",
-            _ => $"精華模式 · 自動偵測事件，按 {_settings.Hotkeys.SaveReplay} 存重播 / {_settings.Hotkeys.ToggleRecording} 手動錄影"
+                => $"對局錄影中 · {_settings.Hotkeys.SaveReplay} 書籤",
+            RecordingMode.FullMatch => $"開局自動錄影 · {_settings.Hotkeys.SaveReplay} 存重播",
+            _ => $"精華模式 · {_settings.Hotkeys.SaveReplay} 重播 / {_settings.Hotkeys.ToggleRecording} 錄影"
         };
         ToastRequested?.Invoke(new ToastNotificationEvent(
             $"偵測到 {game.Profile.DisplayName}", message,
@@ -2739,8 +2735,8 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                 _recorder.RecordTimelineEvent(TimelineEventType.MissionStart, startLabel, matchStartUtc, 0);
 
             var matchHint = string.IsNullOrWhiteSpace(info.TitleHint)
-                ? $"對局自動錄影中 · 按 {_settings.Hotkeys.SaveReplay} 標記時間軸書籤"
-                : $"{info.TitleHint} · 按 {_settings.Hotkeys.SaveReplay} 標記書籤";
+                ? $"錄影中 · {_settings.Hotkeys.SaveReplay} 書籤"
+                : $"{info.TitleHint} · {_settings.Hotkeys.SaveReplay} 書籤";
             ToastRequested?.Invoke(new ToastNotificationEvent(
                 $"{info.GameName} 對局開始",
                 matchHint,
@@ -2942,8 +2938,14 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                     mergedMeta.EncoderUsed = existing.Metadata?.EncoderUsed;
                     mergedMeta.Resolution = existing.Metadata?.Resolution;
                     mergedMeta.Fps = existing.Metadata?.Fps ?? _settings.Fps;
-                    mergedMeta.MatchDurationSeconds = result.GameTimeSeconds ?? mergedMeta.MatchDurationSeconds ??
+                    var finalGameTime = result.GameTimeSeconds ?? mergedMeta.MatchDurationSeconds ??
                         session.LatestGameTimeSeconds;
+                    // League can report a reset clock on GameEnd. Recorded chapter
+                    // timestamps are a lower bound, not the stitched MP4 duration.
+                    mergedMeta.MatchDurationSeconds = string.Equals(result.GameId, "lol", StringComparison.OrdinalIgnoreCase)
+                        ? Math.Max(double.IsFinite(finalGameTime) ? finalGameTime : 0,
+                            Math.Max(existing.Metadata?.MatchDurationSeconds ?? 0, session.LatestGameTimeSeconds))
+                        : finalGameTime;
 
                     var finalTitle = !string.IsNullOrWhiteSpace(result.TitleHint)
                         ? result.TitleHint
@@ -3385,8 +3387,8 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             _ => "info"
         };
         var subtitle = profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights
-            ? $"{profile.DisplayName} · 已觸發事件（前 {profile.PreRollSeconds}s / 後 {profile.PostRollSeconds}s）"
-            : $"{profile.DisplayName} · 已標記時間軸事件";
+            ? $"精華已標記 · 前 {profile.PreRollSeconds}s / 後 {profile.PostRollSeconds}s"
+            : "已標記於時間軸";
         return new ToastNotificationEvent(
             ev.Label,
             subtitle,

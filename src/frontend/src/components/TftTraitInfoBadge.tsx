@@ -207,7 +207,7 @@ export function TftTraitInfoBadge({ trait, recordedSet, content, className, chil
           role="tooltip"
           hidden={!open}
           style={position ?? { visibility: 'hidden' }}
-          className={`fixed z-[90] overflow-y-auto overscroll-contain rounded-lg border border-[#7781A6]/50 bg-[#151C2B] text-[#E8E8E8] shadow-[0_6px_18px_rgba(0,0,0,0.35)] [overflow-wrap:anywhere] ${inspect
+          className={`fixed z-[90] overflow-y-auto overscroll-contain rounded-lg bg-[#151C2B] text-[#E8E8E8] shadow-[0_6px_18px_rgba(0,0,0,0.35)] [overflow-wrap:anywhere] ${inspect
             ? 'px-2.5 py-2 text-xs leading-relaxed' : 'p-3 text-[11px] leading-relaxed'}`}
           onClick={inspect ? event => event.stopPropagation() : undefined}
           onPointerEnter={() => { inBubble.current = true; cancelTimer(); }}

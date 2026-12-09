@@ -199,6 +199,61 @@ public sealed class ClipExporterIntegrationTests : IDisposable
         Assert.Equal(2, await exporter.CountAudioStreamsAsync(sessionOut, default));
     }
 
+    [Theory]
+    [InlineData("1440p", "2560x1440")]
+    [InlineData("2160p", "3840x2160")]
+    public async Task EditorMontageWritesSelectedResolution(string resolution, string expectedDimensions)
+    {
+        var paths = new AppPaths(_tempDir);
+        var ffmpeg = new FfmpegProvisioner(paths).Resolve();
+        Assert.True(ffmpeg.IsReady, "FFmpeg must be provisioned before running integration tests.");
+        var input = Path.Combine(_tempDir, "source.mp4");
+        var generate = new ProcessStartInfo(ffmpeg.FfmpegPath)
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+        };
+        foreach (var arg in new[] { "-y", "-v", "error", "-f", "lavfi", "-i",
+                     "color=c=blue:s=320x180:r=30:d=0.5", "-c:v", "libx264", "-preset", "ultrafast", input })
+            generate.ArgumentList.Add(arg);
+        using (var process = Process.Start(generate)!)
+        {
+            await process.WaitForExitAsync();
+            Assert.Equal(0, process.ExitCode);
+        }
+
+        var store = new SettingsStore(paths);
+        var settings = store.Load();
+        settings.OutputDirectory = Path.Combine(_tempDir, "output");
+        settings.OutputDirectoryIsCustom = true;
+        settings.CustomFfmpegPath = ffmpeg.FfmpegPath;
+        settings.EncoderPreference = EncoderPreference.X264;
+        settings.VideoCodec = VideoCodec.H264;
+        store.Save(settings);
+        await using var host = new OwlRecOrchestrator(paths);
+        await host.ReprobeEncodersAsync();
+
+        var clip = await host.ExportMontageAsync(new MontageExportRequest
+        {
+            OutputTitle = "resolution-check",
+            Resolution = resolution,
+            Fps = 60,
+            Segments = [new EditorSegment { FilePath = input, TrimEndSeconds = 0.4 }],
+        });
+        var probe = new ProcessStartInfo(ffmpeg.FfprobePath)
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+        };
+        foreach (var arg in new[] { "-v", "error", "-select_streams", "v:0",
+                     "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", clip.FilePath })
+            probe.ArgumentList.Add(arg);
+        using var probeProcess = Process.Start(probe)!;
+        var dimensions = (await probeProcess.StandardOutput.ReadToEndAsync()).Trim();
+        await probeProcess.WaitForExitAsync();
+        Assert.Equal(0, probeProcess.ExitCode);
+        Assert.Equal(expectedDimensions, dimensions);
+        Assert.Equal(resolution, clip.Metadata?.Resolution);
+    }
+
     [Fact]
     public async Task ExportAudioProbeIsLocalAndNeverReusesStaleOrInconclusiveEvidence()
     {

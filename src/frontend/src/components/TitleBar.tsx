@@ -82,7 +82,7 @@ export function TitleBar({
         <button
           type="button"
           onClick={onOpenRecordingSettings}
-          title={`${qualityTooltip} · ${t('title.clickToRecordingSettings')}`}
+          data-owl-tip={`${qualityTooltip} · ${t('title.clickToRecordingSettings')}`} aria-label={`${qualityTooltip} · ${t('title.clickToRecordingSettings')}`}
           className="btn-press px-2.5 py-1 rounded-md bg-[#82DBF7]/[0.08] hover:bg-[#82DBF7]/[0.16] border border-[#82DBF7]/35 hover:border-[#82DBF7]/70 shadow-[0_0_12px_rgba(130,219,247,0.22)] hover:shadow-[0_0_18px_rgba(130,219,247,0.42)] font-mono-stats text-[11.5px] font-bold text-[#82DBF7] [text-shadow:0_0_10px_rgba(130,219,247,0.85)] whitespace-nowrap cursor-pointer"
         >
           {qualityBadge}
@@ -93,7 +93,7 @@ export function TitleBar({
             <button
               onClick={onStartStandby}
               disabled={!status.ffmpegReady}
-              title={`${qualityTooltip} · ${settings.hotkeys.saveReplay}`}
+              data-owl-tip={`${qualityTooltip} · ${settings.hotkeys.saveReplay}`} aria-description={`${qualityTooltip} · ${settings.hotkeys.saveReplay}`}
               className="btn-press dpm-cyan-cta h-7 px-2.5 rounded-md flex items-center gap-1.5 text-[11px] font-bold whitespace-nowrap disabled:opacity-40 cursor-pointer"
             >
               <Play className="w-3 h-3 fill-current shrink-0" />
@@ -103,7 +103,7 @@ export function TitleBar({
             <button
               onClick={onStartScreenRec}
               disabled={!status.ffmpegReady}
-              title={`${qualityTooltip} · ${settings.hotkeys.toggleRecording}`}
+              data-owl-tip={`${qualityTooltip} · ${settings.hotkeys.toggleRecording}`} aria-description={`${qualityTooltip} · ${settings.hotkeys.toggleRecording}`}
               className="btn-press h-7 px-2.5 rounded-md flex items-center gap-1.5 bg-[#F03A38]/14 hover:bg-[#F03A38]/24 border border-[#F03A38]/35 text-[#FCA5A5] text-[11px] font-semibold whitespace-nowrap disabled:opacity-40 cursor-pointer"
             >
               <Disc className="w-3 h-3 shrink-0" />
@@ -115,7 +115,7 @@ export function TitleBar({
             <button
               onClick={onTriggerReplayOrBookmark}
               disabled={!isRecording && status.isSavingReplay}
-              title={`${t(isRecording ? 'title.bookmark' : 'sidebar.saveReplay')} (${settings.hotkeys.saveReplay})`}
+              data-owl-tip={`${t(isRecording ? 'title.bookmark' : 'sidebar.saveReplay')} (${settings.hotkeys.saveReplay})`} aria-description={`${t(isRecording ? 'title.bookmark' : 'sidebar.saveReplay')} (${settings.hotkeys.saveReplay})`}
               className="btn-press dpm-gold-cta h-7 px-2.5 rounded-md flex items-center gap-1.5 text-[11px] font-bold whitespace-nowrap cursor-pointer"
             >
               <Bookmark className="w-3 h-3 fill-current shrink-0" />
@@ -143,28 +143,28 @@ export function TitleBar({
             onClick={() => void api.centerWindow()}
             className="btn-press w-7 h-7 rounded flex items-center justify-center text-[#9B9C9E] hover:text-white hover:bg-white/[0.06] cursor-pointer"
             aria-label={t('title.centerWindow')}
-            title={t('title.centerWindow')}
+            data-owl-tip={t('title.centerWindow')}
           >
             <LocateFixed className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
           <button
             onClick={() => api.minimizeWindow()}
             className="btn-press w-7 h-7 rounded flex items-center justify-center text-[#9B9C9E] hover:text-white hover:bg-white/[0.06] cursor-pointer"
-            title={t('title.minimize')}
+            data-owl-tip={t('title.minimize')} aria-label={t('title.minimize')}
           >
             <Minus className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={() => api.maximizeWindow()}
             className="btn-press w-7 h-7 rounded flex items-center justify-center text-[#9B9C9E] hover:text-white hover:bg-white/[0.06] cursor-pointer"
-            title={t('title.maximize')}
+            data-owl-tip={t('title.maximize')} aria-label={t('title.maximize')}
           >
             <Square className="w-3 h-3" />
           </button>
           <button
             onClick={onRequestClose}
             className="btn-press w-7 h-7 rounded flex items-center justify-center text-[#9B9C9E] hover:text-[#F03A38] hover:bg-[#F03A38]/15 cursor-pointer"
-            title={t('title.close')}
+            data-owl-tip={t('title.close')} aria-label={t('title.close')}
           >
             <X className="w-3.5 h-3.5" />
           </button>

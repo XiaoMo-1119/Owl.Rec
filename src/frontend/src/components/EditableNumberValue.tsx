@@ -85,7 +85,7 @@ export function EditableNumberValue({
     <button
       type="button"
       disabled={disabled}
-      title={disabled ? undefined : t('common.clickToEditNumber')}
+      data-owl-tip={disabled ? undefined : t('common.clickToEditNumber')} aria-label={disabled ? undefined : t('common.clickToEditNumber')}
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();

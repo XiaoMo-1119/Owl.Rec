@@ -51,7 +51,7 @@ const project = '[...document.querySelectorAll(".clip-card")].find(el => el.text
 const player = 'document.querySelector("[data-testid=editor-video-player]")';
 const video = player + '.querySelector("video")';
 const bar = player + '.querySelector("[data-testid=editor-video-controls]")';
-const button = title => `${bar}.querySelector('button[title="${title}"]')`;
+const button = title => `${bar}.querySelector('button[aria-label="${title}"]')`;
 const fullscreen = 'document.fullscreenElement === ' + player;
 const visible = `Number(getComputedStyle(${bar}).opacity) >= .99`;
 const hidden = `Number(getComputedStyle(${bar}).opacity) <= .01 && getComputedStyle(${bar}).pointerEvents === 'none'`;
@@ -163,6 +163,25 @@ try {
     await until(() => js(`Boolean(${player}) && ${video}.duration === 90 && ${video}.readyState >= 2`), 'decoded montage preview');
   };
   await openProject();
+  const textButton = name => "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==="+JSON.stringify(name)+")";
+  let preset = 'Standard MP4 (1080p)';
+  for (const [label,resolution,target] of [
+    ['High Quality MP4 (1440p)','1440p',undefined],
+    ['4K MP4 (2160p)','2160p',undefined],
+    ['Discord (25MB)','1080p',25],
+    ['Discord (10MB)','1080p',10],
+    ['Standard MP4 (1080p)','1080p',undefined],
+  ]) {
+    await click(textButton(preset));
+    await click(textButton(label));
+    preset = label;
+    await js('delete document.documentElement.dataset.montageRequest');
+    await click(textButton('Export Video'));
+    await until(()=>js('!!document.documentElement.dataset.montageRequest'),'Editor sent export preset');
+    const request = await js('JSON.parse(document.documentElement.dataset.montageRequest)');
+    assert.deepEqual([request.resolution, request.targetSizeMb, request.fps], [resolution,target,60]);
+  }
+  console.log('PASS: 1440p and 4K reach the export request, and standard and Discord presets retain their prior settings.');
   const outsideLayout = `!document.fullscreenElement && ${video}.getBoundingClientRect().bottom < ${bar}.getBoundingClientRect().top`;
   assert.ok(await js(outsideLayout), 'ordinary transport remains below the editing preview');
   await click(button('Play'));

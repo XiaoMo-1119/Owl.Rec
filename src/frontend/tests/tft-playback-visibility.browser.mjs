@@ -129,7 +129,7 @@ try {
     const {data} = await cdp('Page.captureScreenshot',{format:'png'});
     await writeFile(join(dir,name+'.png'),Buffer.from(data,'base64'));
   };
-  const trimStartHandle = `document.querySelector('[title="Drag to set trim start"]')`;
+  const trimStartHandle = `document.querySelector('[data-owl-tip="Drag to set trim start"]')`;
   const editGeometry = () => js(`(() => {
     const a=${trimStartHandle}, rail=a.parentElement, ruler=rail.nextElementSibling;
     const wrap=rail.closest('.tft-review-timeline-tools');
@@ -574,7 +574,7 @@ try {
     }
     if (width===1420) {
       await button('Trim Clip');
-      const trimHandle = "document.querySelector('[title=\"Drag to set trim start\"]')";
+      const trimHandle = "document.querySelector('[data-owl-tip=\"Drag to set trim start\"]')";
       const start = await until(async () => { const p = await point(trimHandle); return p?.hits && p; }, 'visible trim handle');
       const {x,y}=start;
       await cdp('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});

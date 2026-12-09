@@ -728,7 +728,7 @@ function ShopCardsRow({
           const slot = index + 1;
           if (!card) return (
             <li key={slot} data-slot={slot} data-unread="true"
-              title={t('tftShop.snapshotUnreadSlot', { n: slot })}
+              data-owl-tip={t('tftShop.snapshotUnreadSlot', { n: slot })}
               aria-label={t('tftShop.snapshotUnreadSlot', { n: slot })}
               className="grid h-[3.25rem] min-w-0 place-items-center rounded-md border border-dashed border-white/15 bg-white/[0.025] text-[11px] text-[#9B9C9E] @min-[28rem]/shop-snapshot:h-10">
               <span aria-hidden="true">–</span>
@@ -739,7 +739,7 @@ function ShopCardsRow({
             card.cost > 0 ? t('tftShop.goldUnit', { gold: card.cost }) : null,
             card.purchased ? t('tftShop.boughtTag') : null].filter(Boolean).join(' · ');
           return (
-            <li key={slot} data-slot={slot} aria-label={label} title={label}
+            <li key={slot} data-slot={slot} aria-label={label} data-owl-tip={label}
               className={`flex h-[3.25rem] min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-md border px-0.5 py-0.5 @min-[28rem]/shop-snapshot:h-10 @min-[28rem]/shop-snapshot:flex-row @min-[28rem]/shop-snapshot:gap-1.5 @min-[28rem]/shop-snapshot:px-1.5 ${shopCostBorder(card.cost)} ${card.purchased ? 'ring-1 ring-inset ring-[#F5D08A]/85' : ''}`}>
               <span aria-hidden="true" className="inline-flex shrink-0">
                 <ChampionPortrait name={card.name} imageFile={card.imageFile} cost={card.cost}
@@ -874,11 +874,11 @@ export function TftCompositionPanel({ clipId, review, busy, finalBoard, boardKno
               {match ? (
                 <div className="flex items-start gap-2">
                   {match.tier && <span className={"shrink-0 rounded border px-1.5 font-mono-stats text-[10px] font-extrabold " + compTierBadgeStyle(match.tier)}>{match.tier}</span>}
-                  <span className="min-w-0 flex-1 text-xs font-bold leading-relaxed text-[#FFF3D1] [overflow-wrap:anywhere]" title={match.name}>{match.name}</span>
+                  <span className="min-w-0 flex-1 text-xs font-bold leading-relaxed text-[#FFF3D1] [overflow-wrap:anywhere]" data-owl-tip={match.name}>{match.name}</span>
                   {match.url && (
                     <button type="button" onClick={() => void api.openReleasePage(match.url!)}
                       aria-label={`${t('tftComp.openGuide')}: ${compSourceName(provider, t)}`}
-                      title={t('tftComp.openGuide')}
+                      data-owl-tip={t('tftComp.openGuide')}
                       className="grid size-7 shrink-0 place-items-center rounded border border-white/15 bg-white/[0.06] text-[#82DBF7] hover:bg-white/12 focus-visible:outline focus-visible:outline-[#82DBF7]">
                       <ExternalLink aria-hidden="true" className="h-3 w-3" />
                     </button>
@@ -1382,7 +1382,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
     <button
       type="button"
       disabled={!canSeek}
-      title={choice.description ?? choice.name}
+      data-owl-tip={choice.description ?? choice.name} aria-label={choice.description ?? choice.name}
       onClick={() => onSeek(choice.offsetSeconds)}
       className={`text-left truncate cursor-pointer disabled:cursor-default ${className}`}
     >
@@ -1417,7 +1417,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
           <button
             type="button"
             onClick={() => void api.openTftAugmentWindow(clipId)}
-            title={t('tftAugment.openWindow')}
+            data-owl-tip={t('tftAugment.openWindow')} aria-label={t('tftAugment.openWindow')}
             className="inline-flex items-center gap-1 rounded border border-white/12 bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-[#CDCECF] hover:bg-white/[0.09] hover:text-white cursor-pointer"
           >
             <ExternalLink className="h-2.5 w-2.5" />

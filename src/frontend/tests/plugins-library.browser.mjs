@@ -122,9 +122,9 @@ try {
   await js(startup+'.labels[0].click()');
   await until(()=>js(startup+'.checked && !'+tray+'.disabled'),'label activation');
   for (const [language, title, card, general] of [
-    ['zh-TW','插件','聯盟戰棋對局復盤','通用設定'],
-    ['zh-CN','插件','云顶之弈对局复盘','通用设置'],
-    ['en','Plugins','Teamfight Tactics Match Review','General'],
+    ['zh-TW','插件','聯盟戰棋-輔助工具','通用設定'],
+    ['zh-CN','插件','云顶之弈-辅助工具','通用设置'],
+    ['en','Plugins','Teamfight Tactics - Helper Tools','General'],
   ]) {
     const query = new URLSearchParams({language, plugin:'missing', section:'general', sidebar:''});
     await resize(1400);
@@ -156,6 +156,13 @@ try {
       assert.equal(await js('JSON.parse(document.documentElement.dataset.requests).includes("tft-augments:desktopPlannerStatus")'), false);
       if (plugin === 'ready') {
         assert.equal(await js(gear + '.nextElementSibling.tagName'), 'BUTTON', 'gear directly before removal');
+        const point = await js("(()=>{const r="+gear+".getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+        await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+        const tip = "document.querySelector('[data-owl-hover-tip]')";
+        await until(()=>js('!!'+tip),'settings gear custom tooltip');
+        assert.equal(await js(gear+".hasAttribute('title')"),false,'gear no longer uses a native tooltip');
+        assert.equal(await js(tip+'.textContent.trim() === '+gear+'.getAttribute("aria-label")'),true);
+        assert.equal(await js('getComputedStyle('+tip+').borderTopWidth'),'0px');
         await openSettings();
         assert.equal(await js(modal + '.matches(":modal")'), true);
         assert.equal(await js('document.getElementById(' + modal + '.getAttribute("aria-labelledby")).textContent'), card);
@@ -267,7 +274,7 @@ try {
   assert.equal(await js('document.body.innerText.includes("Helper 1.0.0-beta") && document.querySelector("[data-testid=tft-update-host]").textContent.includes("2.10.17")'), true);
   assert.equal(await js(updateControl + '.textContent.includes("Check for updates")'), true);
   await load('tft-settings-fixture.html?language=en&plugin=missing&signedChannel',
-    'document.body.innerText.includes("Teamfight Tactics Match Review")');
+    'document.body.innerText.includes("Teamfight Tactics - Helper Tools")');
   assert.equal(await js(updateControl + ' === null'), true);
   assert.equal(await js(requests + '.some(m=>m.endsWith("update-status")||m.endsWith("check-update")||m.endsWith("apply-update"))'), false);
   const dataRow = 'document.querySelector("[data-testid=tft-reference-data-status]")';
@@ -325,7 +332,7 @@ try {
   await load('tft-settings-fixture.html?language=en&plugin=outdated&reference=verified', `!!(${updateControl})`);
   assert.equal(await js(`!(${dataRow}) && !${requests}.includes('tft-content:update-status')`), true);
   await load('tft-settings-fixture.html?language=en&plugin=missing&reference=verified',
-    'document.body.innerText.includes("Teamfight Tactics Match Review")');
+    'document.body.innerText.includes("Teamfight Tactics - Helper Tools")');
   assert.equal(await js(`!(${dataRow}) && !${requests}.includes('tft-content:update-status')`), true);
   console.log('PASS: one Check and Apply workflow, verified separate reference revisions, truthful independent waiting, stale reply protection, and no data requests without a ready Helper.');
 

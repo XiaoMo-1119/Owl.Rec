@@ -99,6 +99,11 @@
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
   }
 
+  .owl-hover-surface {
+    background-color: #1b2130;
+    border: 0;
+  }
+
   /* Recordings without a reported result use purple. */
   .clip-card[data-clip-type] {
     --clip-accent: #c084fc;

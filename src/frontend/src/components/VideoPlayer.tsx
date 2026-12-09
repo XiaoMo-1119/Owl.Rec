@@ -361,7 +361,7 @@ export function VideoPlayer({
         <button
           onClick={onTogglePlayback}
           className="btn-press absolute w-14 h-14 rounded-full bg-gradient-to-br from-[#6366F1] via-[#7C6BF6] to-[#8B5CF6] border border-white/40 hover:border-white/70 flex items-center justify-center text-white shadow-[0_10px_30px_rgba(99,102,241,0.55)] cursor-pointer"
-          title={t('player.play')}
+          data-owl-tip={t('player.play')} aria-label={t('player.play')}
         >
           <Play className="w-6 h-6 fill-white stroke-white ml-0.5" strokeWidth={1.5} />
         </button>
@@ -402,7 +402,7 @@ export function VideoPlayer({
             <button
               onClick={onTogglePlayback}
               className="btn-press w-7 h-7 rounded-md bg-white/[0.08] hover:bg-white/[0.15] text-white flex items-center justify-center cursor-pointer"
-              title={playing ? t('player.pause') : t('player.play')}
+              data-owl-tip={playing ? t('player.pause') : t('player.play')} aria-label={playing ? t('player.pause') : t('player.play')}
             >
               {playing ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current ml-0.5" />}
             </button>
@@ -410,14 +410,14 @@ export function VideoPlayer({
             <button
               onClick={() => skip(-5)}
               className="btn-press w-7 h-7 rounded-md hover:bg-white/[0.1] text-[#CDCECF] hover:text-white flex items-center justify-center cursor-pointer"
-              title={t('player.back5s')}
+              data-owl-tip={t('player.back5s')} aria-label={t('player.back5s')}
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => skip(5)}
               className="btn-press w-7 h-7 rounded-md hover:bg-white/[0.1] text-[#CDCECF] hover:text-white flex items-center justify-center cursor-pointer"
-              title={t('player.fwd5s')}
+              data-owl-tip={t('player.fwd5s')} aria-label={t('player.fwd5s')}
             >
               <RotateCw className="w-3.5 h-3.5" />
             </button>
@@ -427,7 +427,7 @@ export function VideoPlayer({
               <button
                 onClick={toggleMute}
                 className="btn-press w-7 h-7 rounded-md hover:bg-white/[0.1] text-[#CDCECF] hover:text-white flex items-center justify-center cursor-pointer"
-                title={muted ? t('player.unmute') : t('player.mute')}
+                data-owl-tip={muted ? t('player.unmute') : t('player.mute')} aria-label={muted ? t('player.unmute') : t('player.mute')}
               >
                 {muted || volume === 0 ? <VolumeX className="w-3.5 h-3.5 text-[#F03A38]" /> : <Volume2 className="w-3.5 h-3.5 text-[#82DBF7]" />}
               </button>
@@ -487,7 +487,7 @@ export function VideoPlayer({
             <button
               onClick={() => void toggleFullscreen()}
               className="btn-press w-7 h-7 rounded-md bg-white/[0.08] hover:bg-white/[0.16] text-white flex items-center justify-center cursor-pointer"
-              title={isFullscreen ? t('player.exitFullscreen') : t('player.fullscreen')}
+              data-owl-tip={isFullscreen ? t('player.exitFullscreen') : t('player.fullscreen')} aria-label={isFullscreen ? t('player.exitFullscreen') : t('player.fullscreen')}
             >
               {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-[#FFD47D]" /> : <Maximize2 className="w-3.5 h-3.5" />}
             </button>

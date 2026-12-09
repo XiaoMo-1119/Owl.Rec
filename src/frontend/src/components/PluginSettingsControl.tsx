@@ -34,7 +34,7 @@ export function PluginSettingsControl({ pluginName, icon, disabled = false, chil
   }, [open, disabled]);
 
   return <>
-    <button ref={trigger} type="button" aria-label={label} title={label} aria-haspopup="dialog"
+    <button ref={trigger} type="button" aria-label={label} data-owl-tip={label} aria-haspopup="dialog"
       aria-expanded={open && !disabled} aria-controls={open && !disabled ? id : undefined}
       disabled={disabled} onClick={() => setOpen(true)}
       className="btn-press inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-white/15 bg-white/[0.04] text-[#CDCECF] hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#82DBF7] disabled:cursor-default disabled:opacity-45">
@@ -68,7 +68,7 @@ export function PluginSettingsControl({ pluginName, icon, disabled = false, chil
             <h2 id={id + '-heading'} className="break-words text-lg font-bold leading-tight">{pluginName}</h2>
           </div>
         </div>
-        <button type="button" autoFocus aria-label={t('plugins.closeSettings')} title={t('plugins.closeSettings')}
+        <button type="button" autoFocus aria-label={t('plugins.closeSettings')} data-owl-tip={t('plugins.closeSettings')}
           onClick={() => setOpen(false)}
           className="btn-press grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-[#B6B8C5] hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-[#82DBF7]">
           <X aria-hidden="true" className="size-4" />

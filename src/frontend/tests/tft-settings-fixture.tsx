@@ -1,3 +1,4 @@
+import { OwlHoverTips } from '../src/components/OwlHoverTips';
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import '../src/styles/theme.css';
@@ -205,4 +206,4 @@ function Fixture() {
   </div></I18nProvider>;
 }
 
-createRoot(document.getElementById('root')!).render(params.has('mainApp') ? <App /> : <Fixture />);
+createRoot(document.getElementById('root')!).render(<>{params.has('mainApp') ? <App /> : <Fixture />}<OwlHoverTips /></>);

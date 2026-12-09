@@ -54,9 +54,13 @@ export function buildMatchTimeline(clip: ClipRecord, chapters: HighlightChapter[
   if (ranges.length === 0) return null;
 
   const durationFromMatch = clip.metadata?.matchDurationSeconds;
-  const total = durationFromMatch != null && durationFromMatch > 0
-    ? durationFromMatch
-    : Math.max(...ranges.map((range) => range.gameEnd));
+  const lastRecordedTime = Math.max(...ranges.map((range) => range.gameEnd));
+  const knownMatchEnd = durationFromMatch != null && Number.isFinite(durationFromMatch) && durationFromMatch > 0
+    ? durationFromMatch : lastRecordedTime;
+  // Some League highlight records have a reset end clock (e.g. 4s for a five-minute match).
+  // Never discard independently anchored chapters because of that stale clock.
+  const total = clip.gameId === 'lol' && chapters.length > 0
+    ? Math.max(knownMatchEnd, lastRecordedTime) : knownMatchEnd;
   const sourceSlices = ranges.flatMap(({ gameStart, gameEnd, videoStart, videoEnd, ...chapter }) => {
     const source: MatchSlice = { gameStart, gameEnd, videoStart, videoEnd, playbackStart: 0, playbackEnd: 0 };
     const start = Math.max(0, gameStart, gameTimeAt(source, 0));

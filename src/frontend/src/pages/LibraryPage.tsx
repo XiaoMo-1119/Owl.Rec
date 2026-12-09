@@ -19,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatBytes } from '../api/bridge';
-import { EventIcon, getEventVisual } from '../components/EventIcon';
+import { EventIcon, getEventVisual, leagueMultikillCount } from '../components/EventIcon';
 import { LibraryThumbnail } from '../components/LibraryThumbnail';
 import { LibraryCardTips } from '../components/LibraryCardTips';
 import { ClipPortrait } from '../components/ClipPortrait';
@@ -106,15 +106,27 @@ function getMatchResult(clip: ClipRecord): 'Win' | 'Lose' | undefined {
   return undefined;
 }
 
-function groupClipEvents(events: TimelineEvent[]) {
+function groupClipEvents(events: TimelineEvent[], gameId: string) {
   const groups = new Map<string, { sample: TimelineEvent; count: number }>();
   for (const event of events) {
-    const key = `${event.eventType}:${event.eventType === 'Objective' ? event.label : ''}`;
+    const detail = event.eventType === 'Objective' ? event.label
+      : gameId === 'lol' && event.eventType === 'Multikill' ? leagueMultikillCount(event.label) : '';
+    const key = `${event.eventType}:${detail}`;
     const group = groups.get(key);
     if (group) group.count++;
     else groups.set(key, { sample: event, count: 1 });
   }
-  return Array.from(groups.values());
+  const ordered = Array.from(groups.values());
+  if (gameId !== 'lol') return ordered;
+  const firstMultikill = ordered.findIndex(({ sample }) => sample.eventType === 'Multikill');
+  if (firstMultikill < 0) return ordered;
+  // Keep the strongest multikills first within the group so narrow cards show them.
+  const multikills = ordered.filter(({ sample }) => sample.eventType === 'Multikill')
+    .sort((left, right) => leagueMultikillCount(right.sample.label) - leagueMultikillCount(left.sample.label));
+  return [
+    ...ordered.slice(0, firstMultikill), ...multikills,
+    ...ordered.slice(firstMultikill).filter(({ sample }) => sample.eventType !== 'Multikill'),
+  ];
 }
 
 // The event rail keeps at most this many groups at desktop width. Narrower
@@ -180,7 +192,7 @@ function MatchRow({
   const tftQueueMode = isTft ? getRecordedTftQueueMode(members.length ? members : [clip]) : undefined;
   const placementText = tftPlacement == null ? null : language === 'en' ? englishTftPlacement(tftPlacement)
     : t('library.tftPlacement', { n: tftPlacement });
-  const groupedEvents = isTft ? [] : groupClipEvents(clip.events);
+  const groupedEvents = isTft ? [] : groupClipEvents(clip.events, clip.gameId);
   const eventLabels = groupedEvents.map(({ sample, count }) =>
     formatEventLabel(sample.label, language, clip.gameId) + (count > 1 ? ' x' + count : ''));
   const eventSummary = eventLabels.join('\n');

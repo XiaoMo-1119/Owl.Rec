@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -49,7 +50,7 @@ interface EditorPageProps {
   onNotify: (msg: string) => void;
 }
 
-type ExportPresetId = 'standard1080' | 'discord25' | 'discord10';
+type ExportPresetId = 'standard1080' | 'standard1440' | 'standard2160' | 'discord25' | 'discord10';
 
 interface MappedSegment {
   segment: EditorSegment;
@@ -511,7 +512,7 @@ export function EditorPage({
         projectId: activeProject.id,
         outputTitle: activeProject.name,
         segments: activeProject.segments,
-        resolution: '1080p',
+        resolution: exportPreset === 'standard2160' ? '2160p' : exportPreset === 'standard1440' ? '1440p' : '1080p',
         fps: 60,
         targetSizeMb: targetMb,
       });
@@ -649,7 +650,7 @@ export function EditorPage({
                     <button
                       type="button"
                       onClick={(e) => void handleDeleteProject(proj.id, e)}
-                      title={t('editor.deleteProject')}
+                      data-owl-tip={t('editor.deleteProject')} aria-label={t('editor.deleteProject')}
                       className="btn-press absolute top-2 right-2 p-1.5 rounded bg-[#060708]/75 hover:bg-[#F03A38] text-[#9B9C9E] hover:text-white opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -706,7 +707,7 @@ export function EditorPage({
             type="button"
             disabled={undoStack.length === 0}
             onClick={handleUndo}
-            title={t('editor.undo')}
+            data-owl-tip={t('editor.undo')} aria-label={t('editor.undo')}
             className="btn-press p-1.5 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-[#CDCECF] disabled:opacity-35 cursor-pointer"
           >
             <Undo2 className="w-3.5 h-3.5" />
@@ -715,7 +716,7 @@ export function EditorPage({
             type="button"
             disabled={redoStack.length === 0}
             onClick={handleRedo}
-            title={t('editor.redo')}
+            data-owl-tip={t('editor.redo')} aria-label={t('editor.redo')}
             className="btn-press p-1.5 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-[#CDCECF] disabled:opacity-35 cursor-pointer"
           >
             <Redo2 className="w-3.5 h-3.5" />
@@ -727,6 +728,8 @@ export function EditorPage({
             searchable={false}
             options={[
               { value: 'standard1080' as ExportPresetId, label: t('editor.presetStandard') },
+              { value: 'standard1440' as ExportPresetId, label: t('editor.preset1440') },
+              { value: 'standard2160' as ExportPresetId, label: t('editor.preset2160') },
               { value: 'discord25' as ExportPresetId, label: t('editor.presetDiscord25') },
               { value: 'discord10' as ExportPresetId, label: t('editor.presetDiscord10') },
             ]}
@@ -792,7 +795,7 @@ export function EditorPage({
                       <button
                         type="button"
                         onClick={() => handleImportSegment(sourceClip)}
-                        title={t('editor.addFullClip')}
+                        data-owl-tip={t('editor.addFullClip')} aria-label={t('editor.addFullClip')}
                         className="btn-press absolute top-1 right-1 p-1 rounded bg-[#6366F1]/90 hover:bg-[#6366F1] text-white opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
                       >
                         <Plus className="w-3 h-3" />
@@ -833,7 +836,7 @@ export function EditorPage({
                   <button
                     type="button"
                     onClick={togglePlay}
-                    title={t('player.play')}
+                    data-owl-tip={t('player.play')} aria-label={t('player.play')}
                     className="absolute w-14 h-14 rounded-full bg-gradient-to-br from-[#6366F1] via-[#7C6BF6] to-[#8B5CF6] border border-white/40 flex items-center justify-center text-white shadow-[0_10px_30px_rgba(99,102,241,0.55)] hover:brightness-110 transition-[filter] cursor-pointer"
                   >
                     <Play className="w-6 h-6 fill-white stroke-white ml-0.5" strokeWidth={1.5} />
@@ -858,7 +861,7 @@ export function EditorPage({
               <button
                 type="button"
                 onClick={togglePlay}
-                title={t(playing ? 'player.pause' : 'player.play')}
+                data-owl-tip={t(playing ? 'player.pause' : 'player.play')} aria-label={t(playing ? 'player.pause' : 'player.play')}
                 disabled={timelineMap.length === 0}
                 className="btn-press w-8 h-8 rounded-full bg-gradient-to-br from-[#6366F1] to-[#8B5CF6] text-white flex items-center justify-center disabled:opacity-35 cursor-pointer"
               >
@@ -871,7 +874,7 @@ export function EditorPage({
               <button
                 type="button"
                 onClick={() => seekGlobal(globalTime - 5)}
-                title={t('player.back5s')}
+                data-owl-tip={t('player.back5s')} aria-label={t('player.back5s')}
                 className="btn-press p-1.5 rounded hover:bg-white/[0.08] text-[#CDCECF] cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -879,7 +882,7 @@ export function EditorPage({
               <button
                 type="button"
                 onClick={() => seekGlobal(globalTime + 5)}
-                title={t('player.fwd5s')}
+                data-owl-tip={t('player.fwd5s')} aria-label={t('player.fwd5s')}
                 className="btn-press p-1.5 rounded hover:bg-white/[0.08] text-[#CDCECF] cursor-pointer"
               >
                 <RotateCw className="w-3.5 h-3.5" />
@@ -944,7 +947,7 @@ export function EditorPage({
               <button
                 type="button"
                 onClick={() => setMuted((m) => !m)}
-                title={t(muted ? 'player.unmute' : 'player.mute')}
+                data-owl-tip={t(muted ? 'player.unmute' : 'player.mute')} aria-label={t(muted ? 'player.unmute' : 'player.mute')}
                 className="btn-press p-1.5 rounded hover:bg-white/[0.08] text-[#CDCECF] cursor-pointer"
               >
                 {muted ? <VolumeX className="w-3.5 h-3.5 text-[#F03A38]" /> : <Volume2 className="w-3.5 h-3.5 text-[#82DBF7]" />}
@@ -980,7 +983,7 @@ export function EditorPage({
               <button
                 type="button"
                 onClick={() => void toggleFullscreen()}
-                title={t(isFullscreen ? 'player.exitFullscreen' : 'player.fullscreen')}
+                data-owl-tip={t(isFullscreen ? 'player.exitFullscreen' : 'player.fullscreen')} aria-label={t(isFullscreen ? 'player.exitFullscreen' : 'player.fullscreen')}
                 className="btn-press p-1.5 rounded hover:bg-white/[0.08] text-[#CDCECF] cursor-pointer"
               >
                 {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-[#FFD47D]" /> : <Maximize2 className="w-3.5 h-3.5" />}
@@ -1018,7 +1021,7 @@ export function EditorPage({
               onClick={() => handleMoveSelected(-1)}
               disabled={!selectedMapped || selectedMapped.index === 0}
               className="btn-press inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] text-[#E8E8E8] disabled:opacity-35 cursor-pointer"
-              title={t('editor.moveLeft')}
+              data-owl-tip={t('editor.moveLeft')} aria-label={t('editor.moveLeft')}
             >
               <ChevronLeft className="w-3.5 h-3.5" />
             </button>
@@ -1027,7 +1030,7 @@ export function EditorPage({
               onClick={() => handleMoveSelected(1)}
               disabled={!selectedMapped || selectedMapped.index >= activeProject.segments.length - 1}
               className="btn-press inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] text-[#E8E8E8] disabled:opacity-35 cursor-pointer"
-              title={t('editor.moveRight')}
+              data-owl-tip={t('editor.moveRight')} aria-label={t('editor.moveRight')}
             >
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
@@ -1180,9 +1183,10 @@ export function EditorPage({
       </div>
 
       {/* Import Clips & Highlight Chapters Modal (Fixed Dimensions) */}
-      {importModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="modal-enter dpm-glass-modal neon-edge-bottom neon-edge-bottom--indigo w-full max-w-3xl h-[580px] max-h-[86vh] rounded-xl p-5 flex flex-col gap-3.5">
+      {importModalOpen && createPortal(
+        <div className="fixed inset-0 z-[9000] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div role="dialog" aria-modal="true" aria-label={t('editor.importClips')}
+            className="modal-enter dpm-glass-modal neon-edge-bottom neon-edge-bottom--indigo w-full max-w-3xl h-[580px] max-h-[86vh] rounded-xl p-5 flex flex-col gap-3.5">
             <div className="shrink-0 flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
@@ -1194,6 +1198,7 @@ export function EditorPage({
               <button
                 type="button"
                 onClick={() => setImportModalOpen(false)}
+                aria-label={t('disclaimer.closeBtn')}
                 className="btn-press p-1 rounded text-[#9B9C9E] hover:text-white hover:bg-white/[0.08] cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1311,7 +1316,8 @@ export function EditorPage({
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

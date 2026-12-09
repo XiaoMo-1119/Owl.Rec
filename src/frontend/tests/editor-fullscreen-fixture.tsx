@@ -30,6 +30,7 @@ window.chrome.webview = {
   addEventListener: (_type, listener) => { receive = listener; },
   postMessage: (message: unknown) => {
     const { id, method, params } = message as { id: string; method: string; params?: unknown };
+    if (method === 'editor:exportMontage') document.documentElement.dataset.montageRequest = JSON.stringify(params);
     queueMicrotask(() => receive?.({ data: { id, result: method === 'editor:listProjects' ? [project] : params } }));
   },
 };

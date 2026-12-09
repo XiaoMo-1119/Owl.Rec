@@ -97,7 +97,7 @@ export function Sidebar({
                 <button
                   onClick={() => onSelectTab('settings-system')}
                   className="btn-press inline-flex items-center gap-0.5 px-1.5 py-px rounded bg-[#FFD47D]/20 border border-[#FFD47D]/50 text-[#FFD47D] text-[10px] font-bold cursor-pointer"
-                  title={`v${updateInfo.latestVersion}`}
+                  data-owl-tip={`v${updateInfo.latestVersion}`} aria-label={`v${updateInfo.latestVersion}`}
                 >
                   <ArrowUpCircle className="w-3 h-3" />
                   v{updateInfo.latestVersion}
@@ -120,7 +120,7 @@ export function Sidebar({
             )}
             <button
               onClick={() => onSelectTab('library')}
-              title={collapsed ? t('nav.library') : undefined}
+              data-owl-tip={collapsed ? t('nav.library') : undefined} aria-label={collapsed ? t('nav.library') : undefined}
               className={navBtnClass(activeTab === 'library')}
             >
               <Film className={`w-4 h-4 shrink-0 ${activeTab === 'library' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`} />
@@ -128,7 +128,7 @@ export function Sidebar({
             </button>
             <button
               onClick={() => onSelectTab('editor')}
-              title={collapsed ? t('nav.editor') : undefined}
+              data-owl-tip={collapsed ? t('nav.editor') : undefined} aria-label={collapsed ? t('nav.editor') : undefined}
               className={navBtnClass(activeTab === 'editor')}
             >
               <Scissors className={`w-4 h-4 shrink-0 ${activeTab === 'editor' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`} />
@@ -136,7 +136,7 @@ export function Sidebar({
             </button>
             <button
               onClick={() => onSelectTab('games')}
-              title={collapsed ? t('nav.games') : undefined}
+              data-owl-tip={collapsed ? t('nav.games') : undefined} aria-label={collapsed ? t('nav.games') : undefined}
               className={navBtnClass(activeTab === 'games')}
             >
               <Gamepad2 className={`w-4 h-4 shrink-0 ${activeTab === 'games' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`} />
@@ -158,7 +158,7 @@ export function Sidebar({
               onClick={() => onSelectTab('settings-tft')}
               aria-current={activeTab === 'settings-tft' ? 'page' : undefined}
               aria-label={t('nav.plugins')}
-              title={collapsed ? t('nav.plugins') : undefined}
+              data-owl-tip={collapsed ? t('nav.plugins') : undefined}
               className={navBtnClass(activeTab === 'settings-tft')}
             >
               <Puzzle aria-hidden="true" className={`w-4 h-4 shrink-0 ${activeTab === 'settings-tft' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`} />
@@ -177,7 +177,7 @@ export function Sidebar({
             )}
             <button
               onClick={() => onSelectTab('settings-general')}
-              title={collapsed ? t('nav.general') : undefined}
+              data-owl-tip={collapsed ? t('nav.general') : undefined} aria-label={collapsed ? t('nav.general') : undefined}
               className={navBtnClass(activeTab === 'settings-general')}
             >
               <SlidersHorizontal
@@ -187,7 +187,7 @@ export function Sidebar({
             </button>
             <button
               onClick={() => onSelectTab('settings-recording')}
-              title={collapsed ? t('nav.recording') : undefined}
+              data-owl-tip={collapsed ? t('nav.recording') : undefined} aria-label={collapsed ? t('nav.recording') : undefined}
               className={navBtnClass(activeTab === 'settings-recording')}
             >
               <Video
@@ -197,7 +197,7 @@ export function Sidebar({
             </button>
             <button
               onClick={() => onSelectTab('settings-storage')}
-              title={collapsed ? t('nav.storage') : undefined}
+              data-owl-tip={collapsed ? t('nav.storage') : undefined} aria-label={collapsed ? t('nav.storage') : undefined}
               className={navBtnClass(activeTab === 'settings-storage')}
             >
               <Database
@@ -207,7 +207,7 @@ export function Sidebar({
             </button>
             <button
               onClick={() => onSelectTab('settings-system')}
-              title={collapsed ? t('nav.system') : undefined}
+              data-owl-tip={collapsed ? t('nav.system') : undefined} aria-label={collapsed ? t('nav.system') : undefined}
               className={
                 collapsed
                   ? navBtnClass(activeTab === 'settings-system')
@@ -237,7 +237,7 @@ export function Sidebar({
             </button>
             <button
               onClick={() => onSelectTab('settings-about')}
-              title={collapsed ? t('nav.about') : undefined}
+              data-owl-tip={collapsed ? t('nav.about') : undefined} aria-label={collapsed ? t('nav.about') : undefined}
               className={navBtnClass(activeTab === 'settings-about')}
             >
               <Info
@@ -252,7 +252,7 @@ export function Sidebar({
         {collapsed ? (
           <div
             onClick={() => onSelectTab('settings-storage')}
-            title={`${t('sidebar.quota')}: ${formatBytes(usedStorageBytes)} / ${settings.maxStorageGb}G · ${t('sidebar.encoder')}: ${encoderName}${pendingEncoderLabel ? ` · ${pendingEncoderLabel}` : ''}`}
+            data-owl-tip={`${t('sidebar.quota')}: ${formatBytes(usedStorageBytes)} / ${settings.maxStorageGb}G · ${t('sidebar.encoder')}: ${encoderName}${pendingEncoderLabel ? ` · ${pendingEncoderLabel}` : ''}`}
             className="shrink-0 dpm-glass neon-edge-bottom neon-edge-bottom--cyan rounded-md p-2 flex flex-col items-center gap-1.5 cursor-pointer hover:bg-white/[0.06]"
           >
             <HardDrive className="w-4 h-4 text-[#A6B0F2]" />

@@ -62,61 +62,68 @@ public partial class ToastWindow : Window
         _currentScale = scale;
         RootScaleGrid.LayoutTransform = System.Windows.Media.Transform.Identity;
 
-        Width = Math.Round(RecorderOsdGeometry.ToastWidth * scale);
         Height = Math.Round(RecorderOsdGeometry.ToastHeight * scale);
 
-        OuterMarginGrid.Margin = new Thickness(Math.Round(14.0 * scale));
+        OuterMarginGrid.Margin = new Thickness(Math.Round(9.0 * scale));
         var cardRadius = Math.Max(5.0, Math.Round(14.0 * scale));
         ShadowBorder.CornerRadius = new CornerRadius(cardRadius);
         CardBorder.CornerRadius = new CornerRadius(cardRadius);
         CardBorder.BorderThickness = new Thickness(Math.Max(1.0, Math.Round(1.0 * scale)));
 
-        ShadowEffect.BlurRadius = 22.0 * scale;
-        ShadowEffect.ShadowDepth = 5.0 * scale;
+        ShadowEffect.BlurRadius = 15.0 * scale;
+        ShadowEffect.ShadowDepth = 3.0 * scale;
 
         AccentGlowHalo.Width = Math.Max(4.0, Math.Round(10.0 * scale));
         AccentGlowHalo.Margin = new Thickness(
             Math.Max(1.0, Math.Round(1.0 * scale)),
-            Math.Round(13.0 * scale),
+            Math.Round(9.0 * scale),
             0,
-            Math.Round(13.0 * scale));
+            Math.Round(9.0 * scale));
         AccentGlowHalo.CornerRadius = new CornerRadius(Math.Max(2.0, Math.Round(5.0 * scale)));
-        AccentGlowBlur.Radius = 13.0 * scale;
+        AccentGlowBlur.Radius = 9.0 * scale;
 
         AccentBarColumn.Width = new GridLength(Math.Max(2.0, Math.Round(4.0 * scale)));
         SpecularHairline.Height = Math.Max(1.0, Math.Round(1.0 * scale));
 
-        InnerContentGrid.Margin = new Thickness(
-            Math.Round(14.0 * scale),
-            Math.Round(10.0 * scale),
-            Math.Round(16.0 * scale),
-            Math.Round(10.0 * scale));
+        var horizontalPadding = Math.Round(10.0 * scale);
+        var verticalPadding = Math.Round(6.0 * scale);
+        InnerContentGrid.Margin = new Thickness(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding);
 
         var logoDim = Math.Round(38.0 * scale);
         LogoImage.Width = logoDim;
         LogoImage.Height = logoDim;
-        LogoImage.Margin = new Thickness(0, 0, Math.Round(13.0 * scale), 0);
-        LogoShadow.BlurRadius = 14.0 * scale;
+        LogoImage.Margin = new Thickness(0, 0, Math.Round(9.0 * scale), 0);
+        LogoShadow.BlurRadius = 10.0 * scale;
 
-        HeaderRowPanel.Margin = new Thickness(0, 0, 0, Math.Round(3.0 * scale));
-        BrandBadge.CornerRadius = new CornerRadius(Math.Max(2.0, Math.Round(4.0 * scale)));
-        BrandBadge.Padding = new Thickness(
-            Math.Round(6.0 * scale),
-            Math.Round(1.5 * scale),
-            Math.Round(6.0 * scale),
-            Math.Round(1.5 * scale));
-        BrandBadge.Margin = new Thickness(0, 0, Math.Round(8.0 * scale), 0);
-        BrandBadge.BorderThickness = new Thickness(Math.Max(1.0, Math.Round(1.0 * scale)));
-
-        BrandBadgeText.FontSize = 10.5 * scale;
+        SubtitleText.Margin = new Thickness(0, Math.Round(2.0 * scale), 0, 0);
         TitleText.FontSize = 14.5 * scale;
         SubtitleText.FontSize = 12.0 * scale;
+
+        // Reserve the maximum in the planner, but use only as much width as the content needs.
+        var unconstrained = new Size(double.PositiveInfinity, double.PositiveInfinity);
+        TitleText.Measure(unconstrained);
+        SubtitleText.Measure(unconstrained);
+        var chromeWidth = OuterMarginGrid.Margin.Left + OuterMarginGrid.Margin.Right +
+            CardBorder.BorderThickness.Left + CardBorder.BorderThickness.Right + AccentBarColumn.Width.Value +
+            InnerContentGrid.Margin.Left + InnerContentGrid.Margin.Right + LogoImage.Width + LogoImage.Margin.Right;
+        var desired = Math.Max(TitleText.DesiredSize.Width, SubtitleText.DesiredSize.Width);
+        Width = Math.Clamp(Math.Ceiling(chromeWidth + desired + 4 * scale),
+            Math.Round(RecorderOsdGeometry.ToastMinWidth * scale), Math.Round(RecorderOsdGeometry.ToastWidth * scale));
+    }
+
+    // FFmpeg and other errors can contain multiple diagnostic lines. The
+    // overlay shows the first reason; the source message remains unchanged.
+    private static string FirstLine(string text)
+    {
+        var trimmed = text.Trim();
+        var lineEnd = trimmed.IndexOfAny(['\r', '\n']);
+        return lineEnd < 0 ? trimmed : trimmed[..lineEnd].TrimEnd() + "\u2026";
     }
 
     public void ShowToast(string title, string subtitle, string accentKind, double topOffset = 0, int scalePercent = 100)
     {
-        TitleText.Text = title;
-        SubtitleText.Text = subtitle;
+        TitleText.Text = FirstLine(title);
+        SubtitleText.Text = FirstLine(subtitle);
         SubtitleText.Visibility = string.IsNullOrWhiteSpace(subtitle) ? Visibility.Collapsed : Visibility.Visible;
 
         var hex = accentKind switch
@@ -158,8 +165,8 @@ public partial class ToastWindow : Window
     public void SetVerticalOffset(double topOffset)
     {
         var workArea = SystemParameters.WorkArea;
-        Left = Math.Max(workArea.Left + 8, workArea.Right - Width - 16);
-        Top = Math.Clamp(workArea.Top + 16 + Math.Max(0, topOffset), workArea.Top + 8, Math.Max(workArea.Top + 8, workArea.Bottom - Height - 8));
+        Left = Math.Max(workArea.Left + 8, workArea.Right - Width - RecorderOsdGeometry.RightDip);
+        Top = Math.Clamp(workArea.Top + RecorderOsdGeometry.TopDip + Math.Max(0, topOffset), workArea.Top + 8, Math.Max(workArea.Top + 8, workArea.Bottom - Height - 8));
     }
 
     [DllImport("user32.dll")]

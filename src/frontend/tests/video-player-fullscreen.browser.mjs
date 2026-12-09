@@ -110,7 +110,7 @@ async function start(layout) {
   await until(() => js(video + '.currentTime > 0 && !' + video + '.paused'), 'real media playback');
 }
 async function enter() {
-  const button = controls + '.querySelector("button[title=Fullscreen]")';
+  const button = controls + '.querySelector("button[aria-label=Fullscreen]")';
   const [x, y] = await point(button);
   assert.equal(await js(`document.elementFromPoint(${x}, ${y})?.closest('button') === ${button}`), true,
     'fullscreen control has a real pointer target');

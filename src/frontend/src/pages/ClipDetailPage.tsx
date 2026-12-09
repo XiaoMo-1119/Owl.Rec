@@ -610,21 +610,19 @@ export function ClipDetailPage({
       standardClass: 'text-white text-right font-mono-stats', compactClass: 'text-white font-mono-stats' }] : []),
   ];
   const hasHighlights = !visibleMatchTimeline && chapters.length > 1;
-  const chapterControls = (ch: typeof chapters[number], index: number, compact: boolean) => {
+  const chapterControls = (ch: typeof chapters[number], index: number) => {
     const title = `#${index + 1} ${formatEventLabel(ch.label, language, clip.gameId)}`;
     return <>
-      <button type="button" disabled={compact && mediaClip.fileMissing}
+      <button type="button" disabled={mediaClip.fileMissing}
         onClick={() => seekPlayer(ch.startSeconds)}
-        className={compact
-          ? 'min-w-0 flex-1 cursor-pointer rounded text-left focus-visible:outline focus-visible:outline-[#82DBF7] disabled:cursor-default disabled:opacity-50'
-          : 'text-left min-w-0 flex-1 cursor-pointer'}
-        title={compact ? title : undefined}>
+        className="min-w-0 flex-1 cursor-pointer rounded text-left focus-visible:outline focus-visible:outline-[#82DBF7] disabled:cursor-default disabled:opacity-50"
+        data-owl-tip={title} aria-label={title}>
         <p className="text-xs font-semibold text-white truncate hover:text-[#A6B0F2]">{title}</p>
         <p className="text-[10px] font-mono-stats text-[#9B9C9E]">
           {formatDuration(ch.startSeconds)} - {formatDuration(ch.endSeconds)}
         </p>
       </button>
-      <button type="button" disabled={compact && mediaClip.fileMissing} onClick={() => selectChapter(ch)}
+      <button type="button" disabled={mediaClip.fileMissing} onClick={() => selectChapter(ch)}
         className="btn-press shrink-0 px-2 py-1 rounded bg-[#A6B0F2]/15 hover:bg-[#A6B0F2]/25 border border-[#A6B0F2]/30 text-[10px] font-semibold text-[#A6B0F2] cursor-pointer focus-visible:outline focus-visible:outline-[#82DBF7] disabled:cursor-default disabled:opacity-50">
         {t('clip.selectSegment')}
       </button>
@@ -639,7 +637,7 @@ export function ClipDetailPage({
           setRecentPosition(null);
           setInlineRecent(false);
           onOpenClip(item);
-        }} title={item.title} aria-label={t('clip.openNamed', { title: item.title })}
+        }} data-owl-tip={item.title} aria-label={t('clip.openNamed', { title: item.title })}
           disabled={deletingId === item.id}
           className="flex flex-1 min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 hover:bg-white/[0.08] text-left cursor-pointer">
           <span className="flex-1 min-w-0">
@@ -650,12 +648,12 @@ export function ClipDetailPage({
           </span>
         </button>
         <button type="button" onClick={() => void handleCopyFile(item.id)} disabled={deletingId === item.id}
-          title={t('clip.copyNamed', { title: item.title })}
+          data-owl-tip={t('clip.copyNamed', { title: item.title })} aria-label={t('clip.copyNamed', { title: item.title })}
           className="btn-press shrink-0 rounded-md p-2 text-[#A6B0F2] hover:bg-[#A6B0F2]/15 cursor-pointer disabled:opacity-40">
           <Copy size={14} />
         </button>
         <button type="button" onClick={() => handleDelete(item)} disabled={!!deletingId}
-          title={t('clip.delete')} aria-label={t('clip.deleteNamed', { title: item.title })}
+          data-owl-tip={t('clip.delete')} aria-label={t('clip.deleteNamed', { title: item.title })}
           className="btn-press shrink-0 rounded-md p-2 text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-40">
           <Trash2 size={14} />
         </button>
@@ -707,7 +705,7 @@ export function ClipDetailPage({
             <button
               onClick={() => setEditingTitle(true)}
               className="flex items-center gap-2 text-sm font-bold text-white hover:text-[#A6B0F2] truncate cursor-pointer"
-              title={t('clip.renameTitle')}
+              data-owl-tip={t('clip.renameTitle')} aria-label={t('clip.renameTitle')}
             >
               <span className="truncate">{clip.title}</span>
               <Edit3 className="w-3.5 h-3.5 text-[#686B6E] shrink-0" />
@@ -831,7 +829,7 @@ export function ClipDetailPage({
                 </button>
                 <button type="button" aria-pressed={!videoExpanded} onClick={() => setVideoExpanded(v => !v)}
                   aria-label={t(videoExpanded ? 'clip.tftCompactVideo' : 'clip.tftExpandVideo')}
-                  title={t(videoExpanded ? 'clip.tftCompactVideo' : 'clip.tftExpandVideo')}
+                  data-owl-tip={t(videoExpanded ? 'clip.tftCompactVideo' : 'clip.tftExpandVideo')}
                   className={tftReviewNavClass}>
                   {videoExpanded ? <Minimize2 className="size-3.5" aria-hidden="true" /> : <Maximize2 className="size-3.5" aria-hidden="true" />}
                 </button>
@@ -915,7 +913,7 @@ export function ClipDetailPage({
               <ol>
                 {chapters.map((ch, index) => (
                   <li key={ch.id} data-testid="tft-highlight-chapter">
-                    {chapterControls(ch, index, true)}
+                    {chapterControls(ch, index)}
                   </li>
                 ))}
               </ol>
@@ -954,7 +952,7 @@ export function ClipDetailPage({
             })}
           </div>
           {sideRevealed && <button type="button" className="review-side-retract"
-            aria-label={t('clip.tftRetractInspector')} title={t('clip.tftRetractInspector')}
+            aria-label={t('clip.tftRetractInspector')} data-owl-tip={t('clip.tftRetractInspector')}
             onClick={() => {
               setSideRevealed(false);
               sideLinks.current[sideView]?.focus({ preventScroll: true });
@@ -1058,7 +1056,7 @@ export function ClipDetailPage({
             )}
           </div>
 
-          {/* The standard player keeps its existing metadata and chapter controls. */}
+          {/* Standard playback keeps metadata here and chapter navigation under the timeline. */}
           {!tftReviewLayout && <>
             <div className="border-t border-white/[0.08] pt-4 space-y-2">
               <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.infoSection')}</h4>
@@ -1069,21 +1067,6 @@ export function ClipDetailPage({
                 </Fragment>)}
               </div>
             </div>
-            {hasHighlights && (
-              <div className="border-t border-white/[0.08] pt-4 space-y-2">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.chapters')}</h4>
-                  <span className="text-[11px] font-mono-stats text-[#A6B0F2]">{chapters.length}</span>
-                </div>
-                <div className="space-y-1.5">
-                  {chapters.map((ch, index) => (
-                    <div key={ch.id} className="dpm-glass flex items-center justify-between gap-2 px-2.5 py-2 rounded-md">
-                      {chapterControls(ch, index, false)}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </>}
 
           {/* TFT has its own horizontal event lane; avoid a duplicate global list. */}

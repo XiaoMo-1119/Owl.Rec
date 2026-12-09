@@ -5,7 +5,8 @@
 .settings-halves { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .settings-thirds { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .settings-halves > *, .settings-thirds > * { min-width: 0; }
-.settings-audio-grid { align-items: start; }
+.settings-audio-grid { align-items: stretch; }
+.settings-storage-quota-grid { grid-template-columns: minmax(0, 1fr) clamp(12rem, 34%, 19rem); }
 .settings-binding-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(6rem, min(30%, 13rem));

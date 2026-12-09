@@ -219,7 +219,7 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBas
               const starring = entry.stars ? t('library.tftFinalBoardStars', { n: entry.stars }) : null;
               const label = [entry.label, starring, showFocus && focusChampionIds.includes(entry.championId) ? t('tftTwoStar.focusMember') : null]
                 .filter(Boolean).join(' · ');
-              return <button key={entry.championId} type="button" aria-pressed={selected} aria-label={label} title={label}
+              return <button key={entry.championId} type="button" aria-pressed={selected} aria-label={label} data-owl-tip={label}
                 data-champion-id={entry.championId} onClick={() => pick(entry.championId)}
                 className={`inline-flex min-h-7 max-w-full items-center gap-1.5 rounded border py-0.5 pl-0.5 pr-1.5 text-[11px] font-medium
                   focus-visible:outline focus-visible:outline-[#82DBF7] ${selected

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Input;
 using OwlRec.Core.Services;
 using OwlRec.Core.Storage;
 
@@ -28,6 +29,14 @@ public partial class App : System.Windows.Application
             }
             return;
         }
+
+        // Match the WebView policy in Owl.Rec-owned native windows.
+        EventManager.RegisterClassHandler(typeof(Window), Keyboard.PreviewKeyDownEvent,
+            new KeyEventHandler((_, key) =>
+            {
+                if (key.Key == Key.Tab && (Keyboard.Modifiers & ~ModifierKeys.Shift) == ModifierKeys.None)
+                    key.Handled = true;
+            }));
 
         var paths = new AppPaths();
         _instanceMutex = new Mutex(true, "Global\\OwlRec_SingleInstance_Mutex", out var createdNew);

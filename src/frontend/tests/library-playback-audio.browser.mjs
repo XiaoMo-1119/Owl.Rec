@@ -165,23 +165,86 @@ async function checkThumbnails() {
 try {
   await server.listen(); await startBrowser();
   await checkThumbnails();
+  await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.httpServer.address().port+'/tests/library-playback-audio-fixture.html?chapters'});
+  await until(()=>js("document.querySelectorAll('.clip-card').length === 2"),'multi-kill fixture loaded');
+  const leagueCard = "[...document.querySelectorAll('.clip-card')].find(e=>e.textContent.includes('Playback fixture Alpha'))";
+  assert.deepEqual(await js("Array.from("+leagueCard+".querySelectorAll('.match-event'), e=>e.textContent.trim())"),
+    ['4', '3', '2x2'], 'quadra and double kills never share a badge');
+  await open('Alpha');
+  assert.equal(await js("Array.from(document.querySelectorAll('h4')).some(e=>e.textContent==='Highlight Chapters')"), false);
+  const chip = "[...document.querySelectorAll('button')].find(e=>e.textContent.includes('Finishing play'))";
+  assert.equal(await js("Array.from(document.querySelectorAll('button')).filter(e=>e.textContent.includes('Finishing play')).length"), 1);
+  assert.equal(await js("Array.from(document.querySelectorAll('h4')).some(e=>e.textContent==='Clip Info')"), true);
+  // The streamed WebM fixture has no seek index. Capture the seek requested
+  // by the real control before Chromium clamps the unseekable media position.
+  await js("(()=>{const v="+video+";const d=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'currentTime');Object.defineProperty(v,'currentTime',{get(){return d.get.call(this)},set(t){window.chapterSeek=t;d.set.call(this,t)}})})()");
+  await js(chip+".click()");
+  assert.equal(await js('window.chapterSeek'), 1.5, 'timeline chapter shortcut requests its actual start');
+  console.log('PASS: League multikill tiers render separately; one chapter list remains and its shortcut still works.');
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.httpServer.address().port+'/tests/library-playback-audio-fixture.html'});
   await until(()=>js("document.querySelectorAll('.clip-card').length === 2"),'original playback fixtures');
+  const titleButton = "[...document.querySelectorAll('button[data-owl-tip]')].find(b=>b.querySelector('.lucide-minus'))";
+  const titlePoint = await js("(()=>{const el="+titleButton+"; const r=el.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+  await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...titlePoint});
+  const titleTip = "document.querySelector('[data-owl-hover-tip]')";
+  await until(()=>js('!!'+titleTip),'title bar hover shows custom tooltip');
+  assert.equal(await js(titleButton+".hasAttribute('title')"),false);
+  assert.equal(await js('getComputedStyle('+titleTip+').borderTopWidth'),'0px');
+  assert.equal(await js(titleTip+'.textContent.trim() === '+titleButton+'.dataset.owlTip'),true);
+  await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',x:5,y:150});
+  await until(()=>js('!'+titleTip),'title bar tooltip clears');
+  // The real app entry point must keep focus stationary in both directions.
+  const navButton = "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Library')";
+  await js(navButton + '.focus()');
+  for (const modifiers of [0, 8]) {
+    for (const type of ['rawKeyDown','keyUp'])
+      await cdp('Input.dispatchKeyEvent',{type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9,modifiers});
+    assert.equal(await js('document.activeElement === ' + navButton), true);
+  }
+  const tabResult = modifiers => js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',cancelable:true,"+modifiers+"}))");
+  assert.equal(await tabResult('shiftKey:true'), false);
+  assert.equal(await tabResult('altKey:true'), true);
+  // Ctrl+Tab can already be consumed by the workspace keyboard handlers.
   await open('Alpha'); await expectVolume(1,false);
   await viaSlider(0.35); await expectVolume(0.35,false);
   await back(); await open('Beta'); await expectVolume(0.35,false,true);
   await viaNumber(37); await expectVolume(0.37,false);
-  await js(player+".querySelector('button[title=Mute]').click()");
+  await js(player+".querySelector('button[aria-label=Mute]').click()");
   await expectVolume(0.37,true); assert.equal(await js('window.recordingSettingsSaved'),0);
   await stopBrowser(); await startBrowser();
   await open('Beta'); await expectVolume(0.37,true,true);
-  await js(player+".querySelector('button[title=Unmute]').click()");
+  await js(player+".querySelector('button[aria-label=Unmute]').click()");
   await expectVolume(0.37,false); await back(); await open('Alpha'); await expectVolume(0.37,false,true);
   await viaSlider(0); await back(); await open('Beta'); await expectVolume(0,true,true);
   await back();
   await js("localStorage.setItem('owlrec.libraryPlaybackAudio.v1','{bad json')");
   await open('Alpha'); await expectVolume(1,false);
   assert.equal(await js('window.recordingSettingsSaved'),0);
+  const named = label => "[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==="+JSON.stringify(label)+")";
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1000,height:850,deviceScaleFactor:1,mobile:false});
+  await js(named('Video Editor')+'.click()');
+  await until(()=>js('!!'+named('New Project')),'Editor project dashboard');
+  await js(named('New Project')+'.click()');
+  await until(()=>js('!!'+named('Import Clips')),'Editor project');
+  const divider = "document.querySelector('button[aria-label=\"Click to collapse sidebar\"]')";
+  const position = await js("(()=>{const r="+divider+".getBoundingClientRect();return {x:r.x+r.width/2,y:innerHeight/2}})()");
+  const atDivider = "document.elementFromPoint("+position.x+","+position.y+")";
+  assert.equal(await js(atDivider+'.closest("button") === '+divider),true,'divider can be used before opening dialog');
+  await js(named('Import Clips')+'.click()');
+  const dialog = "document.querySelector('[role=dialog][aria-label=\"Import Clips\"]')";
+  await until(()=>js('!!'+dialog),'Import Clips dialog');
+  assert.equal(await js(atDivider+'.closest("button") === '+divider),false,'modal blocks divider hit target');
+  await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...position,button:'left',clickCount:1});
+  await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...position,button:'left',clickCount:1});
+  assert.equal(await js('!!'+divider),true,'real click did not collapse the sidebar');
+  await js(dialog+".querySelector('input').parentElement.nextElementSibling.querySelector('button').click()");
+  const filterSearch = "document.querySelector('body > .dpm-glass-popover input')";
+  await until(()=>js('!!'+filterSearch),'game filter still opens above modal');
+  assert.equal(await js("(()=>{const el="+filterSearch+";const r=el.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el})()"),true);
+  await js(dialog+".querySelector('button[aria-label=Close]').click()");
+  await until(()=>js('!'+dialog),'dialog closes');
+  assert.equal(await js(atDivider+'.closest("button") === '+divider),true,'divider works again after close');
+  console.log('PASS: editor import overlay blocks the sidebar divider and keeps the filter and close button usable.');
   console.log('PASS: real Library navigation, slider and percentage, mute/unmute, zero, separate mic, saved level before playback, browser process restart, corrupt preference fallback, no recorder-setting writes.');
 } finally {
   await stopBrowser(); socket?.close(); await server.close();

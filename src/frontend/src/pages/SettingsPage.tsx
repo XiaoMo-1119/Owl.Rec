@@ -349,7 +349,7 @@ export function SettingsPage({
 
   const sectionHeader =
     section === 'general'
-      ? { title: t('settings.general'), subtitle: t('settings.general.sub') }
+      ? { title: t('settings.general'), subtitle: '' }
       : section === 'recording'
       ? { title: t('settings.recording'), subtitle: t('settings.recording.sub') }
       : section === 'storage'
@@ -439,7 +439,7 @@ export function SettingsPage({
         <div className="settings-content max-w-4xl mx-auto space-y-6">
           <div className={section === 'general' ? 'md:pr-64' : section === 'recording' ? 'md:pr-80' : ''}>
             <h1 className="text-base font-bold text-white">{sectionHeader.title}</h1>
-            <p className="text-xs text-[#9B9C9E] mt-0.5">{sectionHeader.subtitle}</p>
+            {sectionHeader.subtitle && <p className="text-xs text-[#9B9C9E] mt-0.5">{sectionHeader.subtitle}</p>}
           </div>
 
       {/* SECTION 1: GENERAL */}
@@ -477,7 +477,6 @@ export function SettingsPage({
                   mono
                   onChange={(val) => patch({ uiZoomPercent: val })}
                 />
-                <p className="text-[11px] text-[#686B6E]">{t('settings.zoomHint')}</p>
               </div>
 
               <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
@@ -491,7 +490,6 @@ export function SettingsPage({
                   ]}
                   onChange={(val) => patch({ closeBehavior: val })}
                 />
-                <p className="text-[11px] text-[#686B6E]">{t('settings.closeHint')}</p>
               </div>
             </div>
           </section>
@@ -504,7 +502,6 @@ export function SettingsPage({
               <label className="card-hover-lift flex min-w-0 items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
                 <div className="min-w-0">
                   <p className="font-semibold text-white">{t('settings.startWithWin')}</p>
-                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.startWithWinDesc')}</p>
                 </div>
                 <input
                   type="checkbox"
@@ -521,7 +518,6 @@ export function SettingsPage({
               >
                 <div className={`min-w-0 ${settings.startWithWindows ? '' : 'opacity-60'}`}>
                   <p className="font-semibold text-white">{t('settings.startMin')}</p>
-                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.startMinDesc')}</p>
                 </div>
                 <input
                   type="checkbox"
@@ -1107,7 +1103,7 @@ export function SettingsPage({
                     </div>
                   </div>
 
-                  <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5">
+                  <div data-testid="settings-audio-track" className="card-hover-lift flex flex-1 flex-col gap-1.5 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09]">
                     <span className="text-[#9B9C9E] shrink-0">{t('settings.trackMode')}</span>
                     <SelectDropdown
                       className="w-full"
@@ -1308,7 +1304,7 @@ export function SettingsPage({
               )}
             </div>
 
-            <div className="settings-halves gap-4 items-stretch">
+            <div className="settings-halves settings-storage-quota-grid gap-4 items-stretch">
               <div className="card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-2">
                 <div className="flex justify-between items-center">
                   <span className="text-[#9B9C9E]">{t('settings.currentUsed')}</span>
@@ -1712,7 +1708,7 @@ export function SettingsPage({
           <span className="text-[#9B9C9E]">
             {section === 'system'
               ? t('settings.resetDesc')
-              : t('settings.resetSectionDesc', { name: sectionHeader.title })}
+              : t('settings.resetSectionDesc')}
           </span>
 
           {section === 'system' ? (

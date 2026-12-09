@@ -94,7 +94,7 @@ export function TftReviewToolUpdateNotice({ status, pluginStatus, visible, onOpe
                 {t('tftUpdateNotice.open')}<ArrowRight aria-hidden="true" className="size-3.5 shrink-0" />
               </button>}
             </div>
-            <button type="button" title={t('tftUpdateNotice.dismiss')} aria-label={t('tftUpdateNotice.dismiss')}
+            <button type="button" data-owl-tip={t('tftUpdateNotice.dismiss')} aria-label={t('tftUpdateNotice.dismiss')}
               className="btn-press -mr-1 -mt-0.5 grid size-7 shrink-0 cursor-pointer place-items-center rounded text-[#BEC9DE] hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-[#82DBF7]"
               onClick={() => native ? updatePresentation(null) : data.clear()}>
               <X aria-hidden="true" className="size-4" />

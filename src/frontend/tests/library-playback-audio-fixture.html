@@ -24,6 +24,17 @@ if (thumbnailFixture) {
     ? new Promise(done => { pending.set(args.clipId, done); })
     : originalInvoke(method, args);
 }
+if (new URLSearchParams(location.search).has('chapters')) {
+  const clip = clips[0];
+  clip.gameId = 'lol'; clip.gameName = 'League of Legends'; clip.clipType = 'AutoHighlight';
+  clip.events = ['雙殺', '雙殺', '三殺', '四殺'].map((label, i) => ({
+    id: 'multi-' + i, clipId: clip.id, label, eventType: 'Multikill', offsetSeconds: 0.5 + i * 0.5,
+  }));
+  clip.metadata.chapters = [
+    { id: 'first', label: 'Opening play', startSeconds: 0, endSeconds: 1.5 },
+    { id: 'second', label: 'Finishing play', startSeconds: 1.5, endSeconds: 3 },
+  ];
+}
 const originalBootstrap = api.getBootstrap;
 api.getBootstrap = async () => {
   const boot = await originalBootstrap();

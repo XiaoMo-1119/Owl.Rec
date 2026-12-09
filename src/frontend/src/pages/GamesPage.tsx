@@ -624,7 +624,7 @@ export function GamesPage({
                 key={`jump_${profile.gameId}`}
                 type="button"
                 onClick={() => handleJumpToGame(profile.gameId)}
-                title={profile.displayName}
+                data-owl-tip={profile.displayName}
                 aria-label={profile.displayName}
                 className={`btn-press shrink-0 flex size-8 items-center justify-center rounded cursor-pointer ${
                   active
@@ -642,7 +642,7 @@ export function GamesPage({
         <button
           type="button"
           onClick={() => setJumpBarCollapsed((c) => !c)}
-          title={jumpBarCollapsed ? t('games.expandBar') : t('games.collapseBar')}
+          data-owl-tip={jumpBarCollapsed ? t('games.expandBar') : t('games.collapseBar')} aria-label={jumpBarCollapsed ? t('games.expandBar') : t('games.collapseBar')}
           aria-expanded={!jumpBarCollapsed}
           className={`btn-press shrink-0 h-8 w-8 rounded flex items-center justify-center border cursor-pointer ${
             !jumpBarCollapsed
@@ -775,7 +775,7 @@ export function GamesPage({
                       type="button"
                       disabled={unsupported}
                       aria-pressed={active}
-                      title={unsupported ? unsupportedTip : undefined}
+                      data-owl-tip={unsupported ? unsupportedTip : undefined} aria-description={unsupported ? unsupportedTip : undefined}
                       onClick={() =>
                         updateProfile(profile.gameId, (p) => ({
                           ...p,
@@ -836,7 +836,7 @@ export function GamesPage({
                           type="button"
                           role="switch"
                           aria-checked={enabled}
-                          title={gid === 'lol' && key === 'recordKills' ? t('games.evt.killsHint') : undefined}
+                          data-owl-tip={gid === 'lol' && key === 'recordKills' ? t('games.evt.killsHint') : undefined} aria-description={gid === 'lol' && key === 'recordKills' ? t('games.evt.killsHint') : undefined}
                           onClick={() => {
                             const nextChecked = !enabled;
                             updateProfile(profile.gameId, (p) => ({
@@ -1205,7 +1205,7 @@ export function GamesPage({
       <button
         type="button"
         onClick={() => scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
-        title={t('games.scrollTop')}
+        data-owl-tip={t('games.scrollTop')}
         aria-label={t('games.scrollTop')}
         className={`btn-press absolute bottom-6 right-7 z-30 w-10 h-10 rounded-full flex items-center justify-center bg-[#141A2C]/90 hover:bg-[#1E2640] backdrop-blur-xl border border-[#82DBF7]/45 hover:border-[#A6B0F2] text-[#82DBF7] hover:text-white shadow-[0_6px_22px_rgba(0,0,0,0.6),0_0_16px_rgba(130,219,247,0.3)] transition-all duration-200 cursor-pointer ${
           showScrollTop ? 'opacity-100 translate-y-0 pointer-events-auto' : 'opacity-0 translate-y-3 pointer-events-none'

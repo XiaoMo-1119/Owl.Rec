@@ -47,7 +47,7 @@ function SidebarDivider({ collapsed, onToggle }: { collapsed: boolean; onToggle:
       type="button"
       onClick={onToggle}
       aria-label={label}
-      title={label}
+      data-owl-tip={label}
       className="group relative w-[7px] -mx-[3px] shrink-0 self-stretch z-20 cursor-pointer flex items-center justify-center focus:outline-none"
     >
       <span className="w-px h-full bg-white/[0.09] transition-all duration-200 group-hover:w-[2.5px] group-hover:bg-gradient-to-b group-hover:from-[#818CF8] group-hover:via-[#A6B0F2] group-hover:to-[#C084FC] group-hover:shadow-[0_0_10px_rgba(129,140,248,0.95),0_0_22px_rgba(192,132,252,0.75)]" />

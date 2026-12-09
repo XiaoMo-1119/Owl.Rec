@@ -5,10 +5,11 @@ namespace OwlRec.App.Overlay;
 // Generic recorder OSD geometry, shared by the toaster and optional companions.
 internal static class RecorderOsdGeometry
 {
-    internal const double ToastWidth = 436;
-    internal const double ToastHeight = 104;
-    private const int RightDip = 16;
-    private const int TopDip = 16;
+    internal const double ToastWidth = 360;
+    internal const double ToastMinWidth = 208;
+    internal const double ToastHeight = 84;
+    internal const int RightDip = 12;
+    internal const int TopDip = 12;
 
     internal static double ResolveToastScale(double workWidthDip, double workHeightDip, int scalePercent)
     {

@@ -83,6 +83,45 @@ try {
     assert.ok(rs.length>1, JSON.stringify(rs));
     rs.slice(1).forEach((r,i) => assert.ok(close(r.y,rs[0].y) && r.x>=rs[i].right && close(r.w,rs[0].w), JSON.stringify(rs)));
   };
+  // Exercise the real controlled General settings, with application-style CSS
+  // zoom as well as the device scale factor set by view().
+  await view('general','en',1200);
+  await js("document.documentElement.style.zoom='1.25'");
+  const startup = "document.querySelector('[data-testid=settings-startup-grid] input')";
+  const tray = "document.querySelectorAll('[data-testid=settings-startup-grid] input')[1]";
+  const style = (el, pseudo, prop) => js(`getComputedStyle(${el},${JSON.stringify(pseudo)}).getPropertyValue(${JSON.stringify(prop)})`);
+  const mode = features => cdp('Emulation.setEmulatedMedia', { features });
+  await mode([{name:'prefers-reduced-motion',value:'reduce'}]);
+  for (const pseudo of [null,'::before','::after']) assert.equal(await style(startup,pseudo,'transition-duration'),'0s');
+  const widthRatio = await js(`${startup}.getBoundingClientRect().width / parseFloat(getComputedStyle(${startup}).width)`);
+  assert.ok(Math.abs(widthRatio-1.25)<.02,'real 125% CSS zoom');
+  assert.equal(await js(startup+'.checked'),true);
+  assert.notEqual(await style(startup,null,'background-color'),await style(startup,'::before','background-color'));
+  const onShift=await style(startup,'::before','translate');
+  assert.ok(parseFloat(onShift)>0);
+  assert.equal(await style(startup,'::after','opacity'),'1');
+  await js(startup+'.focus()');
+  const space = async () => {
+    for (const type of ['rawKeyDown','keyUp']) await cdp('Input.dispatchKeyEvent',{type,key:' ',code:'Space',windowsVirtualKeyCode:32});
+  };
+  await space();
+  await until(()=>js('!'+startup+'.checked && '+tray+'.disabled'),'keyboard toggle');
+  assert.ok(await js(startup+".matches(':focus-visible')"));
+  assert.equal(await style(startup,null,'outline-style'),'solid');
+  assert.equal(parseFloat(await style(startup,'::before','translate')),0);
+  assert.equal(await style(startup,'::after','opacity'),'0');
+  assert.equal(await style(tray,null,'cursor'),'not-allowed');
+  assert.ok(parseFloat(await style(tray,null,'opacity'))<1);
+  const before=await js(tray+'.checked');
+  await js(tray+'.click()'); assert.equal(await js(tray+'.checked'),before);
+  await mode([{name:'forced-colors',value:'active'},{name:'prefers-reduced-motion',value:'reduce'}]);
+  assert.equal(await style(tray,null,'opacity'),'1','system disabled colors stay readable');
+  assert.equal(await style(tray,null,'border-color'),await style(tray,'::before','background-color'));
+  await js(startup+'.labels[0].click()'); await until(()=>js(startup+'.checked && !'+tray+'.disabled'),'label re-enables tray');
+  assert.equal(await style(startup,'::after','opacity'),'1');
+  assert.notEqual(await style(startup,null,'background-color'),await style(startup,'::before','background-color'));
+  await mode([]);
+  console.log('PASS: pill on/off/disabled, Space, focus, label activation, thumb travel at 125% zoom, reduced motion and forced colors.');
   for (const language of ['zh-TW','zh-CN','en']) {
     for (const width of [584,850,1200]) {
       await view('general',language,width);
@@ -99,12 +138,21 @@ try {
       const tab=n=>js("document.querySelectorAll('.absolute button')["+n+"].click()");
       await tab(1); await until(()=>js('!!document.querySelector(".settings-audio-grid")'),'audio');
       const [system,mic,track]=[...(await rects('.settings-audio-grid > :first-child')),...(await rects('.settings-audio-grid > :nth-child(2) > *'))];
-      row([system,mic]); assert.ok(close(mic.x,track.x) && close(mic.w,track.w) && track.y>=mic.bottom);
+      row([system,mic]); assert.ok(close(mic.x,track.x) && close(mic.w,track.w) && track.y>mic.bottom);
+      assert.ok(close(system.bottom,track.bottom), 'audio track card aligns with the system audio card');
+      const [trackLabel] = await rects('[data-testid=settings-audio-track] > span');
+      const [trackDropdown] = await rects('[data-testid=settings-audio-track] button');
+      assert.ok(trackDropdown.y - trackLabel.bottom >= 5, 'audio track label has space above the dropdown');
       await tab(2); await until(()=>js('!!document.querySelector(".settings-binding-row")'),'hotkeys');
       const labels=await rects('.settings-binding-row > div'), buttons=await rects('.settings-binding-row > button');
       assert.equal(buttons.length,2);
       buttons.forEach((b,i)=>assert.ok(b.x>=labels[i].right && b.bottom>labels[i].y && b.y<labels[i].bottom));
-      await view('storage',language,width); row(await rects('section .settings-halves > *'));
+      await view('storage',language,width);
+      const [used, quota] = await rects('.settings-storage-quota-grid > *');
+      assert.ok(close(used.y,quota.y) && close(used.bottom,quota.bottom) && quota.x>used.right && quota.w<used.w,
+        'storage usage and narrower quota stay side by side: '+JSON.stringify([used,quota]));
+      const [quotaField] = await rects('#storage-quota-gb');
+      assert.ok(quotaField.w>0 && quotaField.right<=quota.right, 'quota input fits its card');
       assert.equal(await js("document.querySelectorAll('input[type=range],input[type=number]').length"),0);
       await view('system',language,width);
       assert.equal(await js("document.querySelectorAll('.settings-content section')[2]?.querySelector('button.dpm-cyan-cta')?.matches(':enabled')"),true);
