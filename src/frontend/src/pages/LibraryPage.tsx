@@ -116,6 +116,10 @@ function groupClipEvents(events: TimelineEvent[]) {
   return Array.from(groups.values());
 }
 
+// The event rail keeps at most this many groups at desktop width. Narrower
+// containers use a shorter preview and preserve the full labels on overflow.
+const maxEventPreview = 12;
+
 function MatchRow({
   clip,
   tftSummariesEnabled,
@@ -179,6 +183,7 @@ function MatchRow({
   const eventLabels = groupedEvents.map(({ sample, count }) =>
     formatEventLabel(sample.label, language, clip.gameId) + (count > 1 ? ' x' + count : ''));
   const eventSummary = eventLabels.join('\n');
+  const fileSize = formatBytes(clip.fileSizeBytes);
   // Grouped TFT entries represent one recorded match. Use one saved trait
   // observation and one actual final report from that same recorded match.
   const traitClip = showTft
@@ -204,7 +209,7 @@ function MatchRow({
       ? t('library.hoursAgo', { n: Math.floor(diffMin / 60) })
       : t('library.daysAgo', { n: Math.floor(diffMin / 1440) });
   const resultBadge = !isTft && result && (
-    <span className={`mt-0.5 shrink-0 whitespace-nowrap rounded px-1.5 py-px text-[10px] leading-3 font-bold uppercase tracking-wider ${
+    <span title={resultText} className={`mt-0.5 max-w-full shrink-0 truncate rounded px-1.5 py-px text-[10px] leading-3 font-bold uppercase tracking-wider ${
       isWin ? 'bg-[#82DBF7]/15 text-[#82DBF7]' : 'bg-[#F03A38]/15 text-[#F03A38]'
     }`}>{resultText}</span>
   );
@@ -294,10 +299,10 @@ function MatchRow({
 
 
         {/* The same stats lane holds TFT placement or the other game's KDA/result. */}
-        <div className="match-stats flex flex-col items-center justify-center whitespace-nowrap shrink-0">
+        <div className="match-stats flex min-w-0 flex-col items-center justify-center whitespace-nowrap">
           {isTft ? placementText && (
             <span data-testid="tft-library-placement" title={language === 'en' ? t('library.tftPlacement', { n: placementText }) : placementText}
-              className="text-sm font-bold font-mono-stats text-white">{placementText}</span>
+              className="match-score max-w-full truncate text-sm font-bold font-mono-stats text-white">{placementText}</span>
           ) : <>
           {characterLabel && (
             <span
@@ -309,7 +314,8 @@ function MatchRow({
             </span>
           )}
           {hasKda && (
-            <span className="max-w-full truncate text-sm font-bold font-mono-stats text-white">
+            <span title={`${clip.metadata?.kills}/${clip.metadata?.deaths ?? '–'}/${clip.metadata?.assists ?? '–'}`}
+              className="match-score max-w-full truncate text-sm font-bold font-mono-stats text-white">
               {clip.metadata?.kills}
               <span className="text-[#686B6E] mx-0.5">/</span>
               <span className="text-[#F03A38]">{clip.metadata?.deaths ?? '–'}</span>
@@ -321,14 +327,14 @@ function MatchRow({
           </>}
         </div>
 
-        <div className={showTft ? 'match-details match-details--fluid' : 'match-details'}>
+        <div className={isTft ? 'match-details' : 'match-details match-details--events'}>
           {isTft ? (hasTftSummary && (
             <Suspense fallback={null}>
               <TftLibrarySummary units={finalBoard?.units ?? []} traits={tftTraits} traitSetNumber={traitClip?.metadata?.tftFinalBoard?.setNumber} setNumber={finalBoard?.setNumber}
                 mediaServerBaseUrl={mediaServerBaseUrl} boardClipId={finalBoardSource?.id} />
             </Suspense>
           )) : <div className="match-events" title={eventSummary}>
-          {groupedEvents.slice(0, 8).map(({ sample, count }, index) => {
+          {groupedEvents.slice(0, maxEventPreview).map(({ sample, count }, index) => {
             const visual = getEventVisual(sample.eventType, sample.label, clip.gameId);
             return (
               <span
@@ -341,29 +347,21 @@ function MatchRow({
               </span>
             );
           })}
-          <span className={`match-more items-center justify-center rounded border border-white/10 bg-white/5 text-[#CDCECF] ${groupedEvents.length > 8 ? 'has-overflow' : ''}`}
+          <span className={`match-more items-center justify-center rounded border border-white/10 bg-white/5 text-[#CDCECF] ${groupedEvents.length > maxEventPreview ? 'has-overflow' : ''}`}
             role="img" aria-label={eventSummary || t('clip.timelineEvents')} title={eventSummary}>
             <Ellipsis size={15} />
           </span>
           </div>}
         </div>
 
-        {/* Size + Quick Actions */}
-        <div className="match-tail ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-          {isTrashMode && (
-            <span className="match-expiry w-20 text-center truncate px-1.5 py-0.5 rounded bg-[#F03A38]/16 border border-[#F03A38]/40 text-[10px] font-mono-stats font-semibold text-[#FCA5A5]">
-              {t('library.daysRemaining', { n: daysLeft })}
-            </span>
-          )}
-          <span className="match-size text-[11px] font-mono-stats text-[#82DBF7] w-16 text-right">
-            {formatBytes(clip.fileSizeBytes)}
-          </span>
-
+        {/* The size stays below the discrete actions, including on compact cards. */}
+        <div className={`match-tail${isTrashMode ? ' match-tail--trash' : ''}`}>
           {!selectionMode && !isTrashMode && (
-            <div className="match-actions flex items-center justify-end gap-0.5">
+            <div className="match-actions">
               <button
                 type="button"
                 title={t('clip.favorite')}
+                aria-label={t('clip.favorite')}
                 aria-pressed={clip.isFavorite}
                 disabled={updatingFavorite}
                 onClick={async (e) => {
@@ -384,6 +382,7 @@ function MatchRow({
               <button
                 type="button"
                 title={t('clip.copyNamed', { title: displayTitle })}
+                aria-label={t('clip.copyNamed', { title: displayTitle })}
                 disabled={clip.fileMissing || copying}
                 onClick={async (e) => {
                   e.stopPropagation();
@@ -401,6 +400,7 @@ function MatchRow({
               <button
                 type="button"
                 title={t('clip.delete')}
+                aria-label={t('clip.delete')}
                 onClick={(e) => {
                   e.stopPropagation();
                   onDeleteClip();
@@ -413,35 +413,47 @@ function MatchRow({
           )}
 
           {!selectionMode && isTrashMode && (
-            <div className="match-actions flex items-center justify-end gap-1">
+            <div className="match-actions">
               <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onRestoreClip?.(clip);
                 }}
-                className="btn-press flex items-center gap-1 px-2 py-1 rounded bg-[#4AC97E]/15 hover:bg-[#4AC97E]/25 border border-[#4AC97E]/40 text-[#4AC97E] text-[11px] font-semibold cursor-pointer"
+                className="btn-press p-1.5 rounded bg-[#4AC97E]/15 hover:bg-[#4AC97E]/25 text-[#4AC97E] cursor-pointer"
                 title={t('library.restore')}
+                aria-label={t('library.restore')}
               >
-                <RotateCcw className="w-3 h-3" />
-                {t('library.restore')}
+                <RotateCcw className="w-3.5 h-3.5" />
               </button>
               <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onPermanentDeleteClip?.(clip);
                 }}
                 className="btn-press p-1.5 rounded bg-[#F03A38]/15 hover:bg-[#F03A38]/28 text-[#FCA5A5] hover:text-white cursor-pointer"
                 title={t('library.permanentDelete')}
+                aria-label={t('library.permanentDelete')}
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
+          <span className="match-size truncate text-[11px] font-mono-stats text-[#82DBF7]" title={fileSize}>
+            {fileSize}
+          </span>
+          {isTrashMode && (
+            <span className="match-expiry truncate rounded border border-[#F03A38]/40 bg-[#F03A38]/16 px-1 text-[10px] leading-3 font-semibold text-[#FCA5A5]"
+              title={t('library.daysRemaining', { n: daysLeft })}>
+              {t('library.daysRemaining', { n: daysLeft })}
+            </span>
+          )}
         </div>
       </div>
 
       {!selectionMode && (
-        <div className="match-arrow w-9 shrink-0 border-l border-white/[0.08] bg-white/[0.02] group-hover:bg-white/[0.06] flex items-center justify-center text-[#9B9C9E] group-hover:text-white transition-colors">
+        <div aria-hidden="true" className="match-arrow w-8 shrink-0 border-l border-white/[0.08] bg-white/[0.02] group-hover:bg-white/[0.06] flex items-center justify-center text-[#9B9C9E] group-hover:text-white transition-colors">
           <ChevronRight className="w-4 h-4" />
         </div>
       )}

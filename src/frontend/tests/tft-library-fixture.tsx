@@ -3,12 +3,14 @@ import { createRoot } from 'react-dom/client';
 import { I18nProvider } from '../src/i18n';
 import { Sidebar } from '../src/components/Sidebar';
 import { LibraryPage } from '../src/pages/LibraryPage';
-import type { AppLanguage, AppSettings, ClipRecord, RecorderStatusSnapshot, TftFinalTrait } from '../src/types/models';
+import type { AppLanguage, AppSettings, ClipRecord, RecorderStatusSnapshot, TftFinalTrait, TimelineEvent } from '../src/types/models';
 import '../src/styles/theme.css';
 
 const params = new URLSearchParams(window.location.search);
 const enabled = params.get('plugin') === 'ready' && params.get('enabled') !== 'false';
 const presentation = params.get('example') === 'withoutHelper';
+const uniformExample = params.get('example') === 'uniformCards';
+const trashExample = uniformExample && params.has('trash');
 const relativeAge = params.get('age');
 const createdAtUtc = relativeAge === '33m' || relativeAge === '11h'
   ? new Date(Date.now() - (relativeAge === '33m' ? 33.5 : 11.5 * 60) * 60_000).toISOString()
@@ -79,6 +81,46 @@ if (presentation) {
       events:rank ? [{ id:`${id}:end`, clipId:id, eventType:'MissionEnd', label:`第 ${rank} 名 · 前四勝出`,
         timestampUtc:stamp, offsetSeconds:duration-1 }] : [] } as ClipRecord;
   }));
+}
+if (uniformExample) {
+  const eventsFor = (id: string, entries: [TimelineEvent['eventType'], string][]): TimelineEvent[] =>
+    entries.map(([eventType, label], index) => ({ id: `${id}:${index}`, clipId: id, eventType, label,
+      timestampUtc: createdAtUtc, offsetSeconds: index + 1 }));
+  const make = (id: string, gameId: string, gameName: string, title: string, ageMins: number, fileSizeBytes: number,
+    extra: Partial<ClipRecord> = {}): ClipRecord => ({
+      ...base, id, gameId, gameName, title, fileSizeBytes,
+      createdAtUtc: new Date(Date.now() - ageMins * 60_000).toISOString(),
+      thumbnailPath: 'synthetic-thumbnail', events: [],
+      ...(trashExample ? { deletedAtUtc: new Date(Date.now() - 30 * 60_000).toISOString() } : {}),
+      ...extra,
+    });
+  clips.splice(0, clips.length,
+    make('tft-one', 'tft', '聯盟戰棋', '心鋼之聲 · 決勝回合', 31, 1_438_000_000, {
+      events: eventsFor('tft-one', [['MissionEnd', '第 3 名 · 前四勝出']]),
+    }),
+    make('tft-trait-only', 'tft', '聯盟戰棋', '爵士樂 · 只有羈絆', 47, 840_000_000, {
+      metadata: { result: 'Win' }, events: eventsFor('tft-trait-only', [['MissionEnd', '第 4 名 · 前四勝出']]),
+    }),
+    make('tft-empty', 'tft', '聯盟戰棋', '尚未結算 · 暫無本局資料', 81, 120_668_160, { metadata: {} }),
+    make('example-lol', 'lol', '英雄聯盟', '下路雙排：龍魂、巴龍、拆塔，直到最後一波團戰全部留下來', 101, 2_683_000_000, {
+      clipType: 'FullMatch', metadata: { result: 'Win', kills: 8, deaths: 2, assists: 11 },
+      events: eventsFor('example-lol', [['Kill', 'Kill'], ['Kill', 'Kill'], ['Death', 'Death'], ['Assist', 'Assist'],
+        ['Objective', 'Baron'], ['Objective', 'Dragon'], ['Objective', 'Turret'], ['Objective', 'Herald'],
+        ['Objective', 'Voidgrub'], ['Objective', 'Inhibitor'], ['Multikill', 'Quadra Kill'],
+        ['Bookmark', 'Bookmark'], ['Victory', 'Victory'], ['Custom', 'Enemy base']]),
+    }),
+    make('example-lol-empty', 'lol', '英雄聯盟', '沒有事件的短片', 113, 8_122_180, {
+      clipType: 'TrimmedExport', fileMissing: true, metadata: {},
+    }),
+    make('example-valorant', 'valorant', 'VALORANT', '霓虹町 · 守方回合', 129, 186_637_122, {
+      clipType: 'ManualReplay', metadata: { result: 'Lose', kills: 16, deaths: 12, assists: 5 },
+      events: eventsFor('example-valorant', [['Kill', 'Kill'], ['Objective', 'Spike planted']]),
+    }),
+    make('example-darktide', 'darktide', 'Warhammer 40,000: Darktide', '黑潮 · 礦場撤離', 165, 1_794_711_884, {
+      clipType: 'ManualReplay', metadata: { result: 'Win', characterName: 'Veteran' },
+      events: eventsFor('example-darktide', [['MissionEnd', 'Mission Complete']]),
+    }),
+  );
 }
 if (params.has('modeTime')) {
   clips.push(
@@ -151,24 +193,28 @@ window.chrome.webview = {
 
 const nothing = () => {};
 const noopAsync = async () => {};
+const rememberAction = (kind: string, clip: ClipRecord) => { document.documentElement.dataset[kind] = clip.id; };
 function Fixture() {
   const [game, setGame] = useState('all');
   const [search, setSearch] = useState('');
   const filtered = clips.filter(clip => (game === 'all' || clip.gameId === game) &&
     (!search.trim() || (clip.title ?? '').toLowerCase().includes(search.trim().toLowerCase())));
   return <div className="dpm-ambient-bg h-screen flex">
-    {presentation && <Sidebar appVersion="2.10.17" isLocalTestBuild updateInfo={null} activeTab="library"
+    {(presentation || (uniformExample && !params.has('compact'))) && <Sidebar appVersion="2.10.17" isLocalTestBuild updateInfo={null} activeTab="library"
       collapsed={false} status={{ availableEncoders: [], activeEncoder:'NVENC' } as RecorderStatusSnapshot}
       onSelectTab={nothing} settings={{ maxStorageGb: 100 } as AppSettings} usedStorageBytes={1200000000} />}
     <div className="min-w-0 min-h-0 flex-1">
-    <LibraryPage clips={filtered} allKnownClips={clips} tftSummariesEnabled={enabled} trashedClipsCount={0}
+    <LibraryPage clips={filtered} allKnownClips={clips} tftSummariesEnabled={enabled} trashedClipsCount={trashExample ? clips.length : 0}
       trashRetentionDays={7} gameProfiles={[]} status={{ state: 'Idle', ffmpegReady: true } as RecorderStatusSnapshot}
-      mediaServerBaseUrl={window.location.origin} selectedGame={game} selectedType="ALL" searchQuery={search} ffmpegDownloading={null}
+      mediaServerBaseUrl={window.location.origin} selectedGame={game} selectedType={trashExample ? 'TRASH' : 'ALL'} searchQuery={search} ffmpegDownloading={null}
       onSelectGame={setGame} onSelectType={nothing} onSearchChange={setSearch}
       onOpenClip={clip => { document.documentElement.dataset.rowOpened = clip.id; }}
-      onToggleFavorite={noopAsync} onSetFavoriteBatch={noopAsync} onCopyFile={noopAsync}
-      onDeleteClip={nothing} onDeleteClipsBatch={noopAsync} onRestoreClip={nothing}
-      onRestoreClipsBatch={noopAsync} onPermanentDeleteClip={nothing} onPermanentDeleteClipsBatch={noopAsync}
+      onToggleFavorite={async clip => rememberAction('favorite', clip)} onSetFavoriteBatch={noopAsync}
+      onCopyFile={async clip => rememberAction('copied', clip)}
+      onDeleteClip={clip => rememberAction('deleted', clip)} onDeleteClipsBatch={noopAsync}
+      onRestoreClip={clip => rememberAction('restored', clip)}
+      onRestoreClipsBatch={noopAsync} onPermanentDeleteClip={clip => rememberAction('permanentlyDeleted', clip)}
+      onPermanentDeleteClipsBatch={noopAsync}
       onEmptyTrash={noopAsync} onCheckFfmpeg={nothing} />
     </div>
   </div>;

@@ -143,26 +143,46 @@
     .library-search kbd { display: none; }
   }
 
-  /* One column contract for all recording rows. Widths change by container, never by content. */
-  .match-row { container-type: inline-size; }
+  /* The title, scoreboard and actions use the same tracks for every game.
+     Only the evidence track takes the remaining width, even when it is empty. */
+  .match-row { container: library-card / inline-size; }
   .match-content {
-    --match-info-width: 216px;
-    --match-stats-width: 88px;
-    --match-details-width: 226px;
-    gap: 14px;
+    --match-info-width: clamp(144px, 14cqi, 192px);
+    --match-stats-width: clamp(62px, 5.35cqi, 74px);
+    --match-tail-width: 84px;
+    gap: clamp(6px, 0.8cqi, 12px);
   }
   .match-portrait { width: 46px; height: 46px; flex: none; }
-  .match-info { flex: 0 0 var(--match-info-width); width: var(--match-info-width); }
-  .match-stats { flex: 0 0 var(--match-stats-width); width: var(--match-stats-width); }
-  .match-details { flex: 0 0 var(--match-details-width); width: var(--match-details-width); min-width: 0; }
-  /* Let the summary measure the entire space between stats and file actions,
-     not just the fixed event-grid column used by other games. */
-  .match-details--fluid { flex: 1 1 0%; width: auto; }
-  .match-actions { flex: 0 0 84px; width: 84px; }
+  .match-info { flex: 0 0 var(--match-info-width); }
+  .match-stats { flex: 0 0 var(--match-stats-width); }
+  .match-details { flex: 1 1 0%; min-width: 0; }
+  .match-details--events { container: match-evidence / inline-size; }
 
+  .match-tail {
+    flex: 0 0 var(--match-tail-width);
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 26px 14px;
+    gap: 2px;
+    align-items: center;
+    justify-items: center;
+  }
+  .match-tail--trash { grid-template-rows: 26px 14px 14px; }
+  .match-actions {
+    grid-row: 1;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 2px;
+  }
+  .match-size { grid-row: 2; max-width: 100%; line-height: 14px; }
+  .match-expiry { grid-row: 3; max-width: 100%; }
+
+  /* Stable two-line preview. Only collapse its contents; never the column. */
   .match-events {
     display: grid;
-    grid-template-columns: repeat(4, 46px);
+    grid-template-columns: repeat(6, 46px);
     grid-auto-rows: 21px;
     gap: 4px;
     align-content: center;
@@ -171,83 +191,76 @@
   }
 
   .match-more { display: none; }
-  .match-events:has(.has-overflow) .match-event:nth-child(8) { display: none; }
+  .match-events:has(.has-overflow) .match-event:nth-child(12) { display: none; }
   .match-more.has-overflow { display: flex; }
 
-  @container (width < 1080px) {
-    .match-content {
-      --match-info-width: 178px;
-      --match-details-width: 146px;
-      gap: 8px;
-      padding-inline: 8px;
-    }
+  @container match-evidence (width >= 596px) {
+    .match-events { grid-template-columns: repeat(12, 46px); }
+  }
+  @container match-evidence (width < 296px) {
+    .match-events { grid-template-columns: repeat(5, 46px); }
+    .match-events:has(.match-event:nth-child(11)) .match-event:nth-child(n+10) { display: none; }
+    .match-events:has(.match-event:nth-child(11)) .match-more { display: flex; }
+  }
+  @container match-evidence (width < 246px) {
+    .match-events { grid-template-columns: repeat(4, 46px); }
+    .match-events:has(.match-event:nth-child(9)) .match-event:nth-child(n+8) { display: none; }
+    .match-events:has(.match-event:nth-child(9)) .match-more { display: flex; }
+  }
+  @container match-evidence (width < 196px) {
     .match-events { grid-template-columns: repeat(3, 46px); }
     .match-events:has(.match-event:nth-child(7)) .match-event:nth-child(n+6) { display: none; }
     .match-events:has(.match-event:nth-child(7)) .match-more { display: flex; }
   }
-
-  @container (width < 950px) {
-    .match-row .match-expiry { display: none; }
-  }
-
-  @container (width < 850px) {
-    .match-content {
-      --match-info-width: 168px;
-      --match-stats-width: 76px;
-      --match-details-width: 96px;
-    }
+  @container match-evidence (width < 146px) {
     .match-events { grid-template-columns: repeat(2, 46px); }
     .match-events:has(.match-event:nth-child(5)) .match-event:nth-child(n+4) { display: none; }
     .match-events:has(.match-event:nth-child(5)) .match-more { display: flex; }
-    .match-row .match-thumb { width: 82px; height: 48px; }
-    .match-row .match-arrow { display: none; }
   }
-
-  @container (width < 675px) {
-    .match-content { --match-info-width: 144px; --match-details-width: 46px; }
-    .match-row .match-size { display: none; }
+  @container match-evidence (width < 96px) {
     .match-events { grid-template-columns: 46px; }
     .match-events:has(.match-event:nth-child(3)) .match-event:nth-child(n+2) { display: none; }
     .match-events:has(.match-event:nth-child(3)) .match-more { display: flex; }
   }
-
-  @container (width < 560px) {
-    .match-row .match-thumb { display: none; }
-    .match-content { gap: 5px; }
-  }
-
-  @container (width < 450px) {
-    .match-content {
-      --match-info-width: 124px;
-      --match-stats-width: 60px;
-      --match-details-width: 26px;
-    }
-    .match-events { grid-template-columns: 26px; }
-    .match-row .match-event { display: none; }
+  @container match-evidence (width < 46px) {
+    .match-events { grid-template-columns: minmax(0, 26px); }
+    .match-events .match-event { display: none; }
     .match-events:has(.match-event) .match-more { display: flex; }
-    .match-row .match-stats > span { font-size: 10px; }
   }
 
-  @container (width < 380px) {
+  @container library-card (width < 1080px) {
+    .match-content { padding-inline: 8px; }
+  }
+  @container library-card (width < 850px) {
+    .match-row .match-thumb { width: 82px; height: 48px; }
+    .match-row .match-arrow { display: none; }
+  }
+  @container library-card (width < 675px) {
+    .match-content { --match-info-width: clamp(128px, 22cqi, 144px); }
+  }
+  @container library-card (width < 560px) {
+    .match-row .match-thumb { display: none; }
+  }
+  @container library-card (width < 450px) {
+    .match-content {
+      --match-info-width: clamp(114px, 28cqi, 126px);
+      --match-stats-width: clamp(44px, 12.2cqi, 54px);
+    }
+    .match-score { font-size: 12px; }
+  }
+  @container library-card (width < 380px) {
     .match-row .match-portrait { display: none; }
-    .match-content { --match-info-width: 114px; }
   }
 
-  /* TFT placement shares the common stats lane. Only the flexible TFT
-     evidence column needs its own sizing. */
+  /* TFT keeps its chip sizing, not a different lead-in or card grid. */
   .match-row--tft .match-content {
     --tft-trait-size: clamp(24px, 2.08cqi, 30px);
     --tft-portrait-size: clamp(19px, 2.02cqi, 28px);
     --tft-evidence-spacing: clamp(4px, 0.45cqi, 6px);
   }
-  .match-row--tft .match-details--fluid {
-    /* Share the surplus on wide rows rather than leaving it all before the
-       file controls. Keep the same leading edge, even for one/empty lanes. */
-    padding-inline-start: clamp(0px, calc((100cqi - 1160px) / 5), 64px);
-  }
-  @container (width < 380px) {
-    .match-row--tft .match-recording { column-gap: 2px; }
-    .match-row--tft .match-type { padding-inline: 4px; }
+  @container library-card (width < 380px) {
+    .match-recording { column-gap: 2px; }
+    .match-type { padding-inline: 4px; }
   }
 }
 

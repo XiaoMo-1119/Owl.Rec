@@ -46,7 +46,11 @@ const vite = await createServer({ root: cwd, logLevel: 'error', server: { host: 
     // This fixture never reads a real library or downloads images.
     server.middlewares.use(async (req, res, next) => {
       const path = req.url?.split('?')[0] ?? '';
-      const example = path.match(/^\/thumb\/example-(tft|tft-missing|lol|valorant|darktide)$/)?.[1];
+      const example = path.match(/^\/thumb\/example-(tft|tft-missing|lol|lol-empty|valorant|darktide)$/)?.[1]
+        ?? (/^\/thumb\/tft-(one|trait-only|empty)$/.test(path) ? 'tft' : undefined);
+      if (example === 'lol-empty') {
+        res.writeHead(200, { 'Content-Type': 'image/svg+xml' }); res.end(illustrativeThumb('lol')); return;
+      }
       if (example) { res.writeHead(200, { 'Content-Type': 'image/svg+xml' }); res.end(illustrativeThumb(example)); return; }
       if (path === '/tests/owlrec-logo.png') {
         res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(await readFile(join(cwd,'public','owlrec-logo.png'))); return;
@@ -103,7 +107,7 @@ try {
     await eventually(async () => await evaluate(() => location.href) === url, 'new fixture navigation');
     await eventually(() => evaluate(() => document.readyState !== 'loading'), 'fixture page loaded');
     await eventually(() => evaluate(() => document.querySelectorAll('.match-row').length >= 5), 'real LibraryPage rows');
-    if (enabled && !options.includes('&placement=')) await eventually(() => evaluate(() => document.querySelectorAll('[data-testid=tft-library-summary]').length === 3 &&
+    if (enabled && !options.includes('&placement=') && !options.includes('&example=')) await eventually(() => evaluate(() => document.querySelectorAll('[data-testid=tft-library-summary]').length === 3 &&
       document.querySelectorAll('[data-testid=tft-visible-traits]').length > 0), 'merged fixture traits and board');
   };
   const getMetrics = () => evaluate(() => [...document.querySelectorAll('.match-row')].map(row => {
@@ -118,6 +122,7 @@ try {
     const d = rect(details);
     return { width:r.width, height:r.height, x:r.x, tail:tail.x, tailEnd:tail.right, right:r.right, meta:rect(q('.match-info')).x,
       metaWidth:rect(q('.match-info')).width, statsX:rect(q('.match-stats')).x, statsWidth:rect(q('.match-stats')).width,
+      detailsX:rect(q('.match-details')).x, detailsWidth:rect(q('.match-details')).width,
       modeFits:q('.match-type').scrollWidth <= q('.match-type').clientWidth + 1,
       summary:rect(summary)?.x, summaryEnd:rect(summary)?.right,
       button:d?.x, buttonCenter:d && d.y + d.height / 2 - r.y, label:details?.textContent.trim(),
@@ -126,6 +131,11 @@ try {
       totalUnits:summary?.querySelector('.invisible > div:last-child')?.childElementCount };
   }));
   const key = (name, code) => cdp('Input.dispatchKeyEvent', {type:'keyDown',key:name,code:name,windowsVirtualKeyCode:code});
+  const activateButton = async () => {
+    const space = { key:' ', code:'Space', windowsVirtualKeyCode:32, nativeVirtualKeyCode:32 };
+    await cdp('Input.dispatchKeyEvent', { type:'keyDown',...space,text:' ',unmodifiedText:' ' });
+    await cdp('Input.dispatchKeyEvent', { type:'keyUp',...space });
+  };
   const toolbarMetrics = () => evaluate(() => {
     const root = document.querySelector('.library-controls');
     const box = s => {
@@ -169,6 +179,8 @@ try {
       near(r.tail, mixed.tail, 'file actions aligned across games'); near(r.meta, mixed.meta,'same metadata start');
       near(r.statsX, mixed.statsX, 'TFT placement and other-game KDA share a column');
       near(r.statsWidth, mixed.statsWidth, 'same responsive stats-lane width');
+      near(r.detailsX, mixed.detailsX, 'all games share the same event start');
+      near(r.detailsWidth, mixed.detailsWidth, 'same evidence width even when an entire lane is empty');
       assert.ok(r.tailEnd <= r.right+1.1, width + ': actions off card');
       if (r.summary == null) continue;
       near(r.summary, mixed.summary, 'common evidence column');
@@ -194,8 +206,8 @@ try {
     if (width >= 1115) { assert.ok(mixed.traits.count >= (width >= 1422 ? 6 : 4),'unchoked traits at ' + width); assert.equal(mixed.units.count,9); }
     if (width >= 1422) {
       assert.ok(mixed.units.height >= 31 && mixed.traits.height >= 27, 'large rows use the space for readable evidence');
-      assert.ok(mixed.metaWidth >= 216, 'wide rows retain the shared title column');
-      assert.ok(mixed.tail-mixed.button-28 < 340, 'unbalanced void before right-side actions');
+      assert.ok(mixed.metaWidth >= 180 && mixed.metaWidth <= 192, 'readable title width without pushing the stats right');
+      assert.ok(mixed.detailsWidth > 650, 'desktop event track benefits from reclaiming file-size and fixed-title width');
     }
     console.log(JSON.stringify({width,scale,card:mixed.width,traits:mixed.traits?.count??0,units:mixed.units?.count??0,
       centers:{mixed:[mixed.traits?.center,mixed.units?.center],traits:traitOnly.traits?.center,units:boardOnly.units?.center,overflow:mixed.buttonCenter},
@@ -292,7 +304,7 @@ try {
     await writeFile(join(screenshots,'library-frontman-effect-narrow.png'),Buffer.from(data,'base64'));
   }
   await load(false);
-  assert.equal(await evaluate(() => document.querySelectorAll('[data-testid=tft-library-summary],.match-details--fluid').length),0);
+  assert.equal(await evaluate(() => document.querySelectorAll('[data-testid=tft-library-summary],.match-row--tft').length),0);
   await load(true);
   await evaluate(() => document.querySelector('.library-game-scope button[aria-expanded]').click());
   await eventually(() => evaluate(() => !!document.querySelector('.library-game-scope button[aria-expanded=true]')), 'game filter menu');
@@ -349,6 +361,88 @@ try {
       await writeFile(join(screenshots,`library-rank-${width}.png`),Buffer.from(data,'base64'));
     }
   }
+
+  for (const [width, height, enabled] of [[1422,1000,true],[1422,1000,false],[500,1010,true],[500,1010,false],[375,1010,true],[375,1010,false]]) {
+    await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+    await load(enabled, '&example=uniformCards' + (width < 900 ? '&compact=1' : ''));
+    if (enabled) await eventually(() => evaluate(() =>
+      document.querySelectorAll('[data-testid=tft-library-summary]').length === 2), 'uniform example contains both TFT evidence cases');
+    const data = await evaluate(() => [...document.querySelectorAll('.match-row')].map(row => {
+      const q = s => row.querySelector(s), rect = element => element?.getBoundingClientRect();
+      const coords = el => {
+        const r = rect(el); return r && { left:r.left, top:r.top, right:r.right, bottom:r.bottom, width:r.width, height:r.height };
+      };
+      const title = q('.match-title span'), size = q('.match-size'), box = rect(row);
+      const visible = [...row.querySelectorAll('.match-event,.match-more')].filter(element => rect(element).width > 0);
+      return {
+        title:title.textContent, titleTooltip:title.title, titleTruncates:title.scrollWidth > title.clientWidth,
+        boxes:Object.fromEntries(['info','stats','details','tail','actions','size'].map(part => [part, coords(q('.match-'+part))])),
+        card:coords(row), size:size.textContent.trim(), iconless: !q('[data-testid=tft-library-summary]'),
+        rank:q('[data-testid=tft-library-placement]')?.textContent, score:q('.match-score')?.textContent.replace(/\s+/g,''),
+        buttons:[...row.querySelectorAll('.match-actions button')].map(b => ({ ...coords(b), name:b.getAttribute('aria-label'),
+          disabled:b.disabled })), events:visible.filter(e => e.classList.contains('match-event')).map(coords),
+        overflow:visible.find(e=>e.classList.contains('match-more'))?.getAttribute('aria-label'),
+        eventFits:visible.every(e => rect(e).right <= rect(q('.match-details')).right + 1 &&
+          rect(e).top >= box.top && rect(e).bottom <= box.bottom),
+      };
+    }));
+    assert.equal(data.length, 7);
+    assert.equal(data.filter(r => !r.iconless).length, enabled ? 2 : 0);
+    assert.equal(data.find(r=>r.title.startsWith('心鋼之聲')).rank, '第 3 名');
+    assert.equal(data.find(r=>r.title.startsWith('霓虹町')).score, '16/12/5');
+    const anchor = data[0], long = data.find(r => r.title.startsWith('下路雙排')), empty = data.find(r => r.title.startsWith('沒有事件'));
+    assert.ok(long.titleTruncates && long.title === long.titleTooltip);
+    assert.ok(long.overflow?.split('\n').length >= 13 && long.events.length > 0, JSON.stringify(long));
+    assert.ok(long.events.length >= (width >= 900 ? 11 : width === 500 ? 3 : 1), 'room for ordinary event badges');
+    assert.equal(empty.events.length, 0);
+    assert.equal(empty.overflow, undefined);
+    assert.ok(empty.buttons[1].disabled);
+    for (const r of data) {
+      const { info,stats,details,tail,actions,size } = r.boxes;
+      for (const part of ['info','stats','details','tail','actions']) {
+        const target = anchor.boxes[part];
+        assert.ok(Math.abs(r.boxes[part].left - target.left) <= 1 && Math.abs(r.boxes[part].width - target.width) <= 1,
+          `column ${part} doesn't drift: ${width}px, Helper=${enabled}, ${r.title}`);
+      }
+      assert.ok(tail.width <= 85 && info.right <= stats.left && stats.left - info.right <= 12
+        && stats.right <= details.left && details.right <= tail.left && tail.right < r.card.right,
+        `stable title/stat/event/action order with narrow rail at ${width}: ${JSON.stringify(r.boxes)}`);
+      assert.ok(size.top >= actions.bottom && size.left >= tail.left && size.right <= tail.right
+        && size.height >= 11 && /[\d.]+ (?:KB|MB|GB)$/.test(r.size), 'size lives below icons and stays visible');
+      assert.ok(r.buttons.every(b=>b.width >= 26 && b.height >= 26 && b.name) && r.eventFits, 'action hitboxes and clips stay inside the row');
+    }
+    if (screenshots && width !== 375) {
+      await evaluate(() => Promise.race([
+        Promise.all([...document.querySelectorAll('.match-row img')].filter(img=>img.offsetWidth).map(img=>img.decode().catch(()=>{}))),
+        new Promise(resolve => setTimeout(resolve, 500)),
+      ]));
+      const { data } = await cdp('Page.captureScreenshot',{format:'png'});
+      await writeFile(join(screenshots,`library-uniform-${width}-${enabled ? 'helper' : 'no-helper'}.png`),Buffer.from(data,'base64'));
+    }
+    console.log(`Shared columns ${width}px Helper=${enabled}: title ${Math.round(anchor.boxes.info.width)}, stats ${Math.round(anchor.boxes.stats.width)}, events ${Math.round(anchor.boxes.details.width)}, actions ${anchor.boxes.tail.width}; ordinary events ${long.events.length}+overflow`);
+    if (width === 375 && !enabled) {
+      await evaluate(() => document.querySelector('.match-row .match-actions button').focus());
+      await activateButton();
+      await eventually(() => evaluate(() => document.documentElement.dataset.favorite === 'tft-one'), 'keyboard favorites the correct clip');
+      await key('Tab',9);
+      assert.ok(await evaluate(() => document.activeElement === document.querySelectorAll('.match-row .match-actions button')[1]));
+      await activateButton();
+      await eventually(() => evaluate(() => document.documentElement.dataset.copied === 'tft-one'), 'keyboard copies the correct clip');
+      await key('Tab',9);
+      await activateButton();
+      await eventually(() => evaluate(() => document.documentElement.dataset.deleted === 'tft-one'), 'keyboard deletes the correct synthetic clip');
+      assert.ok(await evaluate(() => !document.documentElement.dataset.rowOpened));
+    }
+  }
+  await load(false, '&example=uniformCards&compact=1&trash=1');
+  assert.ok(await evaluate(() => [...document.querySelectorAll('.match-row')].every(row => {
+    const rect = selector => row.querySelector(selector).getBoundingClientRect();
+    return rect('.match-actions').bottom <= rect('.match-size').top &&
+      rect('.match-size').bottom <= rect('.match-expiry').top && rect('.match-expiry').bottom <= row.getBoundingClientRect().bottom;
+  })), 'trash keeps restore/delete, size and expiry visible at 375px');
+  await evaluate(() => document.querySelector('.match-row .match-actions button').click());
+  await eventually(() => evaluate(() => !!document.documentElement.dataset.restored &&
+    !document.documentElement.dataset.rowOpened), 'restore action still reaches its original handler');
   if (screenshots) {
     await cdp('Emulation.setDeviceMetricsOverride',{width:1510,height:820,deviceScaleFactor:1,mobile:false});
     await load(false,'&example=withoutHelper&language=zh-TW');
@@ -365,6 +459,7 @@ try {
     await writeFile(join(screenshots,'Owl.Rec-影片庫-未安裝TFT輔助-示意.png'),Buffer.from(data,'base64'));
   }
   console.log('PASS: canonical current and grouped TFT rank in the LoL column, distinct localized ordinal, no rank guessed from custom titles/results/conflicts, narrow and absent Helper, no change in LoL outcome/KDA.');
+  console.log('PASS: shared mixed-game column geometry, long/empty/dense evidence, always-visible size below the same three actions, overflow, keyboard activation and trash controls.');
   console.log('PASS: full Library selection, filtering and search; responsive title/evidence/actions; mixed, single-lane, empty, non-TFT, no Helper; adjacent overflow, exact counts, icon-only, hover/focus/Tab/Escape, verified tier tables and expanded labels.');
 } finally {
   ws?.close();
