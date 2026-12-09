@@ -10,7 +10,7 @@ using Windows.Security.Cryptography;
 
 namespace OwlRec.Core.Games;
 
-internal static class TftAugmentReviewer
+internal static partial class TftAugmentReviewer
 {
     internal const int PreRollSeconds = TftAugmentEvents.PreRollSeconds;
     internal const int PostRollSeconds = TftAugmentEvents.PostRollSeconds;
@@ -26,7 +26,8 @@ internal static class TftAugmentReviewer
     private const int CropX = 300;
     private const int CropY = 132;
     private const int CropWidth = 1320;
-    private const int CropHeight = 492;
+    // Include the same-slot effect below the card title (only OCR it for a title collision).
+    private const int CropHeight = 588;
     private const int SelCropX = 300;
     private const int SelCropY = 220;
     private const int SelCropWidth = 1320;
@@ -43,17 +44,20 @@ internal static class TftAugmentReviewer
 
         internal CardCatalog(
             Dictionary<string, TftAugmentCatalog.Card> exact,
+            Dictionary<string, AmbiguousOffer> collisions,
             Dictionary<string, int> baseNameCounts,
             HashSet<string> allKeys,
             HashSet<string> hasHigherTierIds)
         {
             Exact = exact;
+            Collisions = collisions;
             BaseNameCounts = baseNameCounts;
             _allKeys = allKeys;
             _hasHigherTierIds = hasHigherTierIds;
         }
 
         internal Dictionary<string, TftAugmentCatalog.Card> Exact { get; }
+        internal Dictionary<string, AmbiguousOffer> Collisions { get; }
         internal Dictionary<string, int> BaseNameCounts { get; }
 
         internal bool HasHigherTierSibling(TftAugmentCatalog.Card card) => _hasHigherTierIds.Contains(card.Id);
@@ -446,13 +450,15 @@ internal static class TftAugmentReviewer
     internal static CardCatalog BuildCatalog(IEnumerable<TftAugmentCatalog.Card> cards)
     {
         var exact = new Dictionary<string, TftAugmentCatalog.Card>(StringComparer.Ordinal);
+        var collisions = new Dictionary<string, AmbiguousOffer>(StringComparer.Ordinal);
         foreach (var group in cards
                      .Select(card => (Key: TftAugmentCatalog.Normalize(card.Name), Card: card))
                      .Where(item => item.Key.Length > 0)
                      .GroupBy(item => item.Key))
         {
-            var distinctIds = group.Select(item => item.Card.Id).Distinct().Count();
-            if (distinctIds == 1)
+            var variants = group.Select(item => item.Card).DistinctBy(card => card.Id).ToArray();
+            var missingRival = MissingKnownRival(group.Key, variants);
+            if (variants.Length == 1 && !missingRival)
             {
                 exact[group.Key] = group.First().Card;
             }
@@ -463,7 +469,9 @@ internal static class TftAugmentReviewer
                     .OrderBy(card => card.Name.Length)
                     .ThenBy(card => card.Name, StringComparer.Ordinal)
                     .First();
-                exact[group.Key] = representative with { Id = $"name:{group.Key}", Description = null };
+                var observed = new TftAugmentCatalog.Card($"name:{group.Key}", representative.Name, null, representative.Locale);
+                exact[group.Key] = observed;
+                collisions[observed.Id] = new AmbiguousOffer(variants, !missingRival);
             }
         }
 
@@ -502,7 +510,7 @@ internal static class TftAugmentReviewer
         }
 
         var baseNameCounts = baseIdSets.ToDictionary(pair => pair.Key, pair => pair.Value.Count, StringComparer.Ordinal);
-        return new CardCatalog(exact, baseNameCounts, allKeys, hasHigherTierIds);
+        return new CardCatalog(exact, collisions, baseNameCounts, allKeys, hasHigherTierIds);
     }
 
     private static string? LanguageKey(string tag)
@@ -662,7 +670,8 @@ internal static class TftAugmentReviewer
                     {
                         selectedEngine = hit.Engine;
                         selectedCatalogLocale = hit.CatalogLocale;
-                        activeCatalog = catalogs.GetValueOrDefault(hit.CatalogLocale);
+                        activeCatalog = catalogs[hit.CatalogLocale];
+                        await ResolveVisibleIdentitiesAsync(hit.Engine.Engine, frame, activeCatalog, hit.Slots, ct);
                         ObserveAndSnapshotTemplates(
                             frame, hit.Slots, offset, tracker,
                             icons, slotCommittedIcons, slotCommittedIconFrames, slotCommittedCardIds,
@@ -740,6 +749,7 @@ internal static class TftAugmentReviewer
                         }
                     }
 
+                    await ResolveVisibleIdentitiesAsync(active.Engine, frame, activeCatalog, slots, ct);
                     ObserveAndSnapshotTemplates(
                         frame, slots, offset, tracker,
                         icons, slotCommittedIcons, slotCommittedIconFrames, slotCommittedCardIds,
@@ -777,6 +787,7 @@ internal static class TftAugmentReviewer
                     var matchedCount = confirmingSlots.Count(c => c is not null);
                     if (matchedCount >= 2)
                     {
+                        await ResolveVisibleIdentitiesAsync(active.Engine, frame, catalog, confirmingSlots, ct);
                         ObserveAndSnapshotTemplates(
                             frame, confirmingSlots, offset, tracker,
                             icons, slotCommittedIcons, slotCommittedIconFrames, slotCommittedCardIds,
@@ -788,7 +799,8 @@ internal static class TftAugmentReviewer
                         var card = confirmingSlots[slotIdx]!;
                         if (tracker.IsActiveCandidate(card, slotIdx, offset))
                         {
-                            tracker.ObserveSelectionEvidence(card, offset, fromText: true, score: 1.0);
+                            tracker.ObserveSelectionEvidence(card, offset, fromText: true, score: 1.0,
+                                slotHint: slotIdx is 0 or 2 ? slotIdx : null);
                         }
                     }
                     else
@@ -1434,7 +1446,8 @@ internal static class TftAugmentReviewer
                     }
 
                     if (matchedCandidates.Count == 1 &&
-                        tracker.TrySelectInWindow(matchedCandidates[0].Card, offset))
+                        tracker.TrySelectInWindow(matchedCandidates[0].Card, offset,
+                            matchedCandidates[0].Pos is 0 or 2 ? matchedCandidates[0].Pos : null))
                     {
                         return;
                     }
@@ -1791,7 +1804,7 @@ internal static class TftAugmentReviewer
         {
             if (NormalizeTrailingTierConfusables(key) is { } fixedKey &&
                 fixedKey != key &&
-                catalog.Exact.TryGetValue(fixedKey, out var tierCard))
+                catalog.Exact.TryGetValue(fixedKey, out var tierCard) && !catalog.Collisions.ContainsKey(tierCard.Id))
             {
                 return tierCard;
             }
@@ -1840,7 +1853,7 @@ internal static class TftAugmentReviewer
                 }
             }
 
-            if (!ambiguous && bestCard is not null)
+            if (!ambiguous && bestCard is not null && !catalog.Collisions.ContainsKey(bestCard.Id))
             {
                 return bestCard;
             }
@@ -2471,18 +2484,11 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
             if (choices.Count > 0)
             {
                 var current = choices[^1];
-                if (current.Id == card.Id ||
-                    TftAugmentReviewer.AreSameAugmentFamily(current.Choice.Name, card.Name))
+                if (TftAugmentReviewer.CompatibleOffer(current.Id, current.Choice.Name, card))
                 {
-                    if (TftAugmentReviewer.TierSpecificity(card.Name) >
-                        TftAugmentReviewer.TierSpecificity(current.Choice.Name))
+                    if (TftAugmentReviewer.StrongerOffer(current.Id, current.Choice.Name, card))
                     {
-                        choices[^1] = (card.Id, new(
-                            card.Name,
-                            card.Description ?? current.Choice.Description,
-                            current.Choice.OffsetSeconds,
-                            card.ImageFile ?? current.Choice.ImageFile,
-                            card.Category ?? current.Choice.Category) { CatalogId = card.Id });
+                        choices[^1] = (card.Id, TftAugmentReviewer.ToChoice(card, current.Choice.OffsetSeconds));
                     }
                     _pending[i] = default;
                     continue;
@@ -2496,20 +2502,17 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
                 }
 
                 // 3. No-revisit guard: an earlier card reappearing in the same slot is OCR oscillation, not a reroll.
-                if (choices.Any(c => c.Id == card.Id || TftAugmentReviewer.AreSameAugmentFamily(c.Choice.Name, card.Name)))
+                if (choices.Any(c => TftAugmentReviewer.CompatibleOffer(c.Id, c.Choice.Name, card)))
                 {
                     _pending[i] = default;
                     continue;
                 }
             }
 
-            if (pending.Card?.Id == card.Id ||
-                (pending.Card is not null && TftAugmentReviewer.AreSameAugmentFamily(pending.Card.Name, card.Name)))
+            if (pending.Card is not null && TftAugmentReviewer.CompatibleOffer(pending.Card.Id, pending.Card.Name, card))
             {
-                var chosenCard = pending.Card is not null &&
-                    TftAugmentReviewer.TierSpecificity(pending.Card.Name) > TftAugmentReviewer.TierSpecificity(card.Name)
-                        ? pending.Card
-                        : card;
+                var chosenCard = TftAugmentReviewer.StrongerOffer(card.Id, card.Name, pending.Card)
+                    ? pending.Card : card;
                 _pending[i] = (chosenCard, pending.Confirmations + 1, pending.FirstSeen, time, 0);
             }
             else
@@ -2520,15 +2523,9 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
             var updatedPending = _pending[i];
             if (updatedPending.Confirmations >= 2 && updatedPending.Card is { } confirmedCard &&
                 (choices.Count == 0 ||
-                 (choices[^1].Id != confirmedCard.Id &&
-                  !TftAugmentReviewer.AreSameAugmentFamily(choices[^1].Choice.Name, confirmedCard.Name))))
+                 !TftAugmentReviewer.CompatibleOffer(choices[^1].Id, choices[^1].Choice.Name, confirmedCard)))
             {
-                choices.Add((confirmedCard.Id, new(
-                    confirmedCard.Name,
-                    confirmedCard.Description,
-                    updatedPending.FirstSeen,
-                    confirmedCard.ImageFile,
-                    confirmedCard.Category) { CatalogId = confirmedCard.Id }));
+                choices.Add((confirmedCard.Id, TftAugmentReviewer.ToChoice(confirmedCard, updatedPending.FirstSeen)));
             }
         }
     }
@@ -2546,7 +2543,7 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
             if (slotIndex is 0 or 2 && i != slotIndex.Value) continue;
             var choices = _slots[i];
             if (choices.Count > 0 &&
-                (choices[^1].Id == card.Id || TftAugmentReviewer.AreSameAugmentFamily(choices[^1].Choice.Name, card.Name)))
+                TftAugmentReviewer.CompatibleOffer(choices[^1].Id, choices[^1].Choice.Name, card))
             {
                 return true;
             }
@@ -2554,7 +2551,7 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
             if (pending.Card is not null &&
                 pending.Confirmations >= 1 &&
                 time - pending.LastSeen <= 4.5 &&
-                (pending.Card.Id == card.Id || TftAugmentReviewer.AreSameAugmentFamily(pending.Card.Name, card.Name)))
+                TftAugmentReviewer.CompatibleOffer(pending.Card.Id, pending.Card.Name, card))
             {
                 return true;
             }
@@ -2562,89 +2559,45 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
         return false;
     }
 
-    internal bool TrySelect(TftAugmentCatalog.Card? card, double time)
-    {
-        if (card is null || !CanObserveSelection(time)) return false;
-        return CommitSelectedCard(card, time);
-    }
+    internal bool TrySelect(TftAugmentCatalog.Card? card, double time, int? slotHint = null) =>
+        card is not null && CanObserveSelection(time) && CommitSelectedCard(card, time, slotHint);
 
-    internal bool TrySelectInWindow(TftAugmentCatalog.Card? card, double time)
-    {
-        if (card is null || _selected is not null) return false;
-        return CommitSelectedCard(card, time);
-    }
+    internal bool TrySelectInWindow(TftAugmentCatalog.Card? card, double time, int? slotHint = null) =>
+        card is not null && _selected is null && CommitSelectedCard(card, time, slotHint);
 
-    private bool CommitSelectedCard(TftAugmentCatalog.Card card, double time)
+    private bool CommitSelectedCard(TftAugmentCatalog.Card card, double time, int? slotHint)
     {
-        var matchedSlot = -1;
+        // Closing cards may slide into the center. A title alone cannot choose between two
+        // compatible slots there. Never pick the first one (or its rival's description/art).
+        var candidates = new List<(int Slot, TftAugmentCatalog.Card? Pending, double FirstSeen)>();
         for (var i = 0; i < _slots.Length; i++)
         {
-            if (_slots[i].Count > 0 &&
-                (_slots[i][^1].Id == card.Id ||
-                 TftAugmentReviewer.AreSameAugmentFamily(_slots[i][^1].Choice.Name, card.Name)))
+            if (slotHint is 0 or 2 && i != slotHint.Value) continue;
+            var choices = _slots[i];
+            if (choices.Count > 0 && TftAugmentReviewer.CompatibleOffer(choices[^1].Id, choices[^1].Choice.Name, card))
             {
-                matchedSlot = i;
-                break;
+                candidates.Add((i, null, choices[^1].Choice.OffsetSeconds));
+                continue;
             }
+            var pending = _pending[i];
+            if (pending.Card is not null && pending.Confirmations >= 1 && time - pending.LastSeen <= 4.5 &&
+                TftAugmentReviewer.CompatibleOffer(pending.Card.Id, pending.Card.Name, card))
+                candidates.Add((i, pending.Card, pending.FirstSeen));
         }
+        if (candidates.Count != 1) return false;
 
-        if (matchedSlot < 0)
+        var (slot, candidate, firstSeen) = candidates[0];
+        var history = _slots[slot];
+        if (candidate is not null)
         {
-            for (var i = 0; i < _slots.Length; i++)
-            {
-                var pending = _pending[i];
-                if (pending.Card is not null &&
-                    pending.Confirmations >= 1 &&
-                    time - pending.LastSeen <= 4.5 &&
-                    (pending.Card.Id == card.Id ||
-                     TftAugmentReviewer.AreSameAugmentFamily(pending.Card.Name, card.Name)))
-                {
-                    var promoted = TftAugmentReviewer.TierSpecificity(pending.Card.Name) > TftAugmentReviewer.TierSpecificity(card.Name)
-                        ? pending.Card
-                        : card;
-                    if (_slots[i].Count == 0 ||
-                        (_slots[i][^1].Id != promoted.Id &&
-                         !TftAugmentReviewer.AreSameAugmentFamily(_slots[i][^1].Choice.Name, promoted.Name)))
-                    {
-                        _slots[i].Add((promoted.Id, new(
-                            promoted.Name,
-                            promoted.Description,
-                            pending.FirstSeen,
-                            promoted.ImageFile,
-                            promoted.Category) { CatalogId = promoted.Id }));
-                    }
-                    matchedSlot = i;
-                    break;
-                }
-            }
+            var promoted = TftAugmentReviewer.StrongerOffer(card.Id, card.Name, candidate) ? candidate : card;
+            history.Add((promoted.Id, TftAugmentReviewer.ToChoice(promoted, firstSeen)));
         }
-
-        if (matchedSlot < 0) return false;
-        var currentChoice = _slots[matchedSlot][^1].Choice;
-        if (TftAugmentReviewer.TierSpecificity(card.Name) > TftAugmentReviewer.TierSpecificity(currentChoice.Name))
+        else if (TftAugmentReviewer.StrongerOffer(history[^1].Id, history[^1].Choice.Name, card))
         {
-            _slots[matchedSlot][^1] = (card.Id, new(
-                card.Name,
-                card.Description ?? currentChoice.Description,
-                currentChoice.OffsetSeconds,
-                card.ImageFile ?? currentChoice.ImageFile,
-                card.Category ?? currentChoice.Category) { CatalogId = card.Id });
-            _selected = new(
-                card.Name,
-                card.Description ?? currentChoice.Description,
-                time,
-                card.ImageFile ?? currentChoice.ImageFile,
-                card.Category ?? currentChoice.Category) { CatalogId = card.Id };
+            history[^1] = (card.Id, TftAugmentReviewer.ToChoice(card, firstSeen));
         }
-        else
-        {
-            _selected = new(
-                currentChoice.Name,
-                currentChoice.Description ?? card.Description,
-                time,
-                currentChoice.ImageFile ?? card.ImageFile,
-                currentChoice.Category ?? card.Category) { CatalogId = currentChoice.CatalogId };
-        }
+        _selected = history[^1].Choice with { OffsetSeconds = time };
         return true;
     }
 
@@ -2657,10 +2610,10 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
         return true;
     }
 
-    internal bool ObserveSelectionEvidence(TftAugmentCatalog.Card? card, double time, bool fromText, double score)
+    internal bool ObserveSelectionEvidence(TftAugmentCatalog.Card? card, double time, bool fromText, double score, int? slotHint = null)
     {
         if (card is null || !CanObserveSelection(time)) return false;
-        if (fromText) return TrySelect(card, time);
+        if (fromText) return TrySelect(card, time, slotHint);
         if (!IsActiveCandidate(card, slotIndex: null, time)) return false;
 
         if (_iconVotes.TryGetValue(card.Id, out var existing))
