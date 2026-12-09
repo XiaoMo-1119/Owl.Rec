@@ -14,23 +14,30 @@ internal static class TftStandaloneLobbyEvidence
     private const string LobbySubsystem = "TFT: [Client] TFTLobbySubsystem_";
     internal const int MaxTailBytes = 256 * 1024;
 
-    internal static bool IsRefreshIdle(ActiveGameProcess? game)
+    internal enum RefreshPhase { Unknown, Closed, Lobby, ActiveMatch }
+    internal sealed record ClientInstance(int ProcessId, long StartedUtcTicks);
+    internal readonly record struct RefreshObservation(RefreshPhase Phase, ClientInstance? Client = null)
+    {
+        internal bool Idle => Phase is RefreshPhase.Closed or RefreshPhase.Lobby;
+    }
+
+    internal static bool IsRefreshIdle(ActiveGameProcess? game) => ObserveRefreshPhase(game).Idle;
+
+    internal static RefreshObservation ObserveRefreshPhase(ActiveGameProcess? game)
     {
         if (game is not null && (!game.Profile.GameId.Equals("tft", StringComparison.OrdinalIgnoreCase) ||
-            !game.ProcessName.Equals(ProcessName, StringComparison.OrdinalIgnoreCase))) return false;
+            !game.ProcessName.Equals(ProcessName, StringComparison.OrdinalIgnoreCase))) return default;
 
         try
         {
-            // At app startup the detector may not yet have published an already
-            // running client. Do not assume idle while that classification is pending.
             var standalone = Process.GetProcessesByName(ProcessName);
             try
             {
                 var classic = Process.GetProcessesByName("League of Legends");
                 try
                 {
-                    return IsRefreshIdleForObservedProcesses(game?.ProcessId, standalone.Select(p => p.Id).ToArray(),
-                        classic.Length != 0, candidate => HasVerifiedLobby(standalone.Single(p => p.Id == candidate)));
+                    return ObserveProcesses(game?.ProcessId, standalone.Select(p => p.Id).ToArray(), classic.Length != 0,
+                        candidate => ObserveInstance(standalone.Single(p => p.Id == candidate)));
                 }
                 finally { foreach (var candidate in classic) candidate.Dispose(); }
             }
@@ -38,49 +45,56 @@ internal static class TftStandaloneLobbyEvidence
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            return false;
+            return default;
         }
     }
 
-    // A recorder may be restarted after a host upgrade, or never assign a recording
-    // profile. Use the same authoritative lobby proof without requiring detection/opt-in;
-    // zero or conflicting observed matches can never attest to a selected live game.
-    internal static bool IsRefreshIdleForObservedProcesses(int? assignedProcessId, IReadOnlyList<int> standaloneProcessIds,
-        bool classicGameOpen, Func<int, bool> hasVerifiedLobby)
+    internal static RefreshObservation ObserveProcesses(int? assignedProcessId, IReadOnlyList<int> standaloneProcessIds,
+        bool classicGameOpen, Func<int, RefreshObservation> observe)
     {
-        if (classicGameOpen || standaloneProcessIds.Count > 1) return false;
-        if (standaloneProcessIds.Count == 0) return assignedProcessId is null;
+        if (classicGameOpen || standaloneProcessIds.Count > 1) return default;
+        if (standaloneProcessIds.Count == 0) return assignedProcessId is null ? new(RefreshPhase.Closed) : default;
         var candidate = standaloneProcessIds[0];
-        return (assignedProcessId is null || assignedProcessId == candidate) && hasVerifiedLobby(candidate);
+        return assignedProcessId is null || assignedProcessId == candidate ? observe(candidate) : default;
     }
 
-    private static bool HasVerifiedLobby(Process process)
+    // Retain the simple idle API for existing callers/fixtures that supply lobby-only evidence.
+    internal static bool IsRefreshIdleForObservedProcesses(int? assignedProcessId, IReadOnlyList<int> standaloneProcessIds,
+        bool classicGameOpen, Func<int, bool> hasVerifiedLobby) =>
+        ObserveProcesses(assignedProcessId, standaloneProcessIds, classicGameOpen, candidate =>
+            hasVerifiedLobby(candidate) ? new(RefreshPhase.Lobby) : default).Idle;
+
+    private static RefreshObservation ObserveInstance(Process process)
     {
-        if (process.HasExited) return false;
+        if (process.HasExited) return default;
         var processStart = new DateTimeOffset(process.StartTime.ToUniversalTime());
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (local.Length == 0) return false;
+        if (local.Length == 0) return default;
         var log = Path.Combine(local, "TFT", "Saved", "Logs", "TFT.log");
-        return HasLobbyBoundary(log, processStart, DateTimeOffset.UtcNow) && !process.HasExited;
+        var phase = ReadRefreshPhase(log, processStart, DateTimeOffset.UtcNow);
+        return !process.HasExited ? new(phase, new(process.Id, processStart.UtcTicks)) : default;
     }
 
-    internal static bool HasLobbyBoundary(string path, DateTimeOffset processStart, DateTimeOffset now)
+    internal static bool HasLobbyBoundary(string path, DateTimeOffset processStart, DateTimeOffset now) =>
+        ReadRefreshPhase(path, processStart, now) == RefreshPhase.Lobby;
+
+    internal static RefreshPhase ReadRefreshPhase(string path, DateTimeOffset processStart, DateTimeOffset now)
     {
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var length = stream.Length;
-            if (length == 0) return false;
+            if (length == 0) return RefreshPhase.Unknown;
             var size = (int)Math.Min(length, MaxTailBytes);
             stream.Position = length - size;
             var tail = new byte[size];
             stream.ReadExactly(tail);
             // A racing append or partial last line is not authoritative; retry later.
-            if (stream.Length != length || tail[^1] != (byte)'\n') return false;
+            if (stream.Length != length || tail[^1] != (byte)'\n') return RefreshPhase.Unknown;
 
             var start = length > size ? Array.IndexOf(tail, (byte)'\n') + 1 : 0;
             var lines = Encoding.UTF8.GetString(tail, start, tail.Length - start);
-            var lobby = false;
+            var phase = RefreshPhase.Unknown;
             LobbyState? latestState = null;
             DateTimeOffset? lastBoundary = null;
             foreach (var raw in lines.AsSpan().EnumerateLines())
@@ -88,29 +102,38 @@ internal static class TftStandaloneLobbyEvidence
                 var boundary = ReadBoundary(raw);
                 var state = ReadLobbyState(raw);
                 if (boundary == Boundary.None && state is null) continue;
-                if (ReadTime(raw) is not { } timestamp || timestamp > now) return false;
+                if (ReadTime(raw) is not { } timestamp || timestamp > now) return RefreshPhase.Unknown;
                 if (timestamp < processStart) continue;
                 // A backwards clock or mixed concurrent stream is ambiguous.
-                if (timestamp < lastBoundary) return false;
+                if (timestamp < lastBoundary) return RefreshPhase.Unknown;
                 lastBoundary = timestamp;
                 if (state is { } known)
                 {
                     latestState = known;
-                    lobby = known == LobbyState.SocialMode;
+                    phase = known switch
+                    {
+                        LobbyState.SocialMode => RefreshPhase.Lobby,
+                        LobbyState.InGame => RefreshPhase.ActiveMatch,
+                        _ => RefreshPhase.Unknown
+                    };
+                }
+                else if (boundary == Boundary.EnteredMatch)
+                {
+                    phase = RefreshPhase.ActiveMatch;
                 }
                 else
                 {
-                    // New clients can load Bootstrap while the end-of-game UI
-                    // still owns the flow. Once state records exist, wait for SocialMode.
-                    lobby = boundary == Boundary.LeftMatch && (latestState is null or LobbyState.SocialMode);
+                    // New clients can load Bootstrap while the result UI owns the flow.
+                    phase = latestState is null or LobbyState.SocialMode
+                        ? RefreshPhase.Lobby : RefreshPhase.Unknown;
                 }
             }
 
-            return lobby;
+            return phase;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            return false;
+            return RefreshPhase.Unknown;
         }
     }
 

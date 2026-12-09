@@ -134,7 +134,7 @@ internal sealed partial class TftAugmentCatalog
 
     // Called off the recording path. Return true for a verified ready module,
     // including one installed manually while this check was downloading.
-    internal async Task<bool> RefreshInstalledModuleAsync(CancellationToken ct)
+    internal async Task<bool> RefreshInstalledModuleAsync(CancellationToken ct, Func<bool>? canPublish = null)
     {
         if (!ShouldRefreshInstalledModule || !CanReadUserCache() || DistributionCachePath is not { } destination)
             return false;
@@ -153,7 +153,7 @@ internal sealed partial class TftAugmentCatalog
             try
             {
                 if (consent != Volatile.Read(ref _completedInstallGeneration) ||
-                    !ShouldRefreshInstalledModule || !CanReadUserCache()) return false;
+                    !ShouldRefreshInstalledModule || !CanReadUserCache() || canPublish?.Invoke() == false) return false;
                 RejectLinkedPackageFolders();
                 if (HasMatchingModule()) return true;
 
@@ -170,7 +170,7 @@ internal sealed partial class TftAugmentCatalog
                     await File.WriteAllBytesAsync(Path.Combine(stage, ModuleManifestName), package.Manifest, attempt.Token);
                     await File.WriteAllBytesAsync(Path.Combine(stage, PendingHostRefreshMarker), [], attempt.Token);
                     attempt.Token.ThrowIfCancellationRequested();
-                    if (!ShouldRefreshInstalledModule || !CanReadUserCache()) return false;
+                    if (!ShouldRefreshInstalledModule || !CanReadUserCache() || canPublish?.Invoke() == false) return false;
                     TryRemoveModuleDirectory(destination); // Only this version's invalid pair, never the older install.
                     Directory.Move(stage, destination);
                     return true;
@@ -272,6 +272,7 @@ internal sealed partial class TftAugmentCatalog
     {
         // Elevated maintenance mode never reads or writes the user-controlled cache.
         if (!CanReadUserCache() || !Directory.Exists(CachePluginDirectory)) return;
+        ClearClientRestartDeferral();
         try
         {
             foreach (var directory in Directory.EnumerateDirectories(CachePluginDirectory))

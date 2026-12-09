@@ -20,12 +20,12 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, onAction }: {
   const state = status?.state;
   const busy = isTftReviewToolUpdateBusy(state);
   const available = state === 'available';
-  const staged = state === 'restartRequired';
+  const staged = state === 'restartRequired' || state === 'restartTftRequired';
   const waiting = state === 'notInstalled';
   const action = state === 'checking' ? 'checking'
     : state === 'installing' ? 'installing'
       : available ? 'apply'
-        : staged ? 'staged' : 'check';
+        : state === 'restartTftRequired' ? 'restartTft' : staged ? 'staged' : 'check';
   const statusKey = waiting ? 'unavailable' : state === 'idle' || !state ? 'initial' : state;
   const Icon = busy ? Loader2 : available ? Download : RefreshCw;
   return (
@@ -39,7 +39,7 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, onAction }: {
             </span>
           )}
         </div>
-        <p className={`text-[11px] leading-relaxed ${state === 'error' || state === 'repairRequired' || state === 'hostUpdateRequired' || state === 'standardLaunchRequired'
+        <p className={`text-[11px] leading-relaxed ${state === 'error' || state === 'repairRequired' || state === 'hostUpdateRequired' || state === 'standardLaunchRequired' || state === 'restartTftRequired'
           ? 'text-[#FFD47D]' : available ? 'text-[#82DBF7]' : 'text-[#CDCECF]'}`} role="status">
           {t(`settings.tftUpdate.status.${statusKey}`, { version: status?.availableVersion ?? '' })}
         </p>
