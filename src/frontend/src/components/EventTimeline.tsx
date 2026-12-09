@@ -78,6 +78,7 @@ export function EventTimeline({
   const [instantTooltip, setInstantTooltip] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [seekFocusedByPointer, setSeekFocusedByPointer] = useState(false);
   const [activeClusterId, setActiveClusterId] = useState<string | null>(null);
   const detailsId = useId();
   const clusterId = useId();
@@ -88,6 +89,7 @@ export function EventTimeline({
   const trimDragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    setSeekFocusedByPointer(false);
     return () => {
       scrubCleanupRef.current?.();
       trimDragCleanupRef.current?.();
@@ -335,45 +337,21 @@ export function EventTimeline({
       ? formatDuration(start) : `${formatDuration(start)}–${formatDuration(end)}`;
     return (
       <section aria-label={t('clip.tftVideoProgress')} data-testid="tft-replay-timeline"
-        className="relative rounded-md border border-white/[0.10] bg-[#0C111B] px-2.5 py-1.5 sm:px-3"
+        className="relative rounded-lg bg-[#0E1420] px-2.5 pb-1.5 sm:px-3"
         onKeyDown={e => {
           if (e.key !== 'Escape' || !activeCluster) return;
           e.preventDefault();
           e.stopPropagation();
           dismissCluster(true);
         }}>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <div className="mr-auto flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] text-[#AAB6CA]">
-            <span className="whitespace-nowrap font-medium text-[#D8F6FF]">{t('clip.tftVideoProgress')}</span>
-            <span className="whitespace-nowrap font-mono-stats"><strong className="text-[12px] font-semibold text-[#EDF3FE]">{formatDuration(clock)}</strong> / {formatDuration(timelineTotal)}</span>
-            {matchTime != null && Number.isFinite(matchTime) && <span className="whitespace-nowrap text-[10px] text-[#9FAEC6]">
-              {t('clip.matchLabel')} <span className="font-mono-stats">{formatDuration(matchTime)}</span>
-            </span>}
-          </div>
-          <div className="flex items-center gap-0.5">
-            {onToggleTrim && <button type="button" onClick={onToggleTrim} className={control}>
-              <Scissors aria-hidden="true" className="size-3.5" />{t('clip.trimBtn')}
-            </button>}
-            {hasSegments && <button type="button" className={control} aria-expanded={detailsOpen} aria-controls={detailsId}
-              onClick={() => setDetailsOpen(value => !value)}>
-              {t('clip.recordedSegment')}
-              <ChevronDown aria-hidden="true" className={`size-3 ${detailsOpen ? 'rotate-180' : ''}`} />
-            </button>}
-          </div>
-          {compactActions}
-        </div>
         <div className="mx-3">
-          <div ref={trackRef} data-testid="tft-video-progress"
-            className="relative h-10 rounded focus-within:outline focus-within:outline-[#82DBF7]/80">
-            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-2 -translate-y-1/2 rounded-full bg-[#374760]">
-              <span className="absolute inset-y-0 left-0 rounded-full bg-[#82DBF7]" style={{ width: `${toPercent(clock)}%` }} />
-              <span className="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white ring-2 ring-[#0C111B]"
-                style={{ left: `${toPercent(clock)}%` }} />
-            </div>
+          <div ref={trackRef} data-testid="tft-video-progress" className="relative h-10">
             <input type="range" min={0} max={timelineTotal} step="any" value={clock} disabled={seekDisabled}
               aria-label={t('clip.tftVideoProgress')}
               aria-valuetext={`${formatDuration(clock)} / ${formatDuration(timelineTotal)}`}
+              onBlur={() => setSeekFocusedByPointer(false)}
               onKeyDown={event => {
+                setSeekFocusedByPointer(false);
                 const step = event.shiftKey ? 10 : 5;
                 const direction = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1
                   : event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : 0;
@@ -388,6 +366,7 @@ export function EventTimeline({
                 // Capture the whole hit area, not only the native thumb. A drag
                 // keeps scrubbing even if it crosses into the event row.
                 event.preventDefault();
+                setSeekFocusedByPointer(true);
                 event.currentTarget.focus({ preventScroll: true });
                 event.currentTarget.setPointerCapture(event.pointerId);
                 seekTimeline(clientXToTimelineTime(event.clientX));
@@ -401,17 +380,26 @@ export function EventTimeline({
                 seekTimeline(clientXToTimelineTime(event.clientX));
                 event.currentTarget.releasePointerCapture(event.pointerId);
               }}
-              className="absolute inset-0 z-10 m-0 h-full w-full touch-none cursor-pointer opacity-0 disabled:cursor-default"
+              className="peer absolute inset-0 z-10 m-0 h-full w-full touch-none cursor-pointer opacity-0 active:cursor-ew-resize disabled:cursor-default"
               data-testid="tft-video-seek" />
+            <div data-testid="tft-video-visible-track" aria-hidden="true"
+              className={`pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-white/[0.16] transition-[height,background-color] peer-hover:h-1.5 peer-hover:bg-white/[0.22] peer-active:h-1.5 ${seekFocusedByPointer
+                ? '' : 'peer-focus-visible:ring-1 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-[#82DBF7] peer-focus-visible:ring-offset-[#0E1420]'}`}>
+              <span className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#818CF8] via-[#A6B0F2] to-[#82DBF7]" style={{ width: `${toPercent(clock)}%` }} />
+            </div>
+            <span aria-hidden="true"
+              className={`pointer-events-none absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white opacity-45 transition-[opacity,scale] peer-hover:scale-125 peer-hover:opacity-100 peer-active:scale-150 peer-active:opacity-100 ${seekFocusedByPointer
+                ? '' : 'peer-focus-visible:scale-125 peer-focus-visible:opacity-100'}`}
+              style={{ left: `${toPercent(clock)}%` }} />
           </div>
-          {compactMarkerGroups.length > 0 && <div data-testid="tft-replay-event-lane" className="relative -mt-1 h-8">
+          {compactMarkerGroups.length > 0 && <div data-testid="tft-replay-event-lane" className="relative -mt-1 h-7">
             {compactMarkerGroups.map(group => {
               const [{ event, time }] = group;
               const grouped = group.length > 1;
               const expanded = activeCluster === group;
               const stage = group.map(({ event: item }) => {
                 const kind = getEventVisual(item.eventType, item.label, gameId).kind;
-                return kind === 'stage' || kind === 'augment' ? item.label.match(/\b[1-8]-[1-7]\b/)?.[0] : null;
+                return kind === 'stage' ? item.label.match(/\b[1-8]-[1-7]\b/)?.[0] : null;
               }).find(Boolean);
               const label = grouped
                 ? `${t('clip.timelineEvents')} (${group.length}) · ${groupTimes(time, group[group.length - 1].time)}`
@@ -433,14 +421,14 @@ export function EventTimeline({
                 style={{ left: `${toPercent(time)}%` }}
                 className="group absolute top-0 grid h-6 w-7 -translate-x-1/2 cursor-pointer place-items-center rounded focus-visible:z-20 focus-visible:outline focus-visible:outline-[#82DBF7]">
                 {grouped
-                  ? <span aria-hidden="true" className={`inline-flex h-[18px] min-w-6 items-center justify-center gap-[2px] rounded-full border bg-[#142436] text-[10px] font-semibold leading-none text-[#D2EFFC] font-mono-stats ${expanded ? 'border-[#8ACDE9]' : 'border-[#3E6B86] group-hover:border-[#8ACDE9]'}`}>
+                  ? <span aria-hidden="true" className={`inline-flex h-4 min-w-[22px] items-center justify-center gap-[2px] rounded-full border bg-[#142436] text-[10px] font-semibold leading-none text-[#D2EFFC] font-mono-stats ${expanded ? 'border-[#8ACDE9]' : 'border-[#3E6B86] group-hover:border-[#8ACDE9]'}`}>
                       <Layers className="size-2.5" />{group.length}
                     </span>
-                  : <span aria-hidden="true" className={`grid size-[19px] place-items-center rounded-md border ring-1 ring-[#0C111B] group-hover:brightness-125 ${visual.bgClass} ${visual.borderClass} ${visual.textClass}`}>
-                      <EventIcon eventType={event.eventType} label={event.label} gameId={gameId} size={12} />
+                  : <span aria-hidden="true" className={`grid size-4 place-items-center rounded-md border ring-1 ring-[#0C111B] group-hover:brightness-125 ${visual.bgClass} ${visual.borderClass} ${visual.textClass}`}>
+                      <EventIcon eventType={event.eventType} label={event.label} gameId={gameId} size={10} />
                     </span>}
                 {stage && <span aria-hidden="true" data-testid="tft-replay-stage-label"
-                  className="pointer-events-none absolute top-[23px] whitespace-nowrap font-mono-stats text-[9px] font-semibold leading-none text-[#B7C4F2]">{stage}</span>}
+                  className="pointer-events-none absolute top-[20px] whitespace-nowrap font-mono-stats text-[9px] font-semibold leading-none text-[#B7C4F2]">{stage}</span>}
               </button>;
             })}
             {activeCluster && <div ref={clusterPopupRef} id={clusterId} role="group" aria-label={t('clip.timelineEvents')}
@@ -469,7 +457,25 @@ export function EventTimeline({
               </div>
             </div>}
           </div>}
-
+        </div>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-0.5">
+          <div className="mr-auto flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] text-[#AAB6CA]">
+            <span className="whitespace-nowrap font-mono-stats"><strong className="text-[12px] font-semibold text-[#EDF3FE]">{formatDuration(clock)}</strong> / {formatDuration(timelineTotal)}</span>
+            {matchTime != null && Number.isFinite(matchTime) && <span className="whitespace-nowrap border-l border-white/15 pl-2 text-[10px] text-[#9FAEC6]">
+              {t('clip.matchLabel')} <span className="font-mono-stats">{formatDuration(matchTime)}</span>
+            </span>}
+          </div>
+          <div className="flex items-center gap-0.5">
+            {onToggleTrim && <button type="button" onClick={onToggleTrim} className={control}>
+              <Scissors aria-hidden="true" className="size-3.5" />{t('clip.trimBtn')}
+            </button>}
+            {hasSegments && <button type="button" className={control} aria-expanded={detailsOpen} aria-controls={detailsId}
+              onClick={() => setDetailsOpen(value => !value)}>
+              {t('clip.recordedSegment')}
+              <ChevronDown aria-hidden="true" className={`size-3 ${detailsOpen ? 'rotate-180' : ''}`} />
+            </button>}
+          </div>
+          {compactActions}
         </div>
         {hasSegments && <div id={detailsId} hidden={!detailsOpen}>
           <div className="flex gap-1.5 overflow-x-auto border-t border-white/[0.09] py-1.5">
