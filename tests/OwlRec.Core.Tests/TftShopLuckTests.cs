@@ -1,0 +1,193 @@
+using System.Text.Json;
+using OwlRec.Core.Games;
+using OwlRec.Core.Models;
+using OwlRec.Core.Plugins;
+using OwlRec.Core.Services;
+using OwlRec.Plugin.TftAugments;
+using Xunit;
+
+namespace OwlRec.Core.Tests;
+
+public sealed class TftShopLuckTests
+{
+    private static readonly TftChampionInfo[] Catalog =
+    [
+        new("DA_19_Ahri", "Ahri", 4, "en_US"),
+        new("DA_19_Ahri", "阿璃", 4, "zh_TW"),
+        new("DA_Mel19", "Mel", 4, "en_US"),
+        new("DA_Leona19", "Leona", 4, "en_US"),
+        new("DA_Kayle19", "Kayle", 4, "en_US"),
+        new("DA_Bard19", "Bard", 3, "en_US"),
+        new("DA_Ziggs19", "Ziggs", 1, "en_US")
+    ];
+
+    private static readonly TftShopReviewer.ObservedSlot[] CompleteSlots =
+    [
+        Read(1, "DA_19_Ahri", purchased: true), Read(2, "DA_Mel19"), Read(3, "DA_19_Ahri"),
+        Read(4, "DA_Kayle19"), Read(5, "DA_Bard19")
+    ];
+
+    private static TftShopReviewer.ObservedSlot Read(int slot, string id, bool purchased = false)
+    {
+        var champion = Catalog.First(c => c.Id == id);
+        return new(slot, champion.Name, champion.Cost, purchased, ExactChampionId: id);
+    }
+
+    private static ClipRecord Clip(double[] actions, int? set = 19)
+    {
+        return new ClipRecord
+        {
+            GameId = "tft", DurationSeconds = 28,
+            Events = [new("start", "clip", TimelineEventType.Objective, "Stage 3-2", 4, DateTimeOffset.UnixEpoch)],
+            Metadata = new ClipMetadata
+            {
+                TftShopActionHints = actions.Select((offset, index) =>
+                    new TftShopActionHint(offset, DateTimeOffset.UnixEpoch, "reroll", index % 2 == 0 ? "key" : "click")).ToList(),
+                TftFinalBoard = set is int n ? new TftFinalBoard([new("DA_19_Ahri", 2, null)], n) : null
+            }
+        };
+    }
+
+    private static TftShopReviewer.ObservedShopFrame Before =>
+        new(8d, 20, 8, [], LastMatchingVisualOffset: 9d, FirstMatchingVisualOffset: 7.5d);
+
+    private static TftShopReviewer.ObservedShopFrame After(IReadOnlyList<TftShopReviewer.ObservedSlot> cards, int? level = 8) =>
+        new(10d, 20, level, cards, LastMatchingVisualOffset: 11d, FirstMatchingVisualOffset: 9.5d);
+
+    [Fact]
+    public void ExactSameBatchOffersAndConditionalReferenceDoNotInventFreeRollsOrPurchases()
+    {
+        var next = new TftShopReviewer.ObservedShopFrame(12, 19, 8, [Read(1, "DA_Ziggs19")],
+            LastMatchingVisualOffset: 12, FirstMatchingVisualOffset: 11.5);
+        var result = TftShopLuckAnalyzer.Analyze(Clip([9.18, 11.20]), [Before, After(CompleteSlots), next], Catalog);
+
+        Assert.Equal(2, result.ConfirmedRerolls); // Zero gold movement did not prevent D confirmation.
+        Assert.Null(result.ConfirmedFreeRerolls);
+        Assert.Equal(1, result.SampledRerolls);
+        Assert.Equal(5, result.SampledSlots);
+        Assert.Equal("unknownPatch", result.BaselineStatus);
+        Assert.Null(result.BaselinePatch);
+        var ahri = Assert.Single(result.Targets, t => t.ChampionId == "DA_19_Ahri");
+        Assert.Equal(2, ahri.OfferedCopies);
+        Assert.Equal("阿璃", ahri.Names["zh_TW"]);
+        Assert.Null(ahri.AcquiredCopies);
+        Assert.Null(ahri.ExpectedCopies);
+        var reference = Assert.IsType<TftShopLuckAnalyzer.EqualTierReference>(ahri.EqualTierReference);
+        Assert.Equal(3, reference.SameTierSlots); // Two Ahri plus Mel; not the unlocked Kayle.
+        Assert.Equal(13, reference.OrdinaryChampionCount);
+        Assert.Equal(3d / 13d, reference.ExpectedCopies, 10);
+        Assert.Equal("16.24.1", reference.CatalogVersion);
+        Assert.Null(Assert.Single(result.Targets, t => t.ChampionId == "DA_Kayle19").EqualTierReference);
+        Assert.Equal(0, Assert.Single(result.Targets, t => t.ChampionId == "DA_Leona19").OfferedCopies);
+        Assert.Equal(0, Assert.Single(result.Targets, t => t.ChampionId == "DA_Ziggs19").OfferedCopies);
+    }
+
+    [Fact]
+    public void FullDrawStillHasNoAuthoritativeExpectationWithoutTheRecordedSet()
+    {
+        var result = TftShopLuckAnalyzer.Analyze(Clip([9.18], set: null), [Before, After(CompleteSlots)], Catalog);
+        Assert.Equal(5, result.SampledSlots);
+        Assert.DoesNotContain(result.Targets, target => target.ChampionId == "DA_Leona19");
+        Assert.All(result.Targets, target =>
+        {
+            Assert.Null(target.ExpectedCopies);
+            Assert.Null(target.EqualTierReference);
+        });
+    }
+
+    [Theory]
+    [InlineData("rapid")]
+    [InlineData("late")]
+    [InlineData("after")]
+    [InlineData("no-stage")]
+    [InlineData("stage-cut")]
+    [InlineData("edit-cut")]
+    [InlineData("visual-only")]
+    [InlineData("time-gap")]
+    public void UncertainDrawOriginDoesNotSupplantExistingRerollAccounting(string kind)
+    {
+        var clip = Clip(kind switch
+        {
+            "rapid" => [9.10, 9.20],
+            "late" => [9.70], // Already-new shop was visible on the earlier stability frame.
+            "after" => [9.18, 10.10],
+            "visual-only" => [],
+            _ => [9.18]
+        });
+        if (kind == "no-stage") clip.Events.Clear();
+        if (kind == "stage-cut")
+            clip.Events.Add(new("late", "clip", TimelineEventType.Objective, "Stage 3-3", 10.8, DateTimeOffset.UnixEpoch));
+        if (kind == "edit-cut") clip.Metadata!.Chapters = [new("one", "cut", 0, 9.35)];
+        var before = kind == "time-gap" ? Before with { OffsetSeconds = 7, LastMatchingVisualOffset = 7d } : Before;
+        var result = TftShopLuckAnalyzer.Analyze(clip, [before, After(CompleteSlots)], Catalog);
+        Assert.Equal(0, result.ConfirmedRerolls);
+        Assert.Equal(0, result.SampledSlots);
+        // Even without readable shops the verified final-board target remains selectable.
+        Assert.Null(Assert.Single(result.Targets).OfferedCopies);
+    }
+
+    [Theory]
+    [InlineData("fuzzy")]
+    [InlineData("recovered")]
+    [InlineData("duplicate")]
+    [InlineData("unknown-level")]
+    [InlineData("special-mode")]
+    [InlineData("unsupported-set")]
+    public void IncompleteOrUnsupportedDrawIsNotMisreportedAsFiveMisses(string kind)
+    {
+        var clip = Clip([9.18], set: kind == "unsupported-set" ? 18 : 19);
+        if (kind == "special-mode") clip.Metadata!.GameMode = "TFT_DOUBLE_UP";
+        var cards = CompleteSlots.ToArray();
+        if (kind == "fuzzy") cards[3] = cards[3] with { ExactChampionId = null };
+        if (kind == "duplicate") cards[3] = cards[3] with { Slot = 3 };
+        var after = kind == "recovered"
+            ? After(cards[..4]) with { RecoveredDisplaySlots = [cards[4]] }
+            : After(cards, level: kind == "unknown-level" ? null : 8);
+        var result = TftShopLuckAnalyzer.Analyze(clip, [Before, after], Catalog);
+
+        Assert.Equal(1, result.ConfirmedRerolls);
+        Assert.Equal(0, result.SampledRerolls);
+        Assert.Equal(0, result.SampledSlots);
+        Assert.All(result.Targets, target => Assert.Null(target.OfferedCopies));
+    }
+
+    [Fact]
+    public async Task ActualPluginEntryExposesUnknownEvidenceWithoutOcrOrAFile()
+    {
+        var plugin = new TftAugmentPluginEntry();
+        var review = await plugin.AnalyzeAsync(Clip([9.18]), "", [], Catalog, [], null,
+            new TftReviewScope(IncludeAugments: false, IncludeShop: true, IncludeTraits: false), null, CancellationToken.None);
+        var luck = Assert.IsType<TftShopLuckReview>(review.ShopLuck);
+        Assert.Equal(0, luck.ConfirmedRerolls);
+        Assert.Equal(0, luck.SampledSlots);
+        Assert.Equal("noCompleteSamples", luck.BaselineStatus);
+        Assert.Null(Assert.Single(luck.Targets).TwoStarReroll);
+        Assert.Equal(new[] { "DA_19_Ahri" }, luck.PlayedChampionIds);
+        // The existing rolling accounting still records hints. It is intentionally separate.
+        Assert.Equal(1, Assert.Single(review.ShopRounds!).RollCount);
+    }
+
+    [Fact]
+    public void ReflectedEvidenceIsSerializableAndSurvivesUnrelatedRescan()
+    {
+        var evidence = TftShopLuckAnalyzer.Analyze(Clip([9.18]), [Before, After(CompleteSlots)], Catalog);
+        var review = TftAugmentPluginEntry.WithShopLuck(new TftAugmentReview("Ready", []), evidence);
+        var merged = OwlRecOrchestrator.MergeTftReviewWithScope(review, new TftAugmentReview("Ready", []),
+            new TftReviewScope(IncludeShop: false));
+        var serialized = JsonSerializer.Serialize(merged, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var parsed = JsonSerializer.Deserialize<TftAugmentReview>(serialized, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var target = Assert.Single(parsed!.ShopLuck!.Targets, item => item.ChampionId == "DA_19_Ahri");
+        Assert.Equal(2, target.OfferedCopies);
+        Assert.Null(target.ExpectedCopies);
+        Assert.NotNull(target.EqualTierReference);
+    }
+
+    [Fact]
+    public void PinnedOfficialRosterCountsOnlyInitiallyAvailableChampionsByTier()
+    {
+        Assert.Equal(new[] { 14, 13, 14, 13, 8 }, Enumerable.Range(1, 5).Select(TftShopSet19Reference.OrdinaryChampionCount));
+        Assert.Equal(0, TftShopSet19Reference.OrdinaryTier("DA_Kayle19"));
+        Assert.Equal(0, TftShopSet19Reference.OrdinaryTier("DA_Rakan19"));
+        Assert.Equal(4, TftShopSet19Reference.OrdinaryTier("DA_19_Ahri"));
+    }
+}

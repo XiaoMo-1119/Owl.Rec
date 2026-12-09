@@ -1,0 +1,21 @@
+# Build outputs & binaries
+**/bin/
+**/obj/
+dist/
+tools/ffmpeg/*.exe
+tools/ffmpeg/LICENSE.txt
+!tools/ffmpeg/.gitkeep
+
+# Frontend
+src/frontend/node_modules/
+src/frontend/dist/
+src/OwlRec.App/wwwroot/
+
+# IDE & OS
+.vs/
+.vscode/
+*.user
+*.suo
+*.log
+.DS_Store
+Thumbs.db

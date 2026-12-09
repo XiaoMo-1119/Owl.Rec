@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="260" viewBox="0 0 440 260" role="img" aria-label="RecOwl · 跨對局多片段精華剪輯器">
+  <title>RecOwl · 跨對局多片段精華剪輯器</title>
+  <style>
+    text {
+      font-family: 'Segoe UI', 'Microsoft JhengHei UI', 'PingFang TC', 'Noto Sans TC', system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    @keyframes segSnap {
+      0%, 20% { transform: translateX(0px); opacity: 0.92; }
+      45%, 80% { transform: translateX(-16px); opacity: 1; }
+      95%, 100% { transform: translateX(0px); opacity: 0.92; }
+    }
+    @keyframes exportFill {
+      0%, 20% { width: 42px; }
+      70%, 90% { width: 176px; }
+      100% { width: 42px; }
+    }
+    @keyframes cursorSweep {
+      0% { transform: translateX(28px); }
+      100% { transform: translateX(392px); }
+    }
+    .seg-three { animation: segSnap 7s ease-in-out infinite; }
+    .prog-fill { animation: exportFill 7s ease-in-out infinite; }
+    .edit-head { animation: cursorSweep 6.5s linear infinite; }
+  </style>
+  <defs>
+    <linearGradient id="bgME" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#111729"/>
+      <stop offset="100%" stop-color="#080C16"/>
+    </linearGradient>
+    <linearGradient id="progGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#82DBF7"/>
+      <stop offset="100%" stop-color="#A6B0F2"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="1" y="1" width="438" height="258" rx="14" fill="url(#bgME)" stroke="#24304C" stroke-width="1.2"/>
+
+  <!-- Project Header -->
+  <rect x="14" y="12" width="412" height="32" rx="8" fill="#0B101D" stroke="#FFFFFF" stroke-opacity="0.08"/>
+  <text x="26" y="32" font-size="11.5" font-weight="700" fill="#F8FAFC">專案：週末跨對局精華合輯</text>
+  <rect x="252" y="17" width="84" height="22" rx="6" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.1"/>
+  <text x="294" y="31" text-anchor="middle" font-size="9.5" font-weight="600" fill="#CBD5E1">+ 加入片段</text>
+  <rect x="342" y="17" width="76" height="22" rx="6" fill="#A6B0F2" fill-opacity="0.24" stroke="#A6B0F2" stroke-opacity="0.6"/>
+  <text x="380" y="31" text-anchor="middle" font-size="9.5" font-weight="700" fill="#EEF2FF">匯出合輯</text>
+
+  <!-- Split Top Area: Source Pool + Preview Monitor -->
+  <rect x="14" y="52" width="164" height="86" rx="9" fill="#0B101C" stroke="#24304C"/>
+  <text x="24" y="69" font-size="9.5" font-weight="600" fill="#94A3B8">待加入精華來源</text>
+  <rect x="22" y="75" width="148" height="24" rx="5" fill="#151E34" stroke="#82DBF7" stroke-opacity="0.25"/>
+  <text x="30" y="90" font-size="9.5" font-weight="600" fill="#E2E8F0">LoL · 巴龍四連殺 (18s)</text>
+  <rect x="22" y="104" width="148" height="24" rx="5" fill="#151E34" stroke="#F59E0B" stroke-opacity="0.25"/>
+  <text x="30" y="119" font-size="9.5" font-weight="600" fill="#E2E8F0">CS2 · Mirage 殘局 (14s)</text>
+
+  <rect x="186" y="52" width="240" height="86" rx="9" fill="#090E1B" stroke="#82DBF7" stroke-opacity="0.28"/>
+  <circle cx="306" cy="91" r="24" fill="#A6B0F2" fill-opacity="0.16"/>
+  <circle cx="306" cy="91" r="14" fill="#090D18" fill-opacity="0.78" stroke="#82DBF7" stroke-opacity="0.6"/>
+  <polygon points="303,85 313,91 303,97" fill="#F8FAFC"/>
+  <text x="198" y="70" font-size="9.5" font-weight="600" fill="#82DBF7">即時預覽串流 · 00:46</text>
+  <rect x="342" y="60" width="74" height="16" rx="4" fill="#000000" fill-opacity="0.55"/>
+  <text x="379" y="71" text-anchor="middle" font-size="8.5" font-weight="600" fill="#CBD5E1">3 片段已對齊</text>
+
+  <!-- Multi-Clip Montage Timeline Track -->
+  <rect x="14" y="146" width="412" height="68" rx="9" fill="#090D18" stroke="#24304C"/>
+  <!-- Segment 1: LoL -->
+  <g transform="translate(24 158)">
+    <rect width="128" height="44" rx="7" fill="#182C4A" stroke="#82DBF7" stroke-width="1.2"/>
+    <rect width="5" height="44" rx="2" fill="#82DBF7"/>
+    <text x="13" y="18" font-size="10" font-weight="700" fill="#F8FAFC">01 · LoL 五殺片段</text>
+    <text x="13" y="34" font-size="8.8" fill="#BAE6FD">00:00–00:18 · 100% 音量</text>
+  </g>
+  <!-- Segment 2: CS2 -->
+  <g transform="translate(158 158)">
+    <rect width="114" height="44" rx="7" fill="#2F2217" stroke="#F59E0B" stroke-width="1.2"/>
+    <rect width="5" height="44" rx="2" fill="#F59E0B"/>
+    <text x="13" y="18" font-size="10" font-weight="700" fill="#F8FAFC">02 · CS2 殘局</text>
+    <text x="13" y="34" font-size="9" fill="#FDE68A">00:18 – 00:32 · 分割</text>
+  </g>
+  <!-- Segment 3: Apex (animated snap inside positioned wrapper) -->
+  <g transform="translate(294 158)">
+    <g class="seg-three">
+      <rect width="116" height="44" rx="7" fill="#251C3E" stroke="#A6B0F2" stroke-width="1.2"/>
+      <rect width="5" height="44" rx="2" fill="#A6B0F2"/>
+      <text x="13" y="18" font-size="10" font-weight="700" fill="#F8FAFC">03 · Apex 團滅</text>
+      <text x="13" y="34" font-size="9" fill="#DDD6FE">00:32 – 00:46 · 14s</text>
+    </g>
+  </g>
+  <!-- Sweep Playhead -->
+  <g class="edit-head">
+    <line x1="0" y1="150" x2="0" y2="210" stroke="#FB7185" stroke-width="1.8"/>
+    <circle cx="0" cy="152" r="3.5" fill="#FB7185"/>
+  </g>
+
+  <!-- Export Preset + Live Progress -->
+  <rect x="14" y="222" width="412" height="26" rx="7" fill="#0B101D" stroke="#FFFFFF" stroke-opacity="0.08"/>
+  <rect x="20" y="227" width="84" height="16" rx="4" fill="#82DBF7" fill-opacity="0.16"/>
+  <text x="62" y="238" text-anchor="middle" font-size="9" font-weight="700" fill="#82DBF7">1080p 標準匯出</text>
+  <rect x="110" y="227" width="76" height="16" rx="4" fill="#FFFFFF" fill-opacity="0.05"/>
+  <text x="148" y="238" text-anchor="middle" font-size="9" fill="#94A3B8">Discord 25MB</text>
+  <!-- Progress track -->
+  <rect x="196" y="231" width="176" height="8" rx="4" fill="#182238"/>
+  <rect class="prog-fill" x="196" y="231" width="176" height="8" rx="4" fill="url(#progGrad)"/>
+  <text x="416" y="239" text-anchor="end" font-size="9.5" font-weight="700" fill="#A6B0F2">FFmpeg 合成中</text>
+</svg>

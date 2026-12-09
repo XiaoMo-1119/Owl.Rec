@@ -1,0 +1,105 @@
+name: Release RecOwl
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: owlrec-public-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: choco install innosetup -y
+
+      - name: Download portable FFmpeg
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/setup-ffmpeg.ps1
+
+      - name: Build and package RecOwl
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1
+
+      - name: Run Core unit tests
+        shell: pwsh
+        run: dotnet test tests/OwlRec.Core.Tests -c Release --verbosity normal
+
+      - name: Verify all release channels came from one build
+        shell: pwsh
+        run: |
+          $inno = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (!$inno) { $inno = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6/ISCC.exe' }
+          ./scripts/test-organized-install.ps1 -InnoCompiler $inno
+          ./scripts/test-tft-ui-package.ps1
+          ./scripts/verify-release-payload.ps1 -Tag $env:GITHUB_REF_NAME
+
+      - name: Retain verified artifacts before publishing
+        uses: actions/upload-artifact@v4
+        with:
+          name: owlrec-release-${{ github.ref_name }}
+          if-no-files-found: error
+          path: |
+            dist/releases/RecOwl-*-Setup.exe
+            dist/releases/RecOwl-*-patch.zip
+            dist/updates-payload/
+
+      - name: Stage draft, publish updates branch, then publish Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $ver = $tag.Substring(1)
+          $notesPath = Join-Path "docs/release-notes" "$tag.md"
+          if (Test-Path -LiteralPath $notesPath -PathType Leaf) {
+            if ([string]::IsNullOrWhiteSpace((Get-Content -LiteralPath $notesPath -Raw -Encoding UTF8))) {
+              throw "Release notes file '$notesPath' must not be empty."
+            }
+            $notesArgs = @("--title", "RecOwl v$ver", "--notes-file", $notesPath)
+          } elseif ($tag -in @("v1.0.0", "v2.9.22", "v2.9.23", "v2.10.0", "v2.10.1", "v2.10.2", "v2.10.3", "v2.10.4", "v2.10.5", "v2.10.6", "v2.10.7", "v2.10.10", "v2.10.17", "v2.10.18", "v2.10.20")) {
+            throw "Missing required release notes file '$notesPath'."
+          } else {
+            $notesArgs = @("--generate-notes")
+          }
+          $existing = gh release view $tag --json isDraft 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            throw "Release $tag already exists; refusing to overwrite assets. Recover from the verified workflow artifact if necessary."
+          }
+          if ($env:GITHUB_REPOSITORY -ine "XiaoMo-1119/RecOwl") { throw "Official releases require the renamed repository." }
+          $assets = @("dist/releases/RecOwl-v$ver-Setup.exe")
+          if ($tag -ne "v1.0.0") { $assets += "dist/releases/RecOwl-v$ver-patch.zip" }
+          gh release create $tag @assets --verify-tag --draft @notesArgs
+          if ($LASTEXITCODE -ne 0) { throw "Could not stage the release and its assets." }
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git --hostname github.com
+          if ($LASTEXITCODE -ne 0) { throw "Could not configure authentication for updates branch." }
+          ./scripts/publish-delta-branch.ps1 -CommitMessage "chore(updates): publish $tag from $env:GITHUB_SHA"
+
+          gh release edit $tag --draft=false --prerelease=false --latest
+          if ($LASTEXITCODE -ne 0) { throw "The verified updates branch was published, but the GitHub release remains a draft." }

@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);OWL_TFT_PLUGIN</DefineConstants>
+    <Platforms>AnyCPU;x64</Platforms>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Compile fallback locally: independently updated plugins must not require a new host method. -->
+    <Compile Include="..\OwlRec.Core\Games\TftTraitEvidence.cs" Link="TftTraitEvidence.cs" />
+    <!-- Use the exact first-party OSD mark, available even when loaded outside the WPF host. -->
+    <EmbeddedResource Include="..\OwlRec.App\Assets\owlrec-logo.png" LogicalName="OwlRec.TftPlanner.OwlRecMark.png" />
+    <EmbeddedResource Include="Data\smeech-set19-19.1.json" LogicalName="OwlRec.TftPlanner.Set19.19.1.json" />
+    <ProjectReference Include="..\OwlRec.Core\OwlRec.Core.csproj" Condition="'$(TftReviewToolHostCore)' == ''">
+      <Private>false</Private>
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </ProjectReference>
+    <Reference Include="OwlRec.Core" Condition="'$(TftReviewToolHostCore)' != ''">
+      <HintPath>$(TftReviewToolHostCore)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>OwlRec.Core.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <Target Name="RequireReleasedHostAbiForIndependentReviewTool" BeforeTargets="ResolveReferences" Condition="'$(TftReviewToolHostCore)' != ''">
+    <Error Condition="!Exists('$(TftReviewToolHostCore)') or '$(RequireTftUiPackage)' != 'true'" Text="An independent Review Tool build needs its released host Core.dll and the same verified optional UI package." />
+  </Target>
+
+  <Target Name="RequireVerifiedTftUiInputs" BeforeTargets="PrepareForBuild" Condition="'$(RequireTftUiPackage)' == 'true'">
+    <Error Condition="'$(TftUiPackageDir)' == '' or !Exists('$(TftUiPackageDir)/manifest.json')" Text="A same-build TFT UI package is required for publishing." />
+  </Target>
+  <ItemGroup Condition="'$(TftUiPackageDir)' != ''">
+    <EmbeddedResource Include="$(TftUiPackageDir)/manifest.json" LogicalName="OwlRec.TftUi.Manifest.json" />
+    <EmbeddedResource Include="$(TftUiPackageDir)/owl-tft-ui-*.js;$(TftUiPackageDir)/owl-tft-ui-*.css" LogicalName="OwlRec.TftUi.Asset.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

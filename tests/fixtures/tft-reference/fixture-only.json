@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "channel": "owlrec-tft-reference-v1",
+  "setNumber": 19,
+  "gamePatch": "16.24",
+  "revision": 1,
+  "traits": [
+    {
+      "id": "TEST_ONLY_Trait",
+      "locales": {
+        "en": {"description":"Fixture only; not a real trait.","breakpoints":[2],"effects":{"intro":"Example text.","basis":"units","columns":["Example"],"rows":[{"at":2,"values":["Fixture value"]}],"notes":[{"label":"Scope","text":"Synthetic test only."}]}},
+        "zh-TW": {"description":"測試資料，並非實際羈絆。","breakpoints":[2],"effects":{"intro":"範例文字。","basis":"units","columns":["範例"],"rows":[{"at":2,"values":["測試用數值"]}],"notes":[{"label":"範圍","text":"僅供測試。"}]}},
+        "zh-CN": {"description":"测试资料，并非实际羁绊。","breakpoints":[2],"effects":{"intro":"示例文字。","basis":"units","columns":["示例"],"rows":[{"at":2,"values":["测试用数值"]}],"notes":[{"label":"范围","text":"仅供测试。"}]}}
+      }
+    }
+  ],
+  "champions": [
+    {
+      "id": "TEST_ONLY_Champion",
+      "locales": {
+        "en":{"name":"Fixture champion","description":"Synthetic champion text."},
+        "zh-TW":{"name":"測試英雄","description":"這是測試用說明。"},
+        "zh-CN":{"name":"测试英雄","description":"这是测试用说明。"}
+      }
+    }
+  ],
+  "augments": [
+    {
+      "id": "TEST_ONLY_Augment",
+      "locales": {
+        "en":{"name":"Fixture augment","description":"Synthetic augment text."},
+        "zh-TW":{"name":"測試增幅裝置","description":"這是測試用海克斯說明。"},
+        "zh-CN":{"name":"测试强化符文","description":"这是测试用强化符文说明。"}
+      }
+    }
+  ]
+}

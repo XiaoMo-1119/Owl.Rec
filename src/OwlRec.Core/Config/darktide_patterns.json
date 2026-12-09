@@ -1,0 +1,23 @@
+{
+  "hubPatterns": [
+    "\\[PresenceManager\\] Activity changed \\w+ -> hub\\b"
+  ],
+  "missionNamePatterns": [
+    "\\[StateLoading\\] \\[_start_loading\\].*mission_name\\((?!nil\\))([\\w-]+)\\)"
+  ],
+  "missionStartPatterns": [
+    "\\[PresenceManager\\] Activity changed \\w+ -> mission\\b"
+  ],
+  "missionEndPatterns": [
+    "\\[PresenceManager\\] Activity changed (?:mission|end_of_round) -> (?:loading|main_menu)\\b",
+    "\\[MechanismManager\\] Change mechanism .*->\"left_session\""
+  ],
+  "victoryPatterns": [
+    "end_result[:=]\\s*won",
+    "mission_completed"
+  ],
+  "defeatPatterns": [
+    "end_result[:=]\\s*lost",
+    "mission_failed"
+  ]
+}

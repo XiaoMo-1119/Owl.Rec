@@ -1,0 +1,4 @@
+*.snapshot.json -text
+source-lock.json text eol=lf
+reviewed-input.json text eol=lf
+*.mjs text eol=lf

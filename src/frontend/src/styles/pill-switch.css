@@ -1,0 +1,87 @@
+/* Mirror Tailwind's existing accent utility into a paintable color for custom
+ * tracks. Native accent-color itself cannot be used as a CSS color value. */
+@utility accent-* {
+  --pill-accent: --value(--color-*, [color]);
+}
+
+/* Keep the actual input (including native label activation, focus, disabled
+ * state and Space handling). Unlayered sizing supersedes old square w/h utilities. */
+input[type="checkbox"] {
+  --pill-track: #32394b;
+  --pill-border: #798397;
+  --pill-knob: #e9edf5;
+  appearance: none;
+  position: relative;
+  display: inline-block;
+  vertical-align: middle;
+  width: 2.25rem;
+  height: 1.25rem;
+  padding: 0;
+  flex: none;
+  border: 1px solid var(--pill-border);
+  border-radius: 999px;
+  background: var(--pill-track);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+input[type="checkbox"]::before,
+input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+input[type="checkbox"]::before {
+  inset-block-start: calc(.125rem - 1px);
+  inset-inline-start: calc(.125rem - 1px);
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+  background: var(--pill-knob);
+  transition: transform 120ms ease;
+}
+input[type="checkbox"]:checked {
+  background: var(--pill-accent, var(--dpm-primary));
+  border-color: var(--pill-accent, var(--dpm-primary));
+  --pill-knob: white;
+}
+input[type="checkbox"]:checked::before {
+  transform: translateX(1rem);
+}
+input[type="checkbox"]:checked::after {
+  width: .31rem;
+  height: .57rem;
+  top: calc(.28rem - 1px);
+  left: calc(1.48rem - 1px);
+  border: solid #202739;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--pill-accent, var(--dpm-cyan));
+  outline-offset: 3px;
+}
+input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+@media (prefers-reduced-motion: reduce) {
+  input[type="checkbox"],
+  input[type="checkbox"]::before { transition: none; }
+}
+@media (forced-colors: active) {
+  input[type="checkbox"] {
+    forced-color-adjust: none;
+    --pill-track: Canvas;
+    --pill-border: ButtonText;
+    --pill-knob: ButtonText;
+  }
+  input[type="checkbox"]:checked {
+    background: Highlight;
+    border-color: Highlight;
+    --pill-knob: HighlightText;
+  }
+  input[type="checkbox"]:checked::after { border-color: Highlight; }
+  input[type="checkbox"]:focus-visible { outline-color: Highlight; }
+  input[type="checkbox"]:disabled { opacity: 1; border-color: GrayText; --pill-knob: GrayText; }
+}

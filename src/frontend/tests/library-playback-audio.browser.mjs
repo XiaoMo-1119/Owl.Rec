@@ -1,0 +1,190 @@
+// node tests/library-playback-audio.browser.mjs (Node 22+, npm ci, Chromium, FFmpeg)
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createServer } from 'vite';
+
+const cwd = fileURLToPath(new URL('../', import.meta.url)), temp = resolve(tmpdir());
+const chrome = process.env.OWLREC_CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const bundled = resolve(cwd, '../../tools/ffmpeg/ffmpeg.exe');
+const ffmpeg = process.env.OWLREC_FFMPEG ?? (existsSync(bundled) ? bundled : 'ffmpeg');
+// Generated locally: real, silent video + audio tracks, no user's recordings or settings.
+const webm = execFileSync(ffmpeg, ['-nostdin','-v','error','-f','lavfi','-i','color=size=32x32:rate=4',
+  '-f','lavfi','-i','anullsrc=r=8000:cl=mono','-t','3','-c:v','libvpx','-c:a','libopus','-b:a','8k','-f','webm','pipe:1'],
+  {windowsHide:true});
+let mediaRequests=0;
+const server = await createServer({root:cwd,logLevel:'error',server:{host:'127.0.0.1',port:0},
+  plugins:[{name:'fixture-media',configureServer(server) {
+    server.middlewares.use((req,res,next) => {
+      if ((req.url ?? '').startsWith('/thumb/Alpha?')) {
+        res.writeHead(200, {'Content-Type':'image/svg+xml'});
+        res.end('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="black"/></svg>');
+        return;
+      }
+      if ((req.url ?? '').startsWith('/thumb/Beta')) { res.writeHead(404); res.end(); return; }
+      if (!/^\/(?:media|microphone)\/(?:Alpha|Beta)(?:\?|$)/.test(req.url ?? '')) return next();
+      mediaRequests++;
+      res.writeHead(200, {'Content-Type':'video/webm', 'Content-Length':webm.length}); res.end(webm);
+    });
+  }}]});
+const profile = await mkdtemp(join(temp,'owlrec-volume-test-'));
+let child, socket, cdp, js;
+async function until(f, description) {
+  for (let i=0; i<240; ++i) {
+    const v = await f(); if (v) return v;
+    await delay(60);
+  }
+  throw new Error('Timeout: '+description);
+}
+async function startBrowser() {
+  child = spawn(chrome, ['--headless','--disable-gpu','--disable-background-networking','--disable-component-update',
+    '--no-first-run','--disable-first-run-ui','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],
+    {stdio:'ignore',windowsHide:true});
+  const endpoint = await until(async () => {
+    try {
+      const port = (await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0].trim();
+      const pages = await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();
+      return pages.find(x=>x.type==='page')?.webSocketDebuggerUrl;
+    } catch { return null; }
+  },'Chromium startup');
+  socket = new WebSocket(endpoint);
+  await new Promise((ok,fail)=>{socket.onopen=ok; socket.onerror=fail;});
+  const pending = new Map();
+  let seq=0;
+  socket.onmessage = ({data})=>{
+    const {id,result,error} = JSON.parse(data);
+    if (!pending.has(id)) return;
+    const [ok,fail] = pending.get(id); pending.delete(id);
+    if (error) fail(new Error(error.message)); else ok(result);
+  };
+  cdp = (method,params={})=>new Promise((ok,fail)=>{
+    const id=++seq; pending.set(id,[ok,fail]); socket.send(JSON.stringify({id,method,params}));
+  });
+  js = async expression=>{
+    const {result,exceptionDetails} = await cdp('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true,userGesture:true});
+    if (exceptionDetails) throw new Error(result.description ?? exceptionDetails.text);
+    return result.value;
+  };
+  await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.httpServer.address().port+'/tests/library-playback-audio-fixture.html'});
+  await until(()=>js("document.querySelectorAll('.clip-card').length === 2"),'real Library rows');
+}
+async function stopBrowser() {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const done = once(child,'exit');
+  if (socket?.readyState === 1 && cdp) {
+    void cdp('Browser.close').catch(()=>{});
+    // Use graceful shutdown so the preference is flushed before restarting this same profile.
+    if (await Promise.race([done.then(()=>true), delay(4000, false, {ref:false})])) return;
+  }
+  child.kill(); await done;
+}
+const player = "document.querySelector('[data-testid=clip-video-player]')";
+const video = player+".querySelector('video')", range = player+".querySelector('input[type=range][max=\"1\"]')";
+const unquotedBack = "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Back')";
+async function back() {
+  await js(unquotedBack+".click()");
+  await until(()=>js("document.querySelectorAll('.clip-card').length===2"),'back to Library');
+}
+async function open(title) {
+  await js("window.audioAtMediaEvent=[]; [...document.querySelectorAll('.clip-card')].find(e=>e.textContent.includes("+JSON.stringify('Playback fixture '+title)+")).click()");
+  await until(()=>js("!!document.querySelector('[data-testid=clip-video-player] video[src*=\"/media/"+title+"?\"]') && "+video+".readyState >= 2"),'decoded '+title);
+}
+async function expectVolume(level, muted, firstMediaEvents = false) {
+  const expected = [level, muted], presented = muted ? 0 : level;
+  assert.deepEqual(await js("["+video+".volume,"+video+".muted]"), expected,'video level + mute');
+  assert.equal(await js(range+'.valueAsNumber'), Math.round(presented * 20) / 20,'slider, rounded to its five-percent steps');
+  assert.equal(await js("Array.from("+player+".querySelectorAll('button')).some(b=>b.textContent.trim()==='"+Math.round(presented*100)+"%')"),true,'exact displayed percentage');
+  if (await js("!!"+player+".querySelector('audio')")) {
+    assert.deepEqual(await js("Array.from("+player+".querySelectorAll('audio'),a=>[a.volume,a.muted])[0]"),expected,'separate mic track');
+  }
+  if (firstMediaEvents) {
+    await js(video+'.play()');
+    await until(()=>js("window.audioAtMediaEvent.some(([event,tag])=>event==='playing' && tag==='video')"),'first play');
+    const observed = await js('window.audioAtMediaEvent');
+    for (const [event,tag,vol,m] of observed) assert.deepEqual([vol,m],expected,tag+' already restored at '+event);
+  }
+}
+async function viaSlider(value) {
+  await js("(()=>{const input="+range+"; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,"+value+"); input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+}
+async function viaNumber(value) {
+  await js("Array.from("+player+".querySelectorAll('button')).find(b=>b.textContent.trim().endsWith('%')).click()");
+  await until(()=>js("!!"+player+".querySelector('input[inputmode=decimal]')"),'editable volume');
+  await js("(()=>{const input="+player+".querySelector('input[inputmode=decimal]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'"+value+"'); input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+  await js(player+".querySelector('input[inputmode=decimal]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
+}
+async function checkThumbnails() {
+  await cdp('Emulation.setDeviceMetricsOverride', {width:1280, height:800, deviceScaleFactor:1, mobile:false});
+  await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.httpServer.address().port+'/tests/library-playback-audio-fixture.html?posters'});
+  await until(()=>js("document.querySelectorAll('.clip-card').length === 3"),'real Library fixture for three poster states');
+  const a="[...document.querySelectorAll('.clip-card')].find(e=>e.textContent.includes('Playback fixture Alpha'))";
+  const b="[...document.querySelectorAll('.clip-card')].find(e=>e.textContent.includes('Playback fixture Beta'))";
+  const miss="[...document.querySelectorAll('.clip-card')].find(e=>e.querySelector('.match-thumb[data-poster-state=missing]'))";
+  const state=row=>js(row+".querySelector('.match-thumb').dataset.posterState");
+  const pointer=async(sel)=>{
+    const point=await js("(()=>{const r=("+sel+").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+    await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+  };
+  await until(async()=>(await state(a))==='generating' && (await state(b))==='generating','active generation for absent and undecodable posters');
+  assert.equal(await state(miss),'missing');
+  assert.equal(await js("document.querySelectorAll('.clip-card video').length"),0);
+  assert.equal(mediaRequests,0,'navigating to the library must not load any videos');
+  await js("window.posterCountdown('Alpha','ready'); window.posterCountdown('Beta','failed')");
+  await until(async()=>(await state(a))==='ready' && (await state(b))==='failed','real black poster is ready, genuine failures get a label');
+  assert.equal(await js(b+".querySelector('.match-thumb').textContent.trim()"),'Thumbnail failed');
+  assert.ok(await js(miss+".querySelector('.match-thumb').textContent.includes('Video file missing')"));
+  for (const row of [a,b]) {
+    assert.ok(await js("(()=>{const r="+row+";const p=r.querySelector('.match-portrait').getBoundingClientRect(), l=r.querySelector('[data-testid=library-character-label]').getBoundingClientRect();return p.bottom<=l.top+0.5 && Math.abs(p.x+p.width/2-l.x-l.width/2)<1 && !r.querySelector('.match-stats [data-testid=library-character-label]')})()"));
+  }
+  await pointer(a+".querySelector('.match-title')"); await delay(470);
+  assert.equal(await js("document.querySelectorAll('.clip-card video').length"),0,'row hover does not preview');
+  await pointer(a+".querySelector('.match-thumb')");
+  await until(()=>js("document.querySelector('.match-thumb video')?.currentTime>0"),'actual decoded muted preview');
+  assert.deepEqual(await js("Array.from(document.querySelectorAll('.match-thumb video'),v=>[v.muted,v.defaultMuted])"),[[true,true]]);
+  await pointer(a+".querySelector('.match-stats')");
+  await until(()=>js("!document.querySelector('.match-thumb video')"),'leave releases the decoder');
+  await pointer(a+".querySelector('.match-game [data-tip-clipped]')"); await delay(450);
+  assert.ok(await js("!document.querySelector('.library-page [title=Darktide]') && !document.querySelector('[role=tooltip]')"),'no tooltip when whole text fits');
+  await pointer(a+".querySelector('.match-actions button')"); await until(()=>js("!!document.querySelector('[role=tooltip]')"),'icon-only help visible');
+  assert.ok(await js("getComputedStyle(document.querySelector('[role=tooltip]')).borderTopWidth === '0px'"));
+  await js("document.querySelector('.library-select button').click()");
+  await until(()=>js("!!document.querySelector('.clip-card input[type=checkbox]')"),'select mode');
+  await js(a+".querySelector('input[type=checkbox]').click()");
+  assert.ok(await js(a+".querySelector('input[type=checkbox]').checked"),'only one toggle; no double bubble');
+  await pointer(a+".querySelector('.match-thumb')"); await delay(350);
+  assert.ok(await js("!document.querySelector('.match-thumb video')"),'no preview in selection mode');
+  console.log('PASS: static at rest, real muted hover playback, no row-wide autoplay, no missing-file guess, real repair states, two games share portrait labels, deduplicated quiet tips and native selection.');
+}
+
+try {
+  await server.listen(); await startBrowser();
+  await checkThumbnails();
+  await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.httpServer.address().port+'/tests/library-playback-audio-fixture.html'});
+  await until(()=>js("document.querySelectorAll('.clip-card').length === 2"),'original playback fixtures');
+  await open('Alpha'); await expectVolume(1,false);
+  await viaSlider(0.35); await expectVolume(0.35,false);
+  await back(); await open('Beta'); await expectVolume(0.35,false,true);
+  await viaNumber(37); await expectVolume(0.37,false);
+  await js(player+".querySelector('button[title=Mute]').click()");
+  await expectVolume(0.37,true); assert.equal(await js('window.recordingSettingsSaved'),0);
+  await stopBrowser(); await startBrowser();
+  await open('Beta'); await expectVolume(0.37,true,true);
+  await js(player+".querySelector('button[title=Unmute]').click()");
+  await expectVolume(0.37,false); await back(); await open('Alpha'); await expectVolume(0.37,false,true);
+  await viaSlider(0); await back(); await open('Beta'); await expectVolume(0,true,true);
+  await back();
+  await js("localStorage.setItem('owlrec.libraryPlaybackAudio.v1','{bad json')");
+  await open('Alpha'); await expectVolume(1,false);
+  assert.equal(await js('window.recordingSettingsSaved'),0);
+  console.log('PASS: real Library navigation, slider and percentage, mute/unmute, zero, separate mic, saved level before playback, browser process restart, corrupt preference fallback, no recorder-setting writes.');
+} finally {
+  await stopBrowser(); socket?.close(); await server.close();
+  if (dirname(resolve(profile)) === temp && resolve(profile).startsWith(join(temp,'owlrec-volume-test-')))
+    await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:100});
+}
