@@ -197,9 +197,11 @@ public sealed class TftSmitchPlannerPresentationTests
     }
 
     [Theory]
-    [InlineData(350, true)]
-    [InlineData(530, false)]
-    public void SevenCostColoredChoicesWrapWithoutHidingTheirLabels(int width, bool wraps)
+    [InlineData(350, 5, 3)]
+    [InlineData(530, 5, 5)]
+    [InlineData(350, 7, 4)]
+    [InlineData(530, 7, 7)]
+    public void CostColoredChoicesUseBalancedLanesAndKeepTheirLabels(int width, int count, int firstRow)
     {
         OnSta(() =>
         {
@@ -213,27 +215,35 @@ public sealed class TftSmitchPlannerPresentationTests
                     return new([unit], [unit], [], [goal]) { TraitChanges = [new(goal, 0, 1, false)] };
                 }
                 var plan = new TftPlanSearch([Choice(1), Choice(2), Choice(3)], false, false)
-                    { VerifiedSlotAlternatives = [Choice(4), Choice(5), Choice(6), Choice(7)] };
+                    { VerifiedSlotAlternatives = Enumerable.Range(4, count - 3).Select(Choice).ToArray() };
                 view.Populate(0, "ready", plan, 2, key => TftSmitchPlannerExtension.Text(key, 0), null);
                 var surface = (FrameworkElement)view.Content;
                 Layout(surface, width, (int)view.MeasurePopupHeight(width, 800));
-                var buttons = Descendants(surface).OfType<RadioButton>().ToArray();
-                Assert.Equal(7, buttons.Length);
+                var controls = Descendants(surface).ToArray();
+                var buttons = controls.OfType<RadioButton>().ToArray();
+                Assert.Equal(count, buttons.Length);
                 var positions = buttons.Select(button => button.TransformToAncestor(surface).Transform(new Point())).ToArray();
-                Assert.Equal(wraps, positions.Select(p => p.Y).Distinct().Count() > 1);
+                Assert.Equal(firstRow, positions.Count(p => p.Y == positions[0].Y));
+                Assert.InRange(positions.Select(p => p.Y).Distinct().Count(), 1, 2);
+                Assert.Single(controls.OfType<TextBlock>(), text => text.Text == "擇一上場" && text.ActualHeight > 0);
+                Assert.DoesNotContain(controls.OfType<TextBlock>(), text => (text.Text is "上場" or "下場") && text.ActualHeight > 0);
                 for (var i = 0; i < buttons.Length; i++)
                 {
                     var button = buttons[i];
                     Assert.InRange(positions[i].X + button.ActualWidth, 0, width);
+                    Assert.InRange(Math.Abs(button.ActualWidth - buttons[0].ActualWidth), 0, 1);
+                    Assert.InRange(Math.Abs(button.ActualHeight - buttons[0].ActualHeight), 0, 1);
                     Assert.Contains($"{i + 1} 費", AutomationProperties.GetHelpText(button));
+                    var name = Assert.Single(Descendants(button).OfType<TextBlock>(), text => text.Text == $"測試棋子{i + 1}");
+                    Assert.True(name.ActualHeight >= 20 && name.ActualWidth <= button.ActualWidth);
                     var frame = Assert.IsType<Border>(button.Template.FindName("Frame", button));
                     Assert.Equal(button.BorderBrush, frame.BorderBrush);
+                    var selection = Assert.IsType<Border>(button.Template.FindName("Selection", button));
+                    Assert.Equal(i == 2 ? Visibility.Visible : Visibility.Collapsed, selection.Visibility);
                     if (i == 2)
                     {
                         Assert.True(button.IsChecked);
-                        var selection = Assert.IsType<Border>(button.Template.FindName("Selection", button));
-                        Assert.NotNull(selection.BorderBrush);
-                        Assert.NotEqual(selection.BorderBrush, frame.BorderBrush);
+                        Assert.IsType<System.Windows.Shapes.Path>(selection.Child);
                     }
                 }
                 Assert.Equal(5, buttons.Select(b => b.BorderBrush.ToString()).Distinct().Count());
@@ -282,7 +292,7 @@ public sealed class TftSmitchPlannerPresentationTests
             var close = descendants.OfType<Button>().Single(b => AutomationProperties.GetName(b) == "關閉");
             Assert.True(close.Focusable);
             Assert.IsType<Border>(VisualTreeHelper.GetChild(close, 0));
-            var disclosure = descendants.OfType<Button>().Single(b => b.Content as string == "查看完整棋盤與條件");
+            var disclosure = descendants.OfType<Button>().Single(b => b.Content as string == "棋盤與條件");
             var disclosureBottom = disclosure.TransformToAncestor(surface).Transform(new Point(0, disclosure.ActualHeight)).Y;
             Assert.InRange(height - disclosureBottom, 14, 20);
             var scroll = Assert.Single(descendants.OfType<ScrollViewer>());
@@ -344,7 +354,7 @@ public sealed class TftSmitchPlannerPresentationTests
     [InlineData(0, "zh-TW")]
     [InlineData(1, "zh-CN")]
     [InlineData(2, "en-US")]
-    public void InterfaceTypographyUsesLocalLanguageAndSeparatesLabelsFromNumericStats(int language, string languageTag)
+    public void InterfaceTypographyUsesLocalizedMainFacesWithStableSpacing(int language, string languageTag)
     {
         OnSta(() =>
         {
@@ -366,24 +376,25 @@ public sealed class TftSmitchPlannerPresentationTests
                 var expectedGoal = string.Format(Localize("goal"), 9, 9);
                 var metric = elements.OfType<TextBlock>().Single(text => AutomationProperties.GetName(text) == expectedGoal);
                 var choices = elements.OfType<RadioButton>().OrderBy(button => (string)button.Content).ToArray();
+                var name = elements.OfType<TextBlock>().Single(text => AutomationProperties.GetName(text) ==
+                    (language == 2 ? "Ashe" : "艾希") && text.ActualHeight > 0);
 
                 Assert.Equal(languageTag, title.Language.IetfLanguageTag, ignoreCase: true);
-                Assert.Equal(FontWeights.SemiBold, title.FontWeight);
-                Assert.Equal(FontWeights.SemiBold, choices[0].FontWeight);
-                Assert.Equal(FontWeights.Medium, choices[1].FontWeight);
-                Assert.All(choices, choice => Assert.Equal(title.FontFamily.Source, choice.FontFamily.Source));
-                Assert.Equal(expectedGoal, string.Concat(metric.Inlines.OfType<Run>().Select(run => run.Text)));
-                var numeric = metric.Inlines.OfType<Run>().Where(run => run.Text == "9").ToArray();
-                Assert.Equal(2, numeric.Length);
-                Assert.All(numeric, run =>
+                Assert.Equal(FontWeights.Bold, title.FontWeight);
+                Assert.Equal(FontWeights.Medium, name.FontWeight);
+                Assert.All(choices, choice =>
                 {
-                    Assert.Equal(FontWeights.Bold, run.FontWeight);
-                    Assert.Equal(FontNumeralAlignment.Tabular, Typography.GetNumeralAlignment(run));
-                    if (installed.Contains("JetBrains Mono")) Assert.StartsWith("JetBrains Mono", run.FontFamily.Source);
-                    else if (installed.Contains("Consolas")) Assert.StartsWith("Consolas", run.FontFamily.Source);
+                    Assert.Equal(FontWeights.Medium, choice.FontWeight);
+                    Assert.Equal(title.FontFamily.Source, choice.FontFamily.Source);
                 });
-                Assert.All(metric.Inlines.OfType<Run>().Except(numeric), run =>
-                    Assert.Equal(title.FontFamily.Source, run.FontFamily.Source));
+                Assert.Equal(TextFormattingMode.Ideal, TextOptions.GetTextFormattingMode(title));
+                Assert.Equal(TextRenderingMode.Grayscale, TextOptions.GetTextRenderingMode(title));
+                Assert.Equal(24, title.LineHeight);
+                Assert.Equal(20, name.LineHeight);
+                Assert.Equal(18, metric.LineHeight);
+                Assert.Equal(string.Format(Localize("compactGoal"), 9, 9), metric.Text);
+                Assert.Equal(FontNumeralAlignment.Tabular, Typography.GetNumeralAlignment(metric));
+                Assert.Equal(title.FontFamily.Source, metric.FontFamily.Source);
 
                 if (language == 0 && installed.Contains("Noto Sans TC"))
                 {
