@@ -1077,6 +1077,7 @@ function formatLevelTransition(round: TftShopRound): { text: string; leveledUp: 
 function TftShopReviewView({
   shopRounds,
   shopLuck,
+  finalBoard,
   mediaServerBaseUrl,
   onSeek,
   canSeek,
@@ -1084,6 +1085,7 @@ function TftShopReviewView({
 }: {
   shopRounds: TftShopRound[];
   shopLuck?: TftShopLuck | null;
+  finalBoard?: TftFinalBoard | null;
   mediaServerBaseUrl: string;
   onSeek: (seconds: number) => void;
   canSeek: boolean;
@@ -1094,7 +1096,8 @@ function TftShopReviewView({
   if (shopRounds.length === 0) {
     return (
       <div className="space-y-2">
-        {shopLuck && <TftShopLuckPanel luck={shopLuck} compact={compact} onSeek={canSeek ? onSeek : undefined} />}
+        {shopLuck && <TftShopLuckPanel luck={shopLuck} compact={compact} onSeek={canSeek ? onSeek : undefined}
+          finalBoard={finalBoard} mediaServerBaseUrl={mediaServerBaseUrl} />}
         <div className={compact ? 'text-[11px] text-[#9B9C9E]' : 'dpm-glass rounded-lg border border-white/[0.09] p-6 text-center text-xs text-[#9B9C9E]'}>
           {t('tftShop.empty')}
         </div>
@@ -1140,7 +1143,8 @@ function TftShopReviewView({
         </div>
       </div>
 
-      {shopLuck && <TftShopLuckPanel luck={shopLuck} compact={compact} onSeek={canSeek ? onSeek : undefined} />}
+      {shopLuck && <TftShopLuckPanel luck={shopLuck} compact={compact} onSeek={canSeek ? onSeek : undefined}
+        finalBoard={finalBoard} mediaServerBaseUrl={mediaServerBaseUrl} />}
 
       {/* Key Roll-Down Highlights */}
       {rollDownRounds.length > 0 && (
@@ -1582,6 +1586,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
           key={`shop:${clipId}`}
           shopRounds={shopRounds}
           shopLuck={isAnalyzing ? null : review.shopLuck}
+          finalBoard={finalBoard}
           mediaServerBaseUrl={mediaServerBaseUrl}
           onSeek={onSeek}
           canSeek={canSeek}
@@ -1773,7 +1778,8 @@ export function TftAugmentReviewStandaloneView({
 }) {
   const { t } = useI18n();
   const [clipId, setClipId] = useState(initialClipId);
-  const [clipTitle, setClipTitle] = useState<string>('');
+  const [clipInfo, setClipInfo] = useState<{ id: string; title: string; finalBoard?: TftFinalBoard | null } | null>(null);
+  const selectedClip = clipInfo?.id === clipId ? clipInfo : null;
   const [activeTab, setActiveTab] = useState<'augments' | 'shop'>('augments');
 
   useEffect(() => {
@@ -1786,13 +1792,13 @@ export function TftAugmentReviewStandaloneView({
   useEffect(() => {
     let cancelled = false;
     void api.getClip(clipId).then((clip) => {
-      if (!cancelled) setClipTitle(clip?.title ?? '');
+      if (!cancelled) setClipInfo(clip?.id === clipId ? { id: clipId, title: clip.title, finalBoard: clip.metadata?.tftFinalBoard } : null);
     }).catch(() => {
-      if (!cancelled) setClipTitle('');
+      if (!cancelled) setClipInfo(null);
     });
     const offClipUpdated = bridge.on<ClipRecord>('clip:updated', (updated) => {
       if (!cancelled && updated?.id === clipId) {
-        setClipTitle(updated.title ?? '');
+        setClipInfo({ id: clipId, title: updated.title ?? '', finalBoard: updated.metadata?.tftFinalBoard });
       }
     });
     return () => {
@@ -1842,8 +1848,8 @@ export function TftAugmentReviewStandaloneView({
         <div className="flex min-w-0 items-center gap-2.5">
           <img src="./owlrec-logo.png" alt="Owl.Rec" className="h-5 w-5 rounded" />
           <span className="text-xs font-bold tracking-wide text-white shrink-0">{t('tftAugment.windowTitle')}</span>
-          {clipTitle && (
-            <span className="truncate text-xs text-[#9B9C9E]">· {clipTitle}</span>
+          {selectedClip?.title && (
+            <span className="truncate text-xs text-[#9B9C9E]">· {selectedClip.title}</span>
           )}
         </div>
 
@@ -1950,6 +1956,7 @@ export function TftAugmentReviewStandaloneView({
             key={`shop:${clipId}`}
             shopRounds={shopRounds}
             shopLuck={isAnalyzing ? null : review?.shopLuck}
+            finalBoard={selectedClip?.finalBoard}
             mediaServerBaseUrl={mediaServerBaseUrl}
             onSeek={seekClip}
             canSeek

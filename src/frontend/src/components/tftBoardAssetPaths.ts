@@ -115,6 +115,12 @@ export function tftBoardUnitName(id: string, setNumber?: number | null, language
   return readableTftId(normalized);
 }
 
+export function exactTftBoardUnitName(id: string, setNumber: number | null | undefined, language: string) {
+  if (setNumber !== 19 || !Object.hasOwn(set19Names, id)) return null;
+  const index = language === 'zh-TW' ? 0 : language === 'zh-CN' ? 1 : 2;
+  return set19Names[id][index];
+}
+
 export function cachedTftBoardPortrait(base: string, championId: string, setNumber?: number | null) {
   if (!base || championId.length > 160 || !/^DA_[A-Za-z0-9_]+$/i.test(championId)) return null;
   // Archive or mismatched sets never receive art from the current official roster.

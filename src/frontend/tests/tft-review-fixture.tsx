@@ -23,6 +23,10 @@ const clip: ClipRecord = {
       { championId: 'DA_19_Ahri', stars: 2, itemIds: ['DA_JeweledGauntlet', 'DA_SpearOfShojin'] },
       { championId: 'DA_Bard19', stars: params.get('luck')?.startsWith('twoStar') ? 2 : 1, itemIds: [] },
       { championId: 'DA_Galio19', stars: 3, itemIds: null },
+      ...(params.get('board') === 'wide' ? [
+        'DA_BaronNashor19', 'DA_Mordekaiser19', 'DA_RenataGlasc19', 'DA_DrMundo19', 'DA_TwistedFate19',
+        'DA_Nunu19', 'DA_MissFortune19', 'DA_Vladimir19', 'DA_Illaoi19',
+      ].map(championId => ({ championId, stars: 2, itemIds: [] })) : []),
     ] }, chapters: [
     { id: 'opening', label: 'Stage 2-1', startSeconds: 0, endSeconds: 5, gameStartSeconds: 60, gameEndSeconds: 65 },
     { id: 'midgame', label: 'Stage 3-2', startSeconds: 5, endSeconds: 17, gameStartSeconds: 145, gameEndSeconds: 157 },
@@ -106,11 +110,12 @@ if (luckFixture) {
       baselineStatus: noSamples ? 'noCompleteSamples' : hasBaseline ? 'available' : 'unknownPatch',
       baselinePatch: hasBaseline ? '19.1' : null,
       twoStarAnalysisVersion: twoStarVariant ? 1 : null,
-      playedChampionIds: twoStarVariant && luckFixture !== 'twoStarNoBoard' ? ['DA_19_Ahri', 'DA_Bard19'] : null,
+      playedChampionIds: twoStarVariant && luckFixture !== 'twoStarNoBoard'
+        ? clip.metadata?.tftFinalBoard?.units.map(unit => unit.championId) : null,
       targets: noSamples ? [] : [
         { championId: 'DA_19_Ahri', name: 'Ahri', names: { zh_TW: '阿璃', zh_CN: '阿狸', en_US: 'Ahri' },
           cost: 4, offeredCopies: 3, acquiredCopies: null, expectedCopies: hasBaseline ? 1.875 : null,
-          equalTierReference: luckFixture === 'equalTier'
+          equalTierReference: luckFixture === 'equalTier' || luckFixture === 'twoStar'
             ? { expectedCopies: 8 / 11, sameTierSlots: 8, ordinaryChampionCount: 11, catalogVersion: '16.24.1' }
             : null, twoStarReroll: twoStar ?? null },
         { championId: 'DA_Jax19', name: 'Jax', names: { zh_TW: '賈克斯', zh_CN: '贾克斯', en_US: 'Jax' },
@@ -118,7 +123,11 @@ if (luckFixture) {
           twoStarReroll: null },
         ...(twoStarVariant ? [{
           championId: 'DA_Bard19', name: 'Bard', names: { zh_TW: '巴德', zh_CN: '巴德', en_US: 'Bard' },
-          cost: 2, offeredCopies: 1, acquiredCopies: null, expectedCopies: null, twoStarReroll: twoStar && {
+          cost: 2, offeredCopies: 1, acquiredCopies: null, expectedCopies: null,
+          equalTierReference: luckFixture === 'twoStar' ? {
+            expectedCopies: 0.5, sameTierSlots: 4, ordinaryChampionCount: 8, catalogVersion: '16.24.1',
+          } : null,
+          twoStarReroll: twoStar && {
             ...twoStar, firstObservedAtSeconds: 15, confirmedRerolls: 2, confirmedPaidRerolls: 1,
             confirmedFreeRerolls: 1, unknownPriceRerolls: 0, unmatchedInputRerolls: 0, confirmedPaidGold: 2,
             sampledRerolls: 1, sampledSlots: 5, offeredCopies: 1, equalTierReference: null,
@@ -142,6 +151,8 @@ window.chrome.webview = {
   addEventListener(_name, listener) { webViewListener = listener; },
   postMessage(payload) {
     const { id, method, params: args } = payload as { id: string; method: string; params?: unknown };
+    if (method.startsWith('tft-augments:')) document.documentElement.dataset.reviewCalls =
+      String(Number(document.documentElement.dataset.reviewCalls ?? 0) + 1);
     if (method === 'tft-augments:review') {
       document.documentElement.dataset.reviewLoads = String(Number(document.documentElement.dataset.reviewLoads ?? 0) + 1);
     }

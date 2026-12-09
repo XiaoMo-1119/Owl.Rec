@@ -1,13 +1,12 @@
 import { useId, useState } from 'react';
 import { formatDuration } from '../api/bridge';
 import { useI18n, type TranslationKey } from '../i18n';
-import type { TftShopLuck, TftShopLuckTarget, TftShopTwoStarReroll } from '../types/models';
+import type { TftFinalBoard, TftShopLuck, TftShopLuckTarget, TftShopTwoStarReroll } from '../types/models';
+import { TftPortrait } from './TftBoardVisuals';
+import { cachedTftBoardPortrait, exactTftBoardUnitName } from './tftBoardAssetPaths';
 import {
-  chooseTftShopRoleTarget, otherTftShopRole, splitTftShopTargets, supportsTftTwoStarRoles, tftTwoStarOfferComparison, tftTwoStarWindow,
-  type TftShopRole, type TftShopRoleTargets,
+  getTftPlayedRoster, summarizeTftRosterOffers, supportsTftTwoStarAnalysis, tftTwoStarOfferComparison, tftTwoStarWindow, toggleTftRosterFocus,
 } from './tftShopTwoStar';
-
-const roles: readonly TftShopRole[] = ['carry', 'tank'];
 
 function TwoStarRerollSummary({ window, name, onSeek }: {
   window: TftShopTwoStarReroll;
@@ -73,16 +72,18 @@ function TwoStarRerollSummary({ window, name, onSeek }: {
   );
 }
 
-export function TftShopLuckPanel({ luck, compact = false, onSeek }: {
+export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBaseUrl, finalBoard }: {
   luck: TftShopLuck;
   compact?: boolean;
   onSeek?: (seconds: number) => void;
+  mediaServerBaseUrl: string;
+  finalBoard?: TftFinalBoard | null;
 }) {
   const { t, language } = useI18n();
   const [championId, setChampionId] = useState('');
-  const [role, setRole] = useState<TftShopRole>('carry');
-  const [roleTargets, setRoleTargets] = useState<TftShopRoleTargets>({ carry: '', tank: '' });
   const [rateText, setRateText] = useState('');
+  const [showFocus, setShowFocus] = useState(false);
+  const [focusChampionIds, setFocusChampionIds] = useState<readonly string[]>([]);
   const headingId = useId();
   const selectId = useId();
   const rateId = useId();
@@ -92,13 +93,25 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek }: {
   const collator = new Intl.Collator(language);
   const targets = [...luck.targets].sort((a, b) => a.cost - b.cost ||
     collator.compare(targetName(a), targetName(b)) || collator.compare(a.championId, b.championId));
-  const roleMode = supportsTftTwoStarRoles(luck.twoStarAnalysisVersion);
-  const currentChampionId = roleMode ? roleTargets[role] : championId;
-  const target = targets.find(x => x.championId === currentChampionId);
-  const { played, others } = splitTftShopTargets(targets, luck.playedChampionIds);
+  const hasTwoStarAnalysis = supportsTftTwoStarAnalysis(luck.twoStarAnalysisVersion);
+  const roster = hasTwoStarAnalysis ? getTftPlayedRoster(targets, luck.playedChampionIds, finalBoard?.units).map(entry => {
+    const confirmedName = entry.target ? targetName(entry.target) : exactTftBoardUnitName(entry.championId, finalBoard?.setNumber, language);
+    return { ...entry, label: confirmedName || t('tftTwoStar.unidentifiedUnit', { id: entry.championId }) };
+  }) : [];
+  const chosenMember = roster.find(entry => entry.championId === championId);
+  const target = roster.length ? chosenMember?.target : targets.find(option => option.championId === championId);
+  const chosenName = chosenMember?.label ?? (target ? targetName(target) : null);
+  const activeGroup = showFocus ? roster.filter(entry => focusChampionIds.includes(entry.championId)) : roster;
+  const inFocus = !!chosenMember && focusChampionIds.includes(chosenMember.championId);
+  const summary = summarizeTftRosterOffers(activeGroup, luck.sampledSlots, luck.sampledRerolls);
+  const formatReference = new Intl.NumberFormat(language, { maximumFractionDigits: 3 });
   const twoStar = tftTwoStarWindow(target?.twoStarReroll);
-  const option = (item: TftShopLuckTarget) => <option key={item.championId} value={item.championId}
-    disabled={roleMode && roleTargets[otherTftShopRole(role)] === item.championId}>
+  const pick = (id: string) => {
+    if (id === championId) return;
+    setChampionId(id);
+    setRateText('');
+  };
+  const option = (item: TftShopLuckTarget) => <option key={item.championId} value={item.championId}>
     {t('tftShopLuck.targetOption', { name: targetName(item), cost: item.cost })}
   </option>;
   const baselineExpected = luck.baselineStatus === 'available' ? target?.expectedCopies : null;
@@ -126,21 +139,13 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek }: {
   const targetPicker = (
     <div className="flex max-w-full flex-wrap items-center gap-1.5">
       <label htmlFor={selectId} className="text-[11px] font-semibold text-[#D0D8EB]">
-        {t(roleMode ? `tftTwoStar.target.${role}` : 'tftShopLuck.target')}
+        {t('tftShopLuck.target')}
       </label>
-      <select id={selectId} value={target?.championId ?? ''} onChange={event => {
-        const id = event.currentTarget.value;
-        if (roleMode) setRoleTargets(previous => chooseTftShopRoleTarget(previous, role, id));
-        else setChampionId(id);
-        setRateText('');
-      }}
+      <select id={selectId} value={target?.championId ?? ''} onChange={event => pick(event.currentTarget.value)}
         disabled={!targets.length}
         className="min-w-28 max-w-full rounded-md border border-white/[0.14] bg-[#151D2C] px-2 py-1.5 text-xs text-white [color-scheme:dark] focus-visible:outline focus-visible:outline-[#82DBF7] disabled:opacity-60">
         <option value="">{t(targets.length ? 'tftShopLuck.chooseTarget' : 'tftShopLuck.noTargets')}</option>
-        {played.length > 0 ? <>
-          <optgroup label={t('tftTwoStar.played')}>{played.map(option)}</optgroup>
-          {others.length > 0 && <optgroup label={t('tftTwoStar.other')}>{others.map(option)}</optgroup>}
-        </> : targets.map(option)}
+        {targets.map(option)}
       </select>
     </div>
   );
@@ -194,38 +199,80 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek }: {
             {t('tftShopLuck.scope')}
           </span>
         </div>
-        {(!roleMode || !targets.length) && targetPicker}
+        {!hasTwoStarAnalysis && targetPicker}
       </div>
-      {roleMode && targets.length > 0 && (
-        <div className="space-y-1.5">
+      {hasTwoStarAnalysis && (roster.length ? (
+        <div role="group" aria-label={t('tftTwoStar.lineup')} data-testid="tft-shop-luck-roster" className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <div role="group" aria-label={t('tftTwoStar.roles')} className="flex flex-wrap gap-1.5">
-              {roles.map(key => {
-                const choice = targets.find(item => item.championId === roleTargets[key]);
-                return <button key={key} type="button" aria-pressed={role === key} data-testid={`tft-luck-role-${key}`}
-                  onClick={() => { if (key !== role) { setRole(key); setRateText(''); } }}
-                  className={`flex min-h-7 min-w-0 items-center gap-1.5 rounded border px-2 py-1 text-[11px]
-                    focus-visible:outline focus-visible:outline-[#82DBF7] ${role === key
-                      ? 'border-[#82DBF7]/45 bg-[#82DBF7]/[0.10] text-[#82DBF7]'
-                      : 'border-white/[0.12] bg-white/[0.04] text-[#D0D8EB] hover:bg-white/[0.08]'}`}>
-                  <span className="font-semibold">{t(`tftTwoStar.role.${key}`)}</span>
-                  {choice && <span className="truncate text-[#C2CDDF]">{targetName(choice)}</span>}
-                </button>;
-              })}
-            </div>
-            {targetPicker}
+            <p className="text-[11px] font-semibold text-[#D0D8EB]">{t('tftTwoStar.lineup')}</p>
+            <button type="button" aria-pressed={showFocus} onClick={() => setShowFocus(current => !current)}
+              className="min-h-7 rounded border border-white/[0.12] px-1.5 text-[11px] text-[#C2E9F5] hover:bg-white/[0.08]
+                focus-visible:outline focus-visible:outline-[#82DBF7]">
+              {t(showFocus ? 'tftTwoStar.showAll' : 'tftTwoStar.chooseFocus')}
+            </button>
           </div>
-          {roleTargets.carry && roleTargets.tank && <p className="text-[11px] leading-relaxed text-[#C2CDDF]">
-            {t('tftTwoStar.overlap')}
-          </p>}
+          <div className="flex flex-wrap gap-1.5">
+            {roster.map(entry => {
+              const selected = championId === entry.championId;
+              const setNumber = finalBoard?.setNumber;
+              const portrait = setNumber === 19 ? cachedTftBoardPortrait(mediaServerBaseUrl, entry.championId, setNumber) : null;
+              const starring = entry.stars ? t('library.tftFinalBoardStars', { n: entry.stars }) : null;
+              const label = [entry.label, starring, showFocus && focusChampionIds.includes(entry.championId) ? t('tftTwoStar.focusMember') : null]
+                .filter(Boolean).join(' · ');
+              return <button key={entry.championId} type="button" aria-pressed={selected} aria-label={label} title={label}
+                data-champion-id={entry.championId} onClick={() => pick(entry.championId)}
+                className={`inline-flex min-h-7 max-w-full items-center gap-1.5 rounded border py-0.5 pl-0.5 pr-1.5 text-[11px] font-medium
+                  focus-visible:outline focus-visible:outline-[#82DBF7] ${selected
+                    ? 'border-[#82DBF7]/55 bg-[#82DBF7]/[0.12] text-[#C2E9F5]'
+                    : 'border-white/[0.12] bg-white/[0.04] text-[#D0D8EB] hover:bg-white/[0.08]'}`}>
+                <TftPortrait name={entry.label} source={portrait} small />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{entry.label}</span>
+                {!!entry.stars && <span aria-hidden="true" className="shrink-0 font-mono-stats text-[10px] text-[#F5D08A]">{entry.stars}★</span>}
+                {showFocus && focusChampionIds.includes(entry.championId) &&
+                  <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-[#82DBF7]" />}
+              </button>;
+            })}
+          </div>
+          <div className="space-y-1 rounded-md border border-white/[0.10] bg-[#121A28] px-2 py-1.5 text-[11px] text-[#C2CDDF]"
+            data-testid="tft-shop-luck-lineup-summary" aria-live="polite">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <p className="font-semibold text-[#D0D8EB]">
+                {showFocus ? t('tftTwoStar.focusCount', { n: activeGroup.length }) : t('tftTwoStar.lineupSummary')}
+              </p>
+              {showFocus && chosenMember && <button type="button"
+                disabled={!inFocus && focusChampionIds.length >= 3}
+                onClick={() => setFocusChampionIds(ids => toggleTftRosterFocus(ids, chosenMember.championId))}
+                className="min-h-7 rounded border border-white/[0.12] px-1.5 text-[#C2E9F5] hover:bg-white/[0.08]
+                  focus-visible:outline focus-visible:outline-[#82DBF7] disabled:opacity-45">
+                {t(inFocus ? 'tftTwoStar.removeFocus' : 'tftTwoStar.addFocus')}
+              </button>}
+            </div>
+            {showFocus && !activeGroup.length ? <p>{t('tftTwoStar.focusHint')}</p> : <>
+              <p>{t('tftTwoStar.fullSample', { shops: luck.sampledRerolls, slots: luck.sampledSlots })}</p>
+              {summary.actual === null ? <p>{t('tftTwoStar.lineupCoverage', { n: summary.compared, total: summary.total })}</p>
+                : summary.expected === null ? <p>{t('tftTwoStar.lineupObserved', { n: summary.actual })}
+                  {' '}{t('tftTwoStar.lineupNoReference')}</p>
+                  : <p className="font-medium text-[#82DBF7]">
+                    {t('tftTwoStar.lineupCompared', { actual: summary.actual, expected: formatReference.format(summary.expected) })}
+                    {summary.delta !== null && summary.delta !== 0 && <> · {t(summary.delta > 0 ? 'tftTwoStar.lineupAbove' : 'tftTwoStar.lineupBelow',
+                      { n: formatReference.format(Math.abs(summary.delta)) })}</>}
+                  </p>}
+            </>}
+          </div>
+          {!chosenMember && <p className="text-[11px] text-[#B9C5DB]">{t('tftTwoStar.chooseLineup')}</p>}
         </div>
-      )}
-      {target && roleMode && (twoStar
-        ? <TwoStarRerollSummary window={twoStar} name={targetName(target)} onSeek={onSeek} />
+      ) : (
+        <div className="space-y-1.5" data-testid="tft-shop-luck-manual">
+          <p className="text-[11px] leading-relaxed text-[#B9C5DB]">{t('tftTwoStar.manual')}</p>
+          {targetPicker}
+        </div>
+      ))}
+      {chosenName && hasTwoStarAnalysis && (twoStar
+        ? <TwoStarRerollSummary window={twoStar} name={chosenName} onSeek={onSeek} />
         : <p data-testid="tft-shop-luck-two-star-unverified" className="text-[11px] leading-relaxed text-[#C2CDDF]" role="status">
-          {t('tftTwoStar.unverified', { name: targetName(target) })}
+          {t('tftTwoStar.unverified', { name: chosenName })}
         </p>)}
-      {roleMode ? (
+      {hasTwoStarAnalysis ? (
         <details className="space-y-2.5">
           <summary className="cursor-pointer rounded-md border border-white/[0.10] bg-white/[0.04] px-2.5 py-1.5 text-[11px]
             font-semibold text-[#D0D8EB] hover:text-white focus-visible:outline focus-visible:outline-[#82DBF7]">

@@ -5,7 +5,7 @@ import { useI18n } from '../i18n';
 import type { TftBoardUnit, TftFinalTrait } from '../types/models';
 import { cachedTftBoardItemIcon, cachedTftBoardPortrait, cachedTftTraitIcon, readableTftId, tftBoardUnitName } from './tftBoardAssetPaths';
 
-function TftPortrait({ name, source, small }: {
+export function TftPortrait({ name, source, small }: {
   name: string; source?: string | null; small?: boolean;
 }) {
   const [failedSource, setFailedSource] = useState<string | null>(null);

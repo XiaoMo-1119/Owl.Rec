@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chooseTftShopRoleTarget, splitTftShopTargets, supportsTftTwoStarRoles, tftTwoStarOfferComparison, tftTwoStarWindow } from '../src/components/tftShopTwoStar.ts';
+import { getTftPlayedRoster, summarizeTftRosterOffers, supportsTftTwoStarAnalysis, tftTwoStarOfferComparison, tftTwoStarWindow, toggleTftRosterFocus } from '../src/components/tftShopTwoStar.ts';
 
 const reference = { expectedCopies: 8 / 11, sameTierSlots: 8, ordinaryChampionCount: 11, catalogVersion: '16.24.1' };
 const window = {
@@ -18,10 +18,10 @@ test('valid old and unverified targets remain without a 2-star window', () => {
 });
 
 test('legacy serialized nulls are distinct from a completed v1 analysis without evidence', () => {
-  assert.equal(supportsTftTwoStarRoles(), false);
-  assert.equal(supportsTftTwoStarRoles(null), false);
-  assert.equal(supportsTftTwoStarRoles(2), false);
-  assert.equal(supportsTftTwoStarRoles(1), true);
+  assert.equal(supportsTftTwoStarAnalysis(), false);
+  assert.equal(supportsTftTwoStarAnalysis(null), false);
+  assert.equal(supportsTftTwoStarAnalysis(2), false);
+  assert.equal(supportsTftTwoStarAnalysis(1), true);
 });
 
 test('priced, free, and unknown confirmed rerolls are distinct; inputs do not count as verified', () => {
@@ -45,20 +45,40 @@ test('comparison uses the same clean complete shop samples and a labeled equal-c
   assert.equal(tftTwoStarOfferComparison({ ...window, equalTierReference: { ...reference, expectedCopies: 4 } }), null);
 });
 
-test('verified final-board exact IDs group only matching manual choices', () => {
+test('the saved final-board order is canonical; include fighters with no shop result and not off-board offers', () => {
   const ahri = { championId: 'DA_19_Ahri', name: 'Ahri' };
   const jax = { championId: 'DA_Jax19', name: 'Jax' };
-  assert.deepEqual(splitTftShopTargets([jax, ahri], ['DA_19_Ahri', 'DA_Bard19', 'DA_19_Ahri']),
-    { played: [ahri], others: [jax] });
-  assert.deepEqual(splitTftShopTargets([jax, ahri], ['tft18_Ahri']),
-    { played: [], others: [jax, ahri] });
-  assert.deepEqual(splitTftShopTargets([jax, ahri]), { played: [], others: [jax, ahri] });
+  const board = [{ championId: ahri.championId, stars: 2 }, { championId: 'DA_Bard19', stars: 3 }];
+  assert.deepEqual(getTftPlayedRoster([jax, ahri], ['DA_Bard19', ahri.championId, ahri.championId, '?'], board), [
+    { championId: 'DA_Bard19', target: undefined, stars: 3 },
+    { championId: ahri.championId, target: ahri, stars: 2 },
+  ]);
+  assert.equal(getTftPlayedRoster([ahri], ['tft18_Ahri'])[0].target, undefined);
+  assert.equal(getTftPlayedRoster([ahri], [ahri.championId], [...board, ...board])[0].stars, null);
+  assert.deepEqual(getTftPlayedRoster([jax, ahri]), []);
 });
 
-test('carry and tank manual choices remain independent and cannot share a champion', () => {
-  const assigned = chooseTftShopRoleTarget({ carry: '', tank: '' }, 'carry', 'DA_19_Ahri');
-  assert.equal(chooseTftShopRoleTarget(assigned, 'tank', 'DA_19_Ahri'), assigned);
-  const both = chooseTftShopRoleTarget(assigned, 'tank', 'DA_Bard19');
-  assert.deepEqual(both, { carry: 'DA_19_Ahri', tank: 'DA_Bard19' });
-  assert.deepEqual(chooseTftShopRoleTarget(both, 'carry', ''), { carry: '', tank: 'DA_Bard19' });
+test('aggregate consumes only whole-clip offers, not individual cutoffs, gold, or hypothetical input', () => {
+  const ahri = { championId: 'DA_19_Ahri', cost: 4, offeredCopies: 2, equalTierReference: reference, twoStarReroll: window };
+  const bard = { championId: 'DA_Bard19', cost: 2, offeredCopies: 0,
+    equalTierReference: { ...reference, sameTierSlots: 4, ordinaryChampionCount: 8, expectedCopies: 0.5 } };
+  const results = summarizeTftRosterOffers(getTftPlayedRoster([ahri, bard], [ahri.championId, bard.championId, ahri.championId]), 15, 3);
+  assert.equal(results.total, 2);
+  assert.equal(results.actual, 2); // No disjoint cutoff's 3 copies or 8g included.
+  assert.equal(results.expected, 8 / 11 + 0.5);
+  const absent = summarizeTftRosterOffers(getTftPlayedRoster([ahri], [ahri.championId, bard.championId]), 15, 3);
+  assert.equal(absent.compared, 1); assert.equal(absent.actual, null); assert.equal(absent.delta, null);
+  const noBaseline = summarizeTftRosterOffers(getTftPlayedRoster([ahri, { ...bard, equalTierReference: null }],
+    [ahri.championId, bard.championId]), 15, 3);
+  assert.equal(noBaseline.actual, 2); assert.equal(noBaseline.expected, null); assert.equal(noBaseline.delta, null);
+  const mismatch = summarizeTftRosterOffers(getTftPlayedRoster([ahri, { ...bard, cost: 4 }],
+    [ahri.championId, bard.championId]), 15, 3);
+  assert.equal(mismatch.actual, 2); assert.equal(mismatch.expected, null);
+});
+
+test('focus selections toggle exact IDs, stay distinct, and stop at three', () => {
+  const full = ['X', 'Y', 'Z'];
+  assert.equal(toggleTftRosterFocus(full, 'W'), full);
+  assert.deepEqual(toggleTftRosterFocus(full, 'Y'), ['X', 'Z']);
+  assert.deepEqual(toggleTftRosterFocus(['X'], 'W'), ['X', 'W']);
 });
