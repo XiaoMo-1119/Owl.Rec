@@ -1,3 +1,4 @@
+using System.IO;
 using Microsoft.Win32;
 
 namespace OwlRec.App.Services;
@@ -37,12 +38,28 @@ public static class StartupManager
         }
     }
 
-    public static void MigrateLegacyStartupKeyIfPresent(bool startMinimized = true)
+    public static void MigrateStartupKeysIfPresent(bool startMinimized = true)
     {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
             if (key is null) return;
+
+            // Only rewrite the previous executable path for this exact installation.
+            // Do not enable startup when it was off, or change the user's launch arguments.
+            var exe = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exe) &&
+                Path.GetDirectoryName(exe) is { } programDirectory &&
+                string.Equals(Path.GetFileName(programDirectory), "app", StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(Path.Combine(programDirectory, "owlrec-install-layout.v1")) &&
+                Path.GetDirectoryName(programDirectory) is { } installDirectory &&
+                key.GetValue(ValueName) is string current)
+            {
+                var oldPrefix = $"\"{Path.Combine(installDirectory, "OwlRec.exe")}\"";
+                if (current.Equals(oldPrefix, StringComparison.OrdinalIgnoreCase) ||
+                    current.StartsWith(oldPrefix + " ", StringComparison.OrdinalIgnoreCase))
+                    key.SetValue(ValueName, $"\"{exe}\"" + current[oldPrefix.Length..]);
+            }
 
             var legacyVal = key.GetValue(LegacyValueName) as string;
             if (legacyVal is null) return;

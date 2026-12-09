@@ -12,7 +12,7 @@ public sealed class AppPaths
     public string GameIconsDir => Path.Combine(DataRoot, "game_icons");
     public string UpdatesDir => Path.Combine(DataRoot, "updates");
     public string TftCacheDir => Path.Combine(DataRoot, "cache", "tft");
-    internal string TftAugmentPluginDir => _tftPluginDirOverride ?? Path.Combine(AppContext.BaseDirectory, "Plugins", "tft-augments");
+    internal string TftAugmentPluginDir => _tftPluginDirOverride ?? Path.Combine(InstallationLayout.InstallRoot, "Plugins", "tft-augments");
     internal string TftAugmentPluginDllPath => Path.Combine(TftAugmentPluginDir, "OwlRec.Plugin.TftAugments.dll");
     internal string TftAugmentPluginManifestPath => Path.Combine(TftAugmentPluginDir, "plugin-manifest.json");
     internal string TftAugmentInstallProgressPath => Path.Combine(TftAugmentPluginDir, ".install-progress.json");
@@ -21,7 +21,7 @@ public sealed class AppPaths
     public string BundledFfmpegDir { get; }
     public string UserFfmpegDir => BundledFfmpegDir;
     public string WebView2DataDir => Path.Combine(DataRoot, "WebView2");
-    public string DarktidePatternsPath => Path.Combine(AppContext.BaseDirectory, "Config", "darktide_patterns.json");
+    public string DarktidePatternsPath => InstallationLayout.ResolveDarktidePatternsPath(AppContext.BaseDirectory);
 
     public AppPaths(string? dataRootOverride = null, string? ffmpegDirOverride = null)
         : this(dataRootOverride, ffmpegDirOverride, null) { }
@@ -34,7 +34,7 @@ public sealed class AppPaths
             : dataRootOverride;
 
         BundledFfmpegDir = string.IsNullOrWhiteSpace(ffmpegDirOverride)
-            ? Path.Combine(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), "tools", "ffmpeg")
+            ? Path.Combine(InstallationLayout.InstallRoot, "tools", "ffmpeg")
             : ffmpegDirOverride;
     }
 

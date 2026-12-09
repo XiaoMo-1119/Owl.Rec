@@ -1213,7 +1213,7 @@ public partial class MainWindow : Window
         _hotkeys?.SetDesktopPlannerShortcut(null);
         _hotkeys?.ApplySettings(settings.Hotkeys);
         RefreshDesktopPlannerRegistration();
-        StartupManager.MigrateLegacyStartupKeyIfPresent(_orchestrator.CurrentSettings.StartMinimizedToTray);
+        StartupManager.MigrateStartupKeysIfPresent(_orchestrator.CurrentSettings.StartMinimizedToTray);
         StartupManager.SetStartWithWindows(settings.StartWithWindows, settings.StartMinimizedToTray);
         _trayService.SetLanguage(settings.Language);
         ApplyZoomFactor(settings.UiZoomPercent, resizeWindow: true);

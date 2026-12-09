@@ -82,18 +82,15 @@ function Assert-TftUiBaseInventory([string]$WebRoot) {
 }
 
 function Assert-TftLegacyUiMigration([string]$WebRoot, [string]$InnoScript) {
-    # Exact v2.9.22 published paths, not a wildcard; full installer over-install does not use the delta pruning list.
-    $old = @('assets/index-D51R49Uo.js', 'assets/index-zfN-MfmH.css')
-    $iss = Get-Content -LiteralPath $InnoScript -Raw -Encoding UTF8
-    $section = [regex]::Match($iss, '(?ms)^\[InstallDelete\][^\S\n]*\n(?<body>.*?)(?=^\[|\z)')
-    if (-not $section.Success) { throw 'Missing the installer cleanup section.' }
-    $rules = @($section.Groups['body'].Value -split '\r?\n' | Where-Object {
-        $_ -match '^\s*Type:' -and $_ -match '\{app\}\\wwwroot(?:\\|")'
-    } | ForEach-Object { $_.Trim() })
-    if ($rules.Count -ne $old.Count) { throw 'Unexpected installer wwwroot cleanup rules.' }
-    foreach ($path in $old) {
-        $exact = 'Type: files; Name: "{app}\wwwroot\' + $path.Replace('/', '\') + '"'
-        if ($rules -cnotcontains $exact) { throw "Missing exact installer cleanup rule for $path." }
+    # v2.9.22 published files, matched by SHA-256 before the flat-layout installer moves them.
+    $old = [ordered]@{
+        'assets/index-D51R49Uo.js' = 'e688003d55c04c69d921ac7e24b3a958671b418b3c81739fb7450a9e7040e529'
+        'assets/index-zfN-MfmH.css' = '1c9980ba65cdfc00f1b337972de22fd589dc93c45c76657d4aae293bbd8a77e6'
+    }
+    $legacy = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $InnoScript) 'legacy-flat-files.txt')
+    foreach ($path in $old.Keys) {
+        $exact = $old[$path] + ' wwwroot\' + $path.Replace('/', '\')
+        if ($legacy -cnotcontains $exact) { throw "Missing SHA-256 legacy archive rule for $path." }
         if (Test-Path -LiteralPath (Join-Path $WebRoot $path)) { throw "Legacy cleanup would delete a new app asset: $path" }
     }
 }

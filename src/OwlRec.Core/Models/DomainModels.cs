@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using OwlRec.Core.Games;
+using OwlRec.Core.Storage;
 
 namespace OwlRec.Core.Models;
 
@@ -455,7 +456,7 @@ public sealed class AudioSettings
 public sealed class AppSettings
 {
     public static string GetDefaultOutputDirectory() =>
-        Path.Combine(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), "Videos");
+        Path.Combine(InstallationLayout.InstallRoot, "Videos");
 
     public static string DetectDefaultLanguage(CultureInfo? culture = null)
     {
