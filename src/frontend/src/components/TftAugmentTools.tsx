@@ -45,9 +45,9 @@ import type {
 } from '../types/models';
 import { TftBoardGrid } from './TftBoardVisuals';
 import { TftShopLuckPanel } from './TftShopLuckPanel';
-import { TftShopEvidenceSummary, isVerifiedTftUpgrade } from './TftShopEvidenceSummary';
+import { TftShopEvidenceSummary } from './TftShopEvidenceSummary';
 import { cachedTftTraitIcon } from './tftBoardAssetPaths';
-import { buildTftAugmentReplayEvents, type ReplayMarker } from './tftAugmentReplayEvents';
+import { buildTftAugmentReplayEvents, buildTftShopReplayEvents, isVerifiedTftUpgrade, type ReplayMarker } from './tftAugmentReplayEvents';
 
 function normalizeCapturedTftKey(event: KeyboardEvent): string | null {
   const code = event.code;
@@ -1325,9 +1325,12 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
     confirmReanalyze,
   } = useTftAugmentReviewData(clipId, finalBoard?.setNumber, finalBoard?.gamePatch);
 
-  const readyRounds = review?.state === 'Ready' ? review.rounds : null;
-  const timelineMarkers = useMemo(() => readyRounds && recordedTimelineOffset
-    ? buildTftAugmentReplayEvents(readyRounds, recordedTimelineOffset) : null, [readyRounds, recordedTimelineOffset]);
+  const readyReview = review?.state === 'Ready' ? review : null;
+  const timelineMarkers = useMemo(() => readyReview && recordedTimelineOffset ? [
+    ...buildTftAugmentReplayEvents(readyReview.rounds, recordedTimelineOffset),
+    ...buildTftShopReplayEvents(readyReview.shopRounds ?? [], recordedTimelineOffset,
+      (readyReview.shopLuck?.priceCoverage?.confirmedFreeRerolls ?? 0) > 0),
+  ] : null, [readyReview, recordedTimelineOffset]);
   useEffect(() => { onTimelineMarkers?.(clipId, timelineMarkers); }, [clipId, onTimelineMarkers, timelineMarkers]);
   useEffect(() => () => { onTimelineMarkers?.(clipId, null); }, [clipId, onTimelineMarkers]);
 

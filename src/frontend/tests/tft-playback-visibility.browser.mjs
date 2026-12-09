@@ -1,7 +1,6 @@
 // Browser regression for the real ClipDetailPage + Review panel. Requires Node 22+,
 // installed frontend deps, Chromium (OWLREC_CHROME) and a local synthetic fixture.
-// Generate the fixture with: ffmpeg -f lavfi -i testsrc2=size=640x360:rate=24
-//   -t 18 -c:v libvpx -pix_fmt yuv420p tests/media/tft-review-fixture.webm
+// Generate the fixture first: node tests/generate-tft-review-fixture.mjs
 // Run: node tests/tft-playback-visibility.browser.mjs
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -64,7 +63,11 @@ try {
   };
   const cdp = (method, params = {}) => new Promise((resolve, reject) => {
     const id = ++next;
-    pending.set(id, { resolve, reject });
+    const timeout = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timed out: ${method}`)); }, 12_000);
+    pending.set(id, {
+      resolve: value => { clearTimeout(timeout); resolve(value); },
+      reject: error => { clearTimeout(timeout); reject(error); },
+    });
     socket.send(JSON.stringify({ id, method, params }));
   });
   const js = async (expression) => {
@@ -134,12 +137,13 @@ try {
   await button('Open fixture clip');
   await until(() => js(ready), 'reopened video');
   assert.equal((await frame(130)).reviewScroll, 0);
-  await js(`${tools}.scrollTop=0; document.querySelector('[data-event-cluster]')?.click(); true`);
-  const cluster = query('tft-replay-event-details');
-  await until(() => js(`!!(${cluster})`), 'cluster outside the tools scrollport');
-  assert.equal(await js(`(() => { const b=(${cluster}).querySelector('button'); const r=b.getBoundingClientRect();
-    return b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)); })()`), true);
-  await js(`(${cluster}).querySelector('button:last-child').click(); true`);
+  await js(`${tools}.scrollTop=0; true`);
+  const firstDense = "document.querySelector('[data-event-jump=dense-1]')";
+  await until(() => js(`!!(${firstDense})`), 'individual dense event rendered');
+  await js(`(${firstDense}).scrollIntoView({block:'nearest', inline:'nearest'}); true`);
+  await until(() => js(`(() => { const b=${firstDense}; if (!b) return false; const r=b.getBoundingClientRect();
+    return b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)); })()`), 'direct dense event inside the tools scrollport');
+  await js(`(${firstDense}).click(); true`);
   await until(() => js(`document.querySelector('video').currentTime > .05`), 'recorded event seeks playable media');
   await js(`(async()=>{const v=document.querySelector('video'); v.muted=true; await v.play(); return true;})()`);
   await frame(130);
@@ -273,77 +277,66 @@ try {
     } catch(error) { throw new Error(`${error.message}: ${JSON.stringify(await readState())}`,{cause:error}); }
   };
   const seekStage = selector('data-event-jump','stage-three');
-  const picker = selector('data-event-cluster','stage-three');
   const shelf = query('tft-replay-event-lane');
-  const popup = query('tft-replay-event-details');
+  const allButtons = `[...(${shelf}).querySelectorAll('[data-event-jump]')]`;
+  const seekId = async id => {
+    const direct = selector('data-event-jump',id);
+    await js(`(${direct}).scrollIntoView({block:'nearest', inline:'nearest'}); true`);
+    await pointer(direct);
+  };
+  const noPickers = () => js("!document.querySelector('[data-event-cluster],[data-event-choice],[data-testid=tft-replay-event-details]')");
   const jumpPath = `${fixture}?plugin=ready&progress=ready&language=en&timeline=jump&exportProof`;
   for (const [width,height] of [[1420,780],[510,660]]) {
     await resize(width,height);
     await cdp('Page.navigate', {url:jumpPath});
-    await until(() => js(`location.href===${JSON.stringify(jumpPath)} && ${ready} && !!(${picker})`), 'new decoded replay and grouped stage');
-    assert.match(await js(`(${seekStage}).getAttribute('aria-label')`), /Video 00:10 · Match 02:30$/);
+    await until(() => js(`location.href===${JSON.stringify(jumpPath)} && ${ready} && !!(${seekStage})`), 'new decoded replay and direct stage');
+    assert.match(await js(`(${seekStage}).getAttribute('aria-label')`), /Video 00:10 · Match 02:30 · Source file 00:12$/);
+    assert.equal(await noPickers(), true);
     assert.ok(await js(`(() => {
-      const lane=${shelf}, box=lane.closest('section').getBoundingClientRect();
-      const boxes=[...lane.querySelectorAll('button')].map(el=>el.getBoundingClientRect()).sort((a,b)=>a.left-b.left);
-      return boxes.every((r,i)=>r.left>=box.left-1 && r.right<=box.right+1 && (i===0 || boxes[i-1].right<=r.left+1));
-    })()`), 'centered direct and picker hit targets neither overlap nor clip at either edge');
-    await pointer(seekStage);
-    await sought(12, 'direct grouped stage click at file 12, not compressed 10');
-    assert.equal(await js(`!!(${popup})`),false,'primary click must not open a chooser');
+      const lane=${shelf}, rail=lane.querySelector('[role=group]'), box=lane.closest('section').getBoundingClientRect();
+      const rect=rail.getBoundingClientRect(), buttons=${allButtons}, boxes=buttons.map(el=>el.getBoundingClientRect());
+      return lane.dataset.layout==='scroll' && rect.left>=box.left-1 && rect.right<=box.right+1 &&
+        (${width} !== 510 || rail.scrollWidth > rail.clientWidth) &&
+        boxes.every((r,i)=>r.width>=24 && (i===0 || boxes[i-1].right<=r.left+1));
+    })()`), 'collision strip stays bounded with separate nonoverlapping hit targets and narrow scroll');
+    await seekId('stage-three');
+    await sought(12, 'direct stage click at file 12, not compressed 10');
     await js(`(${selector('data-event-jump','stage-two')}).focus(); true`);
     await key('Enter','Enter',13);
     await sought(2,'Enter selects direct stage 2-1');
     await js(`(${seekStage}).focus(); true`);
     await key(' ','Space',32);
-    await sought(12,'Space seeks the grouped stage, without toggling video playback');
-    await pointer(picker);
-    await until(() => js(`!!(${popup}) && (${popup}).contains(document.activeElement)`), 'separate event picker');
-    await sought(12,'opening the picker does not seek');
-    await pointer(selector('data-event-choice','near-stage-three'));
-    await sought(12.2,'choosing the augment uses its own different instant');
-    assert.equal(await js(`!(${popup}) && document.activeElement===(${picker})`),true);
+    await sought(12,'Space seeks the stage without toggling playback');
+    await key('ArrowRight','ArrowRight',39);
+    assert.equal(await js('document.activeElement.dataset.eventJump'), 'same-frame', 'exactly simultaneous events have independent focus targets');
+    await key('ArrowRight','ArrowRight',39);
+    assert.equal(await js('document.activeElement.dataset.eventJump'), 'near-stage-three');
+    await sought(12,'moving focus to a nearby event does not scrub the video');
+    assert.match(await js('document.activeElement.getAttribute("aria-label")'), /Video 00:10\.2 · Match 02:30\.2 · Source file 00:12\.2$/);
     await key('Enter','Enter',13);
-    await until(() => js(`!!(${popup})`),'picker opens by keyboard');
-    await key('Tab','Tab',9);
-    assert.equal(await js(`document.activeElement.dataset.eventChoice`),'near-stage-three');
-    await key('Escape','Escape',27);
-    assert.equal(await js(`!(${popup}) && document.activeElement===(${picker})`),true);
-    const allMarkerIds = new Set(await js(`[...(${shelf}).querySelectorAll('[data-event-jump]')].map(b=>b.dataset.eventJump)`));
-    const pickers = await js(`[...(${shelf}).querySelectorAll('[data-event-cluster]')].map(b=>b.dataset.eventCluster)`);
-    const groupsByChoice = new Map();
-    for (const id of pickers) {
-      await pointer(selector('data-event-cluster',id));
-      await until(() => js(`!!(${popup})`), 'group menu for recorded IDs');
-      for (const choice of await js(`[...(${popup}).querySelectorAll('[data-event-choice]')].map(b=>b.dataset.eventChoice)`)) {
-        allMarkerIds.add(choice);
-        groupsByChoice.set(choice,id);
-      }
-      await key('Escape','Escape',27);
-    }
-    assert.deepEqual([...allMarkerIds].sort(), ['stage-two','stage-three','near-stage-two','near-stage-three',
-      'valid-start-of-slice','offset-only','last-bookmark','last-augment'].sort(), 'all and only events with recorded frames stay selectable');
-    const seekId = async id => {
-      const jump = selector('data-event-jump',id);
-      if (await js(`!!(${jump})`)) await pointer(jump);
-      else {
-        await pointer(selector('data-event-cluster',groupsByChoice.get(id)));
-        await pointer(selector('data-event-choice',id));
-      }
-    };
+    await sought(12.2,'the augment at the neighboring marker uses its own source frame');
+    await key('End','End',35);
+    assert.equal(await js('document.activeElement.dataset.eventJump'), 'last-augment', 'keyboard reaches overflow without a chooser');
+    const markerIds = await js(`${allButtons}.map(b=>b.dataset.eventJump)`);
+    assert.deepEqual(markerIds, ['near-stage-two','stage-two','valid-start-of-slice','stage-three','same-frame',
+      'near-stage-three','offset-only','last-bookmark','last-augment'], 'all and only playable events stay directly selectable in order');
     await seekId('valid-start-of-slice');
     await sought(7,'exact opening of second chapter maps across physical and match gaps');
     await seekId('offset-only');
     await sought(13.2,'legacy event with no match timestamp uses verified file offset');
     await seekId('last-augment');
     await sought(16.95,'last selectable event still seeks within the final source slice');
+    if (width===510) {
+      const tapTarget = selector('data-event-jump','same-frame');
+      await cdp('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+      await js(`(${tapTarget}).scrollIntoView({block:'nearest', inline:'nearest'}); true`);
+      const {x,y}=await until(async () => { const p=await point(tapTarget); return p?.hits && p; },'independent simultaneous marker can be tapped');
+      await cdp('Input.dispatchTouchEvent',{type:'touchStart', touchPoints:[{x,y}]});
+      await cdp('Input.dispatchTouchEvent',{type:'touchEnd', touchPoints:[]});
+      await sought(12,'single touch selects the bookmark on the same source frame as the stage, with no chooser');
+      await cdp('Emulation.setTouchEmulationEnabled',{enabled:false});
+    }
     if (width===1420) {
-      const dir = process.env.OWLREC_REVIEW_SCREENSHOTS;
-      if (dir) {
-        await pointer(picker);
-        const shot = await cdp('Page.captureScreenshot',{format:'png'});
-        await writeFile(join(dir,'04-tft-timeline-event-picker.png'),Buffer.from(shot.data,'base64'));
-        await key('Escape','Escape',27);
-      }
       await button('Trim Clip');
       const trimHandle = "document.querySelector('[title=\"Drag to set trim start\"]')";
       const start = await until(async () => { const p = await point(trimHandle); return p?.hits && p; }, 'visible trim handle');
@@ -357,54 +350,79 @@ try {
     }
   }
   await cdp('Page.navigate',{url:`${jumpPath}&fileMissing=true`});
-  await until(() => js(`location.search.includes('fileMissing=true') && !!(${picker})`),'missing media still lists markers');
-  assert.ok(await js(`[...(${shelf}).querySelectorAll('button')].every(b=>b.disabled)`));
-  assert.equal(await js(`!!(${popup})`),false);
+  await until(() => js(`location.search.includes('fileMissing=true') && !!(${seekStage})`),'missing media still lists markers');
+  assert.ok(await js(`${allButtons}.every(b=>b.disabled)`));
+  assert.equal(await noPickers(),true);
   await cdp('Page.navigate',{url:`${jumpPath}&game=generic`});
   await until(() => js(`location.search.includes('game=generic') && ${ready}`),'ordinary generic clip');
   assert.equal(await js(`!!(${replayTimeline}) || !!document.querySelector('[data-event-jump],[data-event-cluster]')`),false);
   await pointer("document.querySelector('button[aria-label=\"Ordinary bookmark\"]')");
   await sought(3,'generic event timeline seeks exactly as before');
-  console.log('PASS: real pointer and Enter/Space quick jumps, distinct secondary events, keyboard focus restoration, physical/clock gap rejection, narrow edge collisions, unavailable media, trim drag/export, and unchanged ordinary playback.');
+
+  await resize(1418,710);
+  const sparse = jumpPath.replace('timeline=jump', 'timeline=sparse');
+  await cdp('Page.navigate',{url:sparse});
+  await until(() => js(`location.href===${JSON.stringify(sparse)} && ${ready} && (${shelf})?.dataset.layout==='positioned'`),
+    'sparse buttons keep true timeline positions');
+  assert.ok(await js(`(() => { const rail=(${shelf}).querySelector('[role=group]').getBoundingClientRect();
+    const b=(${seekStage}).getBoundingClientRect(), actual=(b.left+b.width/2-rail.left)/rail.width;
+    return Math.abs(actual-10/17)<.01; })()`), 'sparse marker is aligned to its compressed video time');
+  const empty = sparse.replace('timeline=sparse','timeline=empty');
+  await cdp('Page.navigate',{url:empty});
+  await until(() => js(`location.href===${JSON.stringify(empty)} && ${ready} && !!(${replayTimeline})`), 'empty TFT recording still has its playback controls');
+  assert.equal(await js(`!(${shelf})`),true,'no saved events means no fabricated milestone controls');
+  console.log('PASS: individual pointer and keyboard event seeks, distinct adjacent frames, narrow scroll, physical/clock gap rejection, unavailable media, trim drag/export, and unchanged ordinary playback.');
 
   await resize(1020,710);
-  const augmentPath = `${jumpPath.replace('progress=ready','progress=busy')}&augmentTimeline`;
+  const augmentPath = `${jumpPath.replace('progress=ready','progress=busy')}&augmentTimeline&timelineEvidence`;
   await cdp('Page.navigate',{url:augmentPath});
-  await until(() => js(`location.href===${JSON.stringify(augmentPath)} && ${ready} && document.body.innerText.includes('93%')`),'decoded replay while augment analysis is queued');
-  assert.equal(await js(`!!document.querySelector('[data-event-jump^="tft-review-augment"],[data-event-choice^="tft-review-augment"]')`),false);
+  await until(() => js(`location.href===${JSON.stringify(augmentPath)} && ${ready} && document.body.innerText.includes('93%')`),'decoded replay while analysis is queued');
+  assert.equal(await js(`!!document.querySelector('[data-event-jump^="tft-review-"]')`),false);
   await js(`window.dispatchEvent(new CustomEvent('fixture:analysisReady')); true`);
-  await until(() => js(`document.body.innerText.includes('Golden Fixture') && !document.body.innerText.includes('93%')`), 'ready review hydrates existing replay');
-  const augmented = new Map();
-  const overview = `[...(${shelf}).querySelectorAll('[data-event-jump]')].map(b=>[b.dataset.eventJump,b.getAttribute('aria-label')])`;
-  for (const [id,label] of await js(overview)) augmented.set(id,{label, jump:selector('data-event-jump',id)});
-  for (const group of await js(`[...(${shelf}).querySelectorAll('[data-event-cluster]')].map(b=>b.dataset.eventCluster)`)) {
-    const toggle = selector('data-event-cluster',group);
-    await pointer(toggle);
-    await until(() => js(`!!(${popup})`), 'review timestamp group');
-    const choices = `[...(${popup}).querySelectorAll('[data-event-choice]')].map(b=>[b.dataset.eventChoice,b.getAttribute('aria-label')])`;
-    for (const [id,label] of await js(choices)) if (!augmented.has(id)) augmented.set(id,{label,toggle,jump:selector('data-event-choice',id)});
-    await key('Escape','Escape',27);
-  }
-  assert.deepEqual([...augmented.keys()].filter(id=>id.startsWith('tft-review-augment')).sort(), [
+  await until(() => js(`!!document.querySelector('[data-event-jump="tft-review-shop:8.5"]') && !document.body.innerText.includes('93%')`), 'ready review hydrates existing replay');
+  const reviewed = new Map(await js(`${allButtons}.map(b=>[b.dataset.eventJump,b.getAttribute('aria-label')])`));
+  assert.deepEqual([...reviewed.keys()].filter(id=>id.startsWith('tft-review-')).sort(), [
     'tft-review-augment:2-1:offered','tft-review-augment:2-1:selected',
-    'tft-review-augment:3-2:offered','tft-review-augment:3-2:selected','tft-review-augment:4-2:offered',
-  ]);
-  assert.ok(!augmented.has('raw-2-1-augment') && ![...augmented.values()].some(({label})=>label.includes('No Recorded Pick')));
+    'tft-review-augment:3-2:offered','tft-review-augment:3-2:replacement:11.25','tft-review-augment:3-2:selected','tft-review-augment:4-2:offered',
+    'tft-review-shop:8.5','tft-review-shop:9.5','tft-review-shop:13',
+    'tft-review-upgrade:12.75:2:Ahri','tft-review-upgrade:15.5:3:Bard',
+  ].sort());
+  assert.ok(reviewed.has('stage-two') && !reviewed.has('raw-2-1-augment') && ![...reviewed.values()].some(label=>/No Recorded Pick|Unverified Hero/.test(label)));
   for (const [id, label, at] of [
-    ['3-2:offered', /Augment offers · Video 00:08 · Match 02:28$/, 10.1],
-    ['3-2:selected', /Augment picked: Golden Fixture · Video 00:10 · Match 02:30$/, 12.6],
-    ['4-2:offered', /Augment offers · Video 00:13 · Match 02:33$/, 15.1],
+    ['tft-review-augment:3-2:offered', /Augment offers · Video 00:08\.1 · Match 02:28\.1 · Source file 00:10\.1$/, 10.1],
+    ['tft-review-augment:3-2:replacement:11.25', /offers changed.*Source file 00:11\.25$/, 11.25],
+    ['tft-review-augment:3-2:selected', /Augment picked: Golden Fixture · Video 00:10\.6 · Match 02:30\.6 · Source file 00:12\.6$/, 12.6],
+    ['tft-review-augment:4-2:offered', /Augment offers · Video 00:13\.1 · Match 02:33\.1 · Source file 00:15\.1$/, 15.1],
+    ['tft-review-shop:8.5', /Shop snapshot.*Source file 00:08\.5$/, 8.5],
+    ['tft-review-shop:9.5', /Free reroll.*Source file 00:09\.5$/, 9.5],
+    ['tft-review-upgrade:12.75:2:Ahri', /Ahri reached 2 stars.*Source file 00:12\.75$/, 12.75],
+    ['tft-review-upgrade:15.5:3:Bard', /Bard reached 3 stars.*Source file 00:15\.5$/, 15.5],
   ]) {
-    const action = augmented.get(`tft-review-augment:${id}`);
-    assert.match(action.label,label);
-    if (action.toggle) await pointer(action.toggle);
-    await pointer(action.jump);
+    assert.match(reviewed.get(id),label);
+    await seekId(id);
     await sought(at, `review-only ${id} jumps to stored file position ${at}`);
   }
+  assert.equal(await noPickers(), true);
   assert.equal(await js('document.documentElement.dataset.reviewLoads'),'2','the existing panel loads once per Ready update, no extra timeline request');
+  const dir = process.env.OWLREC_REVIEW_SCREENSHOTS;
+  if (dir) {
+    await resize(1420,860);
+    const screenshotPath = augmentPath.replace('language=en','language=zh-TW').replace('progress=busy','progress=ready');
+    await cdp('Page.navigate',{url:screenshotPath});
+    await until(() => js(`location.href===${JSON.stringify(screenshotPath)}&&${ready}&&!!document.querySelector('[data-event-jump="tft-review-shop:9.5"]')`), 'localized screenshot with direct playback');
+    await seekId('tft-review-shop:9.5');
+    await sought(9.5,'illustrated shop frame for screenshot');
+    const shot = await cdp('Page.captureScreenshot',{format:'png'});
+    await writeFile(join(dir,'04-tft-timeline-direct-events.png'),Buffer.from(shot.data,'base64'));
+    await resize(690,830);
+    await seekId('tft-review-augment:3-2:selected');
+    await sought(12.6,'separate augment frame in the compact layout');
+    const compactShot = await cdp('Page.captureScreenshot',{format:'png'});
+    await writeFile(join(dir,'05-tft-timeline-direct-events-compact.png'),Buffer.from(compactShot.data,'base64'));
+  }
   await js(`window.dispatchEvent(new CustomEvent('fixture:helperAvailability',{detail:false})); true`);
   await until(() => js(`!(${shelf}) && ${ready}`), 'review-only markers disappear without the optional Helper');
-  console.log('PASS: Ready augments hydrate the replay from the existing review request, offers vs picks remain distinct, 3-2 picks seek exact source frames, and invalid gaps and nearby legacy duplicates are never displayed.');
+  console.log('PASS: Ready data hydrates once, direct changed/offered/chosen augment, shop/free reroll and verified upgrades reach separate source frames, while gaps/guesses/duplicate screens stay out.');
 } finally {
   socket?.close();
   for (const process of children) process.kill();

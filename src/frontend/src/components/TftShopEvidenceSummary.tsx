@@ -1,10 +1,6 @@
 import { useI18n } from '../i18n';
-import type { TftFinalBoard, TftShopLuck, TftShopRound, TftStarHit } from '../types/models';
-
-export function isVerifiedTftUpgrade(hit: TftStarHit): boolean {
-  return (hit.source === 'ownedLog' || hit.source === 'ownedHudFeed')
-    && (hit.starLevel === 2 || hit.starLevel === 3) && Number.isFinite(hit.offsetSeconds) && hit.offsetSeconds >= 0;
-}
+import type { TftFinalBoard, TftShopLuck, TftShopRound } from '../types/models';
+import { isVerifiedTftUpgrade } from './tftAugmentReplayEvents';
 
 export function TftShopEvidenceSummary({ rounds, luck, finalBoard, compact }: {
   rounds: TftShopRound[];

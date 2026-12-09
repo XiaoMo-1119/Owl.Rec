@@ -72,6 +72,7 @@ if (gameId === 'tft' && params.get('timeline') === 'jump') {
   }
   clip.events.push(...([
     ['near-stage-two', 'Objective', 'Shop refresh', 1.9, 61.9],
+    ['same-frame', 'Bookmark', 'Same frame bookmark', 12, 150],
     ['near-stage-three', 'Objective', 'Augment chosen', 12.2, 150.2],
     ['excluded-match-gap', 'Bookmark', 'Excluded match gap', 8, 100],
     ['excluded-end-of-slice', 'Bookmark', 'Excluded cut endpoint', 5, 65],
@@ -115,6 +116,10 @@ if (testExport) {
   review.rounds = [];
   if (clip.metadata) clip.metadata.encoderUsed = 'hevc_nvenc';
 }
+if (gameId === 'tft' && params.get('timeline') === 'empty') {
+  clip.events = [];
+  review.rounds = [];
+}
 if (gameId === 'tft' && params.has('augmentTimeline')) {
   clip.events = clip.events.filter(event => event.id !== 'near-stage-three');
   clip.events.push({ id: 'raw-2-1-augment', clipId: clip.id, eventType: 'Objective', label: '增幅裝置 (Stage 2-1)',
@@ -124,10 +129,28 @@ if (gameId === 'tft' && params.has('augmentTimeline')) {
     { stage: '2-1', offsetSeconds: 1, selected: choice('Silver Fixture', 2.2),
       slots: [{ slot: 1, initial: choice('Silver Fixture', 1.4), replacements: [] }] },
     { stage: '3-2', offsetSeconds: 8.2, selected: choice('Golden Fixture', 12.6),
-      slots: [{ slot: 1, initial: choice('Golden Fixture', 10.1), replacements: [] }] },
+      slots: [{ slot: 1, initial: choice('Golden Fixture', 10.1), replacements: [choice('Observed replacement', 11.25)] },
+        { slot: 2, initial: choice('Same offer screen', 10.1), replacements: [choice('Same replacement screen', 11.25)] }] },
     { stage: '4-2', offsetSeconds: 15, selected: choice('No Recorded Pick', 5.5),
       slots: [{ slot: 1, initial: choice('Valid Late Offer', 15.1), replacements: [] }] },
   ];
+}
+if (gameId === 'tft' && params.has('timelineEvidence')) {
+  const cards = [{ slot: 1, name: 'Ahri', cost: 4 }, { slot: 2, name: 'Bard', cost: 2 }];
+  review.shopRounds = [{ stage: '3-2', offsetSeconds: 7, rollCount: 15, rollGoldSpent: 18, xpBuyCount: 4,
+    totalGoldSpent: 30, isRollDown: true, snapshots: [
+      { offsetSeconds: 8.5, rollIndex: 0, isFreeRoll: false, cards },
+      { offsetSeconds: 9.5, rollIndex: 1, isFreeRoll: true, cards },
+      { offsetSeconds: 13, rollIndex: 2, isFreeRoll: false, cards },
+      { offsetSeconds: 5.9, rollIndex: 3, isFreeRoll: false, cards },
+    ], starHits: [
+      { unitName: 'Ahri', starLevel: 2, source: 'ownedLog', offsetSeconds: 12.75, cost: 4 },
+      { unitName: 'Bard', starLevel: 3, source: 'ownedHudFeed', offsetSeconds: 15.5, cost: 2 },
+      { unitName: 'Unverified Hero', starLevel: 2, source: 'shop', offsetSeconds: 14.7, cost: 3 },
+    ] }];
+  review.shopLuck = { confirmedRerolls: 3, confirmedFreeRerolls: 1, sampledRerolls: 3, sampledSlots: 6,
+    baselineStatus: 'noCompleteSamples', targets: [],
+    priceCoverage: { confirmedPaidRerolls: 0, confirmedFreeRerolls: 1, unknownPriceRerolls: 2, unmatchedInputRerolls: 3, confirmedPaidGold: 0 } };
 }
 const recentSample: ClipRecord = { ...clip, id: 'synthetic-export', title: '02:04 · Export fixture', durationSeconds: 124 };
 const fixtureBoard = clip.metadata?.tftFinalBoard;

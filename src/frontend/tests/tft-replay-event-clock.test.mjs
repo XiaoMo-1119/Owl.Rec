@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hasNearbyRecordedAugmentOffer, mapTftReplayEvents } from '../src/utils/matchTimeline.ts';
-import { buildTftAugmentReplayEvents } from '../src/components/tftAugmentReplayEvents.ts';
+import { buildTftAugmentReplayEvents, buildTftShopReplayEvents } from '../src/components/tftAugmentReplayEvents.ts';
 
 const slice = (gameStart, gameEnd, videoStart, videoEnd, playbackStart) => ({
   gameStart, gameEnd, videoStart, videoEnd, playbackStart, playbackEnd: playbackStart + videoEnd - videoStart,
@@ -48,7 +48,7 @@ test('saved review supplies the observed offer and picked frame independently, n
   ], validates);
   assert.deepEqual(events.map(x=>[x.id,x.offsetSeconds,x.augment.name]), [
     ['tft-review-augment:3-2:selected',12.6,'Golden Fixture'], ['tft-review-augment:3-2:offered',10.1,undefined],
-    ['tft-review-augment:4-2:offered',15.8,undefined],
+    ['tft-review-augment:4-2:offered',15.8,undefined], ['tft-review-augment:3-2:replacement:11',11,undefined],
   ]);
   assert.ok(events.every(row=>!('timestampUtc' in row) && !('gameTimeSeconds' in row)));
   const legacy = {...event('legacy',9),label:'增幅裝置 (Stage 3-2)'};
@@ -56,4 +56,28 @@ test('saved review supplies the observed offer and picked frame independently, n
   assert.equal(hasNearbyRecordedAugmentOffer(legacy,13.2,events),false);
   assert.equal(hasNearbyRecordedAugmentOffer({...legacy,label:'Stage 3-2'},9,events),false);
   assert.equal(hasNearbyRecordedAugmentOffer(legacy,12.6,events.filter(x=>x.augment.kind==='selected')),false);
+});
+
+test('shop evidence uses real frames and owned star upgrades, not roll/XP totals or input hints', () => {
+  const recorded = [slice(60, 65, 0, 5, 0), slice(145, 155, 7, 17, 5)];
+  const validates = n => recorded.some(s=>n>=s.videoStart && n<s.videoEnd);
+  const snap = (offsetSeconds, rollIndex, isFreeRoll = false, cards = [{slot:1,name:'Bard',cost:2}]) => ({
+    offsetSeconds, rollIndex, isFreeRoll, cards,
+  });
+  const upgrade = (unitName, starLevel, source, offsetSeconds) => ({unitName, starLevel, source, offsetSeconds});
+  const rounds = [{
+    stage:'3-2', offsetSeconds:7.1, rollCount:17, xpBuyCount:9,
+    snapshots:[snap(8.5,0), snap(9.5,1,true), snap(5.5,2,true), snap(11.3,2,false,[]), snap(17,3)],
+    starHits:[upgrade('Ahri',2,'ownedLog',12.75), upgrade('Bard',3,'ownedHudFeed',15.5),
+      upgrade('Unverified',2,'shop',10.5), upgrade('Not recorded',3,'ownedLog',6)],
+  }];
+  const current = buildTftShopReplayEvents(rounds, validates, true);
+  assert.deepEqual(current.map(m=>[m.offsetSeconds,m.shop?.kind,m.upgrade?.name]), [
+    [8.5,'snapshot',undefined], [9.5,'freeReroll',undefined], [12.75,undefined,'Ahri'], [15.5,undefined,'Bard'],
+  ]);
+  const legacy = buildTftShopReplayEvents(rounds, validates, false);
+  assert.equal(legacy[1].shop.kind, 'snapshot', 'legacy free labels without evidence remain just shop imagery');
+  assert.deepEqual(mapTftReplayEvents(recorded, current).map(({event,sourceOffset})=>[event.offsetSeconds,sourceOffset]),
+    [[6.5,8.5], [7.5,9.5], [10.75,12.75], [13.5,15.5]]);
+  assert.ok(current.every(m=>!('gameTimeSeconds' in m) && !('timestampUtc' in m)));
 });
