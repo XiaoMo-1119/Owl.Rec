@@ -7,7 +7,12 @@ public sealed record TftAugmentChoice(
     string? Description,
     double OffsetSeconds,
     string? ImageFile = null,
-    string? Category = null);
+    string? Category = null)
+{
+    // Optional exact catalog identity captured by the analyzer; never infer it from translated text.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CatalogId { get; init; }
+}
 
 public sealed record TftAugmentSlot(int Slot, TftAugmentChoice? Initial, IReadOnlyList<TftAugmentChoice> Replacements);
 

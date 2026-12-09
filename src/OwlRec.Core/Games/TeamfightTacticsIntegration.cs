@@ -1285,6 +1285,8 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
                     : health <= 0;
                 if (!placementIsFinal) return true;
                 var board = ReadOptional(extras => extras.ReadFinalBoard(player, setCoreName));
+                if (board is not null)
+                    board = board with { GamePatch = RecordedTftGamePatch.Read(root, stats, board.SetNumber) };
                 if (completed is null)
                     EmitDetectedEvent(TftEventParser.CreatePlacementEvent(rank, timestampUtc), board);
                 else if (board is { Units.Count: > 0 } && ReferenceEquals(completed.Extras, GetCaptureExtras()))

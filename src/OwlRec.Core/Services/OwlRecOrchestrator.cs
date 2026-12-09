@@ -24,7 +24,7 @@ public sealed record ToastNotificationEvent(
     bool IsAutoEvent = false,
     ToastCategory Category = ToastCategory.Manual);
 
-public sealed class OwlRecOrchestrator : IAsyncDisposable
+public sealed partial class OwlRecOrchestrator : IAsyncDisposable
 {
     private readonly AppPaths _paths;
     private readonly SettingsStore _settingsStore;
@@ -202,7 +202,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     internal OwlRecOrchestrator(AppPaths paths, TftAugmentCatalog? tftAugmentCatalog,
         TftReviewToolUpdater? reviewToolUpdater = null, Func<ActiveGameProcess?, bool>? tftHostRefreshProcessIdle = null,
-        Func<ActiveGameProcess?, TftStandaloneLobbyEvidence.RefreshObservation>? observeTftRefreshPhase = null)
+        Func<ActiveGameProcess?, TftStandaloneLobbyEvidence.RefreshObservation>? observeTftRefreshPhase = null,
+        HttpClient? referenceFeed = null, byte[]? referenceTestPublicKey = null)
     {
         _paths = paths;
         _paths.EnsureDirectories();
@@ -213,6 +214,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         _tftAugmentCatalog = tftAugmentCatalog ??
             new TftAugmentCatalog(_paths.TftAugmentCatalogPath, _paths.LegacyTftAugmentCatalogPath, _paths.TftCacheDir);
         _tftReviewToolUpdater = reviewToolUpdater ?? new TftReviewToolUpdater(_tftAugmentCatalog, AppContext.BaseDirectory);
+        _tftReferences = new TftReferenceStore(Path.Combine(paths.TftCacheDir, "references-v1"),
+            () => _tftAugmentCatalog.HostRefreshMayUseUserCache && TftAugmentCatalogInstalled && TftPluginFeaturesAvailable,
+            referenceFeed, referenceTestPublicKey);
+        _tftReferences.Changed += pack => TftReferenceChanged?.Invoke(pack.SetNumber, pack.GamePatch, pack.Revision);
         _observeTftRefreshPhase = observeTftRefreshPhase ?? (tftHostRefreshProcessIdle is null
             ? TftStandaloneLobbyEvidence.ObserveRefreshPhase
             : game => tftHostRefreshProcessIdle(game) ? new(TftStandaloneLobbyEvidence.RefreshPhase.Lobby) : default);
@@ -3482,6 +3487,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     }
                     StartInstalledTftPluginRefresh(ct);
                     StartReviewToolUpdateCheck(ct);
+                    StartReferenceDiscovery(ct);
                     StartTftBoardArtBackfill();
                     StartQueuedTftReview(ct);
                     if (DateTimeOffset.UtcNow - _lastTrashPurgeUtc >= TimeSpan.FromMinutes(10))
@@ -3634,6 +3640,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             catch (OperationCanceledException) { }
         }
         if (drain is not null) await drain;
+        _tftReferences.ClearMemory();
         _tftReviewProgress.Clear();
         _pendingTftReviewScopes.Clear();
         _inProgressTftReviews.Clear();
@@ -3956,6 +3963,14 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
         }
 
+        if (enrichedRounds.Count > 0 && (await _clipRepo.GetClipByIdAsync(clipId, ct)) is
+            { GameId: "tft", DeletedAtUtc: null, Metadata.TftFinalBoard: { SetNumber: { } set, GamePatch: { } patch } } &&
+            TftReferenceProtocol.IsScope(set, patch))
+        {
+            RememberViewedReferenceScope(set, patch);
+            if (_tftReferences.Get(set, patch) is { } reference)
+                enrichedRounds = ReferenceAugmentDisplay(enrichedRounds, reference, _settings.Language);
+        }
         var enriched = TftCompSources.ForDisplay(review with { Rounds = enrichedRounds, ShopRounds = enrichedShopRounds }, _settings.TftCompSource);
         if (ct.IsCancellationRequested) return null;
         PrewarmTftReview(enriched);
@@ -4262,6 +4277,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public async Task<TftReviewToolUpdateStatus> CheckTftReviewToolUpdateAsync()
     {
         var shutdown = _tickCts?.Token ?? CancellationToken.None;
+        StartReferenceDiscovery(shutdown, manual: true);
         if (!ObserveActiveTftPackage(verifyBytes: true) || NeedsInstalledTftCaptureExtras())
             return await RefreshInstalledTftPluginAsync(shutdown);
         // No production signer is provisioned in ordinary builds. A verified

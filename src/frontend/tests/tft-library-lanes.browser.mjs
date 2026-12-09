@@ -166,6 +166,47 @@ try {
     await cdp('Input.dispatchMouseEvent', { type:'mouseMoved', ...point });
     return point;
   };
+  // The actual Library receives inert, verified content via the synthetic WebView bridge.
+  // Unknown metadata, mismatched native responses and an absent Helper must retain the stock path.
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1422,height:710,deviceScaleFactor:1,mobile:false});
+  const championTitle = () => evaluate(() => document.querySelector('[data-testid=tft-visible-units] [data-testid=tft-library-champion]')?.title);
+  const readLog = () => evaluate(() => JSON.parse(document.documentElement.dataset.contentReads ?? '[]'));
+  const publishedScope = {setNumber:19,gamePatch:'16.24'};
+  await load(true, '&content=exact&language=en');
+  await eventually(async () => (await championTitle())?.includes('Reference Nunu r1'), 'localized champion from exact pack');
+  assert.match(await championTitle(), /Synthetic ability/);
+  await moveToFirstTrait();
+  await eventually(async () => (await tooltipText())?.includes('Signed fixture tier r1'), 'signed trait in real row');
+  assert.match(await tooltipText(), /game patch 16\.24 · data r1/);
+  assert.deepEqual(await readLog(),[publishedScope], 'one local read shared by all matching cards, no read for unknown trait-only clip');
+  await evaluate(() => window.dispatchEvent(new Event('fixture:nextContent')));
+  await eventually(async () => (await tooltipText())?.includes('Signed fixture tier r2') && (await championTitle())?.includes('Reference Nunu r2'), 'visible trait and champion refresh in place');
+  assert.deepEqual(await readLog(),[publishedScope,publishedScope]);
+  await evaluate(() => document.querySelector('[data-testid=tft-library-summary] button[aria-expanded]').click());
+  await eventually(() => evaluate(() => [...document.querySelectorAll('[data-testid=tft-board-grid] span[title]')].some(el => el.title === 'Synthetic ability' && el.textContent === 'Reference Nunu r2')), 'expanded board uses same pack without replacing stars or item IDs');
+  assert.equal((await readLog()).length,2);
+  for (const scenario of ['split','unknown','mismatch']) {
+    await load(true, '&content='+scenario+'&language=en');
+    await moveToFirstTrait();
+    await eventually(async () => (await tooltipText())?.includes('120%'), 'stock curated tier table for '+scenario);
+    assert.doesNotMatch(await tooltipText(), /Signed fixture/);
+    assert.equal((await championTitle()).includes('Reference Nunu'), scenario==='split', 'board has its own scope: '+scenario);
+    assert.equal((await readLog()).length,scenario==='unknown'?0:1);
+  }
+  await load(false, '&content=exact');
+  assert.deepEqual(await readLog(),[]);
+  const reviewUrl = base+'/tests/tft-library-fixture.html?plugin=ready&content=exact&preview=contentReview&language=en';
+  await cdp('Page.navigate',{url:reviewUrl});
+  await eventually(() => evaluate(() => document.body.innerText.includes('Verified augment r1')), 'enriched augment in standalone review');
+  const readCount = () => evaluate(() => JSON.parse(document.documentElement.dataset.reviewMethods).filter(x=>x==='tft-augments:review').length);
+  const firstReviewReads=await readCount();
+  await evaluate(() => window.dispatchEvent(new Event('fixture:otherContent'))); await delay(70);
+  assert.equal(await readCount(), firstReviewReads,'no refresh for another patch');
+  await evaluate(() => window.dispatchEvent(new Event('fixture:nextContent')));
+  await eventually(() => evaluate(() => document.body.innerText.includes('Verified augment r2')), 'already open review re-reads host text');
+  assert.equal(await readCount(), firstReviewReads+1);
+  assert.ok(await evaluate(() => !JSON.parse(document.documentElement.dataset.reviewMethods).includes('tft-augments:reanalyze')));
+  console.log('PASS: exact-scope signed references in Library; revision 1→2 in place; invalid/legacy/split/no-Helper safe');
   await load(true);
   const cases = [[1422,1],[1115,1.25],[820,1],[675,1],[500,1],[375,1.5]];
   for (const [width,scale] of cases) {

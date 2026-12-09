@@ -25,6 +25,8 @@ import { api, bridge, formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import { useWindowTitleBarGestures } from '../utils/useWindowTitleBarGestures';
 import { TftTraitInfoBadge } from './TftTraitInfoBadge';
+import { useTftContentReference } from './useTftContentReference';
+import { tftContentKey, type ContentKey } from './tftContentReference';
 import { hasComparableTftBoard, tftProviderHasCatalog, tftTraitBadgeCount } from './tftReviewPresentation';
 import type {
   ClipRecord,
@@ -339,7 +341,7 @@ function AugmentIcon({
   );
 }
 
-function useTftAugmentReviewData(clipId: string) {
+function useTftAugmentReviewData(clipId: string, recordedSet?: number | null, gamePatch?: string | null) {
   const [result, setResult] = useState<{ clipId: string; review: TftAugmentReview | null }>();
   const [progress, setProgress] = useState<TftAugmentReviewProgress | null>(null);
   const [confirmingReanalyze, setConfirmingReanalyze] = useState(false);
@@ -374,6 +376,11 @@ function useTftAugmentReviewData(clipId: string) {
     const offUpdated = bridge.on<{ clipId: string }>('tft-augments:updated', (event) => {
       if (event.clipId === clipId || event.clipId === '*') load();
     });
+    // Re-read the host's display enrichment, never re-run OCR or edit the recording.
+    const scope = tftContentKey(recordedSet, gamePatch);
+    const offContent = scope ? bridge.on<ContentKey>('tft-content:changed', event => {
+      if (event?.setNumber === scope.setNumber && event.gamePatch === scope.gamePatch) load();
+    }) : undefined;
     const offSettings = bridge.on('settings:updated', load);
     const offProgress = bridge.on<TftAugmentReviewProgress>('tft-augments:progress', (event) => {
       if (event.clipId !== clipId) return;
@@ -389,10 +396,11 @@ function useTftAugmentReviewData(clipId: string) {
       disposed = true;
       version++;
       offUpdated();
+      offContent?.();
       offSettings();
       offProgress();
     };
-  }, [clipId]);
+  }, [clipId, recordedSet, gamePatch]);
 
   const review = result?.clipId === clipId ? result.review : null;
 
@@ -879,6 +887,7 @@ export function TftCompositionPanel({ clipId, review, busy, finalBoard, boardKno
 function FinalTraitsStrip({
   traits,
   recordedSet,
+  gamePatch,
   mediaServerBaseUrl,
   onSeek,
   canSeek,
@@ -889,6 +898,7 @@ function FinalTraitsStrip({
 }: {
   traits: TftFinalTrait[];
   recordedSet?: number | null;
+  gamePatch?: string | null;
   mediaServerBaseUrl: string;
   onSeek: (seconds: number) => void;
   canSeek: boolean;
@@ -899,6 +909,7 @@ function FinalTraitsStrip({
 }) {
   const { t } = useI18n();
   const [activeTrait, setActiveTrait] = useState<string | null>(null);
+  const content = useTftContentReference(traits?.length ? recordedSet : null, gamePatch);
   const hasTraits = Array.isArray(traits) && traits.length > 0;
   const measuredTraits = hasTraits ? traits.filter((trait) => trait.count > 0) : [];
   const countMissing = hasTraits && traits.some(trait => tftTraitBadgeCount(trait) === '?');
@@ -940,6 +951,7 @@ function FinalTraitsStrip({
                 key={key}
                 trait={tr}
                 recordedSet={recordedSet}
+                content={content}
                 open={activeTrait === key}
                 onOpen={() => setActiveTrait(key)}
                 onClose={() => setActiveTrait(active => active === key ? null : active)}
@@ -1311,7 +1323,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
     setConfirmingReanalyze,
     reanalyzing,
     confirmReanalyze,
-  } = useTftAugmentReviewData(clipId);
+  } = useTftAugmentReviewData(clipId, finalBoard?.setNumber, finalBoard?.gamePatch);
 
   const readyRounds = review?.state === 'Ready' ? review.rounds : null;
   const timelineMarkers = useMemo(() => readyRounds && recordedTimelineOffset
@@ -1324,7 +1336,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
       <h5 className="text-[11px] font-bold text-[#D7DFF1]">{t('library.tftFinalBoard')}</h5>
       <span className="text-[10px] text-[#AAB5CB]">{t('tftBoard.sourcePostgame')}</span>
     </div>
-    <TftBoardGrid units={finalBoard.units} setNumber={finalBoard.setNumber} mediaServerBaseUrl={mediaServerBaseUrl} openedClipId={clipId} />
+    <TftBoardGrid units={finalBoard.units} setNumber={finalBoard.setNumber} gamePatch={finalBoard.gamePatch} mediaServerBaseUrl={mediaServerBaseUrl} openedClipId={clipId} />
   </section> : null;
 
   if (!review) {
@@ -1419,6 +1431,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
       <FinalTraitsStrip
         traits={review.finalTraits ?? []}
         recordedSet={finalBoard?.setNumber}
+        gamePatch={finalBoard?.gamePatch}
         mediaServerBaseUrl={mediaServerBaseUrl}
         onSeek={onSeek}
         canSeek={canSeek}
@@ -1698,7 +1711,7 @@ export function TftAugmentReviewStandaloneView({
     setConfirmingReanalyze,
     reanalyzing,
     confirmReanalyze,
-  } = useTftAugmentReviewData(clipId);
+  } = useTftAugmentReviewData(clipId, selectedClip?.finalBoard?.setNumber, selectedClip?.finalBoard?.gamePatch);
 
   const slotLabel = (slot: number) => {
     if (slot === 1) return t('tftAugment.slotLeft');
@@ -1794,6 +1807,7 @@ export function TftAugmentReviewStandaloneView({
           <FinalTraitsStrip
             traits={review.finalTraits ?? []}
             recordedSet={selectedClip?.finalBoard?.setNumber}
+            gamePatch={selectedClip?.finalBoard?.gamePatch}
             mediaServerBaseUrl={mediaServerBaseUrl}
             onSeek={seekClip}
             canSeek

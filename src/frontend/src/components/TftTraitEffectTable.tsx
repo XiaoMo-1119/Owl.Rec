@@ -2,21 +2,22 @@ import { useI18n } from '../i18n';
 import type { TftFinalTrait } from '../types/models';
 import type { TftReferenceEffects } from './tftOfficialTraitReference';
 
-export function TftTraitEffectTable({ effects, trait, recordedSet }: {
+export function TftTraitEffectTable({ effects, trait, recordedSet, contentCaption }: {
   effects: TftReferenceEffects;
   trait: TftFinalTrait;
   recordedSet?: number | null;
+  contentCaption?: string;
 }) {
   const { t } = useI18n();
   // Highlight an exact match of a directly read count, not a tier inferred from
   // a screenshot, a different patch, a quest, or a count between tiers.
-  const observed = effects.basis === 'units' && recordedSet === 19 && trait.source === 'left_bar' &&
+  const observed = effects.basis === 'units' && (Boolean(contentCaption) || recordedSet === 19) && trait.source === 'left_bar' &&
     Number.isInteger(trait.count) && trait.count > 0 && trait.activeStyle > 0 ? trait.count : null;
   return <div data-testid="tft-trait-effect-detail" className="mt-2 space-y-1.5">
     {effects.dec8 && <p data-testid="tft-trait-hotfix" className="text-[10px] text-[#B6C4E1]">{t('tftTraits.dec8Hotfix')}</p>}
     {effects.rows.length > 0 && <table data-testid="tft-trait-effects"
     className="w-full table-fixed border-separate border-spacing-0 overflow-hidden rounded-md border border-white/10 text-left text-[11px] leading-snug tabular-nums">
-    <caption className="sr-only">{t('tftTraits.effectReference')}</caption>
+    <caption className="sr-only">{contentCaption ?? t('tftTraits.effectReference')}</caption>
     <colgroup><col className="w-9" />{effects.columns.map(column => <col key={column} />)}</colgroup>
     <thead className="bg-white/[0.055] text-[#AFC0E6]">
       <tr>

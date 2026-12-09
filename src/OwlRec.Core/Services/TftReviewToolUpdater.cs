@@ -254,7 +254,7 @@ internal sealed class TftReviewToolUpdater(
         catch (Exception ex) when (IsExpectedFailure(ex)) { return null; }
     }
 
-    private static byte[]? ReadBuiltInTrustKey()
+    internal static byte[]? ReadBuiltInTrustKey()
     {
         using var key = typeof(TftReviewToolUpdater).Assembly.GetManifestResourceStream(PublicKeyResource);
         if (key is null || key.Length is <= 0 or > 512) return null;

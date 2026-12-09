@@ -10,6 +10,7 @@ const descriptor = 'tft-ui-manifest.json';
 const files = [
   'TftShopLuckPanel.tsx', 'TftShopEvidenceSummary.tsx', 'tftAugmentReplayEvents.ts',
   'tftShopTwoStar.ts', 'tftReviewPresentation.ts',
+  'tftContentReference.ts', 'useTftContentReference.ts',
   'TftAugmentTools.tsx', 'TftBoardVisuals.tsx', 'tftBoardAssetPaths.ts', 'TftDesktopCompanionSettings.tsx', 'tftDesktopPlannerShortcut.ts', 'TftLibrarySummary.tsx', 'TftTraitInfoBadge.tsx', 'TftTraitEffectTable.tsx', 'tftOfficialTraitReference.ts', 'tftSet19EffectDetails.ts',
 ];
 const normalized = (id: string) => id.replaceAll('\\', '/').split('?')[0];

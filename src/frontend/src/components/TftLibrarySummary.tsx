@@ -9,13 +9,17 @@ import { TftTraitInfoBadge } from './TftTraitInfoBadge';
 import { TftTraitEffectTable } from './TftTraitEffectTable';
 import { readableTftId, tftBoardUnitName } from './tftBoardAssetPaths';
 import { tftTraitBadgeCount } from './tftReviewPresentation';
+import { findContentTrait } from './tftContentReference';
+import { useTftContentReference } from './useTftContentReference';
 
 type SummaryProps = {
   boardClipId?: string;
   units: readonly TftBoardUnit[];
   traits: readonly TftFinalTrait[];
   traitSetNumber?: number | null;
+  traitGamePatch?: string | null;
   setNumber?: number | null;
+  gamePatch?: string | null;
   mediaServerBaseUrl: string;
 };
 
@@ -38,8 +42,11 @@ function countFitting(row: HTMLElement | null, available: number) {
   return count;
 }
 
-export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, setNumber, mediaServerBaseUrl }: SummaryProps) {
+export function TftLibrarySummary({ units, traits, traitSetNumber, traitGamePatch, boardClipId, setNumber, gamePatch, mediaServerBaseUrl }: SummaryProps) {
   const { t, language } = useI18n();
+  // Group members may supply different evidence. Never borrow the board's patch for another clip's trait.
+  const traitContent = useTftContentReference(traits.length ? traitSetNumber : null, traitGamePatch);
+  const boardContent = useTftContentReference(units.length ? setNumber : null, gamePatch);
   const [visible, setVisible] = useState({ traits: 0, units: 0 });
   const [compactTraitId, setCompactTraitId] = useState<string | null>(null);
   const [activeTraitId, setActiveTraitId] = useState<string | null>(null);
@@ -64,8 +71,11 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
   const visibleUnits = visible.units;
   const hidden = Math.max(0, traits.length - visibleTraits) + Math.max(0, units.length - visibleUnits);
   const activeTrait = traits.find(trait => trait.apiName === activeTraitId);
-  const reference = activeTrait ? getTftTraitReference(activeTrait.apiName, language, traitSetNumber) : null;
-  const description = reference?.effects?.intro ?? reference?.description ?? t('tftTraits.descriptionUnavailable');
+  const packed = activeTrait && findContentTrait(traitContent, activeTrait.apiName, language);
+  const reference = packed ?? (activeTrait ? getTftTraitReference(activeTrait.apiName, language, traitSetNumber) : null);
+  const source = packed && traitContent ? t('tftTraits.dataReference', { set: traitContent.setNumber, patch: traitContent.gamePatch, rev: traitContent.revision }) : undefined;
+  const description = packed ? (packed.effects?.intro || packed.description)
+    : reference?.effects?.intro ?? reference?.description ?? t('tftTraits.descriptionUnavailable');
   const breakpoints = activeTrait && tftTraitBadgeCount(activeTrait) !== null ? reference?.breakpoints ?? [] : [];
   const open = total > 0 && (pinned || peek);
 
@@ -161,11 +171,12 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
 
   const unitPills = (items: readonly TftBoardUnit[], measure = false) => items.map((unit, index) =>
     <TftCompactUnit key={`${unit.championId}:${index}`} unit={unit} setNumber={setNumber} mediaServerBaseUrl={mediaServerBaseUrl}
-      measure={measure} />);
+      measure={measure} content={boardContent} />);
 
   const title = t('library.tftSummaryTitle');
   const hideCount = (apiName: string) => {
-    const basis = tftReferenceBasis(apiName, traitSetNumber);
+    const row = findContentTrait(traitContent, apiName, language);
+    const basis = row ? row.effects?.basis : tftReferenceBasis(apiName, traitSetNumber);
     return basis === 'unique' || basis === 'related' || basis === 'stars';
   };
   const accessibleParts = [
@@ -173,7 +184,7 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
       const count = hideCount(trait.apiName) ? null : tftTraitBadgeCount(trait);
       return count === null ? trait.name : `${trait.name} (${count === '?' ? t('tftTraits.countUnknown') : count})`;
     }),
-    ...units.map(unit => tftBoardUnitName(unit.championId, setNumber, language) +
+    ...units.map(unit => (boardContent?.champions.get(unit.championId)?.[language]?.name ?? tftBoardUnitName(unit.championId, setNumber, language)) +
       ' (' + t('library.tftFinalBoardStars', { n: unit.stars }) +
       (unit.itemIds?.length ? '; ' + unit.itemIds.map(readableTftId).join(', ') : '') + ')'),
   ];
@@ -193,7 +204,7 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
       <div className="flex min-w-0 flex-col gap-1 overflow-hidden">
         {visibleTraits > 0 && <div data-testid="tft-visible-traits" className={`flex min-w-0 items-center ${chipSpacing}`}>
           {traits.slice(0, visibleTraits).map(trait => <TftTraitInfoBadge key={trait.apiName} trait={trait}
-            recordedSet={traitSetNumber} intent="inspect" open={compactTraitId === trait.apiName}
+            recordedSet={traitSetNumber} content={traitContent} intent="inspect" open={compactTraitId === trait.apiName}
             onOpen={() => { setPeek(false); setCompactTraitId(trait.apiName); }}
             onClose={() => setCompactTraitId(active => active === trait.apiName ? null : active)}
             className={`grid cursor-help rounded hover:brightness-125 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-[#82DBF7] ${traitIconSize}`}>
@@ -258,15 +269,15 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
               <p className="font-medium text-white">{activeTrait.name}</p>
               {description && <p className="whitespace-pre-line text-[#C7D1E1]">{description}</p>}
               {reference?.effects
-                ? <TftTraitEffectTable effects={reference.effects} trait={activeTrait} recordedSet={traitSetNumber} />
-                : breakpoints.length > 0 && <p className="text-[#AFC0E6]">{t('tftTraits.referenceBreakpoints', { n: breakpoints.join(' / ') })}</p>}
-              {reference && <p className="mt-1 text-[10px] text-[#A8AFBE]">{t(reference.effects ? 'tftTraits.effectReference'
+                ? <TftTraitEffectTable effects={reference.effects} trait={activeTrait} recordedSet={traitSetNumber} contentCaption={source} />
+                : breakpoints.length > 0 && <p className="text-[#AFC0E6]">{t(source ? 'tftTraits.dataThresholds' : 'tftTraits.referenceBreakpoints', { n: breakpoints.join(' / ') })}</p>}
+              {reference && <p className="mt-1 text-[10px] text-[#A8AFBE]">{source ?? t(reference.effects ? 'tftTraits.effectReference'
                 : breakpoints.length > 1 ? 'tftTraits.effectNumbersNotVerified' : 'tftTraits.referenceSource')}</p>}
             </div>}
           </div>}
           {units.length > 0 && <div>
             <h5 className="mb-1 text-[11px] text-[#AFC0E6]">{t('library.tftFinalBoard')}</h5>
-            <TftBoardGrid units={units} setNumber={setNumber} mediaServerBaseUrl={mediaServerBaseUrl}
+            <TftBoardGrid units={units} setNumber={setNumber} gamePatch={gamePatch} mediaServerBaseUrl={mediaServerBaseUrl}
               openedClipId={pinned ? boardClipId : undefined} />
           </div>}
         </section>,

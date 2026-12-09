@@ -2482,7 +2482,7 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
                             card.Description ?? current.Choice.Description,
                             current.Choice.OffsetSeconds,
                             card.ImageFile ?? current.Choice.ImageFile,
-                            card.Category ?? current.Choice.Category));
+                            card.Category ?? current.Choice.Category) { CatalogId = card.Id });
                     }
                     _pending[i] = default;
                     continue;
@@ -2528,7 +2528,7 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
                     confirmedCard.Description,
                     updatedPending.FirstSeen,
                     confirmedCard.ImageFile,
-                    confirmedCard.Category)));
+                    confirmedCard.Category) { CatalogId = confirmedCard.Id }));
             }
         }
     }
@@ -2611,7 +2611,7 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
                             promoted.Description,
                             pending.FirstSeen,
                             promoted.ImageFile,
-                            promoted.Category)));
+                            promoted.Category) { CatalogId = promoted.Id }));
                     }
                     matchedSlot = i;
                     break;
@@ -2628,13 +2628,13 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
                 card.Description ?? currentChoice.Description,
                 currentChoice.OffsetSeconds,
                 card.ImageFile ?? currentChoice.ImageFile,
-                card.Category ?? currentChoice.Category));
+                card.Category ?? currentChoice.Category) { CatalogId = card.Id });
             _selected = new(
                 card.Name,
                 card.Description ?? currentChoice.Description,
                 time,
                 card.ImageFile ?? currentChoice.ImageFile,
-                card.Category ?? currentChoice.Category);
+                card.Category ?? currentChoice.Category) { CatalogId = card.Id };
         }
         else
         {
@@ -2643,7 +2643,7 @@ internal sealed class TftAugmentRoundTracker(string stage, double offsetSeconds)
                 currentChoice.Description ?? card.Description,
                 time,
                 currentChoice.ImageFile ?? card.ImageFile,
-                currentChoice.Category ?? card.Category);
+                currentChoice.Category ?? card.Category) { CatalogId = currentChoice.CatalogId };
         }
         return true;
     }
