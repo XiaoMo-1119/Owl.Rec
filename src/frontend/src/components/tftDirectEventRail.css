@@ -1,5 +1,7 @@
 .tft-event-rail { min-inline-size: 0; }
 
+.tft-shared-timeline { min-inline-size: 0; }
+
 .tft-compact-scrub {
   position: relative;
   block-size: 20px;
@@ -37,12 +39,13 @@
   block-size: 2px;
   background: #e2ecff;
   opacity: .48;
+  translate: -50% 0;
 }
 
 .tft-compact-scrub__playhead {
   position: absolute;
   z-index: 1;
-  left: clamp(1px, var(--tft-scrub-progress), calc(100% - 1px));
+  left: var(--tft-scrub-progress);
   inset-block: 3px 0;
   inline-size: 2px;
   translate: -50% 0;
@@ -72,38 +75,32 @@
 
 .tft-event-rail__buttons {
   position: relative;
-  min-inline-size: 0;
-}
-
-.tft-event-rail[data-layout='positioned'] .tft-event-rail__buttons {
   block-size: var(--tft-event-hit);
 }
 
-.tft-event-rail[data-layout='scroll'] .tft-event-rail__buttons {
-  display: flex;
-  gap: var(--tft-event-gap);
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-  scrollbar-width: thin;
-  scrollbar-color: #607691 transparent;
-}
-
 .tft-event-rail__button {
-  position: relative;
+  position: absolute;
+  transform: translateX(-50%);
   display: grid;
   place-items: center;
-  flex: 0 0 var(--tft-event-hit);
   inline-size: var(--tft-event-hit);
   block-size: var(--tft-event-hit);
   border-radius: 6px;
   cursor: pointer;
 }
 
-.tft-event-rail[data-layout='positioned'] .tft-event-rail__button {
+/* Keep a crowded event at its actual time, rather than pushing its icon sideways. */
+.tft-event-rail__button[data-compact-event='true'] .tft-event-rail__icon {
   position: absolute;
-  inset-block-start: 0;
-  transform: translateX(-50%);
+  left: calc(50% + var(--tft-event-visual-offset, 0px));
+  translate: -50% 0;
+  pointer-events: none;
+  inline-size: min(4px, 100%);
+  block-size: 11px;
+  border-radius: 2px;
+  background: currentColor;
 }
+.tft-event-rail__button[data-compact-event='true'] .tft-event-rail__icon svg { display: none; }
 
 .tft-event-rail__button:focus-visible { outline: 2px solid #82dbf7; outline-offset: -3px; }
 .tft-event-rail__button:disabled { cursor: default; opacity: 0.6; }
@@ -122,14 +119,15 @@
   border-color: #9ddffc;
   background: #283650;
 }
+.tft-event-rail__button[data-compact-event='true'][data-near-playhead='true'] { z-index: 1; }
+.tft-event-rail__button[data-compact-event='true'][data-near-playhead='true'] .tft-event-rail__icon { color: #9ddffc; background: currentColor; }
 
-/* The ruler is to scale, but packed/scrolling icons are not. Track the
-   active event in its own rail instead of extending the ruler through it. */
+/* An active icon uses the same horizontal timestamp as the ruler. */
 .tft-event-rail__button[data-near-playhead='true']::before {
   content: "";
   position: absolute;
   inset-block-start: 0;
-  inset-inline-start: calc(50% - 1px);
+  left: calc(50% + var(--tft-event-visual-offset, 0px) - 1px);
   inline-size: 2px;
   block-size: 5px;
   background: #9ddffc;

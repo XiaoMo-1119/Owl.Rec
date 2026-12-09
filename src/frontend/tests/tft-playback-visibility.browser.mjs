@@ -403,14 +403,14 @@ try {
     document.getElementById(b.getAttribute('aria-describedby'))?.getAttribute('aria-label')].join(' · ')`;
   const iconGeometry = scroll => js(`(() => {
     const lane=${shelf}, rail=lane.querySelector('[role=group]'), box=lane.closest('section').getBoundingClientRect();
-    const r=rail.getBoundingClientRect(), buttons=${allButtons}, boxes=buttons.map(el=>el.getBoundingClientRect());
+    const viewport=lane.closest('[data-testid=tft-shared-timeline]'), r=viewport.getBoundingClientRect(), buttons=${allButtons}, boxes=buttons.map(el=>el.getBoundingClientRect());
     return lane.dataset.layout===${JSON.stringify(scroll ? 'scroll' : 'positioned')} &&
-      (${scroll} ? rail.scrollWidth > rail.clientWidth : rail.scrollWidth <= rail.clientWidth + 1) &&
+      (${scroll} ? viewport.scrollWidth > viewport.clientWidth : viewport.scrollWidth <= viewport.clientWidth + 1) &&
       r.left>=box.left-1 && r.right<=box.right+1 &&
-      boxes.every((b,i)=>(${scroll} || b.left>=r.left-1 && b.right<=r.right+1) &&
-        b.width>=28 && b.height>=28 && (i===0 || boxes[i-1].right<=b.left+1)) &&
+      boxes.every((b,i)=>(${scroll} || b.left>=box.left-1 && b.right<=box.right+1) &&
+        b.width>0 && b.height>=28 && boxes.slice(0,i).every(a=>a.right<=b.left+1 || a.bottom<=b.top+1 || b.bottom<=a.top+1)) &&
       buttons.every(b=>!b.textContent.trim() && !b.title && b.querySelector('svg') &&
-        b.firstElementChild.getBoundingClientRect().width===18);
+        b.firstElementChild.getBoundingClientRect().width <= (b.dataset.compactEvent ? 4 : 18));
   })()`);
   const hoverId = async id => {
     const target = selector('data-event-jump', id);
@@ -608,14 +608,13 @@ try {
   const overflow = `${jumpPath}&timelineOverflow`;
   await cdp('Page.navigate',{url:overflow});
   await until(() => js(`location.href===${JSON.stringify(overflow)} && ${ready} && !!(${seekStage})`), 'narrow dense recording');
-  await until(() => iconGeometry(true), 'only unusually dense recordings use a contained scrollbar without losing icon hit targets');
+  await until(() => iconGeometry(false), 'all dense events are visible in one fixed row');
   assert.equal(await js(`${allButtons}.length`), 51);
-  const rail = `(${shelf}).querySelector('[role=group]')`;
+  const rail = query('tft-shared-timeline');
   const scrollState = () => js(`(() => { const r=${rail}, p=${tools}; return {
     left:r.scrollLeft, right:r.scrollWidth-r.clientWidth, top:p.scrollTop, bottom:p.scrollHeight-p.clientHeight,
-    page:window.scrollY,
   }; })()`);
-  const resetScroll = (left, top = 0) => js(`${rail}.scrollLeft=${left}; ${tools}.scrollTop=${top}; true`);
+  const resetScroll = (_left, top = 0) => js(`${tools}.scrollTop=${top}; true`);
   const watchWheel = () => js(`window.addEventListener('wheel', e => {
     window.fixtureWheel = { prevented:e.defaultPrevented, trusted:e.isTrusted };
   }, {passive:true}); true`);
@@ -623,79 +622,39 @@ try {
     const p = await until(() => js(`(() => { const r=${rail}, a=r.getBoundingClientRect(), b=${tools}.getBoundingClientRect();
       const x=a.left+14, y=(Math.max(a.top,b.top)+Math.min(a.top+28,b.bottom))/2;
       return r.contains(document.elementFromPoint(x,y)) && {x,y};
-    })()`), 'wheel points at the icon rail inside the tools viewport');
+    })()`), 'wheel points at the timeline inside the tools viewport');
     await js('delete window.fixtureWheel; true');
     await cdp('Input.dispatchMouseEvent', {type:'mouseWheel',...p,deltaX,deltaY});
     const result = await until(() => js('window.fixtureWheel'), 'trusted browser wheel reached the fixture');
     assert.equal(result.trusted,true);
     return result.prevented;
   };
-  await seekId('stage-three');
-  await sought(12, 'known paused playhead before the wheel');
-  await watchWheel();
-  await resetScroll(0);
-  const initialScroll = await scrollState();
-  assert.ok(initialScroll.bottom > 12 && initialScroll.right > 400, JSON.stringify(initialScroll));
-  assert.equal(await wheel(0,95),true,'vertical wheel pans a rail that has more events');
-  await until(async () => (await scrollState()).left > 0, 'wheel moves toward later events');
-  const firstPan = await scrollState();
-  assert.equal(await wheel(0,75),true,'continues horizontally from the middle');
-  await until(async () => (await scrollState()).left > firstPan.left, 'forward pan from the middle');
-  const secondPan = await scrollState();
-  assert.equal(await wheel(0,-60),true,'opposite wheel direction pans toward earlier events');
-  await until(async () => (await scrollState()).left < secondPan.left, 'reverse pan from the middle');
-  assert.equal((await scrollState()).top,0,'panning never moves the surrounding tools vertically');
-
-  const beforeTrackpad = await scrollState();
-  assert.equal(await wheel(90,0),false,'native horizontal touchpad wheel is not intercepted');
-  await until(async () => (await scrollState()).left > beforeTrackpad.left, 'native horizontal handling still moves icons');
-  const beforeDiagonal = await scrollState();
-  assert.equal(await wheel(65,8),false,'diagonal touchpad wheel is not converted to horizontal-only');
-  await until(async () => (await scrollState()).left > beforeDiagonal.left, 'native diagonal input still has horizontal movement');
-
-  const localWheel = init => js(`(() => { const e=new WheelEvent('wheel',{bubbles:true,cancelable:true,...${JSON.stringify(init)}});
-    const rail=${rail}, before=rail.scrollLeft;
-    rail.querySelector('button').dispatchEvent(e);
-    return { prevented:e.defaultPrevented, moved:rail.scrollLeft-before };
-  })()`);
-  for (const modifier of ['ctrlKey','metaKey','shiftKey','altKey']) {
-    assert.deepEqual(await localWheel({deltaY:100,[modifier]:true}),{prevented:false,moved:0},
-      `${modifier} uses the existing browser/app behavior`);
-  }
-  assert.deepEqual(await localWheel({deltaY:2,deltaMode:1}),{prevented:true,moved:32},'line wheel deltas converted to pixels');
-
-  await resetScroll(initialScroll.right);
-  assert.equal(await wheel(0,80),false,'at the right edge the next downward wheel remains native');
-  await until(async () => (await scrollState()).top > 0, 'right edge passes the wheel into the vertical tools');
-  assert.equal((await scrollState()).left,initialScroll.right);
-  await resetScroll(0,12);
-  assert.equal(await wheel(0,-80),false,'at the left edge the next upward wheel remains native');
-  await until(async () => (await scrollState()).top < 12, 'left edge passes the wheel into the vertical tools');
-  assert.equal((await scrollState()).left,0);
-  assert.equal((await scrollState()).page,0);
-  await sought(12,'scrolling, native gestures and wheel edge handoff never seek or play');
-  await resetScroll(0);
   await seekId('dense-bookmark-41');
-  await sought(11.55, 'a far-offscreen dense icon can be revealed and clicked directly');
+  await sought(11.55, 'a dense icon can be clicked directly without scrolling');
   const denseButton = selector('data-event-jump','dense-bookmark-41');
   await until(() => js(`(${denseButton}).getAttribute('aria-current')==='time'`), 'clicked dense event remains marked after seek');
   const aligned = () => js(`(() => {
-    const icon=${denseButton}, ir=icon.getBoundingClientRect(), marker=getComputedStyle(icon,'::before');
+    const ir=(${denseButton}).firstElementChild.getBoundingClientRect();
     const track=(${scrubber}).querySelector('.tft-compact-scrub__track'), tr=track.getBoundingClientRect();
     const tick=track.querySelector('[data-active-event-tick=true]'), t=tick.getBoundingClientRect();
-    return { iconX:ir.left+ir.width/2, markX:ir.left+parseFloat(marker.left)+parseFloat(marker.width)/2,
+    const p=(${scrubber}).querySelector('.tft-compact-scrub__playhead').getBoundingClientRect();
+    const main=document.querySelector('[data-testid=tft-video-seek]');
+    return { iconX:ir.left+ir.width/2, playheadX:p.left+p.width/2,
       tickX:t.left+t.width/2, expectedX:tr.left+tr.width*(9.55/15),
-      selected: document.querySelectorAll('[data-near-playhead=true]').length };
+      mainTime:main.valueAsNumber, selected: document.querySelectorAll('[data-near-playhead=true]').length };
   })()`);
-  const initialAlignment=await aligned();
-  assert.ok(Math.abs(initialAlignment.iconX-initialAlignment.markX)<1,'the event cue is centered on the clicked icon');
-  assert.ok(Math.abs(initialAlignment.tickX-initialAlignment.expectedX)<1,'the ruler tick stays at the true playback timestamp');
-  assert.equal(initialAlignment.selected,1,'neighboring dense icons do not all look selected');
-  const prevRailOffset=(await scrollState()).left;
-  await resetScroll(Math.max(0,prevRailOffset-36));
-  const scrolledAlignment=await aligned();
-  assert.ok(Math.abs(scrolledAlignment.iconX-scrolledAlignment.markX)<1,'the cue scrolls horizontally with its icon');
-  assert.equal(scrolledAlignment.tickX,initialAlignment.tickX,'scrolling the icon row never moves the actual playback tick');
+  const alignment=await aligned();
+  assert.ok(Math.abs(alignment.iconX-alignment.playheadX)<1 && Math.abs(alignment.tickX-alignment.expectedX)<1 &&
+    Math.abs(alignment.iconX-alignment.tickX)<1, 'icon, compact playhead and true timestamp stay on one vertical line');
+  assert.equal(alignment.selected,1);
+  assert.ok(Math.abs(alignment.mainTime-9.55)<.01,'the main player also reports the same compressed video time');
+  await watchWheel();
+  await resetScroll(0);
+  assert.equal(await wheel(0,80),false,'dense markers do not capture the wheel');
+  await until(async () => (await scrollState()).top > 0,'wheel scrolls the tools normally');
+  assert.deepEqual([(await scrollState()).left,(await scrollState()).right],[0,0]);
+  await sought(11.55,'wheel does not move or seek the event timeline');
+  await js(`(${denseButton}).focus(); true`);
   await key('End','End',35);
   assert.equal(await js('document.activeElement.dataset.eventJump'), 'last-augment');
   await key('Enter','Enter',13);
@@ -722,7 +681,7 @@ try {
   await cdp('Emulation.setTouchEmulationEnabled',{enabled:false});
   await until(async () => (await scrollState()).top > 0,'vertical touch motion over the slider still scrolls the tools');
   await sought(0,'a touch swipe that scrolls the viewport never seeks');
-  console.log('PASS: trusted wheel pans 51 overflowing icons without seeking, hands off at both edges, and leaves native horizontal and fitting-rail scroll alone.');
+  console.log('PASS: 51 events fit the shared timeline without a horizontal scrollbar; the wheel scrolls normally.');
   await cdp('Page.navigate',{url:`${jumpPath}&fileMissing=true`});
   await until(() => js(`location.search.includes('fileMissing=true') && !!(${seekStage})`),'missing media still lists markers');
   assert.ok(await js(`${allButtons}.every(b=>b.disabled)`));
@@ -749,7 +708,7 @@ try {
   await pointer(scrubber);
   await sought(8.5,'a recording with zero event markers still has a working continuous scrubber',.08);
   console.log('PASS: the independent compact ruler drags/clicks/taps through kept footage, preserves playback state, handles keyboard and lost focus, and lets vertical touch scroll through.');
-  console.log('PASS: compact icons, bounded hover/focus tooltips, individual pointer/touch/keyboard seeks, true dense overflow, gap rejection, unavailable media, trim and ordinary playback.');
+  console.log('PASS: compact icons, bounded hover/focus tooltips, individual pointer/touch/keyboard seeks, single-row dense events, gap rejection, unavailable media, trim and ordinary playback.');
 
   await resize(1020,710);
   const augmentPath = `${jumpPath.replace('progress=ready','progress=busy')}&augmentTimeline&timelineEvidence`;
@@ -808,7 +767,7 @@ try {
       const bubble=(${tooltip}).getBoundingClientRect();
       const wanted=Math.max(8, Math.min(icon.left+(icon.width-bubble.width)/2,document.documentElement.clientWidth-8-bubble.width));
       return Math.abs(bubble.left-wanted)<1;
-    })()`), 'the compact tooltip stays anchored to its actual icon after repacking');
+    })()`), 'the compact tooltip stays anchored to its actual icon on the shared axis');
     const compactShot = await cdp('Page.captureScreenshot',{format:'png'});
     await writeFile(join(dir,'05-tft-timeline-event-icons-compact.png'),Buffer.from(compactShot.data,'base64'));
   }

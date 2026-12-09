@@ -1,37 +1,23 @@
 export const tftEventHitSize = 28;
-export const tftEventGap = 2;
-const pitch = tftEventHitSize + tftEventGap;
 
-/** Keep sorted events as close as possible to their true time while making hit targets disjoint.
- * A null result means this one row cannot fit and must scroll; never drop a marker. */
-export function packTftEventCenters(times: readonly number[], width: number, duration: number): number[] | null {
-  if (!times.length) return [];
-  const min = tftEventHitSize / 2;
-  const max = width - min - (times.length - 1) * pitch;
-  if (max < min) return null;
+export type TftEventSlot = { x: number; offset: number; width: number; compact: boolean };
 
-  // Subtract each slot's minimum pitch; the remaining coordinates only need
-  // to be nondecreasing. Pool overlapping groups at their shared mean so a
-  // cluster spreads to both sides instead of shifting every later marker.
-  const groups: { end: number; sum: number; count: number }[] = [];
-  for (let i = 0; i < times.length; i++) {
-    const group = { end: i, sum: times[i] / duration * width - i * pitch, count: 1 };
-    while (groups.length) {
-      const previous = groups[groups.length - 1];
-      if (previous.sum / previous.count <= group.sum / group.count) break;
-      groups.pop();
-      group.sum += previous.sum;
-      group.count += previous.count;
-    }
-    groups.push(group);
-  }
-
-  const centers = new Array<number>(times.length);
-  for (const { end, sum, count } of groups) {
-    const x = Math.min(max, Math.max(min, sum / count));
-    for (let i = end - count + 1; i <= end; i++) centers[i] = x + i * pitch;
-  }
-  return centers;
+/** Use the ruler's linear coordinates. Crowded events become small ticks, not displaced icons. */
+export function layoutTftEvents(times: readonly number[], width: number, duration: number): TftEventSlot[] {
+  const centers = times.map(time => width * time / Math.max(.001, duration));
+  return centers.map((x, index) => {
+    const adjacent = Math.min(x - (centers[index - 1] ?? -Infinity), (centers[index + 1] ?? Infinity) - x);
+    const compact = adjacent < tftEventHitSize + 2;
+    if (!compact) return { x, offset: 0, width: tftEventHitSize, compact };
+    // Same-frame markers share the same click position (and seek the same frame).
+    // Use their nearest distinct neighbors for the hit area; each remains keyboard accessible.
+    let left = index - 1, right = index + 1;
+    while (centers[left] === x) left--;
+    while (centers[right] === x) right++;
+    const nearest = Math.min(x - (centers[left] ?? -Infinity), (centers[right] ?? Infinity) - x);
+    const width = Math.max(1, Math.min(tftEventHitSize, nearest)) / (right - left - 1);
+    return { x, offset: (index - (left + right) / 2) * width, width, compact };
+  });
 }
 
 /** One event at the current frame, preferring the clicked icon when events share a frame. */

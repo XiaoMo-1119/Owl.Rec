@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hasNearbyRecordedAugmentOffer, mapTftReplayEvents } from '../src/utils/matchTimeline.ts';
 import { buildTftAugmentReplayEvents, buildTftShopReplayEvents } from '../src/components/tftAugmentReplayEvents.ts';
-import { activeTftEventIndex, packTftEventCenters, tftEventGap, tftEventHitSize } from '../src/components/tftDirectEventLayout.ts';
+import { activeTftEventIndex, layoutTftEvents } from '../src/components/tftDirectEventLayout.ts';
 
 const slice = (gameStart, gameEnd, videoStart, videoEnd, playbackStart) => ({
   gameStart, gameEnd, videoStart, videoEnd, playbackStart, playbackEnd: playbackStart + videoEnd - videoStart,
@@ -11,18 +11,26 @@ const event = (id, offsetSeconds, gameTimeSeconds) => Object.freeze({
   id, label: id, eventType: 'Objective', offsetSeconds, gameTimeSeconds,
 });
 
-test('icon packing keeps sparse events proportional and shares displacement around a collision', () => {
-  assert.deepEqual(packTftEventCenters([0, 2, 5, 8, 10], 400, 10), [14, 80, 200, 320, 386]);
-  assert.deepEqual(packTftEventCenters([2, 5, 5, 5, 8], 400, 10), [80, 170, 200, 230, 320]);
-  assert.deepEqual(packTftEventCenters([0, 0, 0, 10, 10, 10], 400, 10), [14, 44, 74, 326, 356, 386]);
+test('events stay on the linear axis, including colliding and simultaneous markers', () => {
+  const times = [0, 2, 5, 5, 5, 5.1, 8, 10];
+  const slots = layoutTftEvents(times, 400, 10);
+  assert.deepEqual(slots.map(s => s.compact), [false, false, true, true, true, true, false, false]);
+  for (const [i, { x }] of slots.entries()) {
+    assert.ok(Math.abs(x - (400 * times[i] / 10)) < 1e-9);
+  }
+  assert.equal(slots[2].x, slots[4].x);
+  assert.ok(slots[2].width <= 4.01);
 });
 
-test('icon rail uses every position at the exact limit and scrolls rather than dropping an event', () => {
-  const times = Array.from({ length: 20 }, (_, i) => i / 10);
-  const required = times.length * tftEventHitSize + (times.length - 1) * tftEventGap;
-  assert.equal(packTftEventCenters(times, required - 0.1, 4), null);
-  assert.deepEqual(packTftEventCenters(times, required, 4), times.map((_, i) => 14 + i * 30));
-  assert.deepEqual(packTftEventCenters([], 0, 1), []);
+test('dense events all fit in one row at both desktop and narrow viewport sizes', () => {
+  const times = Array.from({ length: 51 }, (_, i) => i / 10);
+  for (const width of [300, 500, 1000]) {
+    const slots = layoutTftEvents(times, width, 5);
+    assert.equal(slots.length, times.length);
+    assert.equal(slots[0].x, 0);
+    assert.equal(slots.at(-1).x, width);
+    assert.ok(slots.every((s, i) => i === 0 || slots[i - 1].x + slots[i - 1].width / 2 <= s.x - s.width / 2 + 1e-9));
+  }
 });
 
 test('recorded TFT event keeps match clock, actual file position, and compressed replay position distinct', () => {

@@ -8,7 +8,7 @@ import { matchEventTime, segmentAt, type MatchSegment, type MatchTimeline } from
 import type { ReplayMarker } from './tftAugmentReplayEvents';
 import { EventIcon, getEventVisual, leagueMultikillCount } from './EventIcon';
 import { TftDirectEventRail } from './TftDirectEventRail';
-import { activeTftEventIndex } from './tftDirectEventLayout';
+import { activeTftEventIndex, layoutTftEvents } from './tftDirectEventLayout';
 import { TftReplayScrubber, type TftReplayScrubControl } from './TftReplayScrubber';
 
 interface EventTimelineProps {
@@ -138,6 +138,8 @@ export function EventTimeline({
     ? markers.filter(({ time }) => Number.isFinite(time) && time >= 0 && time <= timelineTotal)
       .sort((a, b) => a.time - b.time)
     : [], [compact, trimEnabled, markers, timelineTotal]);
+  const compactSlots = useMemo(() => layoutTftEvents(compactMarkers.map(({ time }) => time), trackWidth, timelineTotal),
+    [compactMarkers, trackWidth, timelineTotal]);
   const seekTimeline = (seconds: number) => {
     if (!matchTimeline) {
       onSeek(seconds);
@@ -314,10 +316,12 @@ export function EventTimeline({
         className="relative rounded-lg bg-[#0E1420] py-0.5">
         {/* Match the player's horizontal inset: frame and overlay borders + inset + padding. */}
         <div ref={trackRef} className="mx-[calc(2px+0.375rem+0.5rem)]">
-          {compactScrub && <TftReplayScrubber key={compactScrub.identity} control={compactScrub}
-            markers={compactMarkers} duration={timelineTotal} currentTime={currentTime} activeEventId={activeEventId} disabled={seekDisabled} />}
-          <TftDirectEventRail markers={compactMarkers} width={trackWidth} duration={timelineTotal} activeEventId={activeEventId}
-            gameId={gameId} disabled={seekDisabled} onSelect={selectEvent} />
+          <div className="tft-shared-timeline" data-testid="tft-shared-timeline">
+            {compactScrub && <TftReplayScrubber key={compactScrub.identity} control={compactScrub}
+                markers={compactMarkers} duration={timelineTotal} currentTime={currentTime} activeEventId={activeEventId} disabled={seekDisabled} />}
+            <TftDirectEventRail markers={compactMarkers} slots={compactSlots} activeEventId={activeEventId}
+              gameId={gameId} disabled={seekDisabled} onSelect={selectEvent} />
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 sm:px-3">
           <div className="mr-auto flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] text-[#AAB6CA]">

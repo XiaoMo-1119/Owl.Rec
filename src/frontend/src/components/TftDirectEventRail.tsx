@@ -6,7 +6,7 @@ import { useI18n } from '../i18n';
 import { formatEventLabel } from '../utils/eventLabels';
 import { EventIcon, getEventVisual } from './EventIcon';
 import type { ReplayMarker } from './tftAugmentReplayEvents';
-import { packTftEventCenters, tftEventGap, tftEventHitSize } from './tftDirectEventLayout';
+import { tftEventHitSize, type TftEventSlot } from './tftDirectEventLayout';
 import './tftDirectEventRail.css';
 
 export type PositionedTftReplayMarker = { event: ReplayMarker; time: number };
@@ -43,7 +43,7 @@ function TftEventTooltip({ id, anchor, layoutPosition, name, clocks, onEnter, on
     const place = () => {
       if (!target.isConnected) return;
       const rect = target.getBoundingClientRect();
-      const railRect = target.parentElement?.getBoundingClientRect();
+      const railRect = target.closest('.tft-shared-timeline')?.getBoundingClientRect();
       const { width, height } = panel.getBoundingClientRect();
       const viewportWidth = document.documentElement.clientWidth;
       const viewportHeight = document.documentElement.clientHeight;
@@ -54,7 +54,7 @@ function TftEventTooltip({ id, anchor, layoutPosition, name, clocks, onEnter, on
       }
       // A tooltip can be read with the pointer, but it must not cover the
       // draggable surface immediately above its event.
-      const scrubber = target.closest('.tft-event-rail')?.parentElement?.querySelector('.tft-compact-scrub');
+      const scrubber = target.closest('.tft-shared-timeline')?.querySelector('.tft-compact-scrub');
       const topEdge = Math.min(rect.top, scrubber?.getBoundingClientRect().top ?? rect.top);
       const above = topEdge - margin;
       const below = viewportHeight - rect.bottom - margin;
@@ -76,7 +76,7 @@ function TftEventTooltip({ id, anchor, layoutPosition, name, clocks, onEnter, on
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
     };
-    // Packing can move a marker after review hydration or an outer resize,
+    // The shared axis can move a marker after review hydration or an outer resize,
     // without its own box size changing.
   }, [anchor, layoutPosition]);
 
@@ -90,10 +90,9 @@ function TftEventTooltip({ id, anchor, layoutPosition, name, clocks, onEnter, on
   </div>, document.body);
 }
 
-export function TftDirectEventRail({ markers, width, duration, activeEventId, disabled, gameId, onSelect }: {
+export function TftDirectEventRail({ markers, slots, activeEventId, disabled, gameId, onSelect }: {
   markers: readonly PositionedTftReplayMarker[];
-  width: number;
-  duration: number;
+  slots: readonly TftEventSlot[];
   activeEventId?: string;
   disabled: boolean;
   gameId?: string;
@@ -106,17 +105,19 @@ export function TftDirectEventRail({ markers, width, duration, activeEventId, di
   const hovered = useRef<TooltipAnchor | null>(null);
   const focused = useRef<TooltipAnchor | null>(null);
   const inTooltip = useRef(false);
+  const dismissed = useRef(false);
   const closeTimer = useRef<number | undefined>(undefined);
   const cancelClose = useCallback(() => window.clearTimeout(closeTimer.current), []);
   const show = (next: TooltipAnchor) => {
     cancelClose();
+    dismissed.current = false;
     inTooltip.current = false;
     setAnchor(next);
   };
   const closeSoon = () => {
     cancelClose();
     closeTimer.current = window.setTimeout(() => {
-      if (!inTooltip.current) setAnchor(hovered.current ?? focused.current);
+      if (!inTooltip.current && !dismissed.current) setAnchor(focused.current ?? hovered.current);
     }, 120);
   };
   useEffect(() => cancelClose, [cancelClose]);
@@ -127,6 +128,7 @@ export function TftDirectEventRail({ markers, width, duration, activeEventId, di
       event.preventDefault();
       event.stopPropagation();
       cancelClose();
+      dismissed.current = true;
       hovered.current = null;
       focused.current = null;
       inTooltip.current = false;
@@ -136,32 +138,6 @@ export function TftDirectEventRail({ markers, width, duration, activeEventId, di
     return () => window.removeEventListener('keydown', escape, true);
   }, [anchor, cancelClose]);
 
-  const centers = useMemo(() => packTftEventCenters(markers.map(({ time }) => time), width, duration), [markers, width, duration]);
-  const scrollLayout = centers === null;
-  useEffect(() => {
-    const buttons = rail.current;
-    if (!scrollLayout || !buttons) return;
-    const onWheel = (event: WheelEvent) => {
-      // Keep native horizontal/diagonal trackpad scrolling and modified
-      // gestures (including Ctrl/pinch zoom and Shift+wheel) untouched.
-      if (!event.cancelable || event.defaultPrevented || event.ctrlKey || event.metaKey ||
-          event.shiftKey || event.altKey) return;
-      const mode = event.deltaMode;
-      if (event.deltaX !== 0 || !Number.isFinite(event.deltaY) || event.deltaY === 0) return;
-      const max = buttons.scrollWidth - buttons.clientWidth;
-      if (max <= 0) return;
-      const step = mode === WheelEvent.DOM_DELTA_LINE ? 16 : mode === WheelEvent.DOM_DELTA_PAGE ? buttons.clientWidth : 1;
-      const left = buttons.scrollLeft;
-      const next = Math.max(0, Math.min(max, left + event.deltaY * step));
-      if (next === left) return;
-      buttons.scrollLeft = next;
-      if (buttons.scrollLeft !== left) event.preventDefault();
-    };
-    // React's delegated wheel listener is passive. Only the overflowing
-    // icon group needs a cancellable listener, and only a moved rail consumes it.
-    buttons.addEventListener('wheel', onWheel, { passive: false });
-    return () => buttons.removeEventListener('wheel', onWheel);
-  }, [scrollLayout]);
   const items = useMemo(() => markers.map(marker => {
     const { event, time } = marker;
     const visual = getEventVisual(event.eventType, event.label, gameId);
@@ -187,8 +163,8 @@ export function TftDirectEventRail({ markers, width, duration, activeEventId, di
   if (!markers.length) return null;
   const activeIndex = !disabled && anchor ? items.findIndex(({ marker }) => marker.event.id === anchor.id) : -1;
   const active = items[activeIndex];
-  return <div className="tft-event-rail" data-testid="tft-replay-event-lane" data-layout={scrollLayout ? 'scroll' : 'positioned'}
-    style={{ '--tft-event-hit': `${tftEventHitSize}px`, '--tft-event-gap': `${tftEventGap}px` } as CSSProperties}>
+  return <div className="tft-event-rail" data-testid="tft-replay-event-lane" data-layout="positioned"
+    style={{ '--tft-event-hit': `${tftEventHitSize}px` } as CSSProperties}>
     <div ref={rail} role="group" aria-label={t('clip.timelineEvents')} className="tft-event-rail__buttons"
       onKeyDown={e => {
         if (disabled || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) ||
@@ -200,7 +176,12 @@ export function TftDirectEventRail({ markers, width, duration, activeEventId, di
         e.stopPropagation();
         const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 :
           Math.max(0, Math.min(buttons.length - 1, index + (e.key === 'ArrowLeft' ? -1 : 1)));
-        buttons[next]?.focus();
+        const button = buttons[next];
+        if (button?.dataset.eventJump) {
+          button.focus();
+          focused.current = { id: button.dataset.eventJump, button };
+          show(focused.current);
+        }
       }}>
       {items.map((item, index) => {
         const { marker, name, clocks, Icon, tone, kind } = item;
@@ -211,12 +192,21 @@ export function TftDirectEventRail({ markers, width, duration, activeEventId, di
           disabled={disabled} data-event-jump={event.id} data-event-kind={kind}
           aria-current={activeEventId === event.id ? 'time' : undefined}
           data-near-playhead={activeEventId === event.id ? 'true' : undefined}
-          style={centers ? { left: centers[index] } : undefined}
+          data-compact-event={slots[index].compact || undefined}
+          style={{ left: slots[index].x + slots[index].offset, width: slots[index].width,
+            '--tft-event-visual-offset': `${-slots[index].offset}px` } as CSSProperties}
           className="tft-event-rail__button" onClick={() => onSelect(marker)}
           onPointerEnter={e => {
             if (disabled || e.pointerType === 'touch') return;
             hovered.current = { id: event.id, button: e.currentTarget };
-            show(hovered.current);
+            if (!dismissed.current && !focused.current) show(hovered.current);
+          }}
+          onPointerMove={e => {
+            if (disabled || e.pointerType === 'touch' || (!e.movementX && !e.movementY)) return;
+            if (dismissed.current || anchor?.button !== e.currentTarget) {
+              hovered.current = { id: event.id, button: e.currentTarget };
+              show(hovered.current);
+            }
           }}
           onPointerLeave={e => {
             if (hovered.current?.button !== e.currentTarget) return;
@@ -241,7 +231,7 @@ export function TftDirectEventRail({ markers, width, duration, activeEventId, di
       })}
     </div>
     {anchor && active && <TftEventTooltip id={tooltipId} anchor={anchor} name={active.name} clocks={active.clocks}
-      layoutPosition={centers?.[activeIndex] ?? activeIndex * (tftEventHitSize + tftEventGap)}
+      layoutPosition={slots[activeIndex].x}
       onEnter={() => { inTooltip.current = true; cancelClose(); }}
       onLeave={() => { inTooltip.current = false; closeSoon(); }} />}
   </div>;
