@@ -1,33 +1,29 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, Download, RotateCw, X } from 'lucide-react';
 import { bridge } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { TftPluginStatus, TftReviewToolUpdateStatus } from '../types/models';
 import { isTftPluginInstalled } from '../utils/tftPluginAvailability';
-import { parseTftReferenceDataStatus, type TftReferenceDataStatus } from '../utils/tftReferenceDataStatus';
+import { isTftReviewToolUpdateBusy } from '../utils/tftReviewToolUpdates';
+import { createTftUpdateNoticeHistory, tftNativeUpdateNotice, type TftNativeUpdateNotice } from '../utils/tftUpdateNoticeHistory';
 
-type DataRevision = TftReferenceDataStatus['revisions'][number];
+type NoticeHistory = ReturnType<typeof createTftUpdateNoticeHistory>;
+type DataRevision = NonNullable<ReturnType<NoticeHistory['claimData']>>;
 
-function useReferenceCompletion(ready: boolean, enabled: boolean) {
+function useReferenceCompletion(ready: boolean, enabled: boolean, history: NoticeHistory) {
   const [completion, setCompletion] = useState<DataRevision | null>(null);
   const canShow = useRef(enabled);
   canShow.current = enabled;
   useEffect(() => { if (!enabled) setCompletion(null); }, [enabled]);
   useEffect(() => {
     if (!ready) { setCompletion(null); return; }
-    const seen = new Map<string, number>();
     let batch: number | undefined;
     let expiry: number | undefined;
     const off = bridge.on('tft-content:changed', payload => {
       // Native sends this only after signature/body verification and atomic
       // publication. Never infer an update from cached presence or progress.
-      const next = parseTftReferenceDataStatus({ state: 'updated', revisions: [payload], hasFallbackScopes: false })?.revisions[0];
-      if (!next) return;
-      const key = `${next.setNumber}:${next.gamePatch}`;
-      if ((seen.get(key) ?? 0) >= next.revision) return;
-      if (seen.size >= 32 && !seen.has(key)) seen.delete(seen.keys().next().value!);
-      seen.set(key, next.revision);
-      if (!canShow.current) return;
+      const next = history.claimData(payload);
+      if (!next || !canShow.current) return;
       window.clearTimeout(batch);
       batch = window.setTimeout(() => {
         if (!canShow.current) return;
@@ -37,8 +33,13 @@ function useReferenceCompletion(ready: boolean, enabled: boolean) {
       }, 160);
     });
     return () => { off(); window.clearTimeout(batch); window.clearTimeout(expiry); };
-  }, [ready]);
+  }, [ready, history]);
   return { completion: ready && enabled ? completion : null, clear: () => setCompletion(null) };
+}
+
+function keepThroughProgress(notice: TftNativeUpdateNotice, status: TftReviewToolUpdateStatus | null, pluginStatus: TftPluginStatus) {
+  return isTftPluginInstalled(pluginStatus) && (notice.kind === 'restartTft' || pluginStatus === 'ready') &&
+    isTftReviewToolUpdateBusy(status?.state) && (!status?.hostVersion || notice.hostVersion === status.hostVersion);
 }
 
 export function TftReviewToolUpdateNotice({ status, pluginStatus, visible, onOpen }: {
@@ -48,25 +49,37 @@ export function TftReviewToolUpdateNotice({ status, pluginStatus, visible, onOpe
   onOpen: () => void;
 }) {
   const { t } = useI18n();
-  const [dismissed, setDismissed] = useState<string[]>([]);
-  const installed = isTftPluginInstalled(pluginStatus);
-  useEffect(() => { if (pluginStatus === 'missing') setDismissed([]); }, [pluginStatus]);
-  const state = status?.state;
-  const compatible = pluginStatus === 'ready' && status?.independentUpdatesSupported === true &&
-    !!status.hostVersion && status.hostVersion === status.compatibleHostVersion && !!status.availableVersion;
-  const nativeKind = !installed ? null : state === 'restartTftRequired' ? 'restartTft'
-    : compatible && state === 'available' ? 'available' : compatible && state === 'restartRequired' ? 'restartOwl' : null;
-  const key = `${nativeKind}:${status?.hostVersion ?? ''}:${status?.availableVersion ?? ''}`;
-  const native = visible && nativeKind && !dismissed.includes(key) ? nativeKind : null;
-  const data = useReferenceCompletion(pluginStatus === 'ready', visible && !native);
-  const kind = native ?? (data.completion ? 'data' : null);
+  const [history] = useState(() => createTftUpdateNoticeHistory(() => window.localStorage));
+  const [presented, setPresented] = useState<TftNativeUpdateNotice | null>(null);
+  const shown = useRef<TftNativeUpdateNotice | null>(null);
+  const updatePresentation = useCallback((next: TftNativeUpdateNotice | null) => {
+    if (shown.current?.key === next?.key) return;
+    shown.current = next;
+    setPresented(next);
+  }, []);
+  useEffect(() => {
+    if (!visible) { updatePresentation(null); return; }
+    const candidate = tftNativeUpdateNotice(status, pluginStatus);
+    const current = shown.current;
+    // Progress can come and go during repeated checks. Keep a still-valid
+    // shown notice in place instead of removing and announcing it again.
+    if (current && (current.key === candidate?.key ||
+        !candidate && keepThroughProgress(current, status, pluginStatus))) return;
+    updatePresentation(candidate && history.claimNative(candidate.key) ? candidate : null);
+  }, [visible, status, pluginStatus, history, updatePresentation]);
+
+  const candidate = tftNativeUpdateNotice(status, pluginStatus);
+  const native = visible && presented &&
+    (presented.key === candidate?.key || !candidate && keepThroughProgress(presented, status, pluginStatus)) ? presented : null;
+  const data = useReferenceCompletion(pluginStatus === 'ready', visible && !native, history);
+  const kind = native?.kind ?? (data.completion ? 'data' : null);
   const title = kind ? t(`tftUpdateNotice.${kind}.title`) : '';
   const detail = !kind ? '' : kind === 'data' && data.completion ? t('tftUpdateNotice.data.detail', {
     scope: t('settings.tftData.version', { set: data.completion.setNumber, patch: data.completion.gamePatch, revision: data.completion.revision }),
-  }) : t(`tftUpdateNotice.${kind}.detail`, { version: status?.availableVersion ?? '' });
+  }) : t(`tftUpdateNotice.${kind}.detail`, { version: native?.version ?? '' });
   const Icon = kind === 'available' ? Download : kind === 'data' ? Check : RotateCw;
   return <>
-    <span role="status" aria-atomic="true" className="sr-only">{kind ? `${title}. ${detail}` : ''}</span>
+    <span role="status" aria-atomic="true" data-testid="tft-update-announcement" className="sr-only">{kind ? `${title}. ${detail}` : ''}</span>
     {kind && (
       <div className="pointer-events-none absolute inset-x-3 bottom-16 z-40 flex justify-end sm:inset-x-5">
         <aside aria-label={title} data-testid="tft-update-notice" data-kind={kind}
@@ -83,7 +96,7 @@ export function TftReviewToolUpdateNotice({ status, pluginStatus, visible, onOpe
             </div>
             <button type="button" title={t('tftUpdateNotice.dismiss')} aria-label={t('tftUpdateNotice.dismiss')}
               className="btn-press -mr-1 -mt-0.5 grid size-7 shrink-0 cursor-pointer place-items-center rounded text-[#BEC9DE] hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-[#82DBF7]"
-              onClick={() => native ? setDismissed(keys => [...keys.slice(-7), key]) : data.clear()}>
+              onClick={() => native ? updatePresentation(null) : data.clear()}>
               <X aria-hidden="true" className="size-4" />
             </button>
           </div>

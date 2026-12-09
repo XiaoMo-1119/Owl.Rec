@@ -300,11 +300,25 @@ try {
   console.log('PASS: one Check and Apply workflow, verified separate reference revisions, truthful independent waiting, stale reply protection, and no data requests without a ready Helper.');
 
   const notice = 'document.querySelector("[data-testid=tft-update-notice]")';
+  const announcement = 'document.querySelector("[data-testid=tft-update-announcement]")';
   const nativeLine = `(${updateControl}).parentElement.querySelector('[role=status]')`;
   const mainReady = '!!document.querySelector("main .library-search input")';
   const globalPage = 'tft-settings-fixture.html?mainApp&language=en&hostVersion=2.10.22';
   const emit = (name, detail) => js(`window.dispatchEvent(new CustomEvent(${JSON.stringify('fixture:' + name)},{detail:${JSON.stringify(detail ?? null)}}));true`);
   const nativePush = (state, cachedOnly = false) => emit('tftUpdateState',{state,cachedOnly});
+  const watchAnnouncements = () => js(`(() => {
+    const el=${announcement}; window.fixtureAnnouncements=el.textContent ? [el.textContent] : [];
+    new MutationObserver(()=>{ if(el.textContent) window.fixtureAnnouncements.push(el.textContent); })
+      .observe(el,{childList:true,subtree:true,characterData:true});
+    return true;
+  })()`);
+  const quiet = () => js(`!(${notice}) && (${announcement})?.textContent===''`);
+  const reloadMain = async () => {
+    const old = await js('performance.timeOrigin');
+    await cdp('Page.reload');
+    await until(() => js(`performance.timeOrigin!==${old} && ${mainReady} && !!(${announcement}) &&
+      ${requests}.includes('tft-augments:update-status')`), 'new App instance with the same browser storage');
+  };
   const watchText = () => js(`(() => {
     const line=${nativeLine}, data= (${dataRow}).querySelector('[role=status]');
     window.__updateCopy=[line.textContent]; window.__referenceCopy=[data.textContent];
@@ -319,10 +333,27 @@ try {
   assert.equal(await js(`!(${updateControl}) && ${mainReady}`),true);
   assert.equal(await js(`${requests}.filter(x=>x==='tft-augments:update-status').length`),1,'startup alone reads the cached actionable result');
   assert.ok(await js(`!(${notice}).closest('main') && !(${notice}).contains(document.activeElement)`),'overlay does not reflow Library or take focus');
+  await watchAnnouncements();
+  await js(`window.initialUpdateCard=${notice};true`);
+  for (const state of ['checking','available','checking','available']) {
+    await nativePush(state);
+    await delay(70);
+    assert.equal(await js(`${notice} === window.initialUpdateCard`),true,'same verified notice does not flash during background checks');
+  }
+  assert.equal(await js('window.fixtureAnnouncements.length'),1,'no repeated live-region text for the same update');
   await js(`(${notice}).querySelector('button').click();true`);
   await until(() => js(`!!(${updateControl}) && !(${notice}) && ${dataVersion}?.endsWith('r1')`),
     'CTA opens the real Plugin card without duplicating the notice or refreshing the feed');
   assert.equal(await js(`${requests}.filter(x=>x==='tft-augments:update-status').length`),1);
+  await emit('nav','library');
+  await until(() => js(mainReady), 'return to Library from the current update card');
+  await emit('tftResume');
+  await delay(170);
+  assert.equal(await quiet(),true,'opening Settings already consumes this global alert, including after resume');
+  assert.equal(await js('window.fixtureAnnouncements.length'),1);
+  await emit('nav','settings-tft');
+  await until(() => js(`(${updateControl})?.textContent.trim()==='Update TFT Helper'`),
+    'silent global notice does not hide the still-available Settings action');
   await watchText();
   await js(`(${updateControl}).click();true`);
   assert.equal(await js(`(${updateControl}).disabled && (${updateControl}).getAttribute('aria-busy')==='true' &&
@@ -341,6 +372,33 @@ try {
   await nativePush('restartRequired');
   await delay(220);
   assert.equal(await js(`!(${notice})`),true,'dismissal survives repeat and transient feed events');
+
+  await load(globalPage + '&plugin=ready&signedChannel&update=restartRequired',
+    `${mainReady} && ${requests}.includes('tft-augments:update-status')`);
+  await delay(120);
+  assert.equal(await quiet(),true,'the same staged package does not pop up after a true App reopen');
+  await emit('nav','settings-tft');
+  await until(() => js(`(${updateControl})?.textContent.trim()==='Ready for next launch'`),'staged status remains accurate in Settings');
+  await load(globalPage + '&plugin=ready&signedChannel&update=available',
+    `${mainReady} && ${requests}.includes('tft-augments:update-status')`);
+  await delay(120);
+  assert.equal(await quiet(),true,'the prior available version stays quiet after reopen even without an explicit X');
+
+  await load(globalPage + '&plugin=ready&signedChannel&update=available&activeHelper=1.0.0-beta.1',
+    `${mainReady} && ${requests}.includes('tft-augments:update-status')`);
+  await delay(120);
+  assert.equal(await quiet(),true,'a payload repeating the already installed label never presents an alert');
+  await load(globalPage + '&plugin=ready&signedChannel&update=available&activeHelper=1.0.0-beta',
+    `${mainReady} && (${notice})?.dataset.kind==='available'`);
+  assert.match(await js(`(${notice}).textContent`),/1\.0\.0-beta\.1/);
+  await watchAnnouncements();
+  await nativePush('available');
+  await emit('tftResume');
+  await delay(160);
+  assert.equal(await js('window.fixtureAnnouncements.length'),1,'a different verified candidate alerts once, not on each restore');
+  await reloadMain(); // A new WebView document from the same URL, no simulated X.
+  await delay(120);
+  assert.equal(await quiet(),true,'an acknowledged visible version stays quiet across a document reload');
 
   await load(globalPage + '&plugin=ready&signedChannel&reference=verified&fastCheck',
     `${mainReady} && !(${notice})`);
@@ -372,10 +430,20 @@ try {
   await emit('tftResume');
   await until(() => js(`(${notice})?.textContent.includes('After the match, close and reopen Teamfight Tactics')`),
     'missed cache result appears on real App resume without entering Settings');
+  await watchAnnouncements();
+  await nativePush('restartTftRequired');
+  await nativePush('checking');
+  await nativePush('restartTftRequired');
+  await delay(170);
+  assert.equal(await js('window.fixtureAnnouncements.length'),1,'a confirmed restart stays a single announcement during status noise');
   assert.deepEqual(await js('document.querySelector("main").getBoundingClientRect().toJSON()'),libraryRect);
   assert.equal(await js(`${requests}.some(x=>x.endsWith("check-update")||x.endsWith("apply-update"))`),false);
   await emit('tftPluginRemoved');
   await until(() => js(`!(${notice})`),'late native event cannot retain a removed notice');
+  await load(globalPage + '&plugin=outdated&update=restartTftRequired',
+    `${mainReady} && ${requests}.includes('tft-augments:update-status')`);
+  await delay(100);
+  assert.equal(await quiet(),true,'the same known requirement to restart TFT is quiet across reopen');
 
   await load(globalPage + '&plugin=ready&signedChannel&update=restartRequired&wrongHost',
     `${mainReady} && ${requests}.includes('tft-augments:update-status')`);
@@ -391,22 +459,40 @@ try {
   await emit('referenceCompleted',{setNumber:19,gamePatch:'latest',revision:2});
   await delay(190);
   assert.ok(await js(`!(${notice})`));
-  await emit('referenceCompleted',{setNumber:19,gamePatch:'19.1',revision:2});
+  const r2 = {setNumber:19,gamePatch:'19.1',revision:2};
+  await emit('referenceCompleted',r2);
   await until(() => js(`(${notice})?.dataset.kind==='data' && (${notice}).textContent.includes('19.1 · r2')`),
     'one verified data completion outside Settings');
   assert.match(await js(`(${notice}).textContent`), /No restart needed/);
   await js(`(${notice}).querySelector('button').click();true`);
-  await emit('referenceCompleted',{setNumber:19,gamePatch:'19.1',revision:2});
+  await emit('referenceCompleted',r2);
   await delay(200);
   assert.ok(await js(`!(${notice})`),'duplicate data revision is not announced again');
+  await reloadMain();
+  await watchAnnouncements();
+  await emit('referenceCompleted',r2);
+  await emit('referenceCompleted',{...r2,revision:1});
+  await emit('referenceRace'); // A Settings-summary status change, not an atomic install event.
+  await delay(210);
+  assert.equal(await quiet(),true,'same/older reference data and a cached summary stay quiet after reload');
+  assert.equal(await js('window.fixtureAnnouncements.length'),0);
+  await emit('referenceCompleted',{...r2,revision:3});
+  await until(() => js(`(${notice})?.dataset.kind==='data' && (${notice}).textContent.includes('r3')`),
+    'a genuinely newer verified revision gets one new alert');
+  assert.equal(await js('window.fixtureAnnouncements.length'),1);
+  await reloadMain(); // This data completion was shown, but not dismissed.
+  await emit('referenceCompleted',{...r2,revision:3});
+  await delay(210);
+  assert.equal(await quiet(),true,'an already shown data revision is not dependent on dismissal');
   if (screenshotDir) {
     await resize(1050);
-    await load('tft-settings-fixture.html?mainApp&language=zh-TW&hostVersion=2.10.22&plugin=ready&signedChannel&update=available',
+    await load('tft-settings-fixture.html?mainApp&language=zh-TW&hostVersion=2.10.22&plugin=ready&signedChannel&update=available&candidate=1.0.0-beta.99',
       `${mainReady} && (${notice})?.dataset.kind==='available'`);
     const shot=await cdp('Page.captureScreenshot',{format:'png'});
     await writeFile(join(screenshotDir,'tft-global-notice-library.png'),Buffer.from(shot.data,'base64'));
   }
   console.log('PASS: real App startup, cache recovery on restore, unfocused out-of-flow notification, single workflow, subdued rapid progress, and scope/Helper/dismissal guards.');
+  console.log('PASS: shown version/transition notices and installed data revision receipts survive reload without repeat overlays or live-region announcements; Settings remains accurate.');
   console.log('PASS: only a verified in-match deferral asks for TFT restart; Settings localizes the notice and ordinary idle repair remains available.');
   console.log('PASS: standalone beta and exact host labels; no request until Check, explicit staging, full Owl.Rec exit, no incompatible Apply, and no updater UI for an absent Helper.');
   console.log('PASS: Addons navigation and Plugins page in three languages; adjacent mode/dot/time across five widths and all four recording modes.');
