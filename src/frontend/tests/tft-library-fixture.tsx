@@ -25,11 +25,18 @@ const base: ClipRecord = {
     { championId: 'DA_Rell19', stars: 2, itemIds: [] },
   ] } },
 };
+// Match a late-game board without using the user's library, account, or media.
+if (params.has('lanes')) base.metadata!.tftFinalBoard!.units.push(
+  { championId: 'DA_Alune19', stars: 2, itemIds: [] },
+  { championId: 'DA_19_Ahri', stars: 2, itemIds: [] },
+  { championId: 'DA_Viego19', stars: 2, itemIds: [] },
+  { championId: 'DA_Garen19', stars: 1, itemIds: [] },
+);
 const clips: ClipRecord[] = [
   base,
   { ...base, id: 'tft-empty', title: '尚無覆盤的戰棋影片', metadata: { result: 'Defeat' } },
   { ...base, id: 'tft-trait-only', title: '只有羈絆的戰棋影片', metadata: { result: 'Win' } },
-  ...(params.has('rhythm') ? [{ ...base, id: 'tft-unit-only', title: '只有棋子的戰棋影片' }] : []),
+  ...(params.has('rhythm') || params.has('lanes') ? [{ ...base, id: 'tft-unit-only', title: '只有棋子的戰棋影片' }] : []),
   { ...base, id: 'lol-one', gameId: 'lol', gameName: '英雄聯盟', title: '一般遊戲的事件列', metadata: { result: 'Win' }, events: [
     { id: 'lol-event', eventType: 'Kill', label: 'Kill', timestampUtc: '2026-12-01T00:00:10Z', offsetSeconds: 10 },
   ] },
@@ -52,6 +59,16 @@ const officialFixtureTraits: TftFinalTrait[] = [
     source: 'left_bar', description: 'LEGACY CHOKO COPY', breakpoints: [99] },
 ];
 if (params.get('details') === 'official') traits.splice(0, traits.length, ...officialFixtureTraits);
+if (params.has('lanes')) {
+  const samples: [string, string, number, number][] = [
+    ['DA_Heartsteel19', '心鋼之聲', 3, 2], ['DA_Choreographer19', '編舞者', 3, 2],
+    ['DA_KDA19', 'K/DA', 4, 1], ['DA_Jazz19', '爵士樂', 2, 1],
+    ['DA_Illbeats19', '不世之才', 2, 1], ['DA_Swiftstriker19', '迅捷打擊者', 2, 1],
+    ['DA_Malzahar19_UniqueTrait', '作曲', 1, 3], ['DA_Garen19_UniqueTrait', '合成波', 1, 3],
+  ];
+  traits.splice(0, traits.length, ...samples.map(([apiName, name, count, activeStyle]) =>
+    ({ apiName, name, count, activeStyle, offsetSeconds: 58, source: 'left_bar', iconFile: apiName + '.png' })));
+}
 if (params.get('traits') === 'unique') {
   traits.unshift(
     { apiName: 'DA_Malzahar19_UniqueTrait', name: '作曲', count: 1, activeStyle: 3, offsetSeconds: 58, source: 'left_bar' },
@@ -78,7 +95,7 @@ window.chrome.webview = {
     if (method !== 'tft-augments:libraryTraits') return;
     document.documentElement.dataset.tftRequests = String(Number(document.documentElement.dataset.tftRequests ?? 0) + 1);
     document.documentElement.dataset.tftRequestArgs = JSON.stringify(args);
-    queueMicrotask(() => fromHost?.({ data: { id, result: { traitsByClip: { 'tft-one': traits, 'tft-trait-only': [traits[0]] } } } }));
+    queueMicrotask(() => fromHost?.({ data: { id, result: { traitsByClip: { 'tft-one': traits, 'tft-trait-only': params.has('lanes') ? traits.slice(0, 6) : [traits[0]] } } } }));
   },
 };
 

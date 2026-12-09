@@ -177,13 +177,15 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
       {/* Measure natural chip widths, not a fixed count per breakpoint. */}
       <div aria-hidden="true" className="pointer-events-none invisible absolute h-0 w-0 overflow-hidden">
         <div ref={traitMeasure} className="flex w-max gap-1">{traitPills(traits, true)}</div>
-        <div ref={unitMeasure} className="flex w-max gap-1 pl-1.5">{unitPills(units, true)}</div>
+        <div ref={unitMeasure} className="flex w-max gap-1">{unitPills(units, true)}</div>
       </div>
-      <div aria-hidden="true" className="grid min-w-0 gap-1 overflow-hidden">
-        {visibleTraits > 0 && <div data-testid="tft-visible-traits" className="flex min-h-6 items-center gap-1">
+      {/* The same two rails for every populated card: a missing trait or board
+          must not move the other rail to the middle of the card. */}
+      <div aria-hidden="true" className="grid min-w-0 grid-rows-[1.5rem_1.5rem] gap-1 overflow-hidden">
+        {visibleTraits > 0 && <div data-testid="tft-visible-traits" className="row-start-1 flex min-w-0 items-center gap-1">
           {traitPills(traits.slice(0, visibleTraits), false, narrowTrait ? visible.available : undefined)}
         </div>}
-        {visibleUnits > 0 && <div data-testid="tft-visible-units" className="flex min-h-6 items-center gap-1 pl-1.5">
+        {visibleUnits > 0 && <div data-testid="tft-visible-units" className="row-start-2 flex min-w-0 items-center gap-1">
           {unitPills(units.slice(0, visibleUnits))}
         </div>}
       </div>

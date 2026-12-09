@@ -312,7 +312,7 @@ function MatchRow({
           )}
         </div>
 
-        <div className="match-details">
+        <div className={showTft ? 'match-details match-details--fluid' : 'match-details'}>
           {isTft ? (hasTftSummary && (
             <Suspense fallback={null}>
               <TftLibrarySummary units={finalBoard?.units ?? []} traits={tftTraits} traitSetNumber={traitClip?.metadata?.tftFinalBoard?.setNumber} setNumber={finalBoard?.setNumber}
@@ -1130,7 +1130,8 @@ export function LibraryPage({
             </p>
           </div>
         ) : (
-          <div key={`${selectedType}-${selectedGame}`} className="tab-fade space-y-6 max-w-6xl mx-auto">
+          <div key={`${selectedType}-${selectedGame}`}
+            className={`tab-fade mx-auto space-y-6 ${tftSummariesEnabled && tftClipIds.length ? 'max-w-[96rem]' : 'max-w-6xl'}`}>
             {sessionGroups.map((group) => (
               <section key={group.key} className="space-y-2.5">
                 <div className="flex items-center justify-between gap-3 px-0.5 pb-1.5 border-b border-white/[0.07]">

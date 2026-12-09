@@ -137,6 +137,9 @@
   .match-recording { grid-template-columns: minmax(0, 1fr) var(--match-time-width); }
   .match-stats { flex: 0 0 var(--match-stats-width); width: var(--match-stats-width); }
   .match-details { flex: 0 0 var(--match-details-width); width: var(--match-details-width); min-width: 0; }
+  /* Let the summary measure the entire space between stats and file actions,
+     not just the fixed event-grid column used by other games. */
+  .match-details--fluid { flex: 1 1 0%; width: auto; }
   .match-actions { flex: 0 0 84px; width: 84px; }
 
   .match-events {

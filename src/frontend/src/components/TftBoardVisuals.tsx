@@ -49,7 +49,7 @@ export function TftObservedTraitBadge({ trait, mediaServerBaseUrl, measure = fal
   const source = cachedTftTraitIcon(mediaServerBaseUrl, trait.iconFile);
   const count = tftTraitBadgeCount(trait);
   return <span title={count === null ? trait.name : `${trait.name} · ${count}`} style={condensedMaxWidth ? { maxWidth: condensedMaxWidth } : undefined}
-    className={`inline-flex min-w-0 items-center gap-1 rounded border px-1.5 text-[11px] leading-[18px] ${traitTier(trait.activeStyle)} ${compact ? 'max-w-36 shrink-0' : 'max-w-full'}`}>
+    className={`inline-flex min-w-0 items-center gap-1 rounded border text-[11px] leading-[18px] ${traitTier(trait.activeStyle)} ${compact ? 'max-w-36 shrink-0 ps-0.5 pe-1.5' : 'max-w-full px-1.5'}`}>
     {source && (condensedMaxWidth == null || condensedMaxWidth >= 48) && <span aria-hidden="true" className="size-3.5 shrink-0">
       {!measure && source !== failedSource && <img src={source} alt="" draggable={false} loading="lazy" decoding="async"
         className="h-full w-full object-contain" onError={() => setFailedSource(source)} />}
