@@ -262,7 +262,7 @@ public sealed class WebBridgeService
                 return;
             }
 
-            if ((method is "tft-augments:openDesktopPlanner" or "tft-augments:desktopPlannerStatus" or "tft-augments:desktopPlannerShortcutCapture" or
+            if ((method is "tft-augments:openDesktopPlanner" or "tft-augments:registerDesktopPlannerCode" or "tft-augments:desktopPlannerStatus" or "tft-augments:desktopPlannerShortcutCapture" or
                     "tft-augments:validateDesktopPlannerShortcut" or "tft-augments:libraryTraits" or "tft-augments:libraryTraitDetails") &&
                 (sender is not CoreWebView2 primary || !ReferenceEquals(primary, _webView) || !IsTrustedDesktopPlannerPage(e.Source)))
             {
@@ -617,6 +617,9 @@ public sealed class WebBridgeService
 
             case "tft-augments:openDesktopPlanner":
                 return _window is MainWindow plannerHost && plannerHost.OpenDesktopPlanner();
+
+            case "tft-augments:registerDesktopPlannerCode":
+                return _window is MainWindow registerHost && registerHost.OpenDesktopPlanner(registerOnly: true);
 
             case "tft-augments:desktopPlannerShortcutCapture":
                 return _window is MainWindow captureHost && captureHost.SetDesktopPlannerShortcutCapture(

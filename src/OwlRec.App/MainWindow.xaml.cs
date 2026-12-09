@@ -50,6 +50,9 @@ public partial class MainWindow : Window
     private Action<Func<string?>?, string?>? _openDesktopPlannerRecall;
     private Action<Func<string?>?, string?, string, Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>>? _openPlacedDesktopPlannerRecall;
     private Action<Func<string?>?, Func<bool>, string?, string, Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>>? _openPlacedDesktopPlannerSettings;
+    private Action<Func<string?>?, Func<bool>, string?, string, Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>>? _openLocalDesktopPlanner;
+    private Action<Func<string?>?, Func<bool>, string?, string, Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>>? _registerDesktopPlanner;
+    private Action<Func<bool>>? _warmDesktopPlannerCatalog;
     private Action? _refreshDesktopPlannerPlacement;
     private Action? _clearDesktopPlanner;
     private Action? _dismissDesktopPlannerRecall;
@@ -361,6 +364,18 @@ public partial class MainWindow : Window
             if (placedSettings is { IsStatic: true, ContainsGenericParameters: false } && placedSettings.ReturnType == typeof(void))
                 _openPlacedDesktopPlannerSettings = placedSettings
                     .CreateDelegate<Action<Func<string?>?, Func<bool>, string?, string, Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>>>();
+            Action<Func<string?>?, Func<bool>, string?, string, Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>>? BindPlacedPolicy(string name)
+            {
+                var method = type.GetMethod(name, [typeof(Func<string>), typeof(Func<bool>), typeof(string), typeof(string),
+                    typeof(Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>)]);
+                return method is { IsStatic: true, ContainsGenericParameters: false } && method.ReturnType == typeof(void)
+                    ? method.CreateDelegate<Action<Func<string?>?, Func<bool>, string?, string, Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>>>() : null;
+            }
+            _openLocalDesktopPlanner = BindPlacedPolicy("OpenLiveWithPlacement");
+            _registerDesktopPlanner = BindPlacedPolicy("RegisterForHotkeyWithPlacement");
+            var warm = type.GetMethod("WarmPublicLineups", [typeof(Func<bool>)]);
+            if (warm is { IsStatic: true, ContainsGenericParameters: false } && warm.ReturnType == typeof(void))
+                _warmDesktopPlannerCatalog = warm.CreateDelegate<Action<Func<bool>>>();
             var refreshPlacement = type.GetMethod("RefreshPlacement", Type.EmptyTypes) ??
                 type.GetMethod("RefreshRecallPlacement", Type.EmptyTypes);
             if (refreshPlacement is { IsStatic: true, ContainsGenericParameters: false } && refreshPlacement.ReturnType == typeof(void))
@@ -381,7 +396,8 @@ public partial class MainWindow : Window
     {
         if (_isExiting || !BindDesktopPlanner()) return null;
         var description = _describeDesktopPlanner?.Invoke(_orchestrator.CurrentSettings.Language);
-        return description is { Length: 2 } ? new { label = description[0], hint = description[1], shortcutConflict = _desktopPlannerShortcutConflict } : null;
+        return description is { Length: 2 } ? new { label = description[0], hint = description[1], shortcutConflict = _desktopPlannerShortcutConflict,
+            canRegisterPlan = _registerDesktopPlanner is not null && _openLocalDesktopPlanner is not null } : null;
     }
 
     private bool DesktopPlannerHasFocus() => DesktopForegroundScope.IsPlannerGameForeground(
@@ -427,6 +443,11 @@ public partial class MainWindow : Window
         _desktopPlannerShortcutRegistered = _hotkeys?.SetDesktopPlannerShortcut(focused ? shortcut : null) == true;
         UpdateDesktopPlannerForeground(focused);
         if (focused && _hotkeys is not null) _desktopPlannerShortcutConflict = !_desktopPlannerShortcutRegistered;
+        if (!focused && _desktopPlannerScopeListening && _warmDesktopPlannerCatalog is { } warm && !_desktopPlannerShortcutConflict)
+        {
+            try { warm(CanWarmDesktopPlannerCatalog); }
+            catch (Exception) { /* Optional static catalog has no effect on recording or startup. */ }
+        }
     }
 
     private void UpdateDesktopPlannerForeground(bool isTftForeground)
@@ -521,11 +542,14 @@ public partial class MainWindow : Window
         _openDesktopPlannerRecall = null;
         _openPlacedDesktopPlannerRecall = null;
         _openPlacedDesktopPlannerSettings = null;
+        _openLocalDesktopPlanner = null;
+        _registerDesktopPlanner = null;
+        _warmDesktopPlannerCatalog = null;
         _refreshDesktopPlannerPlacement = null;
         _desktopPlannerType = null;
     }
 
-    internal bool OpenDesktopPlanner(bool toggle = false)
+    internal bool OpenDesktopPlanner(bool toggle = false, bool registerOnly = false)
     {
         if (_isExiting || (toggle && (!_desktopPlannerShortcutRegistered || !DesktopPlannerHasFocus())) ||
             (!toggle && (!IsActive || !DesktopForegroundScope.IsMainProcessForeground())) || !BindDesktopPlanner()) return false;
@@ -539,7 +563,9 @@ public partial class MainWindow : Window
                     () => ReadClipboardWhileAllowed(CanReadTftClipboard));
                 if (readLive is null) return false;
                 var settings = _orchestrator.CurrentSettings;
-                if (_openPlacedDesktopPlannerRecall is { } placedRecall)
+                if (_openLocalDesktopPlanner is { } local)
+                    local.Invoke(readLive, CanReadTftClipboard, settings.Language, settings.TftPlannerPosition, GetRecorderOsdBounds);
+                else if (_openPlacedDesktopPlannerRecall is { } placedRecall)
                     placedRecall.Invoke(readLive, settings.Language, settings.TftPlannerPosition, GetRecorderOsdBounds);
                 else if (_openDesktopPlannerRecall is { } recall)
                     recall.Invoke(readLive, settings.Language);
@@ -553,7 +579,12 @@ public partial class MainWindow : Window
                 var read = DesktopCompanionPermission.CreateClipboardReader(CanReadSettingsClipboard,
                     () => ReadClipboardWhileAllowed(CanReadSettingsClipboard));
                 var settings = _orchestrator.CurrentSettings;
-                if (_openPlacedDesktopPlannerSettings is { } placedSettings)
+                if (registerOnly)
+                {
+                    if (read is null || _registerDesktopPlanner is null || _openLocalDesktopPlanner is null) return false;
+                    _registerDesktopPlanner.Invoke(read, CanPrepareDesktopPlan, settings.Language, settings.TftPlannerPosition, GetRecorderOsdBounds);
+                }
+                else if (_openPlacedDesktopPlannerSettings is { } placedSettings)
                     placedSettings.Invoke(read, CanPrepareDesktopPlan, settings.Language, settings.TftPlannerPosition, GetRecorderOsdBounds);
                 else // Older Helper packages keep their previous Settings behavior.
                     _openDesktopPlanner?.Invoke(read, CanPrepareDesktopPlan, settings.Language, false);
@@ -567,6 +598,11 @@ public partial class MainWindow : Window
         _desktopPlannerPluginOperations == 0 && _desktopPlannerShortcutRegistered &&
         _desktopPlannerCaptureTimer is null && _hotkeys is { ModePickerActive: false } &&
         _orchestrator.TftPluginFeaturesAvailable && DesktopPlannerHasFocus();
+
+    private bool CanWarmDesktopPlannerCatalog() => Dispatcher.CheckAccess() && !_isExiting && _desktopPlannerPluginOperations == 0 &&
+        _desktopPlannerScopeListening && _orchestrator.TftPluginFeaturesAvailable &&
+        GlobalHotkeyService.IsDesktopPlannerShortcut(_orchestrator.CurrentSettings.TftDesktopPlannerShortcut) &&
+        CanPrepareDesktopPlan();
 
     private static string? ReadClipboardWhileAllowed(Func<bool> isAllowed)
     {

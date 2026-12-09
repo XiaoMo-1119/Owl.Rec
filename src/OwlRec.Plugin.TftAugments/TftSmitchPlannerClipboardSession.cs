@@ -43,6 +43,19 @@ internal sealed class TftSmitchPlannerClipboardSession
         return "queuedClipboard";
     }
 
+    internal (string State, int[]? Ids) ForLiveSelection(Func<string?> read, bool canRecall)
+    {
+        var (state, ids) = ReadCode(read);
+        if (ids is null) return (state == "blocked" ? (canRecall ? "recall" : "prepare") : state, null);
+        if (canRecall && _preparedIds is not null && ids.Distinct().Count() == ids.Length &&
+            TftSmitchPlannerLiveLineups.Key(ids) == TftSmitchPlannerLiveLineups.Key(_preparedIds)) return ("recall", null);
+        return ("working", ids);
+    }
+
+    internal (string State, int[]? Ids) ForRegistration(Func<string?> read) => ReadCode(read);
+
+    internal void QueueValidated(int[] ids) => _pendingIds = ids.ToArray();
+
     internal (string State, int[]? Ids) ForPreparation(Func<string?> read, Func<int[], TftPlanImportError> validate)
     {
         var (state, ids) = ReadCode(read);

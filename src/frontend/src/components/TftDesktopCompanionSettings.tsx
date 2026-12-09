@@ -22,7 +22,7 @@ export function TftDesktopCompanionSettings({ shortcut, onShortcut, position, on
   onPosition: (position: TftPlannerPosition) => Promise<void>;
 }) {
   const { t } = useI18n();
-  const [state, setState] = useState<{ label: string; hint: string; shortcutConflict: boolean } | null>(null);
+  const [state, setState] = useState<{ label: string; hint: string; shortcutConflict: boolean; canRegisterPlan?: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
   const [listening, setListening] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -106,6 +106,7 @@ export function TftDesktopCompanionSettings({ shortcut, onShortcut, position, on
           </h2>
           <p className="text-[11px] leading-relaxed text-[#CDCECF]">{state.hint}</p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
         <button type="button"
           className="btn-press rounded-md border border-[#82DBF7]/35 bg-[#82DBF7]/[0.10] px-3 py-1.5 text-xs text-[#82DBF7] hover:bg-white/10"
           onClick={() => {
@@ -114,6 +115,17 @@ export function TftDesktopCompanionSettings({ shortcut, onShortcut, position, on
           }}>
           {t('settings.tft.openCompanion')}
         </button>
+        {state.canRegisterPlan && shortcut && (
+          <button type="button"
+            className="btn-press rounded-md border border-white/[0.12] px-3 py-1.5 text-xs text-[#D7DEF1] hover:bg-white/10 focus-visible:outline-[#82DBF7]"
+            onClick={() => {
+              setFailed(false);
+              void api.registerTftDesktopPlannerCode().then(ok => setFailed(!ok)).catch(() => setFailed(true));
+            }}>
+            {t('settings.tft.registerCompanionCode')}
+          </button>
+        )}
+        </div>
       </div>
       <div className="rounded-md border border-white/[0.08] bg-white/[0.02] px-3 py-2.5 space-y-1.5">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">

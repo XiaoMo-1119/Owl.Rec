@@ -408,9 +408,10 @@ internal sealed class TftSmitchPlannerWindow : Window
         _context.Text = text(state);
         _context.Foreground = state switch
         {
-            "working" => Accent,
+            "working" or "workingLocal" or "readyLocal" or "registering" or "registered" => Accent,
             "ready" or "recall" => Indigo,
-            "clipboardBusy" or "invalid" or "wrongSet" or "catalog" or "ambiguous" or "unknown" => Bench,
+            "clipboardBusy" or "invalid" or "wrongSet" or "catalog" or "ambiguous" or "unknown" or
+                "liveCatalogMissing" or "liveCodeNotRegistered" => Bench,
             _ => Muted
         };
         var hasBody = _options.Length > 0 || state is "none" or "budget";
