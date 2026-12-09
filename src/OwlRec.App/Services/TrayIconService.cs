@@ -35,8 +35,8 @@ public sealed class TrayIconService : IDisposable
     private readonly TrayMenuWindow _menuWindow;
 
     private string _language = "zh-TW";
-    private string _lastStatusLabel = "Owl.Rec — 待命中";
-    private string _lastTrayLabel = "Owl.Rec — 待命中";
+    private string _lastStatusLabel = "RecOwl — 待命中";
+    private string _lastTrayLabel = "RecOwl — 待命中";
     private bool _lastTrayIsRec;
     private RecorderState _lastState = RecorderState.Idle;
     private RecordingMode _lastRecordingMode = RecordingMode.Disabled;
@@ -92,24 +92,24 @@ public sealed class TrayIconService : IDisposable
         {
             "zh-CN" => status.State switch
             {
-                RecorderState.Buffering => $"Owl.Rec — 重播待机中 ({status.ActiveGameName})",
-                RecorderState.RecordingMatch => $"Owl.Rec — 录制中 ({status.ActiveGameName})",
-                RecorderState.Error => "Owl.Rec — 异常",
-                _ => "Owl.Rec — 待命中"
+                RecorderState.Buffering => $"RecOwl — 重播待机中 ({status.ActiveGameName})",
+                RecorderState.RecordingMatch => $"RecOwl — 录制中 ({status.ActiveGameName})",
+                RecorderState.Error => "RecOwl — 异常",
+                _ => "RecOwl — 待命中"
             },
             "en" => status.State switch
             {
-                RecorderState.Buffering => $"Owl.Rec — Replay Standby ({status.ActiveGameName})",
-                RecorderState.RecordingMatch => $"Owl.Rec — Recording ({status.ActiveGameName})",
-                RecorderState.Error => "Owl.Rec — Error",
-                _ => "Owl.Rec — Ready"
+                RecorderState.Buffering => $"RecOwl — Replay Standby ({status.ActiveGameName})",
+                RecorderState.RecordingMatch => $"RecOwl — Recording ({status.ActiveGameName})",
+                RecorderState.Error => "RecOwl — Error",
+                _ => "RecOwl — Ready"
             },
             _ => status.State switch
             {
-                RecorderState.Buffering => $"Owl.Rec — 重播待機中 ({status.ActiveGameName})",
-                RecorderState.RecordingMatch => $"Owl.Rec — 錄影中 ({status.ActiveGameName})",
-                RecorderState.Error => "Owl.Rec — 異常",
-                _ => "Owl.Rec — 待命中"
+                RecorderState.Buffering => $"RecOwl — 重播待機中 ({status.ActiveGameName})",
+                RecorderState.RecordingMatch => $"RecOwl — 錄影中 ({status.ActiveGameName})",
+                RecorderState.Error => "RecOwl — 異常",
+                _ => "RecOwl — 待命中"
             }
         };
 

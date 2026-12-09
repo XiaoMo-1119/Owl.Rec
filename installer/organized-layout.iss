@@ -23,11 +23,8 @@ begin
   Result := False;
 end;
 
-procedure RegisterExtraCloseApplicationsResources;
-var
-  OldExecutable: string;
+procedure RegisterOldExecutable(const OldExecutable: string);
 begin
-  OldExecutable := ExpandConstant('{app}\OwlRec.exe');
   if FileExists(OldExecutable) and not LayoutHasReparseComponent(OldExecutable) then
   begin
 #if Ver < EncodeVer(7,0,0)
@@ -36,6 +33,12 @@ begin
     RegisterExtraCloseApplicationsResource(OldExecutable);
 #endif
   end;
+end;
+
+procedure RegisterExtraCloseApplicationsResources;
+begin
+  RegisterOldExecutable(ExpandConstant('{app}\OwlRec.exe'));
+  RegisterOldExecutable(ExpandConstant('{app}\app\OwlRec.exe'));
 end;
 
 function SafeInstallLayout: Boolean;
@@ -84,7 +87,7 @@ var
   I: Integer;
 begin
   Root := ExpandConstant('{app}');
-  NewExe := AddBackslash(Root) + 'app\OwlRec.exe';
+  NewExe := AddBackslash(Root) + 'app\RecOwl.exe';
   Inventory := AddBackslash(Root) + 'app\owlrec-install-layout.v1';
   if not FileExists(NewExe) or not FileExists(Inventory) or
      LayoutHasReparseComponent(NewExe) or LayoutHasReparseComponent(Inventory) then Exit;
@@ -98,4 +101,30 @@ begin
       if (Length(Line) > 66) and (Line[65] = ' ') then
         ArchiveExactLegacyFile(Root, Copy(Line, 66, Length(Line)), Copy(Line, 1, 64));
     end;
+end;
+
+{ Only repair an existing shortcut targeting a former executable at this exact installation. }
+procedure RepairLegacyShortcut(const ShortcutPath: string);
+var
+  Shell, Link: Variant;
+  Root, Target, OldFlat, OldApp, NewExecutable: string;
+begin
+  if not FileExists(ShortcutPath) or LayoutHasReparseComponent(ShortcutPath) then Exit;
+  Root := ExpandConstant('{app}');
+  NewExecutable := AddBackslash(Root) + 'app\RecOwl.exe';
+  if not FileExists(NewExecutable) or LayoutHasReparseComponent(NewExecutable) then Exit;
+  OldFlat := AddBackslash(Root) + 'OwlRec.exe';
+  OldApp := AddBackslash(Root) + 'app\OwlRec.exe';
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(ShortcutPath);
+    Target := Link.TargetPath;
+    if ((CompareText(Target, OldFlat) <> 0) and (CompareText(Target, OldApp) <> 0)) or FileExists(Target) then Exit;
+    Link.TargetPath := NewExecutable;
+    if (CompareText(Link.WorkingDirectory, Root) = 0) then Link.WorkingDirectory := ExtractFileDir(NewExecutable);
+    if (CompareText(Link.IconLocation, Target + ',0') = 0) then Link.IconLocation := NewExecutable + ',0';
+    Link.Save;
+  except
+    Log('Left legacy shortcut unchanged: ' + ShortcutPath);
+  end;
 end;

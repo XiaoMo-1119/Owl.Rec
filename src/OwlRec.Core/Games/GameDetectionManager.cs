@@ -20,7 +20,7 @@ public sealed class GameDetectionManager : IAsyncDisposable
         // Browsers & dev tools
         "explorer", "chrome", "msedge", "firefox", "brave", "opera",
         "code", "devenv", "rider64", "discord", "slack", "teams", "ms-teams",
-        "spotify", "vlc", "mpv", "obs64", "owlrec", "owl.rec", "dwm",
+        "spotify", "vlc", "mpv", "obs64", "recowl", "owlrec", "owl.rec", "dwm",
         "applicationframehost", "shellexperiencehost", "searchhost", "taskmgr",
         "powershell", "pwsh", "cmd", "windowsterminal",
         // AI assistants, notes & chat desktop apps

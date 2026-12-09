@@ -1,0 +1,16 @@
+/* Size grids against the settings pane, not the entire window. This keeps the
+   same layout at WebView zoom and prevents long device names widening a track. */
+.settings-content { container: settings-pane / inline-size; }
+.settings-halves, .settings-thirds { display: grid; min-width: 0; }
+.settings-halves { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.settings-thirds { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.settings-halves > *, .settings-thirds > * { min-width: 0; }
+.settings-audio-grid { align-items: start; }
+.settings-binding-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(6rem, min(30%, 13rem));
+  align-items: center;
+}
+@container settings-pane (width < 29rem) {
+  .settings-thirds, .settings-halves { grid-template-columns: minmax(0, 1fr); }
+}

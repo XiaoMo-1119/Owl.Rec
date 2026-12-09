@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
-  Check,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -11,7 +10,6 @@ import {
   Ellipsis,
   Film,
   Loader2,
-  Play,
   RotateCcw,
   Scissors,
   Search,
@@ -20,8 +18,10 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { formatBytes, formatDuration } from '../api/bridge';
+import { formatBytes } from '../api/bridge';
 import { EventIcon, getEventVisual } from '../components/EventIcon';
+import { LibraryThumbnail } from '../components/LibraryThumbnail';
+import { LibraryCardTips } from '../components/LibraryCardTips';
 import { ClipPortrait } from '../components/ClipPortrait';
 import { FavoriteDeleteConfirmModal } from '../components/FavoriteDeleteConfirmModal';
 import { GameIcon } from '../components/GameIcon';
@@ -181,7 +181,6 @@ function MatchRow({
   const placementText = tftPlacement == null ? null : language === 'en' ? englishTftPlacement(tftPlacement)
     : t('library.tftPlacement', { n: tftPlacement });
   const groupedEvents = isTft ? [] : groupClipEvents(clip.events);
-  const thumbUrl = clip.thumbnailPath ? mediaServerBaseUrl + '/thumb/' + clip.id : '';
   const eventLabels = groupedEvents.map(({ sample, count }) =>
     formatEventLabel(sample.label, language, clip.gameId) + (count > 1 ? ' x' + count : ''));
   const eventSummary = eventLabels.join('\n');
@@ -211,7 +210,7 @@ function MatchRow({
       ? t('library.hoursAgo', { n: Math.floor(diffMin / 60) })
       : t('library.daysAgo', { n: Math.floor(diffMin / 1440) });
   const resultBadge = !isTft && result && (
-    <span title={resultText} className={`mt-0.5 max-w-full shrink-0 truncate rounded px-1.5 py-px text-[10px] leading-3 font-bold uppercase tracking-wider ${
+    <span className={`mt-0.5 max-w-full shrink-0 truncate rounded px-1.5 py-px text-[10px] leading-3 font-bold uppercase tracking-wider ${
       isWin ? 'bg-[#82DBF7]/15 text-[#82DBF7]' : 'bg-[#F03A38]/15 text-[#F03A38]'
     }`}>{resultText}</span>
   );
@@ -226,58 +225,28 @@ function MatchRow({
       }`}
     >
       <div className="match-content flex-1 min-w-0 px-3 py-2 flex items-center">
-        {selectionMode && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleSelect();
-            }}
-            className={`w-5 h-5 shrink-0 rounded flex items-center justify-center border transition-colors ${
-              isSelected
-                ? 'bg-[#A6B0F2] border-[#A6B0F2] text-[#060708]'
-                : 'bg-[#060708]/70 border-white/25 text-transparent hover:border-[#A6B0F2]'
-            }`}
-          >
-            <Check className="w-3.5 h-3.5 stroke-[3]" />
-          </button>
-        )}
+        {selectionMode && <input type="checkbox" checked={isSelected}
+          className="shrink-0 accent-[#A6B0F2]" aria-label={t('library.selectClip', { title: displayTitle })}
+          onClick={e => e.stopPropagation()} onChange={onToggleSelect} />}
 
-        {/* Mini Video Thumbnail */}
-        <div className="match-thumb relative w-[112px] h-[62px] shrink-0 rounded bg-[#060708] overflow-hidden border border-white/[0.08]">
-          {thumbUrl ? (
-            <img
-              src={thumbUrl}
-              alt={displayTitle}
-              className={`w-full h-full object-cover ${clip.fileMissing ? 'opacity-35 grayscale' : ''}`}
-              loading="lazy"
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center text-[#363A3D]">
-              <Film className="w-5 h-5" />
-            </div>
-          )}
-          <span className="absolute bottom-1 right-1 px-1 py-px rounded bg-[#060708]/90 text-[10px] font-mono-stats text-white">
-            {formatDuration(clip.durationSeconds)}
-          </span>
-          {!selectionMode && !clip.fileMissing && (
-            <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#6366F1] via-[#7C6BF6] to-[#8B5CF6] border border-white/40 text-white flex items-center justify-center shadow-[0_4px_14px_rgba(99,102,241,0.55)]">
-                <Play className="w-3.5 h-3.5 fill-white stroke-white ml-0.5" strokeWidth={1.5} />
-              </div>
-            </div>
-          )}
+        <LibraryThumbnail key={JSON.stringify([clip.id, clip.filePath, clip.thumbnailPath, !!clip.fileMissing])}
+          clip={clip} base={mediaServerBaseUrl} disabled={selectionMode || isTrashMode} />
+
+        <div className="match-character flex flex-col items-center justify-center gap-0.5 min-w-0 shrink-0">
+          <ClipPortrait clip={clip} className="match-portrait" gameIconSize={34} />
+          {characterLabel && <span data-testid="library-character-label" data-tip-clipped="true" data-library-tip={characterLabel}
+            className="max-w-full truncate rounded bg-[#0D0F10] px-1 py-px text-[10px] leading-3 font-semibold text-white">
+            {characterLabel}
+          </span>}
         </div>
-
-        <ClipPortrait clip={clip} className="match-portrait" gameIconSize={34} />
 
         {/* All games share the same three-line metadata column. */}
         <div className="match-info grid min-w-0 content-center gap-y-0.5">
           <div className="match-title flex min-w-0 items-center gap-1 leading-[18px]">
-            <span className="min-w-0 truncate text-[13px] font-bold text-white" title={displayTitle}>{displayTitle}</span>
+            <span className="min-w-0 truncate text-[13px] font-bold text-white" data-tip-clipped="true" data-library-tip={displayTitle}>{displayTitle}</span>
             {clip.isFavorite && <Star className="w-3.5 h-3.5 text-[#FFD47D] fill-current shrink-0" />}
             {clip.fileMissing && (
-              <span title={t('clip.fileMissingBadge')} className="inline-flex min-w-0 items-center gap-1 rounded bg-[#F03A38]/20 border border-[#F03A38]/45 px-1 py-px text-[10px] font-semibold leading-3 text-[#FCA5A5]">
+              <span className="inline-flex min-w-0 items-center gap-1 rounded bg-[#F03A38]/20 border border-[#F03A38]/45 px-1 py-px text-[10px] font-semibold leading-3 text-[#FCA5A5]">
                 <AlertTriangle className="w-3 h-3 shrink-0 text-[#F03A38]" />
                 <span className="truncate">{t('clip.fileMissingBadge')}</span>
               </span>
@@ -285,17 +254,17 @@ function MatchRow({
           </div>
           <div className="match-game flex min-w-0 items-center gap-1 text-[11px] leading-4 text-[#CDCECF] font-medium">
             <GameIcon gameId={clip.gameId} size={13} />
-            <span className="min-w-0 truncate" title={clip.gameName}>{clip.gameName}</span>
+            <span className="min-w-0 truncate" data-tip-clipped="true" data-library-tip={clip.gameName}>{clip.gameName}</span>
             {tftQueueMode && <span data-testid="tft-library-queue-mode"
               className="shrink-0 whitespace-nowrap rounded bg-white/[0.065] px-1 text-[10px] leading-[13px] text-[#B6C1D2]"
-              title={t(`library.tftQueue.${tftQueueMode}.full`)}>{t(`library.tftQueue.${tftQueueMode}`)}</span>}
+              data-library-tip={t(`library.tftQueue.${tftQueueMode}.full`)}>{t(`library.tftQueue.${tftQueueMode}`)}</span>}
           </div>
           <div className="match-recording flex min-w-0 items-center gap-1.5 text-[10px] leading-[14px]">
-            <span title={typeText} className={'match-type min-w-0 truncate rounded bg-white/[0.06] px-1.5 font-semibold ' + typeTextColor[clip.clipType]}>
+            <span data-tip-clipped="true" data-library-tip={typeText} className={'match-type min-w-0 truncate rounded bg-white/[0.06] px-1.5 font-semibold ' + typeTextColor[clip.clipType]}>
               {typeText}
             </span>
             <span aria-hidden="true" className="shrink-0 text-[#9B9C9E]">·</span>
-            <time dateTime={clip.createdAtUtc} title={relTime} data-testid={isTft ? 'tft-library-recorded-time' : undefined}
+            <time dateTime={clip.createdAtUtc} data-library-tip={new Date(clip.createdAtUtc).toLocaleString(language)} data-testid={isTft ? 'tft-library-recorded-time' : undefined}
               className="match-time shrink-0 whitespace-nowrap text-[#9B9C9E] font-mono-stats">
               {relTime}
             </time>
@@ -306,21 +275,11 @@ function MatchRow({
         {/* The same stats lane holds TFT placement or the other game's KDA/result. */}
         <div className="match-stats flex min-w-0 flex-col items-center justify-center whitespace-nowrap">
           {isTft ? placementText && (
-            <span data-testid="tft-library-placement" title={language === 'en' ? t('library.tftPlacement', { n: placementText }) : placementText}
+            <span data-testid="tft-library-placement" data-library-tip={language === 'en' ? t('library.tftPlacement', { n: placementText }) : undefined}
               className="match-score max-w-full truncate text-sm font-bold font-mono-stats text-white">{placementText}</span>
           ) : <>
-          {characterLabel && (
-            <span
-              data-testid="library-character-label"
-              title={characterLabel}
-              className="max-w-full truncate px-1.5 py-px rounded bg-[#0D0F10]/80 border border-white/[0.08] text-white text-[10px] font-semibold"
-            >
-              {characterLabel}
-            </span>
-          )}
           {hasKda && (
-            <span title={`${clip.metadata?.kills}/${clip.metadata?.deaths ?? '–'}/${clip.metadata?.assists ?? '–'}`}
-              className="match-score max-w-full truncate text-sm font-bold font-mono-stats text-white">
+            <span className="match-score max-w-full truncate text-sm font-bold font-mono-stats text-white">
               {clip.metadata?.kills}
               <span className="text-[#686B6E] mx-0.5">/</span>
               <span className="text-[#F03A38]">{clip.metadata?.deaths ?? '–'}</span>
@@ -339,14 +298,14 @@ function MatchRow({
                 traitGamePatch={traitClip?.metadata?.tftFinalBoard?.gamePatch} gamePatch={finalBoard?.gamePatch}
                 mediaServerBaseUrl={mediaServerBaseUrl} boardClipId={finalBoardSource?.id} />
             </Suspense>
-          )) : <div className="match-events" title={eventSummary}>
+          )) : <div className="match-events">
           {groupedEvents.slice(0, maxEventPreview).map(({ sample, count }, index) => {
             const visual = getEventVisual(sample.eventType, sample.label, clip.gameId);
             return (
               <span
                 key={`${sample.id}_${sample.eventType}`}
                 className={`match-event inline-flex items-center justify-center gap-0.5 rounded border text-[10px] font-mono-stats ${visual.bgClass} ${visual.textClass} ${visual.borderClass}`}
-                title={eventLabels[index]}
+                data-library-tip={eventLabels[index]}
               >
                 <EventIcon eventType={sample.eventType} label={sample.label} size={11} gameId={clip.gameId} />
                 {count > 99 ? '99+' : count > 1 ? `x${count}` : visual.badgeText ?? ''}
@@ -354,7 +313,7 @@ function MatchRow({
             );
           })}
           <span className={`match-more items-center justify-center rounded border border-white/10 bg-white/5 text-[#CDCECF] ${groupedEvents.length > maxEventPreview ? 'has-overflow' : ''}`}
-            role="img" aria-label={eventSummary || t('clip.timelineEvents')} title={eventSummary}>
+            role="img" aria-label={eventSummary || t('clip.timelineEvents')} data-library-tip={eventSummary}>
             <Ellipsis size={15} />
           </span>
           </div>}
@@ -366,7 +325,7 @@ function MatchRow({
             <div className="match-actions">
               <button
                 type="button"
-                title={t('clip.favorite')}
+                data-library-tip={t('clip.favorite')}
                 aria-label={t('clip.favorite')}
                 aria-pressed={clip.isFavorite}
                 disabled={updatingFavorite}
@@ -387,7 +346,7 @@ function MatchRow({
               </button>
               <button
                 type="button"
-                title={t('clip.copyNamed', { title: displayTitle })}
+                data-library-tip={t('clip.copyNamed', { title: displayTitle })}
                 aria-label={t('clip.copyNamed', { title: displayTitle })}
                 disabled={clip.fileMissing || copying}
                 onClick={async (e) => {
@@ -405,7 +364,7 @@ function MatchRow({
               </button>
               <button
                 type="button"
-                title={t('clip.delete')}
+                data-library-tip={t('clip.delete')}
                 aria-label={t('clip.delete')}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -427,7 +386,7 @@ function MatchRow({
                   onRestoreClip?.(clip);
                 }}
                 className="btn-press p-1.5 rounded bg-[#4AC97E]/15 hover:bg-[#4AC97E]/25 text-[#4AC97E] cursor-pointer"
-                title={t('library.restore')}
+                data-library-tip={t('library.restore')}
                 aria-label={t('library.restore')}
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -439,19 +398,19 @@ function MatchRow({
                   onPermanentDeleteClip?.(clip);
                 }}
                 className="btn-press p-1.5 rounded bg-[#F03A38]/15 hover:bg-[#F03A38]/28 text-[#FCA5A5] hover:text-white cursor-pointer"
-                title={t('library.permanentDelete')}
+                data-library-tip={t('library.permanentDelete')}
                 aria-label={t('library.permanentDelete')}
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
-          <span className="match-size truncate text-[11px] font-mono-stats text-[#82DBF7]" title={fileSize}>
+          <span className="match-size truncate text-[11px] font-mono-stats text-[#82DBF7]">
             {fileSize}
           </span>
           {isTrashMode && (
             <span className="match-expiry truncate rounded border border-[#F03A38]/40 bg-[#F03A38]/16 px-1 text-[10px] leading-3 font-semibold text-[#FCA5A5]"
-              title={t('library.daysRemaining', { n: daysLeft })}>
+              data-tip-clipped="true" data-library-tip={t('library.daysRemaining', { n: daysLeft })}>
               {t('library.daysRemaining', { n: daysLeft })}
             </span>
           )}
@@ -793,6 +752,7 @@ export function LibraryPage({
 
   return (
     <div className={`library-page h-full flex flex-col overflow-hidden ${tftSummariesEnabled && tftClipIds.length ? 'library-page--tft' : ''}`}>
+      <LibraryCardTips />
       {/* Top Game Filter & Controls Bar */}
       <div className="library-pane library-toolbar relative z-30 shrink-0 overflow-y-auto pt-4 pb-3 border-b border-white/[0.09] space-y-3 bg-[#0B0E17]/52 backdrop-blur-xl">
         {!status.ffmpegReady && (
@@ -858,7 +818,7 @@ export function LibraryPage({
                   }`}
                 >
                   <GameIcon gameId={activeDropdownGame.id} size={15} className="shrink-0" />
-                  <span className="min-w-0 truncate" title={activeDropdownGame.label}>{activeDropdownGame.label}</span>
+                  <span className="min-w-0 truncate" data-tip-clipped="true" data-library-tip={activeDropdownGame.label}>{activeDropdownGame.label}</span>
                   {activeDropdownGame.count > 0 && (
                     <span className="shrink-0 font-mono-stats text-[10px] px-1.5 py-px rounded bg-black/40 text-[#82DBF7]">
                       {activeDropdownGame.count}

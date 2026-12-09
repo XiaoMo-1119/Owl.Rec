@@ -13,7 +13,7 @@ $archiveUrl = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg
 $archiveHash = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
 
 if (-not $Force -and ($names | Where-Object { -not (Test-Path -LiteralPath (Join-Path $toolsDir $_) -PathType Leaf) }).Count -eq 0) {
-    Write-Host "[Owl.Rec] FFmpeg and FFprobe already provisioned: $toolsDir"
+    Write-Host "[RecOwl] FFmpeg and FFprobe already provisioned: $toolsDir"
     return
 }
 
@@ -30,7 +30,7 @@ $keepStage = $false
 try {
     if ([string]::IsNullOrWhiteSpace($ArchivePath)) {
         $ArchivePath = Join-Path $stage "ffmpeg.zip"
-        Write-Host "[Owl.Rec] Downloading the pinned FFmpeg 9.1 Essentials build."
+        Write-Host "[RecOwl] Downloading the pinned FFmpeg 9.1 Essentials build."
         Invoke-WebRequest -Uri $archiveUrl -OutFile $ArchivePath -TimeoutSec 180
     }
     if ((Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash -ne $archiveHash) {
@@ -85,7 +85,7 @@ try {
         }
         throw
     }
-    Write-Host "[Owl.Rec] Provisioned verified FFmpeg 9.1 and FFprobe 9.1."
+    Write-Host "[RecOwl] Provisioned verified FFmpeg 9.1 and FFprobe 9.1."
 }
 finally {
     if (-not $keepStage -and (Test-Path -LiteralPath $stage) -and

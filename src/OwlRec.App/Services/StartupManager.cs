@@ -6,7 +6,8 @@ namespace OwlRec.App.Services;
 public static class StartupManager
 {
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string ValueName = "Owl.Rec";
+    private const string ValueName = "RecOwl";
+    private const string BetaValueName = "Owl.Rec";
     private const string LegacyValueName = "OWLREC";
 
     public static void SetStartWithWindows(bool enabled, bool startMinimized = true)
@@ -17,6 +18,7 @@ public static class StartupManager
             if (key is null) return;
 
             key.DeleteValue(LegacyValueName, throwOnMissingValue: false);
+            key.DeleteValue(BetaValueName, throwOnMissingValue: false);
 
             if (enabled)
             {
@@ -53,12 +55,17 @@ public static class StartupManager
                 string.Equals(Path.GetFileName(programDirectory), "app", StringComparison.OrdinalIgnoreCase) &&
                 File.Exists(Path.Combine(programDirectory, "owlrec-install-layout.v1")) &&
                 Path.GetDirectoryName(programDirectory) is { } installDirectory &&
-                key.GetValue(ValueName) is string current)
+                (key.GetValue(BetaValueName) ?? key.GetValue(ValueName)) is string current)
             {
-                var oldPrefix = $"\"{Path.Combine(installDirectory, "OwlRec.exe")}\"";
-                if (current.Equals(oldPrefix, StringComparison.OrdinalIgnoreCase) ||
-                    current.StartsWith(oldPrefix + " ", StringComparison.OrdinalIgnoreCase))
+                foreach (var oldPath in new[] { Path.Combine(installDirectory, "OwlRec.exe"), Path.Combine(programDirectory, "OwlRec.exe"), exe })
+                {
+                    var oldPrefix = $"\"{oldPath}\"";
+                    if (!current.Equals(oldPrefix, StringComparison.OrdinalIgnoreCase) &&
+                        !current.StartsWith(oldPrefix + " ", StringComparison.OrdinalIgnoreCase)) continue;
                     key.SetValue(ValueName, $"\"{exe}\"" + current[oldPrefix.Length..]);
+                    key.DeleteValue(BetaValueName, throwOnMissingValue: false);
+                    break;
+                }
             }
 
             var legacyVal = key.GetValue(LegacyValueName) as string;

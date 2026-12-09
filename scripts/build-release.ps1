@@ -15,13 +15,40 @@ $ProgressPreference = "SilentlyContinue"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $frontendDir = Join-Path $repoRoot "src\frontend"
 $appProj = Join-Path $repoRoot "src\OwlRec.App\OwlRec.App.csproj"
-$packageDir = Join-Path $repoRoot "dist\Owl.Rec"
+$packageDir = Join-Path $repoRoot "dist\RecOwl"
 $distDir = Join-Path $packageDir "app"
 $releasesDir = Join-Path $repoRoot "dist\releases"
 $toolsDir = Join-Path $repoRoot "tools\ffmpeg"
-$issPath = Join-Path $repoRoot "installer\Owl.Rec.iss"
+$issPath = Join-Path $repoRoot "installer\RecOwl.iss"
 . (Join-Path $PSScriptRoot 'tft-ui-package.ps1')
 $tftUiStage = Join-Path $repoRoot 'dist/tft-ui-package'
+function Assert-SafeDistPath([string]$Path) {
+    $root = [IO.Path]::GetFullPath((Join-Path $repoRoot 'dist')).TrimEnd('\')
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    if (!$full.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Output escapes checkout dist.' }
+    $walk = [IO.DirectoryInfo]::new($full)
+    while ($null -ne $walk -and !$walk.FullName.Equals($repoRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        $item = Get-Item -LiteralPath $walk.FullName -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unsafe linked output: $($walk.FullName)" }
+        $walk = $walk.Parent
+    }
+    if (!$walk) { throw 'Output is not under this checkout.' }
+}
+function Clear-DistStage([string]$Path) {
+    Assert-SafeDistPath $Path
+    if (!(Test-Path -LiteralPath $Path)) { return }
+    if (!(Test-Path -LiteralPath $Path -PathType Container)) { throw "Expected a staging directory: $Path" }
+    $stack = [Collections.Generic.Stack[string]]::new(); $stack.Push($Path)
+    while ($stack.Count) {
+        foreach ($item in Get-ChildItem -LiteralPath $stack.Pop() -Force -ErrorAction Stop) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Refusing to clear linked output: $($item.FullName)" }
+            if ($item.PSIsContainer) { $stack.Push($item.FullName) }
+        }
+    }
+    Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+}
+foreach ($p in @($packageDir, $releasesDir, $tftUiStage)) { Assert-SafeDistPath $p }
+Clear-DistStage $tftUiStage
 
 if ($Bump -ne "none") {
     & (Join-Path $PSScriptRoot "bump-version.ps1") -Type $Bump | Out-Null
@@ -45,15 +72,15 @@ if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$appVersion")
     throw "GitHub tag '$env:GITHUB_REF_NAME' does not match version v$appVersion."
 }
 
-Write-Host "[Owl.Rec] 目標版本：v$appVersion" -ForegroundColor Cyan
+Write-Host "[RecOwl] 目標版本：v$appVersion" -ForegroundColor Cyan
 
 $ffmpegBundle = @("ffmpeg.exe", "ffprobe.exe", "LICENSE.txt")
 if ((-not $SkipFfmpegDownload) -and ($ffmpegBundle | Where-Object { -not (Test-Path (Join-Path $toolsDir $_)) }).Count -gt 0) {
-    Write-Host "[Owl.Rec] 準備 FFmpeg..." -ForegroundColor Cyan
+    Write-Host "[RecOwl] 準備 FFmpeg..." -ForegroundColor Cyan
     & (Join-Path $PSScriptRoot "setup-ffmpeg.ps1")
 }
 
-Write-Host "[Owl.Rec] 建置 React 前端..." -ForegroundColor Cyan
+Write-Host "[RecOwl] 建置 React 前端..." -ForegroundColor Cyan
 Push-Location $frontendDir
 $previousTftStage = $env:OWLREC_TFT_UI_OUT_DIR
 $env:OWLREC_TFT_UI_OUT_DIR = $tftUiStage
@@ -72,18 +99,18 @@ finally {
 }
 
 if (Test-Path $packageDir) {
-    Remove-Item -Recurse -Force $packageDir
+    Clear-DistStage $packageDir
 }
 New-Item -ItemType Directory -Force -Path $releasesDir | Out-Null
 
 if (-not $SkipRestore) {
-    Write-Host "[Owl.Rec] 還原 NuGet 套件 (win-x64)..." -ForegroundColor Cyan
+    Write-Host "[RecOwl] 還原 NuGet 套件 (win-x64)..." -ForegroundColor Cyan
     dotnet restore $appProj -r win-x64
     if ($LASTEXITCODE -ne 0) { throw "dotnet restore 失敗" }
 }
 
 $scFlag = if ($SelfContained) { "true" } else { "false" }
-Write-Host "[Owl.Rec] 發行 Owl.Rec (.NET 8 win-x64, SelfContained=$scFlag)..." -ForegroundColor Cyan
+Write-Host "[RecOwl] 發行 RecOwl (.NET 8 win-x64, SelfContained=$scFlag)..." -ForegroundColor Cyan
 $publishArgs = @(
     "publish", $appProj,
     "-c", "Release",
@@ -121,8 +148,8 @@ foreach ($docs in @('Microsoft.Web.WebView2.Core.xml', 'Microsoft.Web.WebView2.W
 $tftUi = Get-VerifiedTftUiPackage (Join-Path $distDir 'wwwroot') $tftUiStage $appVersion
 $pluginProj = Join-Path $repoRoot "src\OwlRec.Plugin.TftAugments\OwlRec.Plugin.TftAugments.csproj"
 $pluginStageDir = Join-Path $repoRoot "dist\_plugin_tft_stage"
-if (Test-Path $pluginStageDir) { Remove-Item -Recurse -Force $pluginStageDir }
-Write-Host "[Owl.Rec] 編譯選用插件 OwlRec.Plugin.TftAugments..." -ForegroundColor Cyan
+if (Test-Path $pluginStageDir) { Clear-DistStage $pluginStageDir }
+Write-Host "[RecOwl] 編譯選用插件 OwlRec.Plugin.TftAugments..." -ForegroundColor Cyan
 dotnet build $pluginProj -c Release -m:1 -p:UseSharedCompilation=false -p:DebugType=none -p:DebugSymbols=false "-p:TftUiPackageDir=$($tftUi.Directory)" -p:RequireTftUiPackage=true -o $pluginStageDir
 if ($LASTEXITCODE -ne 0) { throw "OwlRec.Plugin.TftAugments 編譯失敗" }
 
@@ -137,14 +164,14 @@ if (Test-Path $unexpectedBasePlugin) { throw "不應將 OwlRec.Plugin.TftAugment
 # core binaries and any changed managed/runtime dependencies stay hash-verified without zip clutter on Releases
 $updatesPayloadRoot = Join-Path $repoRoot "dist\updates-payload"
 $updatesFilesDir = Join-Path $updatesPayloadRoot "payload"
-if (Test-Path $updatesPayloadRoot) { Remove-Item -Recurse -Force $updatesPayloadRoot }
+if (Test-Path $updatesPayloadRoot) { Clear-DistStage $updatesPayloadRoot }
 New-Item -ItemType Directory -Force -Path $updatesFilesDir | Out-Null
 
 $pluginUpdatesDir = Join-Path $updatesPayloadRoot "plugins\tft-augments-v2"
 New-Item -ItemType Directory -Force -Path $pluginUpdatesDir | Out-Null
 $stagedPluginDll = Join-Path $pluginUpdatesDir "OwlRec.Plugin.TftAugments.dll"
 Copy-Item -Path $builtPluginDll -Destination $stagedPluginDll -Force
-Remove-Item -Recurse -Force $pluginStageDir
+Clear-DistStage $pluginStageDir
 
 $pluginSha = (Get-FileHash $stagedPluginDll -Algorithm SHA256).Hash
 $pluginLen = (Get-Item $stagedPluginDll).Length
@@ -157,21 +184,21 @@ $pluginManifest = [ordered]@{
     fileName = "OwlRec.Plugin.TftAugments.dll"
     size = $pluginLen
     sha256 = $pluginSha
-    downloadUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments-v2/OwlRec.Plugin.TftAugments.dll"
+    downloadUrl = "https://raw.githubusercontent.com/XiaoMo-1119/RecOwl/recowl-updates/plugins/tft-augments-v2/OwlRec.Plugin.TftAugments.dll"
     uiManifestSha256 = $tftUi.Hash
     compatibleHostVersion = $appVersion
 }
 [System.IO.File]::WriteAllText((Join-Path $pluginUpdatesDir "manifest.json"), ($pluginManifest | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
-# Keep the same protected build available even after a newer Owl.Rec version
+# Keep the same protected build available even after a newer RecOwl version
 # takes over the legacy latest alias. Git deduplicates the identical DLL blob.
 if ($appVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Invalid TFT host release version.' }
 $versionedPluginDir = Join-Path $pluginUpdatesDir "hosts/$appVersion"
 New-Item -ItemType Directory -Force -Path $versionedPluginDir | Out-Null
 Copy-Item -LiteralPath $stagedPluginDll -Destination $versionedPluginDir
-$pluginManifest.downloadUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments-v2/hosts/$appVersion/OwlRec.Plugin.TftAugments.dll"
+$pluginManifest.downloadUrl = "https://raw.githubusercontent.com/XiaoMo-1119/RecOwl/recowl-updates/plugins/tft-augments-v2/hosts/$appVersion/OwlRec.Plugin.TftAugments.dll"
 [System.IO.File]::WriteAllText((Join-Path $versionedPluginDir 'manifest.json'), ($pluginManifest | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
-Write-TftLegacyPackage (Join-Path $updatesPayloadRoot 'plugins/tft-augments')
-Write-Host "[Owl.Rec] 已封裝選用插件：$stagedPluginDll ($pluginLen bytes)" -ForegroundColor Cyan
+# The frozen beta branch, not the stable feed, retains the historic v2.9 package.
+Write-Host "[RecOwl] 已封裝選用插件：$stagedPluginDll ($pluginLen bytes)" -ForegroundColor Cyan
 
 # Keep feed and patch paths relative to the executable. Both old flat clients
 # and organized clients can apply them; Setup alone changes the on-disk layout.
@@ -193,16 +220,16 @@ $deltaItems = @(Get-ChildItem -Path $updatesFilesDir -Recurse -File | ForEach-Ob
 })
 $deltaManifest = [ordered]@{
     version = $appVersion
-    baseUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/payload/"
+    baseUrl = "https://raw.githubusercontent.com/XiaoMo-1119/RecOwl/recowl-updates/payload/"
     files = $deltaItems
 }
 $manifestJson = $deltaManifest | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText((Join-Path $updatesPayloadRoot "manifest.json"), $manifestJson, [System.Text.UTF8Encoding]::new($false))
-Write-Host "[Owl.Rec] 已生成增量更新清單：$updatesPayloadRoot\manifest.json ($($deltaItems.Count) 個檔案)" -ForegroundColor Cyan
+Write-Host "[RecOwl] 已生成增量更新清單：$updatesPayloadRoot\manifest.json ($($deltaItems.Count) 個檔案)" -ForegroundColor Cyan
 
 # Always generate lightweight incremental -patch.zip alongside Setup.exe on Releases
 $patchStage = Join-Path $releasesDir "_patch_stage"
-if (Test-Path $patchStage) { Remove-Item -Recurse -Force $patchStage }
+if (Test-Path $patchStage) { Clear-DistStage $patchStage }
 New-Item -ItemType Directory -Force -Path $patchStage | Out-Null
 
 # Include the WinRT projection so older installs can use newly targeted capture APIs.
@@ -255,11 +282,11 @@ $manifestItems = @(Get-ChildItem -Path $patchStage -Recurse -File | ForEach-Obje
 $patchManifestJson = @{ version = $appVersion; files = $manifestItems } | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText((Join-Path $patchStage "manifest.json"), $patchManifestJson, [System.Text.UTF8Encoding]::new($false))
 
-$patchZipPath = Join-Path $releasesDir "Owl.Rec-v$appVersion-patch.zip"
+$patchZipPath = Join-Path $releasesDir "RecOwl-v$appVersion-patch.zip"
 if (Test-Path $patchZipPath) { Remove-Item -Force $patchZipPath }
-Write-Host "[Owl.Rec] 封裝輕量增量更新包：$patchZipPath" -ForegroundColor Cyan
+Write-Host "[RecOwl] 封裝輕量增量更新包：$patchZipPath" -ForegroundColor Cyan
 Compress-Archive -Path (Join-Path $patchStage "*") -DestinationPath $patchZipPath -CompressionLevel Optimal
-Remove-Item -Recurse -Force $patchStage
+Clear-DistStage $patchStage
 
 # This marker is ONLY present in an organized Setup or the same layout's ZIP.
 # Do not publish it to old flat clients in either incremental channel.
@@ -267,9 +294,9 @@ Remove-Item -Recurse -Force $patchStage
 
 $zipPath = $null
 if ($IncludeZip) {
-    $zipPath = Join-Path $releasesDir "Owl.Rec-v$appVersion-win-x64.zip"
+    $zipPath = Join-Path $releasesDir "RecOwl-v$appVersion-win-x64.zip"
     if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
-    Write-Host "[Owl.Rec] 封裝免安裝攜帶版 ZIP：$zipPath" -ForegroundColor Cyan
+    Write-Host "[RecOwl] 封裝免安裝攜帶版 ZIP：$zipPath" -ForegroundColor Cyan
     Compress-Archive -Path (Join-Path $packageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
 }
 
@@ -286,21 +313,21 @@ if (-not $SkipInstaller) {
 
     $iscc = $isccCandidates | Select-Object -First 1
     if ($iscc -and (Test-Path $issPath)) {
-        Write-Host "[Owl.Rec] 使用 Inno Setup 封裝多語系安裝檔 ($iscc)..." -ForegroundColor Cyan
+        Write-Host "[RecOwl] 使用 Inno Setup 封裝多語系安裝檔 ($iscc)..." -ForegroundColor Cyan
         & $iscc "/DMyAppVersion=$appVersion" $issPath
         if ($LASTEXITCODE -ne 0) { throw "Inno Setup 編譯失敗" }
-        $candidateSetup = Join-Path $releasesDir "Owl.Rec-v$appVersion-Setup.exe"
+        $candidateSetup = Join-Path $releasesDir "RecOwl-v$appVersion-Setup.exe"
         if (Test-Path $candidateSetup) { $setupPath = $candidateSetup }
     }
     else {
-        Write-Host "[Owl.Rec] 未偵測到 ISCC.exe，略過產生 Setup.exe 安裝檔。" -ForegroundColor Yellow
+        Write-Host "[RecOwl] 未偵測到 ISCC.exe，略過產生 Setup.exe 安裝檔。" -ForegroundColor Yellow
     }
 }
 
 Write-Host ""
 Write-Host "=========================================" -ForegroundColor Green
-Write-Host " Owl.Rec v$appVersion 封裝完成！" -ForegroundColor Green
-Write-Host " 執行檔目錄：$distDir\OwlRec.exe" -ForegroundColor Green
+Write-Host " RecOwl v$appVersion 封裝完成！" -ForegroundColor Green
+Write-Host " 執行檔目錄：$distDir\RecOwl.exe" -ForegroundColor Green
 if ($patchZipPath) { Write-Host " 增量更新包：$patchZipPath" -ForegroundColor Green }
 if ($zipPath) { Write-Host " 攜帶版 ZIP：$zipPath" -ForegroundColor Green }
 if ($setupPath) {

@@ -28,7 +28,7 @@ export function tftNativeUpdateNotice(
   if (!status?.hostVersion) return null;
   const hostVersion = status.hostVersion;
   // The host has already confirmed a deferral tied to a running TFT client.
-  // This is a different path from a signed package waiting for Owl.Rec.
+  // This is a different path from a signed package waiting for RecOwl.
   if (status.state === 'restartTftRequired' && isTftPluginInstalled(pluginStatus)) {
     const key = `restartTft:${hostVersion}`;
     return validKey(key) ? { kind: 'restartTft', key, hostVersion, version: '' } : null;

@@ -2,13 +2,28 @@
 <html lang="en"><head><meta charset="UTF-8"/><title>Library playback preference test</title></head>
 <body><div id="root"></div><script type="module">
 // Use the application's real Library -> clip detail navigation. Only host replies and media are fixtures.
-import { api } from '../src/api/bridge';
+import { api, bridge } from '../src/api/bridge';
 const clips = ['Alpha', 'Beta'].map((title, index) => ({
   id: title, title: 'Playback fixture ' + title, gameId: 'generic', gameName: 'Generic',
   clipType: 'ManualReplay', filePath: title + '.webm', thumbnailPath: '',
   createdAtUtc: new Date().toISOString(), durationSeconds: 3, fileSizeBytes: 1000,
   isFavorite: false, events: [], metadata: { audioTrackCount: index + 1 },
 }));
+const thumbnailFixture = new URLSearchParams(location.search).has('posters');
+if (thumbnailFixture) {
+  clips[0].gameId = 'darktide'; clips[0].gameName = 'Darktide';
+  clips[0].metadata.characterName = 'dauntless';
+  clips[0].metadata.result = 'Win';
+  clips[1].metadata.characterName = 'Scout';
+  clips[1].thumbnailPath = 'fixture://bad-encoded-poster';
+  clips.push({ ...clips[0], id: 'Missing', title: 'Missing', fileMissing: true, thumbnailPath: 'fixture://previous-poster' });
+  const originalInvoke = bridge.invoke.bind(bridge);
+  const pending = new Map();
+  window.posterCountdown = (id, status) => pending.get(id)?.(status);
+  bridge.invoke = (method, args) => method === 'clips:ensureThumbnail'
+    ? new Promise(done => { pending.set(args.clipId, done); })
+    : originalInvoke(method, args);
+}
 const originalBootstrap = api.getBootstrap;
 api.getBootstrap = async () => {
   const boot = await originalBootstrap();

@@ -1764,7 +1764,7 @@ export function TftAugmentReviewStandaloneView({
         className="h-11 shrink-0 border-b border-white/[0.09] bg-[#0B0E17]/80 backdrop-blur-md px-3.5 flex items-center justify-between gap-3"
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          <img src="./owlrec-logo.png" alt="Owl.Rec" className="h-5 w-5 rounded" />
+          <img src="./owlrec-logo.png" alt="RecOwl" className="h-5 w-5 rounded" />
           <span className="text-xs font-bold tracking-wide text-white shrink-0">{t('tftAugment.windowTitle')}</span>
           {selectedClip?.title && (
             <span className="truncate text-xs text-[#9B9C9E]">· {selectedClip.title}</span>

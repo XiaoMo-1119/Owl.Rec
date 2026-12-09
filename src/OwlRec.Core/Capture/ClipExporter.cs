@@ -102,13 +102,13 @@ public sealed class ClipExporter
         try
         {
             await RunFfmpegAsync(args, 0, null, ct);
+            // Seeking past the final frame can exit successfully without a JPEG.
+            if (File.Exists(thumbPath) && new FileInfo(thumbPath).Length > 0) return;
         }
-        catch
-        {
-            // Fallback to frame 0 for very short clips.
-            var fallbackArgs = $"-y -hide_banner -loglevel error -i \"{videoPath}\" -vframes 1 -vf \"scale=480:-1\" -q:v 4 \"{thumbPath}\"";
-            await RunFfmpegAsync(fallbackArgs, 0, null, ct);
-        }
+        catch (Exception) when (!ct.IsCancellationRequested) { /* Retry from the beginning below. */ }
+        ct.ThrowIfCancellationRequested();
+        var fallbackArgs = $"-y -hide_banner -loglevel error -i \"{videoPath}\" -vframes 1 -vf \"scale=480:-1\" -q:v 4 \"{thumbPath}\"";
+        await RunFfmpegAsync(fallbackArgs, 0, null, ct);
     }
 
     public async Task<double> ProbeDurationSecondsAsync(string videoPath, CancellationToken ct = default)

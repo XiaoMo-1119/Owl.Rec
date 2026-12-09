@@ -511,7 +511,7 @@ try {
       const place = q('[data-testid=tft-library-placement]');
       const lane = q('.match-stats').getBoundingClientRect(), card = row.getBoundingClientRect(), badge = place?.getBoundingClientRect();
       return { name:q('.match-title span').textContent, game:q('.match-game').textContent.trim(),
-        stats:q('.match-stats').textContent.trim(), rank:place?.textContent, tooltip:place?.title, x:lane.x, width:lane.width,
+        stats:q('.match-stats').textContent.trim(), rank:place?.textContent, tooltip:place?.dataset.libraryTip, x:lane.x, width:lane.width,
         center:badge && badge.y + badge.height / 2 - (card.y + card.height / 2), fits:!badge ||
           (badge.left >= lane.left && badge.right <= lane.right && lane.right <= q('.match-tail').getBoundingClientRect().left && card.right <= innerWidth) };
     }));
@@ -521,7 +521,7 @@ try {
     assert.ok(primary && merged && league, JSON.stringify(placement));
     assert.equal(primary.rank,third);
     assert.equal(merged.rank,sixth,'same-match highlight can read the saved end result from its sibling');
-    assert.equal(primary.tooltip,locale==='en' ? `${third} place`:third);
+    assert.equal(primary.tooltip,locale==='en' ? `${third} place`:undefined);
     assert.ok(!placement.some(row=>row.name==='同場含結局的片段'),'shared match still renders exactly one row');
     assert.ok(placement.filter(row=>row.rank).length===2 && placement.every(row=>row.fits));
     for (const row of [primary,merged]) {
@@ -549,7 +549,7 @@ try {
       const title = q('.match-title span'), size = q('.match-size'), box = rect(row);
       const visible = [...row.querySelectorAll('.match-event,.match-more')].filter(element => rect(element).width > 0);
       return {
-        title:title.textContent, titleTooltip:title.title, titleTruncates:title.scrollWidth > title.clientWidth,
+        title:title.textContent, titleTooltip:title.dataset.libraryTip, titleTruncates:title.scrollWidth > title.clientWidth,
         boxes:Object.fromEntries(['info','stats','details','tail','actions','size'].map(part => [part, coords(q('.match-'+part))])),
         card:coords(row), size:size.textContent.trim(), iconless: !q('[data-testid=tft-library-summary]'),
         rank:q('[data-testid=tft-library-placement]')?.textContent, score:q('.match-score')?.textContent.replace(/\s+/g,''),
@@ -630,11 +630,11 @@ try {
       document.querySelectorAll('[data-testid=tft-library-summary]').length === 2), 'separate optional TFT artwork state');
     const queues = await evaluate(() => [...document.querySelectorAll('.match-row')].map(row => {
       const game = row.querySelector('.match-game'), badge = game.querySelector('[data-testid=tft-library-queue-mode]');
-      const q = badge?.getBoundingClientRect(), name = game.querySelector('span[title]')?.getBoundingClientRect();
+      const q = badge?.getBoundingClientRect(), name = game.querySelector('span[data-tip-clipped]')?.getBoundingClientRect();
       const type = row.querySelector('.match-recording').getBoundingClientRect(), cell = game.getBoundingClientRect();
       const details = row.querySelector('.match-details').getBoundingClientRect();
       return {
-        name:row.querySelector('.match-title span').textContent, label:badge?.textContent, title:badge?.title,
+        name:row.querySelector('.match-title span').textContent, label:badge?.textContent, title:badge?.dataset.libraryTip,
         fit:!q || name.right <= q.left && q.right <= cell.right + 0.5 && q.bottom <= type.top,
         start:details.left, end:details.right, type: row.querySelector('.match-type').textContent,
         age: row.querySelector('time').textContent,
@@ -667,7 +667,7 @@ try {
     await load(false,'&example=withoutHelper&language=zh-TW');
     await eventually(() => evaluate(() => document.querySelectorAll('.match-thumb img').length===5 &&
       [...document.querySelectorAll('.match-thumb img')].every(img=>img.complete && img.naturalWidth>0)), 'all five offline synthetic thumbnails');
-    assert.ok(await evaluate(() => document.querySelector('aside')?.textContent.includes('Owl.Rec') &&
+    assert.ok(await evaluate(() => document.querySelector('aside')?.textContent.includes('RecOwl') &&
       document.querySelector('[data-testid=tft-library-placement]')?.textContent==='第 3 名' &&
       document.querySelectorAll('[data-testid=tft-library-placement]').length===1 &&
       !document.querySelector('[data-testid=tft-library-summary]') && !document.documentElement.dataset.tftRequests &&
@@ -675,7 +675,7 @@ try {
       document.body.innerText.includes('Warhammer 40,000: Darktide') &&
       [...document.querySelectorAll('.match-row')].every(row=>row.getBoundingClientRect().bottom<=innerHeight)));
     const { data } = await cdp('Page.captureScreenshot',{format:'png'});
-    await writeFile(join(screenshots,'Owl.Rec-影片庫-未安裝TFT輔助-示意.png'),Buffer.from(data,'base64'));
+    await writeFile(join(screenshots,'RecOwl-影片庫-未安裝TFT輔助-示意.png'),Buffer.from(data,'base64'));
   }
   console.log('PASS: canonical current and grouped TFT rank in the LoL column, distinct localized ordinal, no rank guessed from custom titles/results/conflicts, narrow and absent Helper, no change in LoL outcome/KDA.');
   console.log('PASS: shared mixed-game column geometry, long/empty/dense evidence, always-visible size below the same three actions, overflow, keyboard activation and trash controls.');

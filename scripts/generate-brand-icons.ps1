@@ -170,7 +170,7 @@ function New-AppTileIconBitmap([int]$size, [System.Drawing.Bitmap]$owlSource, [S
 
     $tilePath = New-RoundedRectPath $inset $inset $rectSize $rectSize $radius
     try {
-        # Diagonal obsidian gradient matching Owl.Rec dark-neon palette
+        # Diagonal obsidian gradient matching RecOwl dark-neon palette
         $bgBrush = [System.Drawing.Drawing2D.LinearGradientBrush]::new(
             [System.Drawing.PointF]::new($inset, $inset),
             [System.Drawing.PointF]::new($inset + $rectSize, $inset + $rectSize),

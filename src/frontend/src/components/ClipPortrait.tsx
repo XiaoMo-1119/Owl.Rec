@@ -32,7 +32,7 @@ export function ClipPortrait({ clip, className, gameIconSize }: ClipPortraitProp
 
   return (
     <span className={`${className} flex items-center justify-center rounded bg-[#0D0F10] border border-white/10 shadow`}
-      title={clip.gameName}>
+      role="img" aria-label={clip.gameName}>
       <GameIcon gameId={clip.gameId} size={gameIconSize} />
     </span>
   );

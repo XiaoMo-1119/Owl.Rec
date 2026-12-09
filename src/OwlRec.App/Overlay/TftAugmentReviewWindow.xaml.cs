@@ -130,7 +130,7 @@ public partial class TftAugmentReviewWindow : Window
         {
             System.Windows.MessageBox.Show(
                 $"無法開啟獨立回顧視窗：{ex.Message}",
-                "Owl.Rec",
+                "RecOwl",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
             Close();

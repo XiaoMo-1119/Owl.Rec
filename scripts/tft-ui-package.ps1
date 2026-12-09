@@ -140,7 +140,7 @@ function Get-TftLegacyPackageSpec {
         fileName = 'OwlRec.Plugin.TftAugments.dll'
         size = 193024
         sha256 = 'C034E585EFA6C72F8EC6214821D3B6D57089B869BD4CD8D6EFB21F8087B05807'
-        downloadUrl = 'https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments/OwlRec.Plugin.TftAugments.dll'
+        downloadUrl = 'https://raw.githubusercontent.com/XiaoMo-1119/RecOwl/updates/plugins/tft-augments/OwlRec.Plugin.TftAugments.dll'
     }
 }
 
@@ -148,7 +148,7 @@ function Write-TftLegacyPackage([string]$Directory) {
     $spec = Get-TftLegacyPackageSpec
     New-Item -ItemType Directory -Force -Path $Directory | Out-Null
     $file = Join-Path $Directory $spec.fileName
-    $pinned = 'https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/ee9c5dc0ffa4dccd44343d981aeaac7ef4f4162c/plugins/tft-augments/OwlRec.Plugin.TftAugments.dll'
+    $pinned = 'https://raw.githubusercontent.com/XiaoMo-1119/RecOwl/ee9c5dc0ffa4dccd44343d981aeaac7ef4f4162c/plugins/tft-augments/OwlRec.Plugin.TftAugments.dll'
     Invoke-WebRequest -UseBasicParsing -Uri $pinned -MaximumRedirection 0 -TimeoutSec 60 -OutFile $file
     if ((Get-Item -LiteralPath $file).Length -ne $spec.size -or
         (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $spec.sha256) {

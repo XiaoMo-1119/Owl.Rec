@@ -1,11 +1,11 @@
 ---
 name: owlrec-release
 description: >-
-  Use this skill when building, verifying, packaging, or publishing a new Owl.Rec release
+  Use this skill when building, verifying, packaging, or publishing a new RecOwl release
   (version bump, Inno Setup installer, delta updates branch, GitHub Release, and CI verification).
 ---
 
-# Owl.Rec Release & Verification Runbook
+# RecOwl Release & Verification Runbook
 
 ## PowerShell Gotchas (Mandatory)
 - Always pass `git -c safe.directory=C:/Antigravity/game_clip_software` on Git commands.
@@ -35,14 +35,10 @@ description: >-
    powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -SkipFfmpegDownload -SkipRestore
    if ($LASTEXITCODE -ne 0) { throw "build-release failed" }
    ```
-   Confirm `dist\releases\Owl.Rec-v<X.Y.Z>-Setup.exe`, `dist\releases\Owl.Rec-v<X.Y.Z>-patch.zip`, and `dist\updates-payload\manifest.json`.
+   Confirm `dist\releases\RecOwl-v<X.Y.Z>-Setup.exe`, `dist\releases\RecOwl-v<X.Y.Z>-patch.zip`, and `dist\updates-payload\manifest.json`.
 
-4. **Final Tests, Delta Branch & GitHub Release**
-   - Re-run `dotnet test tests\OwlRec.Core.Tests\OwlRec.Core.Tests.csproj -c Release --verbosity minimal` (`$LASTEXITCODE -ne 0`).
-   - Run `powershell -ExecutionPolicy Bypass -File scripts\publish-delta-branch.ps1` (`$LASTEXITCODE -ne 0`).
-   - Write bilingual (Traditional Chinese + English) release notes to a scratch markdown file.
-   - Commit `main`, create annotated tag `v<X.Y.Z>`, push `main` and `v<X.Y.Z>`, and run `gh release create` titled `Owl.Rec beta <X.Y.Z>` attaching **both** `-Setup.exe` and `-patch.zip`.
-
-5. **CI & Release Asset Verification**
-   - Watch the triggered `Release Owl.Rec` workflow via `gh run watch <runId> --exit-status`.
-   - Confirm release assets via `gh release view v<X.Y.Z> --json tagName,name,url,assets`.
+4. **Final tests and release**
+   - Recheck the canonical RecOwl remote, main and unused tag. Do not overwrite any tag or other contributor’s commits.
+   - The tag workflow verifies a single Windows build, stages the draft, publishes only `recowl-updates`, then marks the GitHub release public and latest. Do not also run a second publisher manually.
+   - v1.0.0 publishes only the full installer. Future stable versions may attach a patch alongside Setup. Never publish a stable payload to the legacy beta `updates` branch.
+   - Check the public release, uploaded assets, version and SHA-256 in the published manifest.

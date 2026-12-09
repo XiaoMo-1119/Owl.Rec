@@ -78,7 +78,7 @@ export function Sidebar({
       >
         <img
           src="./owlrec-logo.png"
-          alt="Owl.Rec"
+          alt="RecOwl"
           draggable={false}
           onDragStart={(e) => e.preventDefault()}
           className={`${
@@ -88,19 +88,19 @@ export function Sidebar({
         {!collapsed && (
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 pointer-events-none">
-              <span className="text-[17px] font-extrabold tracking-[0.04em] text-white leading-none">Owl.Rec</span>
+              <span className="text-[17px] font-extrabold tracking-[0.04em] text-white leading-none">RecOwl</span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 mt-1">
-              <p className="text-xs font-mono-stats text-[#82DBF7] font-bold">beta {appVersion}</p>
+              <p className="text-xs font-mono-stats text-[#82DBF7] font-bold">v{appVersion}</p>
               {isLocalTestBuild && <span className="text-[10px] font-semibold text-[#FFD47D]">{t('sidebar.localTestBuild')}</span>}
               {updateInfo?.hasUpdate && (
                 <button
                   onClick={() => onSelectTab('settings-system')}
                   className="btn-press inline-flex items-center gap-0.5 px-1.5 py-px rounded bg-[#FFD47D]/20 border border-[#FFD47D]/50 text-[#FFD47D] text-[10px] font-bold cursor-pointer"
-                  title={`beta ${updateInfo.latestVersion}`}
+                  title={`v${updateInfo.latestVersion}`}
                 >
                   <ArrowUpCircle className="w-3 h-3" />
-                  beta {updateInfo.latestVersion}
+                  v{updateInfo.latestVersion}
                 </button>
               )}
             </div>
@@ -115,7 +115,7 @@ export function Sidebar({
           <div className="space-y-1">
             {!collapsed && (
               <p className="px-2.5 text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">
-                OWL.REC CORE
+                RECOWL CORE
               </p>
             )}
             <button

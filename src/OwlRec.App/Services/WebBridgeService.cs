@@ -144,7 +144,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.10.23";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.0.0";
     }
 
     public bool Attach(CoreWebView2 webView)
@@ -394,6 +394,10 @@ public sealed class WebBridgeService
                 var usedBytes = await _orchestrator.Repository.GetTotalStorageBytesAsync();
                 return new { clips, usedStorageBytes = usedBytes };
             }
+
+            case "clips:ensureThumbnail":
+                return await _orchestrator.EnsureLibraryThumbnailAsync(GetString(p, "clipId"),
+                    p.TryGetProperty("unreadable", out var unreadable) && unreadable.ValueKind == JsonValueKind.True);
 
             case "clips:get":
             {
@@ -792,7 +796,7 @@ public sealed class WebBridgeService
                 {
                     var dlg = new Microsoft.Win32.OpenFolderDialog
                     {
-                        Title = "選擇 Owl.Rec 錄影儲存資料夾"
+                        Title = "選擇 RecOwl 錄影儲存資料夾"
                     };
                     return dlg.ShowDialog(_window) == true ? dlg.FolderName : null;
                 });

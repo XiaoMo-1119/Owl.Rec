@@ -14,7 +14,7 @@ internal sealed partial class TftAugmentCatalog(
     HttpClient? moduleHttp = null, string? distributionVersion = null, bool? allowUserCache = null, string? expectedModuleSha256 = null)
 {
     private const string FallbackDataDragonBuild = "16.23.1";
-    private const string DefaultPluginBaseUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments-v2/";
+    private const string DefaultPluginBaseUrl = "https://raw.githubusercontent.com/XiaoMo-1119/RecOwl/recowl-updates/plugins/tft-augments-v2/";
     private const string DefaultPluginFileName = "OwlRec.Plugin.TftAugments.dll";
 
     // The v2 UI is built against a particular base app's hashed module graph.
@@ -22,7 +22,7 @@ internal sealed partial class TftAugmentCatalog(
     private static string? GetRequiredDistributionVersion()
     {
         var app = Assembly.GetEntryAssembly();
-        if (app?.GetName().Name != "OwlRec") return null;
+        if (app?.GetName().Name != "RecOwl") return null;
         var info = app.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
         return info is { Length: > 0 } ? info.Split('+', 2)[0] : app.GetName().Version?.ToString(3);
     }
@@ -111,7 +111,7 @@ internal sealed partial class TftAugmentCatalog(
     private string ChampionIconsDirectory => Path.Combine(PluginDirectory, "champ-icons");
     private string UserCacheRoot => !string.IsNullOrWhiteSpace(userCacheDir)
         ? userCacheDir
-        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OwlRec", "cache", "tft");
+        : Path.Combine(OwlRec.Core.Storage.AppPaths.ResolveDataRoot(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)), "cache", "tft");
     private string CacheIconsDirectory => Path.Combine(UserCacheRoot, "icons");
     private string CacheChampionIconsDirectory => Path.Combine(UserCacheRoot, "champ-icons");
     private string CacheTraitIconsDirectory => Path.Combine(UserCacheRoot, "trait-icons");
