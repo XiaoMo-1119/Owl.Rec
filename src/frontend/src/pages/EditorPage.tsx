@@ -29,6 +29,7 @@ import { api, formatDuration } from '../api/bridge';
 import { EditableNumberValue } from '../components/EditableNumberValue';
 import { GameIcon } from '../components/GameIcon';
 import { SelectDropdown } from '../components/SelectDropdown';
+import { useVideoFullscreenControls } from '../components/useVideoFullscreenControls';
 import { useI18n } from '../i18n';
 import type {
   ClipRecord,
@@ -105,7 +106,6 @@ export function EditorPage({
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [pxPerSec, setPxPerSec] = useState(18);
-  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [exportPreset, setExportPreset] = useState<ExportPresetId>('standard1080');
   const [exporting, setExporting] = useState(false);
@@ -115,7 +115,11 @@ export function EditorPage({
   const [importGameFilter, setImportGameFilter] = useState('all');
 
   const videoRef = useRef<HTMLVideoElement>(null);
-  const playerContainerRef = useRef<HTMLDivElement>(null);
+  // The dashboard has no player. Bind the fullscreen hook again when an
+  // editor workspace mounts (including after closing and reopening it).
+  const [playerElement, setPlayerElement] = useState<HTMLDivElement | null>(null);
+  const playerContainerRef = useMemo(() => ({ current: playerElement }), [playerElement]);
+  const playerControlsRef = useRef<HTMLDivElement>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
   const pendingSeekRef = useRef<{ segId: string; localTime: number; shouldPlay: boolean } | null>(null);
 
@@ -132,12 +136,6 @@ export function EditorPage({
     return () => {
       mounted = false;
     };
-  }, []);
-
-  useEffect(() => {
-    const onFs = () => setIsFullscreen(document.fullscreenElement === playerContainerRef.current);
-    document.addEventListener('fullscreenchange', onFs);
-    return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
 
   const timelineMap = useMemo<MappedSegment[]>(() => {
@@ -297,6 +295,9 @@ export function EditorPage({
   const activeVideoSrc = activeMapped
     ? `${mediaServerBaseUrl}/video/${activeMapped.segment.clipId}`
     : '';
+  const { fullscreen: isFullscreen, controlsHidden } = useVideoFullscreenControls(
+    playerContainerRef, playerControlsRef, videoRef, !playing || !activeVideoSrc, activeVideoSrc,
+  );
 
   useEffect(() => {
     const video = videoRef.current;
@@ -378,12 +379,11 @@ export function EditorPage({
   };
 
   const toggleFullscreen = async () => {
-    if (!playerContainerRef.current) return;
-    if (document.fullscreenElement) {
-      await document.exitFullscreen();
-    } else {
-      await playerContainerRef.current.requestFullscreen();
-    }
+    if (!playerElement) return;
+    try {
+      if (document.fullscreenElement === playerElement) await document.exitFullscreen();
+      else if (!document.fullscreenElement) await playerElement.requestFullscreen();
+    } catch { /* A denied request leaves the editor and its transport intact. */ }
   };
 
   const handleImportSegment = (clip: ClipRecord, startSec = 0, endSec?: number, label?: string) => {
@@ -810,10 +810,11 @@ export function EditorPage({
         </aside>
 
         {/* Center Video Preview Stage */}
-        <section className="flex-1 min-w-0 flex flex-col p-4 gap-3 bg-[#06080F]/45 overflow-hidden">
+        <div ref={setPlayerElement} data-testid="editor-video-player"
+          className={`relative flex-1 min-w-0 flex flex-col overflow-hidden ${isFullscreen ? 'bg-[#04050A]' : 'p-4 gap-3 bg-[#06080F]/45'}`}>
           <div
-            ref={playerContainerRef}
-            className="flex-1 min-h-0 relative rounded-lg bg-[#04050A] border border-white/[0.09] flex items-center justify-center overflow-hidden shadow-2xl"
+            className={`flex-1 min-h-0 relative bg-[#04050A] flex items-center justify-center overflow-hidden ${isFullscreen
+              ? '' : 'rounded-lg border border-white/[0.09] shadow-2xl'}`}
           >
             {activeMapped ? (
               <>
@@ -832,6 +833,7 @@ export function EditorPage({
                   <button
                     type="button"
                     onClick={togglePlay}
+                    title={t('player.play')}
                     className="absolute w-14 h-14 rounded-full bg-gradient-to-br from-[#6366F1] via-[#7C6BF6] to-[#8B5CF6] border border-white/40 flex items-center justify-center text-white shadow-[0_10px_30px_rgba(99,102,241,0.55)] hover:brightness-110 transition-[filter] cursor-pointer"
                   >
                     <Play className="w-6 h-6 fill-white stroke-white ml-0.5" strokeWidth={1.5} />
@@ -847,11 +849,16 @@ export function EditorPage({
           </div>
 
           {/* Transport Bar + Selected Segment Precision Trim */}
-          <div className="shrink-0 dpm-glass rounded-md px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div ref={playerControlsRef} data-testid="editor-video-controls"
+            className={`shrink-0 rounded-md px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 text-xs ${isFullscreen
+              ? `absolute inset-x-3 bottom-3 z-10 mx-auto max-w-3xl video-control-surface transition-opacity duration-200 motion-reduce:transition-none ${controlsHidden
+                ? 'opacity-0 pointer-events-none focus-within:opacity-100 focus-within:pointer-events-auto' : 'opacity-100'}`
+              : 'dpm-glass'}`}>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={togglePlay}
+                title={t(playing ? 'player.pause' : 'player.play')}
                 disabled={timelineMap.length === 0}
                 className="btn-press w-8 h-8 rounded-full bg-gradient-to-br from-[#6366F1] to-[#8B5CF6] text-white flex items-center justify-center disabled:opacity-35 cursor-pointer"
               >
@@ -864,6 +871,7 @@ export function EditorPage({
               <button
                 type="button"
                 onClick={() => seekGlobal(globalTime - 5)}
+                title={t('player.back5s')}
                 className="btn-press p-1.5 rounded hover:bg-white/[0.08] text-[#CDCECF] cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -871,6 +879,7 @@ export function EditorPage({
               <button
                 type="button"
                 onClick={() => seekGlobal(globalTime + 5)}
+                title={t('player.fwd5s')}
                 className="btn-press p-1.5 rounded hover:bg-white/[0.08] text-[#CDCECF] cursor-pointer"
               >
                 <RotateCw className="w-3.5 h-3.5" />
@@ -935,6 +944,7 @@ export function EditorPage({
               <button
                 type="button"
                 onClick={() => setMuted((m) => !m)}
+                title={t(muted ? 'player.unmute' : 'player.mute')}
                 className="btn-press p-1.5 rounded hover:bg-white/[0.08] text-[#CDCECF] cursor-pointer"
               >
                 {muted ? <VolumeX className="w-3.5 h-3.5 text-[#F03A38]" /> : <Volume2 className="w-3.5 h-3.5 text-[#82DBF7]" />}
@@ -970,13 +980,14 @@ export function EditorPage({
               <button
                 type="button"
                 onClick={() => void toggleFullscreen()}
+                title={t(isFullscreen ? 'player.exitFullscreen' : 'player.fullscreen')}
                 className="btn-press p-1.5 rounded hover:bg-white/[0.08] text-[#CDCECF] cursor-pointer"
               >
                 {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-[#FFD47D]" /> : <Maximize2 className="w-3.5 h-3.5" />}
               </button>
             </div>
           </div>
-        </section>
+        </div>
       </div>
 
       {/* Bottom Timeline Track */}
