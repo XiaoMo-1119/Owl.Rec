@@ -1,0 +1,115 @@
+// Run from frontend with Node 22+ and Chromium.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const cwd = fileURLToPath(new URL('../', import.meta.url));
+const delay = ms => new Promise(done => setTimeout(done, ms));
+const chrome = process.env.OWLREC_CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+
+const temporary = resolve(tmpdir());
+const profile = await mkdtemp(join(temporary, 'owl-plugins-browser-'));
+const port = () => new Promise(resolve => {
+  const server = createServer().listen(0, '127.0.0.1', () => {
+    const value = server.address().port;
+    server.close(() => resolve(value));
+  });
+});
+const [vitePort, chromePort] = await Promise.all([port(), port()]);
+const children = [];
+function launch(exe, args) {
+  const child = spawn(exe, args, { cwd, windowsHide: true, stdio: 'ignore' });
+  child.on('error', error => console.error(error));
+  children.push(child);
+}
+async function until(test, label) {
+  for (let i = 0; i < 160; i++) {
+    const value = await test();
+    if (value) return value;
+    await delay(60);
+  }
+  throw new Error(`Timed out: ${label}`);
+}
+
+let socket;
+try {
+  launch(process.execPath, ['node_modules/vite/bin/vite.js', '--host','127.0.0.1', '--port', `${vitePort}`, '--strictPort']);
+  // Restricted CI processes may need an isolated throwaway Chromium profile
+  // without its second sandbox. Only enable explicitly for this localhost test.
+  const sandbox = process.env.OWLREC_CHROME_TEST_NO_SANDBOX === '1' ? ['--no-sandbox'] : [];
+  launch(chrome, ['--headless', '--disable-gpu','--disable-background-networking', '--no-first-run',
+    '--disable-first-run-ui', ...sandbox, `--remote-debugging-port=${chromePort}`, `--user-data-dir=${profile}`, 'about:blank']);
+  const fixture = `http://127.0.0.1:${vitePort}/tests/tft-settings-fixture.html`;
+  await until(async () => { try { return (await fetch(fixture)).ok; } catch {} }, 'Vite fixture');
+  const debugUrl = await until(async () => {
+    try { return (await (await fetch(`http://127.0.0.1:${chromePort}/json/list`)).json()).find(t => t.type === 'page')?.webSocketDebuggerUrl; } catch {}
+  }, 'Chrome DevTools');
+  socket = new WebSocket(debugUrl);
+  await new Promise((resolve,reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  let next = 0;
+  const pending = new Map();
+  socket.onmessage = ({data}) => {
+    const envelope = JSON.parse(data), match = pending.get(envelope.id);
+    if (!match) return;
+    pending.delete(envelope.id);
+    envelope.error ? match.reject(new Error(JSON.stringify(envelope.error))) : match.resolve(envelope.result);
+  };
+  const cdp = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++next;
+    pending.set(id, { resolve, reject });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  const js = async (expression) => {
+    const { result, exceptionDetails } = await cdp('Runtime.evaluate', { expression, returnByValue:true, awaitPromise:true });
+    if (exceptionDetails) throw new Error(result.description ?? exceptionDetails.text);
+    return result.value;
+  };
+
+  const resize = width => cdp('Emulation.setDeviceMetricsOverride', {width,height:820,deviceScaleFactor:1,mobile:false});
+  async function load(page, ready) {
+    const url = 'http://127.0.0.1:' + vitePort + '/tests/' + page;
+    await cdp('Page.navigate', {url});
+    await until(() => js('location.href===' + JSON.stringify(url) + ' && (' + ready + ')'), url);
+  }
+  for (const [language, title, card, general] of [
+    ['zh-TW','插件','聯盟戰棋對局復盤','通用設定'],
+    ['zh-CN','插件','云顶之弈对局复盘','通用设置'],
+    ['en','Plugins','Teamfight Tactics Match Review','General'],
+  ]) {
+    const query = new URLSearchParams({language, plugin:'missing', section:'general', sidebar:''});
+    await resize(1400);
+    await load('tft-settings-fixture.html?' + query, "document.querySelector('aside button[aria-label]') !== null");
+    const order = await js("Array.from(document.querySelectorAll('aside button')).slice(0,5).map(e=>e.textContent.trim())");
+    assert.equal(order[3], title);
+    assert.equal(order[4], general);
+    assert.equal(await js("document.querySelector('aside [role=group][aria-label=ADDONS] .lucide-puzzle') !== null"), true);
+    await js("document.querySelector('aside [role=group] button').click()");
+    await until(() => js('document.querySelector("h1")?.textContent===' + JSON.stringify(title)), 'Plugins heading');
+    assert.equal(await js('document.body.innerText.includes(' + JSON.stringify(card) + ')'), true);
+    assert.equal(await js("document.querySelector('aside [role=group] button').getAttribute('aria-current')"), 'page');
+    assert.equal(await js("document.querySelector('aside .lucide-lock') === null"), true);
+
+    for (const width of [1400, 970, 700, 490, 390]) {
+      await resize(width);
+      await load('tft-library-fixture.html?language=' + language + '&modeTime&age=33m', "document.querySelectorAll('.match-recording').length >= 7");
+      const rows = await js("Array.from(document.querySelectorAll('.match-recording')).map(row=>{const [mode, dot, time]=row.children;const m=mode.getBoundingClientRect(),d=dot.getBoundingClientRect(),t=time.getBoundingClientRect(),r=row.getBoundingClientRect();return {label:mode.textContent.trim(),dot:dot.textContent.trim(),time:time.textContent.trim(),a:d.left-m.right,b:t.left-d.right,overflow:t.right-r.right,w:Math.round(r.width)};})");
+      assert.ok(new Set(rows.map(r=>r.label)).size >= 4);
+      assert.equal(new Set(rows.map(r=>r.w)).size, 1);
+      for (const row of rows) {
+        assert.equal(row.dot, '·');
+        assert.ok(row.time && row.a >= 0 && row.a < 12 && row.b >= 0 && row.b < 12 && row.overflow <= 1, JSON.stringify({language,width,row}));
+      }
+    }
+  }
+  console.log('PASS: Addons navigation and Plugins page in three languages; adjacent mode/dot/time across five widths and all four recording modes.');
+} finally {
+  socket?.close();
+  for (const child of children) child.kill();
+  if (dirname(resolve(profile)) === temporary && resolve(profile).startsWith(join(temporary, 'owl-plugins-browser-'))) {
+    await rm(profile, {recursive:true,force:true,maxRetries:3,retryDelay:100}).catch(()=>{});
+  }
+}

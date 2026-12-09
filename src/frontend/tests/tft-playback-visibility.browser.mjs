@@ -165,6 +165,8 @@ try {
 
   const exportWorkspace = query('clip-inspector');
   const reviewWorkspace = query('tft-review-workspace');
+  const clipInfo = query('tft-playback-clip-info');
+  const replayTimeline = query('tft-replay-timeline');
   const tabs = "document.querySelector('.review-side-nav')";
   const key = async (key, code = key, windowsVirtualKeyCode = 0) => {
     for (const type of ['keyDown','keyUp']) await cdp('Input.dispatchKeyEvent', {type,key,code,windowsVirtualKeyCode});
@@ -196,7 +198,15 @@ try {
       document.activeElement === (${tabs}).lastElementChild && document.querySelector('video') === window.__sidebarMedia`),true);
     assert.equal(await js("document.querySelector('video').currentTime"),initialVideo);
     const panelCards = await geometry('.review-export-page > .review-side-card');
-    assert.ok(panelCards.length >= 2 && panelCards.every(c=>JSON.stringify(c)===JSON.stringify(cards[0])), JSON.stringify(panelCards));
+    // The export sidebar is deliberately export-only. The info card now belongs below the timeline.
+    assert.deepEqual(panelCards, [cards[0]]);
+    assert.ok(await js(`(() => {
+      const info = ${clipInfo}, timeline = ${replayTimeline}, exportPanel = ${exportWorkspace};
+      return !!info && !!timeline && !exportPanel.contains(info) &&
+        info.getBoundingClientRect().top >= timeline.getBoundingClientRect().bottom &&
+        info.querySelectorAll('dl > div').length === 4 && info.textContent.includes('hevc_nvenc') &&
+        !exportPanel.textContent.includes('hevc_nvenc');
+    })()`));
     assert.equal(await js(`(${side}).scrollWidth <= (${side}).clientWidth + 1`),true);
     const sizes = await js(`[...document.querySelectorAll('.review-discord-row button')].map(b=>[b.clientWidth,b.scrollWidth,b.clientHeight])`);
     assert.ok(sizes.every(([a,b,h]) => b<=a+1 && h<=38), JSON.stringify(sizes));
@@ -228,14 +238,14 @@ try {
     assert.equal(await js('document.documentElement.dataset.reviewLoads'),'1');
   }
   await load('missing');
-  assert.equal(await js(`!!(${tabs}) || (${exportWorkspace}).hidden`), false);
+  assert.equal(await js(`!!(${tabs}) || (${exportWorkspace}).hidden || !!(${clipInfo})`), false);
   const missingUrl = `${fixture}?plugin=ready&fileMissing=true&exportProof&language=en`;
   await cdp('Page.navigate', {url:missingUrl});
   await until(() => js(`location.href===${JSON.stringify(missingUrl)} && !!(${tabs})`), 'missing file fixture');
   await js(`(${tabs}).lastElementChild.click(); true`);
   assert.ok(await js(`[...document.querySelectorAll('.review-file-actions button,.review-discord-row button')].length===4 &&
     [...document.querySelectorAll('.review-file-actions button,.review-discord-row button')].every(b=>b.disabled)`));
-  console.log('PASS: review/export tabs, keyboard, four native export requests, history, shared card alignment and ordinary playback at three widths.');
+  console.log('PASS: review/export tabs, keyboard, four native export requests, history, shared card alignment, below-timeline clip facts and ordinary playback at three widths.');
 } finally {
   socket?.close();
   for (const process of children) process.kill();

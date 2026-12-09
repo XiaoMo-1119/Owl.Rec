@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, Loader2, Lock, RefreshCw, ScanSearch } from 'lucide-react';
+import { Download, Loader2, Puzzle, RefreshCw, ScanSearch } from 'lucide-react';
 import { api, bridge } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { TftPluginInstallProgress, TftPluginStatus, TftReviewToolUpdateStatus } from '../types/models';
@@ -144,7 +144,7 @@ export function TftPluginManager({ pluginStatus, onRefreshPluginStatus }: {
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0 space-y-1">
             <h2 className="flex items-center gap-1.5 text-[11px] font-bold tracking-[0.08em] text-[#A6B0F2]">
-              {pluginStatus === 'ready' ? <ScanSearch aria-hidden="true" className="h-4 w-4" /> : <Lock aria-hidden="true" className="h-4 w-4" />}
+              {pluginStatus === 'ready' ? <ScanSearch aria-hidden="true" className="h-4 w-4" /> : <Puzzle aria-hidden="true" className="h-4 w-4" />}
               {t('settings.tft.plugin')}
             </h2>
             <p className="text-[11px] leading-relaxed text-[#CDCECF]" role="status">

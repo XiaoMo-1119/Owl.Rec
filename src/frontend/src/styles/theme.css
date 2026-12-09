@@ -129,12 +129,10 @@
     --match-info-width: 216px;
     --match-stats-width: 88px;
     --match-details-width: 226px;
-    --match-time-width: 66px;
     gap: 14px;
   }
   .match-portrait { width: 46px; height: 46px; flex: none; }
   .match-info { flex: 0 0 var(--match-info-width); width: var(--match-info-width); }
-  .match-recording { grid-template-columns: minmax(0, 1fr) var(--match-time-width); }
   .match-stats { flex: 0 0 var(--match-stats-width); width: var(--match-stats-width); }
   .match-details { flex: 0 0 var(--match-details-width); width: var(--match-details-width); min-width: 0; }
   /* Let the summary measure the entire space between stats and file actions,
@@ -160,7 +158,6 @@
     .match-content {
       --match-info-width: 178px;
       --match-details-width: 146px;
-      --match-time-width: 60px;
       gap: 8px;
       padding-inline: 8px;
     }
@@ -187,7 +184,7 @@
   }
 
   @container (width < 675px) {
-    .match-content { --match-info-width: 144px; --match-details-width: 46px; --match-time-width: 52px; }
+    .match-content { --match-info-width: 144px; --match-details-width: 46px; }
     .match-row .match-size { display: none; }
     .match-events { grid-template-columns: 46px; }
     .match-events:has(.match-event:nth-child(3)) .match-event:nth-child(n+2) { display: none; }
@@ -204,7 +201,6 @@
       --match-info-width: 124px;
       --match-stats-width: 60px;
       --match-details-width: 26px;
-      --match-time-width: 45px;
     }
     .match-events { grid-template-columns: 26px; }
     .match-row .match-event { display: none; }
