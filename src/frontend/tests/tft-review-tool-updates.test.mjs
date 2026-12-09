@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createTftReviewToolUpdates } from '../src/utils/tftReviewToolUpdates.ts';
+import { createTftUpdateNoticeHistory, tftNativeUpdateNotice } from '../src/utils/tftUpdateNoticeHistory.ts';
 
 const status = (state, availableVersion = null) => ({
   state, installedVersion: '2.10.17', availableVersion, hostVersion:'2.10.17',
@@ -166,4 +167,62 @@ test('the active Helper beta version and staged version never overwrite host ide
     state:'restartRequired', installedVersion:'1.0.0-beta', availableVersion:'1.0.0-beta.1',
     hostVersion:'2.10.17', compatibleHostVersion:'2.10.17', installedSource:'signed', independentUpdatesSupported:true,
   });
+});
+
+test('only a different exact-host verified version or confirmed restart is actionable', () => {
+  for (const state of ['upToDate','checking','idle','installing','waitingForIdle','error','hostCompatible','hostUpdateRequired']) {
+    assert.equal(tftNativeUpdateNotice(status(state,'1.0.0-beta'),'ready'),null);
+  }
+  const candidate = status('available','1.0.0-beta');
+  assert.equal(tftNativeUpdateNotice({...candidate,installedSource:'signed',installedVersion:candidate.availableVersion},'ready'),null);
+  assert.equal(tftNativeUpdateNotice({...candidate,availableVersion:candidate.installedVersion},'ready').kind,'available',
+    'the host-pinned label is not the independently signed Helper version');
+  assert.equal(tftNativeUpdateNotice({...candidate,compatibleHostVersion:'2.10.18'},'ready'),null);
+  assert.equal(tftNativeUpdateNotice({...candidate,availableVersion:'<bad>'},'ready'),null);
+  assert.equal(tftNativeUpdateNotice({...candidate,independentUpdatesSupported:false},'ready'),null);
+  assert.equal(tftNativeUpdateNotice(candidate,'missing'),null);
+  assert.equal(tftNativeUpdateNotice(candidate,'updateRequired'),null);
+  assert.equal(tftNativeUpdateNotice(status('restartTftRequired'),'missing'),null);
+  assert.equal(tftNativeUpdateNotice({state:'restartTftRequired'},'ready'),null);
+  assert.equal(tftNativeUpdateNotice(candidate,'ready').kind,'available');
+  assert.equal(tftNativeUpdateNotice(status('restartRequired','1.0.0-beta'),'ready').kind,'restartOwl');
+  assert.equal(tftNativeUpdateNotice(status('restartTftRequired'),'updateRequired').kind,'restartTft');
+});
+
+test('notice receipts persist by native version and transition, separately from signed data revisions', () => {
+  let saved;
+  const getStorage = () => ({ getItem:() => saved, setItem:(_key,value) => { saved = value; } });
+  const getKey = (state, version) => tftNativeUpdateNotice(status(state,version),'ready').key;
+  const first = createTftUpdateNoticeHistory(getStorage);
+  assert.equal(first.claimNative(getKey('available','1.0.0-beta')),true);
+  const reloaded = createTftUpdateNoticeHistory(getStorage);
+  assert.equal(reloaded.claimNative(getKey('available','1.0.0-beta')),false);
+  assert.equal(reloaded.claimNative(getKey('restartRequired','1.0.0-beta')),true);
+  assert.equal(reloaded.claimNative(getKey('restartRequired','1.0.0-beta')),false);
+  assert.equal(reloaded.claimNative(getKey('available','1.0.0-beta.1')),true);
+  assert.equal(reloaded.claimNative(getKey('restartTftRequired')),true);
+  const r2 = { setNumber:19, gamePatch:'19.1', revision:2 };
+  assert.deepEqual(reloaded.claimData({...r2, clipId:'discarded'}), r2);
+  const later = createTftUpdateNoticeHistory(getStorage);
+  assert.equal(later.claimData(r2),null);
+  assert.equal(later.claimData({...r2,revision:1}),null);
+  assert.equal(later.claimNative(getKey('restartTftRequired')),false);
+  assert.deepEqual(later.claimData({...r2,revision:3}),{...r2,revision:3});
+  assert.deepEqual(later.claimData({...r2,gamePatch:'19.2',revision:1}),{...r2,gamePatch:'19.2',revision:1});
+  assert.equal(saved.includes('discarded'),false,'only a bounded patch and revision are stored');
+});
+
+test('invalid or unavailable storage does not produce a receipt from fabricated update data', () => {
+  let reads = 0;
+  const memory = createTftUpdateNoticeHistory(() => {
+    reads++;
+    return { getItem:() => '{bad', setItem:() => { throw new Error('storage denied'); } };
+  });
+  assert.equal(reads,0,'absent Helper needs no receipt read');
+  assert.equal(memory.claimData({ setNumber:19, gamePatch:'latest', revision:1 }),null);
+  assert.equal(memory.claimNative('available:file:///private:1.0.0'),false);
+  assert.equal(reads,0,'invalid inputs never touch storage');
+  const key = tftNativeUpdateNotice(status('available','1.0.0-beta'),'ready').key;
+  assert.equal(memory.claimNative(key),true);
+  assert.equal(memory.claimNative(key),false,'a denied persistence write does not reset the in-memory receipt');
 });

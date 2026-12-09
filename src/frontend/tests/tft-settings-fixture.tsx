@@ -25,7 +25,7 @@ const updatePayload = () => ({
   // may show it only after the independent UI readiness event.
   installedVersion: installed ? activeHelper ?? params.get('reportedVersion') ?? hostVersion : null,
   availableVersion: ['available', 'installing', 'restartRequired', 'hostUpdateRequired'].includes(updateState)
-    ? activeHelper ? '1.0.0-beta.1' : '1.0.0-beta' : null,
+    ? params.get('candidate') ?? (activeHelper ? '1.0.0-beta.1' : '1.0.0-beta') : null,
   hostVersion,
   compatibleHostVersion: updateState === 'hostUpdateRequired' || params.has('wrongHost') ? '2.10.19' : hostVersion,
   installedSource: activeHelper ? 'signed' : 'hostPinned',
