@@ -50,13 +50,13 @@ internal static partial class TftShopReviewer
     {
         private readonly MutableShopFrame _shop;
         private readonly OcrEngine _engine;
-        private readonly IReadOnlyList<TftChampionInfo> _catalog;
+        private readonly TftShopChampionMatcher _catalog;
         private readonly (int Slot, InlineLabelEvidence Evidence)[] _missing;
         private readonly double _end;
         private int _samples;
 
         internal InlineShopReread(MutableShopFrame shop, int[] missing, OcrEngine engine,
-            IReadOnlyList<TftChampionInfo> catalog, byte[] anchor, double end)
+            TftShopChampionMatcher catalog, byte[] anchor, double end)
         {
             _shop = shop;
             _engine = engine;
@@ -84,7 +84,7 @@ internal static partial class TftShopReviewer
                 {
                     var text = await budget.ReadAsync(token => OcrSlotNameAsync(crop, slot, _engine, token), ct);
                     if (text is not null)
-                        evidence.Observe(_samples, MatchRecoveryChampion(text, _catalog));
+                        evidence.Observe(_samples, _catalog.MatchRecovery(TftShopChampionMatcher.Parse(text)));
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or System.Runtime.InteropServices.ExternalException)
                 {

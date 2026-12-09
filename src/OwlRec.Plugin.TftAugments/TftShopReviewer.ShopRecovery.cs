@@ -58,7 +58,7 @@ internal static partial class TftShopReviewer
         string ffmpegPath,
         List<MutableShopFrame> baseline,
         (string Locale, OcrEngine Engine)[] engines,
-        Dictionary<string, TftChampionInfo[]> championsByLocale,
+        TftShopChampionCatalogs catalogs,
         CancellationToken ct)
     {
         var boundaries = (clip.Metadata?.TftShopActionHints ?? [])
@@ -83,7 +83,7 @@ internal static partial class TftShopReviewer
             var shop = shops[i];
             if (shop.InitialOccupancy is not { } original ||
                 shop.ShopLocale is not { } locale ||
-                !championsByLocale.TryGetValue(locale, out var catalog))
+                catalogs.Find(locale) is not { } matcher)
                 continue;
 
             // A missing card known to have disappeared is not promoted to a
@@ -113,7 +113,7 @@ internal static partial class TftShopReviewer
                         foreach (var s in missing)
                         {
                             var text = await OcrSlotNameAsync(bytes, s, engine, token);
-                            evidence[s].Observe(number, MatchRecoveryChampion(text, catalog));
+                            evidence[s].Observe(number, matcher.MatchRecovery(TftShopChampionMatcher.Parse(text)));
                         }
                     }, timeout.Token);
 
@@ -244,27 +244,8 @@ internal static partial class TftShopReviewer
         }
     }
 
-    internal static TftChampionInfo? MatchRecoveryChampion(string text, IReadOnlyList<TftChampionInfo> catalog)
-    {
-        var cleaned = text.Trim();
-        var cost = 0;
-        var suffix = TrailingCostRegex.Match(cleaned);
-        if (suffix.Success && int.TryParse(suffix.Groups[1].Value, out cost))
-            cleaned = cleaned[..suffix.Index].Trim();
-
-        var normalized = TftAugmentText.Normalize(cleaned);
-        if (normalized.Length == 0) return null;
-
-        TftChampionInfo? match = null;
-        foreach (var champ in catalog)
-        {
-            if ((cost != 0 && cost != champ.Cost) || TftAugmentText.Normalize(champ.Name) != normalized)
-                continue;
-            if (match is not null && match.Id != champ.Id) return null;
-            match = champ;
-        }
-        return match;
-    }
+    internal static TftChampionInfo? MatchRecoveryChampion(string text, IReadOnlyList<TftChampionInfo> catalog) =>
+        new TftShopChampionMatcher(catalog).MatchRecovery(TftShopChampionMatcher.Parse(text));
 
     internal sealed class RecoverySlotEvidence
     {

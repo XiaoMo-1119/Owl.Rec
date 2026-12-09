@@ -76,10 +76,6 @@ internal static partial class TftShopReviewer
         @"(\d{1,3})\s*/\s*(\d{1,3})",
         RegexOptions.CultureInvariant);
 
-    private static readonly Regex TrailingCostRegex = new(
-        @"([1-5])\s*$",
-        RegexOptions.CultureInvariant);
-
     private static readonly Regex StarEventRegex = new(
         @"^(二星升級|三星升級)(?:\s*[·•:\-：]\s*(.+))?$",
         RegexOptions.CultureInvariant);
@@ -161,24 +157,21 @@ internal static partial class TftShopReviewer
             return BuildAnalysis([]);
         }
 
-        var championsByLocale = champions
-            .GroupBy(c => c.Locale, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.OrdinalIgnoreCase);
+        var catalogs = new TftShopChampionCatalogs(champions);
 
         var baseline = await ScanVideoShopAsync(
             clip.FilePath,
             clip.DurationSeconds,
             ffmpegPath,
             engines,
-            championsByLocale,
-            champions,
+            catalogs,
             onPercent,
             ct,
             collectLuck,
             ShopRereadBoundaries(clip, includeTriggers: true),
             priceProbe);
         ct.ThrowIfCancellationRequested();
-        await RecoverShopSlotsAsync(clip, ffmpegPath, baseline, engines, championsByLocale, ct);
+        await RecoverShopSlotsAsync(clip, ffmpegPath, baseline, engines, catalogs, ct);
 
         return BuildAnalysis(FinalizeFrames(baseline));
     }
@@ -216,8 +209,7 @@ internal static partial class TftShopReviewer
         double durationSeconds,
         string ffmpegPath,
         (string Locale, OcrEngine Engine)[] engines,
-        Dictionary<string, TftChampionInfo[]> championsByLocale,
-        IReadOnlyList<TftChampionInfo> allChampions,
+        TftShopChampionCatalogs catalogs,
         Action<int>? onPercent,
         CancellationToken ct,
         bool collectLuck,
@@ -486,9 +478,7 @@ internal static partial class TftShopReviewer
 
                 foreach (var (locale, eng) in candidateEngines)
                 {
-                    var catalog = championsByLocale.TryGetValue(locale, out var locChamps)
-                        ? locChamps
-                        : allChampions;
+                    var catalog = catalogs.ForBaseline(locale);
                     if (catalog.Count == 0) continue;
 
                     var attemptSlots = new ObservedSlot?[5];
@@ -497,10 +487,11 @@ internal static partial class TftShopReviewer
                     {
                         if (!occupied[s]) continue;
                         var text = await OcrSlotNameAsync(buffer, s, eng, ct);
-                        var (champ, parsedCost) = MatchChampion(text, catalog);
+                        var label = TftShopChampionMatcher.Parse(text);
+                        var (champ, parsedCost) = catalog.Match(label);
                         if (champ is not null)
                         {
-                            var exact = collectLuck ? MatchRecoveryChampion(text, catalog) : null;
+                            var exact = collectLuck ? catalog.MatchRecovery(label) : null;
                             attemptSlots[s] = new ObservedSlot(
                                 s + 1,
                                 champ.Name,
@@ -613,7 +604,7 @@ internal static partial class TftShopReviewer
                 reread?.Complete();
                 reread = null;
                 if (matchedCount < occupiedCount && shopLocale is { } readLocale &&
-                    championsByLocale.TryGetValue(readLocale, out var readCatalog))
+                    catalogs.Find(readLocale) is { } readCatalog)
                 {
                     var end = InlineRereadEnd(offsetSeconds, durationSeconds, rereadBoundaries);
                     var missingSlots = StillMissingDisplaySlots(nextFrame).ToArray();
@@ -914,77 +905,10 @@ internal static partial class TftShopReviewer
     }
 
     internal static (TftChampionInfo? Champion, int ParsedCost) MatchChampion(
-        string ocrText,
-        IReadOnlyList<TftChampionInfo> catalog)
-    {
-        if (string.IsNullOrWhiteSpace(ocrText) || catalog.Count == 0)
-        {
-            return (null, 0);
-        }
-
-        var parsedCost = 0;
-        var cleaned = ocrText.Trim();
-        var costMatch = TrailingCostRegex.Match(cleaned);
-        if (costMatch.Success && int.TryParse(costMatch.Groups[1].Value, out var c))
-        {
-            parsedCost = c;
-            cleaned = cleaned[..costMatch.Index].Trim();
-        }
-
-        var norm = TftAugmentText.Normalize(cleaned);
-        if (norm.Length == 0)
-        {
-            return (null, parsedCost);
-        }
-
-        TftChampionInfo? exactFallback = null;
-        foreach (var champ in catalog)
-        {
-            var cn = TftAugmentText.Normalize(champ.Name);
-            if (cn == norm)
-            {
-                if (parsedCost == 0 || champ.Cost == parsedCost) return (champ, parsedCost);
-                exactFallback ??= champ;
-            }
-        }
-        if (exactFallback is not null) return (exactFallback, parsedCost);
-
-        TftChampionInfo? best = null;
-        var bestScore = 0.0;
-        foreach (var champ in catalog)
-        {
-            var cn = TftAugmentText.Normalize(champ.Name);
-            if (cn.Length == 0) continue;
-
-            double score;
-            if (norm.Contains(cn, StringComparison.Ordinal) || cn.Contains(norm, StringComparison.Ordinal))
-            {
-                var shorter = Math.Min(norm.Length, cn.Length);
-                var longer = Math.Max(norm.Length, cn.Length);
-                if (shorter < 2 && longer > 2) continue;
-                score = 0.72 + 0.25 * ((double)shorter / longer);
-            }
-            else
-            {
-                var dist = Levenshtein(norm, cn);
-                var maxLen = Math.Max(norm.Length, cn.Length);
-                score = 1.0 - (double)dist / maxLen;
-            }
-
-            if (parsedCost > 0 && champ.Cost == parsedCost)
-            {
-                score += 0.06;
-            }
-
-            if (score > bestScore)
-            {
-                bestScore = score;
-                best = champ;
-            }
-        }
-
-        return bestScore >= 0.62 ? (best, parsedCost) : (null, parsedCost);
-    }
+        string ocrText, IReadOnlyList<TftChampionInfo> catalog) =>
+        string.IsNullOrWhiteSpace(ocrText) || catalog.Count == 0
+            ? (null, 0)
+            : new TftShopChampionMatcher(catalog).Match(TftShopChampionMatcher.Parse(ocrText));
 
     internal static IReadOnlyList<TftShopRound> BuildShopRounds(
         IReadOnlyList<ObservedShopFrame> frames,
@@ -1525,32 +1449,5 @@ internal static partial class TftShopReviewer
             return "en_US";
         }
         return null;
-    }
-
-    private static int Levenshtein(string a, string b)
-    {
-        var n = a.Length;
-        var m = b.Length;
-        if (n == 0) return m;
-        if (m == 0) return n;
-
-        var prev = new int[m + 1];
-        var curr = new int[m + 1];
-        for (var j = 0; j <= m; j++) prev[j] = j;
-
-        for (var i = 1; i <= n; i++)
-        {
-            curr[0] = i;
-            for (var j = 1; j <= m; j++)
-            {
-                var cost = a[i - 1] == b[j - 1] ? 0 : 1;
-                curr[j] = Math.Min(
-                    Math.Min(curr[j - 1] + 1, prev[j] + 1),
-                    prev[j - 1] + cost);
-            }
-            (prev, curr) = (curr, prev);
-        }
-
-        return prev[m];
     }
 }
