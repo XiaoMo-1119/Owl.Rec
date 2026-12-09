@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hasNearbyRecordedAugmentOffer, mapTftReplayEvents } from '../src/utils/matchTimeline.ts';
 import { buildTftAugmentReplayEvents, buildTftShopReplayEvents } from '../src/components/tftAugmentReplayEvents.ts';
-import { packTftEventCenters, tftEventGap, tftEventHitSize } from '../src/components/tftDirectEventLayout.ts';
+import { activeTftEventIndex, packTftEventCenters, tftEventGap, tftEventHitSize } from '../src/components/tftDirectEventLayout.ts';
 
 const slice = (gameStart, gameEnd, videoStart, videoEnd, playbackStart) => ({
   gameStart, gameEnd, videoStart, videoEnd, playbackStart, playbackEnd: playbackStart + videoEnd - videoStart,
@@ -95,4 +95,13 @@ test('shop evidence uses real frames and owned star upgrades, not roll/XP totals
   assert.deepEqual(mapTftReplayEvents(recorded, current).map(({event,sourceOffset})=>[event.offsetSeconds,sourceOffset]),
     [[6.5,8.5], [7.5,9.5], [10.75,12.75], [13.5,15.5]]);
   assert.ok(current.every(m=>!('gameTimeSeconds' in m) && !('timestampUtc' in m)));
+});
+
+test('only one icon can follow playback and the clicked icon wins in a same-frame cluster', () => {
+  const times = [3, 3, 3.03, 11];
+  assert.equal(activeTftEventIndex(times, 3), 0);
+  assert.equal(activeTftEventIndex(times, 3, 1), 1);
+  assert.equal(activeTftEventIndex(times, 3.03), 2);
+  assert.equal(activeTftEventIndex(times, 11, 1), 3);
+  assert.equal(activeTftEventIndex(times, 8, 1), -1);
 });

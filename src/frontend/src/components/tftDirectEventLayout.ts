@@ -33,3 +33,15 @@ export function packTftEventCenters(times: readonly number[], width: number, dur
   }
   return centers;
 }
+
+/** One event at the current frame, preferring the clicked icon when events share a frame. */
+export function activeTftEventIndex(times: readonly number[], currentTime: number, preferredIndex = -1): number {
+  const frameWindow = 0.055;
+  if (Math.abs(times[preferredIndex] - currentTime) < frameWindow) return preferredIndex;
+  let index = -1, nearest = frameWindow;
+  for (let i = 0; i < times.length; i++) {
+    const distance = Math.abs(times[i] - currentTime);
+    if (distance < nearest) { index = i; nearest = distance; }
+  }
+  return index;
+}

@@ -22,10 +22,11 @@ type Gesture = {
 
 const touchSlop = 6;
 
-export function TftReplayScrubber({ markers, duration, currentTime, disabled, control }: {
+export function TftReplayScrubber({ markers, duration, currentTime, activeEventId, disabled, control }: {
   markers: readonly PositionedTftReplayMarker[];
   duration: number;
   currentTime: number;
+  activeEventId?: string;
   disabled: boolean;
   control: TftReplayScrubControl;
 }) {
@@ -137,8 +138,9 @@ export function TftReplayScrubber({ markers, duration, currentTime, disabled, co
       seek.current(Math.min(total, Math.max(0, next)));
     }}>
     <div aria-hidden="true" className="tft-compact-scrub__track">
-      {markers.map(({ event, time }) => <i key={event.id} style={{ left: percent(time) }} />)}
+      {markers.map(({ event, time }) => <i key={event.id} data-active-event-tick={event.id === activeEventId ? 'true' : undefined}
+        style={{ left: percent(time) }} />)}
     </div>
-    <span aria-hidden="true" className="tft-compact-scrub__thumb" />
+    <span aria-hidden="true" className="tft-compact-scrub__playhead" />
   </div>;
 }

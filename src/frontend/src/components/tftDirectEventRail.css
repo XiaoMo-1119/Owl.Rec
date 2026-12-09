@@ -9,20 +9,16 @@
   user-select: none;
 }
 
-.tft-compact-scrub__track,
-.tft-compact-scrub__thumb {
+.tft-compact-scrub__track {
   position: absolute;
   inset-block-start: 50%;
-  pointer-events: none;
-}
-
-.tft-compact-scrub__track {
   inset-inline: 0;
-  block-size: 6px;
+  block-size: 3px;
   translate: 0 -50%;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: 2px;
   background: #35445c;
+  pointer-events: none;
 }
 
 .tft-compact-scrub__track::before {
@@ -31,31 +27,44 @@
   inset-block: 0;
   inset-inline-start: 0;
   inline-size: var(--tft-scrub-progress);
-  background: linear-gradient(90deg, #9ba1ef, #82c7e4);
+  background: #6377a3;
 }
 
 .tft-compact-scrub__track i {
   position: absolute;
   inset-block-end: 0;
   inline-size: 1px;
-  block-size: 3px;
+  block-size: 2px;
   background: #e2ecff;
   opacity: .48;
 }
 
-.tft-compact-scrub__thumb {
-  left: var(--tft-scrub-progress);
-  translate: -50% -50%;
-  inline-size: 10px;
-  block-size: 10px;
-  border-radius: 50%;
-  border: 1px solid #142035;
-  background: #e9efff;
+.tft-compact-scrub__playhead {
+  position: absolute;
+  z-index: 1;
+  left: clamp(1px, var(--tft-scrub-progress), calc(100% - 1px));
+  inset-block: 3px 0;
+  inline-size: 2px;
+  translate: -50% 0;
+  color: #9ddffc;
+  background: currentColor;
+  pointer-events: none;
 }
 
-.tft-compact-scrub:not([aria-disabled]):is(:hover,:active,:focus-visible) .tft-compact-scrub__thumb {
-  inline-size: 12px;
-  block-size: 12px;
+.tft-compact-scrub__playhead::before {
+  content: "";
+  position: absolute;
+  background: currentColor;
+  inset-block-start: 0;
+  left: 50%;
+  translate: -50% 0;
+  inline-size: 8px;
+  block-size: 2px;
+  border-radius: 1px;
+}
+
+.tft-compact-scrub:not([aria-disabled]):is(:hover,:active,:focus-visible) .tft-compact-scrub__playhead {
+  color: #ecf8ff;
 }
 
 .tft-compact-scrub:focus-visible { outline: 1px solid #82dbf7; outline-offset: 1px; }
@@ -80,6 +89,7 @@
 }
 
 .tft-event-rail__button {
+  position: relative;
   display: grid;
   place-items: center;
   flex: 0 0 var(--tft-event-hit);
@@ -109,8 +119,29 @@
 
 .tft-event-rail__button:not(:disabled):hover .tft-event-rail__icon { border-color: currentColor; }
 .tft-event-rail__button[data-near-playhead='true'] .tft-event-rail__icon {
-  border-color: #a9b8ed;
+  border-color: #9ddffc;
   background: #283650;
+}
+
+/* The ruler is to scale, but packed/scrolling icons are not. Track the
+   active event in its own rail instead of extending the ruler through it. */
+.tft-event-rail__button[data-near-playhead='true']::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: calc(50% - 1px);
+  inline-size: 2px;
+  block-size: 5px;
+  background: #9ddffc;
+  pointer-events: none;
+}
+
+.tft-compact-scrub__track i[data-active-event-tick='true'] {
+  inline-size: 2px;
+  block-size: 100%;
+  translate: -50% 0;
+  background: #9ddffc;
+  opacity: 1;
 }
 
 .tft-event-tooltip {

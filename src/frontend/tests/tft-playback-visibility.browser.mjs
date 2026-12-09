@@ -445,6 +445,16 @@ try {
     assert.match(await js(`(${eventLabel})(${seekStage})`), /Video 00:10 · Match 02:30 · Source file 00:12$/);
     assert.equal(await noPickers(), true);
     await until(() => iconGeometry(false), 'all ordinary markers fit as 18px icons with honest, separate 28px targets');
+    const line = `(${scrubber}).querySelector('.tft-compact-scrub__playhead')`;
+    const lineGeometry = () => js(`(() => {
+      const line=${line}, r=line.getBoundingClientRect(), style=getComputedStyle(line);
+      return { x:r.left+r.width/2, y:r.top+r.height/2, width:r.width, height:r.height,
+        pointerEvents:style.pointerEvents, guide:getComputedStyle(line,'::after').height };
+    })()`);
+    const originalLine = await lineGeometry();
+    assert.ok(originalLine.width <= 3 && originalLine.height >= 14 && originalLine.guide === 'auto',
+      'a narrow vertical playhead stays inside the ruler; no misleading extension into the icon row');
+    assert.equal(originalLine.pointerEvents,'none','the playhead guide does not eat event clicks');
     if (width === 1420) {
       const rect = await scrubGeometry();
       const at = seconds => scrubPoint(rect,seconds/15);
@@ -456,6 +466,13 @@ try {
         window.fixtureScrubFrames.push(e.currentTarget.currentTime)); true`);
       await mouseDown(at(3.2));
       await sought(3.2,'mouse down starts a seek before passing the cut',.08);
+      await mouseUp(at(3.2));
+      await until(async () => Math.abs((await lineGeometry()).x-at(3.2).x)<1.5,
+        'visible playhead tracks the actual replay position');
+      const grip = await lineGeometry();
+      assert.equal(await js(`document.elementFromPoint(${grip.x},${grip.y}) === ${scrubber}`),true,
+        'the visible upright line is in the slider hit area');
+      await mouseDown({x:grip.x,y:grip.y});
       await mouseMove(at(4.6));
       await sought(4.6,'mouse moves still update the paused preview in the first slice',.08);
       await mouseMove(at(5.4));
@@ -660,6 +677,25 @@ try {
   await resetScroll(0);
   await seekId('dense-bookmark-41');
   await sought(11.55, 'a far-offscreen dense icon can be revealed and clicked directly');
+  const denseButton = selector('data-event-jump','dense-bookmark-41');
+  await until(() => js(`(${denseButton}).getAttribute('aria-current')==='time'`), 'clicked dense event remains marked after seek');
+  const aligned = () => js(`(() => {
+    const icon=${denseButton}, ir=icon.getBoundingClientRect(), marker=getComputedStyle(icon,'::before');
+    const track=(${scrubber}).querySelector('.tft-compact-scrub__track'), tr=track.getBoundingClientRect();
+    const tick=track.querySelector('[data-active-event-tick=true]'), t=tick.getBoundingClientRect();
+    return { iconX:ir.left+ir.width/2, markX:ir.left+parseFloat(marker.left)+parseFloat(marker.width)/2,
+      tickX:t.left+t.width/2, expectedX:tr.left+tr.width*(9.55/15),
+      selected: document.querySelectorAll('[data-near-playhead=true]').length };
+  })()`);
+  const initialAlignment=await aligned();
+  assert.ok(Math.abs(initialAlignment.iconX-initialAlignment.markX)<1,'the event cue is centered on the clicked icon');
+  assert.ok(Math.abs(initialAlignment.tickX-initialAlignment.expectedX)<1,'the ruler tick stays at the true playback timestamp');
+  assert.equal(initialAlignment.selected,1,'neighboring dense icons do not all look selected');
+  const prevRailOffset=(await scrollState()).left;
+  await resetScroll(Math.max(0,prevRailOffset-36));
+  const scrolledAlignment=await aligned();
+  assert.ok(Math.abs(scrolledAlignment.iconX-scrolledAlignment.markX)<1,'the cue scrolls horizontally with its icon');
+  assert.equal(scrolledAlignment.tickX,initialAlignment.tickX,'scrolling the icon row never moves the actual playback tick');
   await key('End','End',35);
   assert.equal(await js('document.activeElement.dataset.eventJump'), 'last-augment');
   await key('Enter','Enter',13);

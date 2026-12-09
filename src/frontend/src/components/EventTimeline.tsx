@@ -8,6 +8,7 @@ import { matchEventTime, segmentAt, type MatchSegment, type MatchTimeline } from
 import type { ReplayMarker } from './tftAugmentReplayEvents';
 import { EventIcon, getEventVisual, leagueMultikillCount } from './EventIcon';
 import { TftDirectEventRail } from './TftDirectEventRail';
+import { activeTftEventIndex } from './tftDirectEventLayout';
 import { TftReplayScrubber, type TftReplayScrubControl } from './TftReplayScrubber';
 
 interface EventTimelineProps {
@@ -83,6 +84,7 @@ export function EventTimeline({
   const { t, language } = useI18n();
   const trackRef = useRef<HTMLDivElement>(null);
   const [trackWidth, setTrackWidth] = useState(0);
+  const [selectedCompactEvent, setSelectedCompactEvent] = useState<{ identity?: string; id: string } | null>(null);
   const [hoveredEvent, setHoveredEvent] = useState<ReplayMarker | null>(null);
   const [instantTooltip, setInstantTooltip] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
@@ -297,8 +299,13 @@ export function EventTimeline({
   if (compact && !trimEnabled) {
     const hasSegments = showChapterShortcuts && chapters.length > 1;
     const control = 'inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-[#CBD3E2] hover:bg-white/[0.08] hover:text-white focus-visible:outline focus-visible:outline-[#82DBF7] cursor-pointer';
+    const preferredIndex = selectedCompactEvent && selectedCompactEvent.identity === compactScrub?.identity
+      ? compactMarkers.findIndex(({ event }) => event.id === selectedCompactEvent.id) : -1;
+    const eventIndex = seekDisabled ? -1 : activeTftEventIndex(compactMarkers.map(({ time }) => time), currentTime, preferredIndex);
+    const activeEventId = compactMarkers[eventIndex]?.event.id;
     const selectEvent = ({ event, time }: typeof markers[number]) => {
       if (seekDisabled) return;
+      setSelectedCompactEvent({ identity: compactScrub?.identity, id: event.id });
       if (onSelectCompactEvent) onSelectCompactEvent(event);
       else seekTimeline(time);
     };
@@ -308,8 +315,8 @@ export function EventTimeline({
         {/* Match the player's horizontal inset: frame and overlay borders + inset + padding. */}
         <div ref={trackRef} className="mx-[calc(2px+0.375rem+0.5rem)]">
           {compactScrub && <TftReplayScrubber key={compactScrub.identity} control={compactScrub}
-            markers={compactMarkers} duration={timelineTotal} currentTime={currentTime} disabled={seekDisabled} />}
-          <TftDirectEventRail markers={compactMarkers} width={trackWidth} duration={timelineTotal} currentTime={currentTime}
+            markers={compactMarkers} duration={timelineTotal} currentTime={currentTime} activeEventId={activeEventId} disabled={seekDisabled} />}
+          <TftDirectEventRail markers={compactMarkers} width={trackWidth} duration={timelineTotal} activeEventId={activeEventId}
             gameId={gameId} disabled={seekDisabled} onSelect={selectEvent} />
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 sm:px-3">

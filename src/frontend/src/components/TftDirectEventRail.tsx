@@ -90,11 +90,11 @@ function TftEventTooltip({ id, anchor, layoutPosition, name, clocks, onEnter, on
   </div>, document.body);
 }
 
-export function TftDirectEventRail({ markers, width, duration, currentTime, disabled, gameId, onSelect }: {
+export function TftDirectEventRail({ markers, width, duration, activeEventId, disabled, gameId, onSelect }: {
   markers: readonly PositionedTftReplayMarker[];
   width: number;
   duration: number;
-  currentTime: number;
+  activeEventId?: string;
   disabled: boolean;
   gameId?: string;
   onSelect: (marker: PositionedTftReplayMarker) => void;
@@ -204,12 +204,13 @@ export function TftDirectEventRail({ markers, width, duration, currentTime, disa
       }}>
       {items.map((item, index) => {
         const { marker, name, clocks, Icon, tone, kind } = item;
-        const { event, time } = marker;
+        const { event } = marker;
         const open = active === item;
         return <button key={event.id} type="button" aria-label={t('clip.eventJump', { name })}
           aria-describedby={open ? tooltipId : undefined} aria-description={open ? undefined : clockDescription(clocks)}
           disabled={disabled} data-event-jump={event.id} data-event-kind={kind}
-          data-near-playhead={Math.abs(currentTime - time) < 0.055 ? 'true' : undefined}
+          aria-current={activeEventId === event.id ? 'time' : undefined}
+          data-near-playhead={activeEventId === event.id ? 'true' : undefined}
           style={centers ? { left: centers[index] } : undefined}
           className="tft-event-rail__button" onClick={() => onSelect(marker)}
           onPointerEnter={e => {
