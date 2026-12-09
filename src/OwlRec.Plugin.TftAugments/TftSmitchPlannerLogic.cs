@@ -6,7 +6,11 @@ namespace OwlRec.Plugin.TftAugments;
 
 internal enum TftPlanImportError { None, Invalid, WrongSet, UnknownUnit, AmbiguousUnit }
 internal sealed record TftPlanUnit(string Key, string English, string Chinese, int Cost, int Slots, bool Locked, int[] Traits);
-internal sealed record TftPlanTrait(string English, string Chinese, int MinUnits);
+internal sealed record TftPlanTrait(string English, string Chinese, int MinUnits)
+{
+    // Presentation uses the bundled catalog key to resolve the exact official icon.
+    internal string Key { get; init; } = "";
+}
 internal sealed record TftPlanTraitChange(TftPlanTrait Trait, int? BeforeCount, int AfterCount, bool SharedBySwaps)
 {
     internal bool ActiveOnBoth => BeforeCount >= Trait.MinUnits && AfterCount >= Trait.MinUnits;
@@ -22,6 +26,8 @@ internal enum TftPlanOutcome { AlreadyQualifies, Solved, NoSolution, Incomplete,
 internal sealed record TftPlanSearch(TftPlanOption[] Options, bool BudgetReached, bool RemovedTarget)
 {
     internal bool Unsupported { get; init; }
+    internal TftPlanOption[] VerifiedSlotAlternatives { get; init; } = [];
+    internal TftPlanOption[] DisplayOptions => VerifiedSlotAlternatives.Length == 0 ? Options : [..Options, ..VerifiedSlotAlternatives];
     internal TftPlanOutcome Outcome => Unsupported ? TftPlanOutcome.Unsupported :
         BudgetReached ? TftPlanOutcome.Incomplete :
         Options.Length == 0 ? TftPlanOutcome.NoSolution :
@@ -51,7 +57,7 @@ internal sealed record TftPlanCatalog(TftPlanUnit[] Units, TftPlanTrait[] Traits
             var min = t.GetProperty("breakpoints").EnumerateArray().Select(n => n.GetInt32()).FirstOrDefault();
             if (min <= 0 || min > 9) continue;
             keys.Add(key, traits.Count);
-            traits.Add(new(Required(t, "en"), Required(t, "zh"), min));
+            traits.Add(new(Required(t, "en"), Required(t, "zh"), min) { Key = key });
         }
         var units = new Dictionary<string, TftPlanUnit>(StringComparer.Ordinal);
         foreach (var c in data.GetProperty("champions").EnumerateArray())

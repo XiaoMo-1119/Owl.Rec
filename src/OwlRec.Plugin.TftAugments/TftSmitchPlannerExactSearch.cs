@@ -111,7 +111,59 @@ internal sealed class TftSmitchPlannerExactSearch
                         VisitRemovals(0, removed, added, 0);
         }
         _ct.ThrowIfCancellationRequested();
-        return new(_best.Select(Build).ToArray(), _incomplete, _removedTarget);
+        var ranked = _best.Select(Build).ToArray();
+        return new(ranked, _incomplete, _removedTarget)
+        {
+            VerifiedSlotAlternatives = !_incomplete && ranked.Length > 0 && ranked[0].ChangeCount == 1
+                ? FindSingleSlotAlternatives(ranked) : []
+        };
+    }
+
+    private TftPlanOption[] FindSingleSlotAlternatives(TftPlanOption[] ranked)
+    {
+        // At most three fixed boards × the bounded local roster. Keep Rank(), the
+        // exact minimum proof, and the ranked three distinct from display choices.
+        var found = new List<(Match Match, TftPlanOption Option)>();
+        var shown = _best.Select(best => (best.RemovedMask, best.Added.First)).ToHashSet();
+        for (var anchorIndex = 0; anchorIndex < ranked.Length; anchorIndex++)
+        {
+            var anchor = _best[anchorIndex];
+            if (anchor.Added.First < 0 || anchor.Added.Second >= 0) continue;
+            if (Enumerable.Range(0, anchorIndex).Any(index =>
+                _best[index].RemovedMask == anchor.RemovedMask && _best[index].Active == anchor.Active &&
+                TftSmitchPlannerDisplayGroups.SameUnlockPurpose(ranked[index], ranked[anchorIndex]))) continue;
+            var removed = anchor.RemovedMask == 0 ? null : _original[BitOperations.TrailingZeroCount((uint)anchor.RemovedMask)];
+            if (removed is not null) Apply(removed, -1);
+            try
+            {
+                var free = _level - _slots;
+                if (free < 1 || _smeech != 0 || _sona != 0 || _akali > 1) continue;
+                ulong active = 0, needOne = 0;
+                for (var i = 0; i < _counts.Length; i++)
+                {
+                    var deficit = _catalog.Traits[i].MinUnits - _counts[i];
+                    if (deficit <= 0) active |= 1UL << i;
+                    else if (deficit == 1) needOne |= 1UL << i;
+                }
+                for (var i = 0; i < _stock.Length; i++)
+                {
+                    _ct.ThrowIfCancellationRequested();
+                    var unit = _stock[i];
+                    if (shown.Contains((anchor.RemovedMask, i)) || unit.Slots > free || _akali + (IsAkali(unit) ? 1 : 0) > 1) continue;
+                    var final = active | (needOne & _stockTraits[i]);
+                    if (final != anchor.Active || BitOperations.PopCount(final) < _required) continue;
+                    var match = new Match(anchor.RemovedMask,
+                        new Additions(First: -1, Second: -1, Third: -1, Fourth: -1).Append(i, _stockTraits[i], unit), final);
+                    var option = Build(match);
+                    if (!TftSmitchPlannerDisplayGroups.SameUnlockPurpose(ranked[anchorIndex], option)) continue;
+                    shown.Add((anchor.RemovedMask, i));
+                    found.Add((match, option));
+                }
+            }
+            finally { if (removed is not null) Apply(removed, 1); }
+        }
+        found.Sort((a, b) => Compare(a.Match, b.Match));
+        return found.Select(candidate => candidate.Option).ToArray();
     }
 
     private void VisitRemovals(int start, int left, int addCount, int removedMask)
