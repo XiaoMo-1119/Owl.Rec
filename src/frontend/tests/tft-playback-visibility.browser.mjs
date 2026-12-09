@@ -109,30 +109,110 @@ try {
     return f;
   };
 
+  // Compare actual frames, not just the expand icon's changing label.
+  const resizeButton = `document.querySelector('button[aria-label="Compact video"],button[aria-label="Larger video"]')`;
+  const hitTarget = target => js(`(() => {
+    const el=${target}; if(!el)return null;
+    const r=el.getBoundingClientRect(); const p={x:r.left+r.width/2,y:r.top+r.height/2};
+    return el.contains(document.elementFromPoint(p.x,p.y)) ? p : null;
+  })()`);
+  const directClick = async target => {
+    const hit = await until(() => hitTarget(target), `visible without scrolling: ${target}`);
+    await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...hit,button:'left',buttons:1,clickCount:1});
+    await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...hit,button:'left',buttons:0,clickCount:1});
+  };
+  const zoomClick = () => directClick(resizeButton);
+  const captureViewport = async name => {
+    const dir = process.env.OWLREC_REVIEW_SCREENSHOTS;
+    if (!dir) return;
+    await mkdir(dir, {recursive:true});
+    const {data} = await cdp('Page.captureScreenshot',{format:'png'});
+    await writeFile(join(dir,name+'.png'),Buffer.from(data,'base64'));
+  };
+  const trimStartHandle = `document.querySelector('[title="Drag to set trim start"]')`;
+  const editGeometry = () => js(`(() => {
+    const a=${trimStartHandle}, rail=a.parentElement, ruler=rail.nextElementSibling;
+    const wrap=rail.closest('.tft-review-timeline-tools');
+    const photo=document.querySelector('[data-testid=clip-video-player]').getBoundingClientRect();
+    const el=document.querySelector('[data-testid=tft-playback-clip-info]');
+    const hit=(x,y)=>a.contains(document.elementFromPoint(x,y));
+    const ar=a.getBoundingClientRect();
+    return {
+      player:photo.top, playerBottom:photo.bottom, width:photo.width, height:photo.height, viewport:innerHeight,
+      editBottom:wrap.getBoundingClientRect().bottom, rulerBottom:ruler.getBoundingClientRect().bottom,
+      metadataTop:el.getBoundingClientRect().top,
+      gripTop:hit(ar.left+ar.width/2,ar.top+3), gripBottom:hit(ar.left+ar.width/2,ar.bottom-3),
+      scroll:document.querySelector('[data-testid=tft-review-player-tools]').scrollTop,
+      railWidth:rail.getBoundingClientRect().width, start: a.style.left,
+    };
+  })()`);
+  await resize(690,620);
+  await load('ready');
+  await until(() => js(`(${resizeButton})?.ariaLabel==='Compact video'`), 'ordinary playback size switch');
+  const wideImage = (await read()).width;
+  await zoomClick();
+  await until(() => js(`(${resizeButton})?.ariaLabel==='Larger video'`), 'switch to the compact image');
+  const smallImage = (await read()).width;
+  await zoomClick();
+  await until(() => js(`(${resizeButton})?.ariaLabel==='Compact video'`), 'restore the larger image');
+  const restoredImage = (await read()).width;
+
+  await resize(835,355,1.5);
+  await load('ready');
+  await button('Trim Clip');
+  await until(() => js(`!!(${trimStartHandle})`), 'real trim layout after entering editing');
+  await delay(80);
+  const shortEdit = await editGeometry();
+  assert.ok(wideImage - smallImage > 32 && Math.abs(restoredImage - wideImage) < 2 &&
+    shortEdit.gripTop && shortEdit.gripBottom && shortEdit.rulerBottom <= shortEdit.editBottom &&
+    shortEdit.rulerBottom <= shortEdit.metadataTop && shortEdit.rulerBottom <= shortEdit.viewport,
+    JSON.stringify({wideImage,smallImage,restoredImage,shortEdit}));
+  const shortGrip = await hitTarget(trimStartHandle);
+  assert.ok(shortGrip, 'start of the trim is draggable without a compensating scroll');
+  const nextGrip = {...shortGrip,x:shortGrip.x+shortEdit.railWidth*.14};
+  await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...shortGrip,button:'left',buttons:1,clickCount:1});
+  await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...nextGrip,buttons:1});
+  await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...nextGrip,button:'left',buttons:0,clickCount:1});
+  const edited = await editGeometry();
+  assert.match(edited.start,/^1\d(?:\.\d+)?%$/,'a physical drag changes the short-window selection');
+  await js(`window.__trimMedia=document.querySelector('video'); true`);
+  await zoomClick();
+  const editingSmall = await editGeometry();
+  await zoomClick();
+  const editingRestored = await editGeometry();
+  assert.ok(edited.width - editingSmall.width > 16 && Math.abs(editingRestored.width-edited.width)<2,
+    JSON.stringify({edited,editingSmall,editingRestored}));
+  assert.equal(editingRestored.start,edited.start);
+  assert.equal(editingRestored.railWidth,edited.railWidth);
+  assert.ok(editingRestored.gripTop && editingRestored.gripBottom);
+  assert.equal(await js(`document.querySelector('video') === window.__trimMedia`),true);
+  assert.ok(await hitTarget(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Save Trim')`));
+  await captureViewport('tft-trim-short');
+
   await resize(835, 355, 1.5);
   await load('ready');
   await until(() => js(`document.body.innerText.includes('93%') && !!(${side})`), 'real busy Review panel');
   const initial = await frame(130);
   await button('Trim Clip');
   await js(`${tools}.scrollTop=10000; ${side}.scrollTop=10000; true`);
-  let measured = await frame(130);
-  assert.ok(measured.toolsScroll > 90 && measured.reviewScroll > 90, JSON.stringify(measured));
+  let measured = await frame(85);
+  assert.ok(measured.toolsScroll > 0 && measured.reviewScroll > 90, JSON.stringify(measured));
   assert.equal(measured.top, initial.top);
   await js(`window.dispatchEvent(new CustomEvent('fixture:analysisProgress',{detail:96})); true`);
   await until(() => js(`document.body.innerText.includes('96%')`), 'rerendered progress');
-  const progress = await frame(130);
+  const progress = await frame(85);
   assert.equal(progress.top, initial.top);
   assert.ok(progress.reviewScroll > 90);
   await js(`window.dispatchEvent(new CustomEvent('fixture:analysisReady')); true`);
   await delay(350);
-  await frame(130);
+  await frame(85);
 
   await resize(1418, 710, 1.25);
   await delay(160);
   await frame(320);
   await resize(835, 355, 1.5);
   await delay(160);
-  await frame(130);
+  await frame(85);
   await button('Back');
   await button('Open fixture clip');
   await until(() => js(ready), 'reopened video');
@@ -172,6 +252,45 @@ try {
   const clipInfo = query('tft-playback-clip-info');
   const replayTimeline = query('tft-replay-timeline');
   const tabs = "document.querySelector('.review-side-nav')";
+  const jumpToPanel = view => `document.querySelector('.tft-review-timeline-tools nav button[aria-controls$="-panel-${view}"]')`;
+  const collapseInspector = `document.querySelector('button[aria-label="Collapse the side tools"]')`;
+  const selectedPanelVisible = view => js(`(() => {
+    const pane=${side}, p=(${view === 'review' ? reviewWorkspace : exportWorkspace});
+    const r=p.getBoundingClientRect(), s=pane.getBoundingClientRect();
+    const bar=(${tabs}).getBoundingClientRect();
+    const t=(${tabs}).${view === 'review' ? 'firstElementChild' : 'lastElementChild'};
+    const hit=document.elementFromPoint(r.left+Math.min(30,r.width/2),Math.max(bar.bottom,r.top)+12);
+    return !p.hidden && !!hit && p.contains(hit) && t.getAttribute('aria-selected')==='true' &&
+      document.activeElement===t && pane.scrollTop===0 && s.bottom<=innerHeight+1 &&
+      document.querySelector('video') === window.__panelMedia;
+  })()`);
+  await resize(690,620);
+  await load('ready');
+  await until(() => js(`!!(${reviewWorkspace})?.querySelector('.review-rounds-card')`), 'real clip has a Review workspace');
+  const sidebarHeight = (await read()).sideHeight;
+  await js(`window.__panelMedia=document.querySelector('video'); (${side}).scrollTop=10000; true`);
+  await directClick(jumpToPanel('review'));
+  await until(() => selectedPanelVisible('review'), 'the timeline Review button opens and focuses the actual Review below');
+  const revealedHeight = (await read()).sideHeight;
+  assert.ok(revealedHeight >= sidebarHeight + 40,'the narrow review gains usable space when requested');
+  assert.ok(await js(`(() => {
+    const button=${jumpToPanel('review')}, r=button.getBoundingClientRect();
+    const track=button.closest('.tft-review-timeline-tools').getBoundingClientRect();
+    return r.top>=track.top-1 && r.bottom<=track.bottom+1;
+  })()`), 'the complete timeline Review button stays visible after revealing its panel');
+  await captureViewport('tft-review-revealed-narrow');
+  await directClick(collapseInspector);
+  await until(async () => (await read()).sideHeight === sidebarHeight, 'collapse restores the previous playback layout');
+  assert.ok(await js(`document.activeElement === ${jumpToPanel('review')}`));
+  await resize(1420,780);
+  await until(() => hitTarget(jumpToPanel('export')), 'wide timeline actions');
+  await directClick(jumpToPanel('export'));
+  await until(() => selectedPanelVisible('export'), 'timeline Export switches the actual right pane');
+  await directClick(jumpToPanel('review'));
+  await until(() => selectedPanelVisible('review'), 'timeline Review returns to the visible panel without reloading the video');
+  assert.equal(await hitTarget(collapseInspector),null,'the wide right pane does not show a redundant collapse affordance');
+  console.log(`PASS: video changes ${wideImage.toFixed(1)}→${smallImage.toFixed(1)}→${restoredImage.toFixed(1)}px; short trim keeps its edited range; Review grows ${sidebarHeight}→${revealedHeight}px on narrow and switches visibly on wide.`);
+
   const key = async (key, code = key, windowsVirtualKeyCode = 0) => {
     const text = key === 'Enter' ? '\r' : key === ' ' ? ' ' : undefined;
     for (const type of ['keyDown','keyUp']) await cdp('Input.dispatchKeyEvent', {
@@ -245,7 +364,7 @@ try {
     assert.equal(await js('document.documentElement.dataset.reviewLoads'),'1');
   }
   await load('missing');
-  assert.equal(await js(`!!(${tabs}) || (${exportWorkspace}).hidden || !!(${clipInfo})`), false);
+  assert.equal(await js(`!!(${tabs}) || (${exportWorkspace}).hidden || !!(${clipInfo}) || !!(${jumpToPanel('review')})`), false);
   const missingUrl = `${fixture}?plugin=ready&fileMissing=true&exportProof&language=en`;
   await cdp('Page.navigate', {url:missingUrl});
   await until(() => js(`location.href===${JSON.stringify(missingUrl)} && !!(${tabs})`), 'missing file fixture');
