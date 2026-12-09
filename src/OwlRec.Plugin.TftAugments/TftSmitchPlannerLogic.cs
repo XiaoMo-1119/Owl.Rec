@@ -8,7 +8,15 @@ internal enum TftPlanImportError { None, Invalid, WrongSet, UnknownUnit, Ambiguo
 internal sealed record TftPlanUnit(string Key, string English, string Chinese, int Cost, int Slots, bool Locked, int[] Traits);
 internal sealed record TftPlanTrait(string English, string Chinese, int MinUnits);
 internal sealed record TftPlanOption(TftPlanUnit[] Units, TftPlanUnit[] Added, TftPlanUnit[] Removed, TftPlanTrait[] Traits);
-internal sealed record TftPlanSearch(TftPlanOption[] Options, bool BudgetReached, bool RemovedTarget);
+internal enum TftPlanOutcome { AlreadyQualifies, Solved, NoSolution, Incomplete, Unsupported }
+internal sealed record TftPlanSearch(TftPlanOption[] Options, bool BudgetReached, bool RemovedTarget)
+{
+    internal bool Unsupported { get; init; }
+    internal TftPlanOutcome Outcome => Unsupported ? TftPlanOutcome.Unsupported :
+        BudgetReached ? TftPlanOutcome.Incomplete :
+        Options.Length == 0 ? TftPlanOutcome.NoSolution :
+        Options[0] is { Added.Length: 0, Removed.Length: 0 } ? TftPlanOutcome.AlreadyQualifies : TftPlanOutcome.Solved;
+}
 internal sealed record TftPlanCatalog(TftPlanUnit[] Units, TftPlanTrait[] Traits, Dictionary<int, TftPlanUnit[]> Codes)
 {
     internal static TftPlanCatalog Read(string json)
@@ -127,92 +135,6 @@ internal static partial class TftSmitchPlannerLogic
     }
 
     internal static TftPlanSearch Find(TftPlanCatalog catalog, IReadOnlyList<TftPlanUnit> imported, CancellationToken ct,
-        int budget = 400_000, int required = RequiredTraits, int level = Level, int maxChanges = MaxChanges)
-    {
-        ct.ThrowIfCancellationRequested();
-        // A solver cannot assume the unit it is trying to unlock is already fieldable.
-        var original = imported.Where(u => u.Key != "Smeech").ToArray();
-        var originalKeys = original.Select(u => u.Key).ToHashSet(StringComparer.Ordinal);
-        var options = new List<TftPlanOption>(3);
-        var seenSolutions = new HashSet<string>(StringComparer.Ordinal);
-        var stock = catalog.Units.Where(u => !u.Locked && u.Key is not ("Smeech" or "Sona") && !originalKeys.Contains(u.Key) &&
-            u.Cost is >= 1 and <= 7 && u.Slots is >= 1 and <= 2 && u.Traits.Length > 0)
-            .OrderBy(u => u.Cost).ThenBy(u => u.Key, StringComparer.Ordinal).ToArray();
-        var counts = new int[catalog.Traits.Length];
-        var removals = new List<TftPlanUnit>(3);
-        var additions = new List<TftPlanUnit>(3);
-        var slots = 0;
-        foreach (var unit in original) Apply(unit, 1);
-        var limited = false;
-        for (var changes = 0; changes <= maxChanges && options.Count == 0 && !limited; changes++)
-        {
-            // One exchange = 1 change; a pure addition/removal also counts as 1 change.
-            for (var remove = 0; remove <= changes && !limited; remove++)
-                for (var add = 0; add <= changes && !limited; add++)
-                    if (Math.Max(remove, add) == changes && remove <= original.Length)
-                        PickRemoval(0, remove, add);
-        }
-        return new(options.ToArray(), limited, original.Length != imported.Count);
-
-        bool Continue()
-        {
-            if (budget-- <= 0) { limited = true; return false; }
-            if ((budget & 511) == 0) ct.ThrowIfCancellationRequested();
-            return true;
-        }
-        void PickRemoval(int start, int left, int additionsLeft)
-        {
-            if (!Continue()) return;
-            if (left == 0) { PickAddition(0, additionsLeft); return; }
-            for (var i = start; i <= original.Length - left && !limited; i++)
-            {
-                var u = original[i];
-                removals.Add(u); Apply(u, -1);
-                PickRemoval(i + 1, left - 1, additionsLeft);
-                Apply(u, 1); removals.RemoveAt(removals.Count - 1);
-            }
-        }
-        void PickAddition(int start, int left)
-        {
-            if (slots + left > level || !Continue()) return;
-            if (left == 0)
-            {
-                var activeCount = 0;
-                for (var i = 0; i < counts.Length; i++)
-                    if (counts[i] >= catalog.Traits[i].MinUnits) activeCount++;
-                if (activeCount < required) return;
-                var active = catalog.Traits.Where((trait, i) => counts[i] >= trait.MinUnits).ToArray();
-                var team = original.Except(removals).Concat(additions).ToArray();
-                // The two skins represent the same champion choice; do not suggest an unverifiable dual-Akali board.
-                if (team.Any(u => u.Key == "Sona") || team.Count(u => u.Key is "AkaliKDA" or "AkaliTrueDamage") > 1) return;
-                var key = string.Join(',', team.Select(u => u.Key).Order(StringComparer.Ordinal));
-                if (!seenSolutions.Add(key)) return;
-                options.Add(new(team, additions.ToArray(), removals.ToArray(), active.ToArray()));
-                options.Sort((a, b) =>
-                {
-                    var price = a.Added.Sum(u => u.Cost).CompareTo(b.Added.Sum(u => u.Cost));
-                    if (price != 0) return price;
-                    var moreTraits = b.Traits.Length.CompareTo(a.Traits.Length);
-                    return moreTraits != 0 ? moreTraits :
-                        string.CompareOrdinal(string.Join(',', a.Units.Select(u => u.Key)), string.Join(',', b.Units.Select(u => u.Key)));
-                });
-                if (options.Count > 3) options.RemoveAt(3);
-                return;
-            }
-            for (var i = start; i <= stock.Length - left && !limited; i++)
-            {
-                var u = stock[i];
-                if (slots + u.Slots > level) continue;
-                additions.Add(u); Apply(u, 1);
-                PickAddition(i + 1, left - 1);
-                Apply(u, -1); additions.RemoveAt(additions.Count - 1);
-            }
-        }
-        void Apply(TftPlanUnit u, int delta)
-        {
-            // Balance slots separately from traits; even an omitted conditional trait still occupies the board.
-            slots += u.Slots * delta;
-            foreach (var i in u.Traits) counts[i] += delta;
-        }
-    }
+        int? budget = null, int required = RequiredTraits, int level = Level, int maxChanges = MaxChanges) =>
+        TftSmitchPlannerExactSearch.Run(catalog, imported, ct, budget, required, level, maxChanges);
 }

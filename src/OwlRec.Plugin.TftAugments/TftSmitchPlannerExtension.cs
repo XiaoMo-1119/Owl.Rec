@@ -116,7 +116,8 @@ public static class TftSmitchPlannerExtension
                     var live = _liveCalculation = new CancellationTokenSource();
                     _ = CalculateLocalAsync(input, livePermission, lang, _liveRequest, live.Token);
                 }
-                else Display(selection.State, selection.State == "recall" ? _savedPlan : null);
+                else Display(selection.State == "recall" && _savedPlan?.Outcome == TftPlanOutcome.AlreadyQualifies ? "already" : selection.State,
+                    selection.State == "recall" ? _savedPlan : null);
                 return;
             }
             var state = readClipboard is null ? (_savedPlan is null ? "prepare" : "recall")
@@ -198,7 +199,7 @@ public static class TftSmitchPlannerExtension
                 _savedOption = 0;
                 ClipboardSession.Prepared(input.Codes);
             }
-            Present(lang, plan.Options.Length > 0 ? "readyLocal" : plan.BudgetReached ? "budget" : "none", plan);
+            Present(lang, ResultState(plan, live: true), plan);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception)
@@ -256,7 +257,7 @@ public static class TftSmitchPlannerExtension
                 ClipboardSession.Prepared(codes);
                 WarmPortraits(canPrepare);
             }
-            Present(lang, plan.Options.Length > 0 ? "ready" : plan.BudgetReached ? "budget" : "none", plan);
+            Present(lang, ResultState(plan, live: false), plan);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception)
@@ -278,6 +279,15 @@ public static class TftSmitchPlannerExtension
         TftSmitchPlannerBundledRules.At(DateTimeOffset.UtcNow) is { } catalog
             ? TftSmitchPlannerLogic.Resolve(ids, catalog).Error
             : TftSmitchPlannerClipboardSession.ValidatePinnedSet19(ids);
+
+    internal static string ResultState(TftPlanSearch plan, bool live) => plan.Outcome switch
+    {
+        TftPlanOutcome.AlreadyQualifies => "already",
+        TftPlanOutcome.Solved => live ? "readyLocal" : "ready",
+        TftPlanOutcome.NoSolution => "none",
+        TftPlanOutcome.Incomplete => "budget",
+        _ => "invalidFacts",
+    };
 
     private static void Present(int lang, string state, TftPlanSearch? plan) =>
         _window?.Populate(lang, state, plan, ReferenceEquals(plan, _savedPlan) ? _savedOption : 0, key => Text(key, lang),
@@ -333,10 +343,12 @@ public static class TftSmitchPlannerExtension
         ["working"] = ["正在建立賽前方案…", "正在建立赛前方案…", "Preparing the pre-match plan…"],
         ["catalog"] = ["無法完成本機計算。請再試一次。", "无法完成本机计算。请再试一次。", "Could not finish the local calculation. Try again."],
         ["ready"] = ["賽前方案已準備。先列出更動較少、購買費用較低的方案。", "赛前方案已准备。先列出改动较少、购买费用较低的方案。", "Pre-match plan ready. Fewest changes first, then lowest purchase cost."],
-        ["none"] = ["在最多三次更動內，找不到能驗證的方案；不代表這套一定不能解鎖。", "在最多三次更动内，找不到能验证的方案；不代表这套一定不能解锁。", "No verified solution within three edits. This does not prove there is no solution."],
-        ["budget"] = ["搜尋達到上限，尚未找到可驗證的方案。", "搜索达到上限，尚未找到可验证的方案。", "Search limit reached before a verified option was found."],
+        ["already"] = ["這套陣容已達解鎖條件，不用換牌。", "这套阵容已达解锁条件，不用换牌。", "This lineup already meets the unlock conditions. No changes needed."],
+        ["none"] = ["在下列條件下，換 0～3 張牌無解。", "在下列条件下，换 0～3 张牌无解。", "No solution within 0–3 champion changes under the conditions below."],
+        ["invalidFacts"] = ["棋子或羈絆資料不受支援，無法驗證這套陣容。", "棋子或羁绊数据不受支持，无法验证这套阵容。", "This lineup cannot be verified with the supported champion and trait data."],
+        ["budget"] = ["搜尋未完成，還不能判定有沒有解。", "搜索未完成，还不能判定有没有解。", "Search incomplete. A no-solution result has not been verified."],
         ["partial"] = ["已找到方案，但未完整搜尋所有同等更動，不能保證最便宜。", "已找到方案，但未完整搜索同等更动，不能保证最便宜。", "A verified option was found, but the search could not confirm it is the cheapest."],
-        ["omit"] = ["尚未解鎖的斯米奇不列入計算。", "尚未解锁的斯米奇不计入计算。", "Smeech is excluded before being unlocked."],
+        ["omit"] = ["解鎖前不能上斯米奇，所以會把他算作這次要換下的一張牌。", "解锁前不能上斯米奇，因此会把他算作这次要换下的一张牌。", "Smeech cannot be fielded before unlocking, so removing him counts toward the edit limit."],
         ["assumptions"] = ["S19 19.1｜9 級上陣同時啟動 9 個非獨有羈絆，戰鬥結束後解鎖。每位棋子按一星計，不假設轉職或合作選項；保留輸入的限定棋子，需已解鎖。", "S19 19.1｜9 级上阵同时激活 9 个非独有羁绊，战斗结束后解锁。每位棋子按一星计，不假设转职或合作选项；保留输入的限定棋子，需已解锁。", "Set 19 patch 19.1: field 9 active non-unique traits in combat at level 9; unlocks after combat. Assumes one star per champion, no emblems or collaboration choices; locked champions in the code must already be unlocked."],
         ["add"] = ["加上", "加上", "Add"], ["remove"] = ["換下", "换下", "Remove"],
         ["noChange"] = ["不用換棋", "无需换棋", "No roster changes"],
