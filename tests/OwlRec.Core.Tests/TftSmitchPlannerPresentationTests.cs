@@ -2,6 +2,7 @@ using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using OwlRec.Plugin.TftAugments;
@@ -95,7 +96,8 @@ public sealed class TftSmitchPlannerPresentationTests
             Assert.Equal(stacked, benchBox.Y > fieldBox.Y + 10);
             Assert.Contains(descendants.OfType<TextBlock>(), t => t.Text == "路西恩");
             Assert.Contains(descendants.OfType<TextBlock>(), t => t.Text == "吶兒");
-            Assert.Contains(descendants.OfType<TextBlock>(), t => t.Text.Contains("目標 9 個", StringComparison.Ordinal));
+            Assert.Contains(descendants.OfType<TextBlock>(), t =>
+                AutomationProperties.GetName(t).Contains("目標 9 個", StringComparison.Ordinal));
             var logo = Assert.Single(descendants.OfType<Image>(), image => image.Name == "OwlRecMark");
             Assert.True(Assert.IsAssignableFrom<BitmapSource>(logo.Source).PixelWidth > 0);
             Assert.False(logo.Focusable);
@@ -159,6 +161,78 @@ public sealed class TftSmitchPlannerPresentationTests
             finally { view.Close(); }
         });
     }
+
+    [Theory]
+    [InlineData(0, "zh-TW")]
+    [InlineData(1, "zh-CN")]
+    [InlineData(2, "en-US")]
+    public void InterfaceTypographyUsesLocalLanguageAndSeparatesLabelsFromNumericStats(int language, string languageTag)
+    {
+        OnSta(() =>
+        {
+            var installed = Fonts.SystemFontFamilies.SelectMany(family => family.FamilyNames.Values.Append(family.Source))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var view = new TftSmitchPlannerWindow(new TftSmitchPlannerPortraits("unused", "unused"), () => false);
+            try
+            {
+                string Localize(string key) => TftSmitchPlannerExtension.Text(key, language);
+                var unit = new TftPlanUnit("Ashe", "Ashe", "艾希", 2, 1, false, []);
+                var traits = Enumerable.Range(1, 9).Select(i => new TftPlanTrait($"Trait {i}", $"羈絆 {i}", 1)).ToArray();
+                var option = new TftPlanOption([unit], [unit], [], traits);
+                view.Populate(language, "ready", new TftPlanSearch([option, option], false, false), 0, Localize, null);
+                var root = (FrameworkElement)view.Content;
+                var height = (int)view.MeasurePopupHeight(340, 800);
+                Layout(root, 340, height);
+                var elements = Descendants(root).ToArray();
+                var title = elements.OfType<TextBlock>().Single(text => text.Text == Localize("title"));
+                var expectedGoal = string.Format(Localize("goal"), 9, 9);
+                var metric = elements.OfType<TextBlock>().Single(text => AutomationProperties.GetName(text) == expectedGoal);
+                var choices = elements.OfType<RadioButton>().OrderBy(button => (string)button.Content).ToArray();
+
+                Assert.Equal(languageTag, title.Language.IetfLanguageTag, ignoreCase: true);
+                Assert.Equal(FontWeights.SemiBold, title.FontWeight);
+                Assert.Equal(FontWeights.SemiBold, choices[0].FontWeight);
+                Assert.Equal(FontWeights.Medium, choices[1].FontWeight);
+                Assert.All(choices, choice => Assert.Equal(title.FontFamily.Source, choice.FontFamily.Source));
+                Assert.Equal(expectedGoal, string.Concat(metric.Inlines.OfType<Run>().Select(run => run.Text)));
+                var numeric = metric.Inlines.OfType<Run>().Where(run => run.Text == "9").ToArray();
+                Assert.Equal(2, numeric.Length);
+                Assert.All(numeric, run =>
+                {
+                    Assert.Equal(FontWeights.Bold, run.FontWeight);
+                    Assert.Equal(FontNumeralAlignment.Tabular, Typography.GetNumeralAlignment(run));
+                    if (installed.Contains("JetBrains Mono")) Assert.StartsWith("JetBrains Mono", run.FontFamily.Source);
+                    else if (installed.Contains("Consolas")) Assert.StartsWith("Consolas", run.FontFamily.Source);
+                });
+                Assert.All(metric.Inlines.OfType<Run>().Except(numeric), run =>
+                    Assert.Equal(title.FontFamily.Source, run.FontFamily.Source));
+
+                if (language == 0 && installed.Contains("Noto Sans TC"))
+                {
+                    Assert.Contains("Noto Sans TC", title.FontFamily.Source);
+                    var bitmap = new RenderTargetBitmap(340, height, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(root);
+                    Assert.Contains(Glyphs(VisualTreeHelper.GetDrawing(title)), run =>
+                        run.GlyphTypeface.FamilyNames.Values.Any(name => name.StartsWith("Noto Sans TC", StringComparison.OrdinalIgnoreCase)));
+                }
+                else if (language == 1 && !installed.Contains("Noto Sans SC") && installed.Contains("Microsoft YaHei UI"))
+                {
+                    Assert.Contains("Microsoft YaHei UI", title.FontFamily.Source);
+                    Assert.True(!title.FontFamily.Source.Contains("Noto Sans TC", StringComparison.Ordinal) ||
+                        title.FontFamily.Source.IndexOf("Microsoft YaHei UI", StringComparison.Ordinal) <
+                        title.FontFamily.Source.IndexOf("Noto Sans TC", StringComparison.Ordinal));
+                }
+            }
+            finally { view.Close(); }
+        });
+    }
+
+    private static IEnumerable<GlyphRun> Glyphs(Drawing? drawing) => drawing switch
+    {
+        GlyphRunDrawing glyph => [glyph.GlyphRun],
+        DrawingGroup group => group.Children.SelectMany(Glyphs),
+        _ => []
+    };
 
     private static void Layout(FrameworkElement element, int width, int height)
     {
