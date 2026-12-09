@@ -59,6 +59,7 @@
   grid-template-rows: auto minmax(0, 1fr);
   gap: var(--tft-player-gap);
   inline-size: min(100%, calc(var(--tft-review-video-height) * 16 / 9));
+  max-block-size: calc(100cqh - var(--tft-review-band) - 2 * var(--tft-pane-pad));
 }
 
 .tft-review-playback-content[data-video-size='compact'] {
@@ -66,7 +67,107 @@
 }
 
 .tft-review-player-tools {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 5px;
+  max-block-size: min(11rem, 44cqh);
+}
+
+.tft-review-timeline-tools {
   max-block-size: var(--tft-tools-band);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.tft-review-playback-details {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+}
+
+.tft-playback-clip-info,
+.tft-playback-chapters {
+  min-inline-size: 0;
+  border: 1px solid rgb(255 255 255 / 0.09);
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.025);
+}
+
+.tft-playback-clip-info,
+.tft-playback-clip-info dl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 12px;
+}
+
+.tft-playback-clip-info {
+  padding: 6px 9px;
+  font-size: 11px;
+}
+
+.tft-playback-clip-info h4,
+.tft-playback-chapters summary {
+  color: #d7dff1;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.tft-playback-clip-info dl > div {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-inline-size: 0;
+}
+
+.tft-playback-clip-info dt { color: #a3acc0; white-space: nowrap; }
+.tft-playback-clip-info dd { min-inline-size: 0; overflow-wrap: anywhere; }
+
+.tft-playback-chapters summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 29px;
+  padding: 4px 9px;
+  border-radius: 5px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.tft-playback-chapters summary::-webkit-details-marker { display: none; }
+.tft-playback-chapters summary:hover { background: rgb(255 255 255 / 0.06); }
+.tft-playback-chapters summary:focus-visible { outline: 2px solid #82dbf7; outline-offset: -2px; }
+.tft-playback-chapters:not([open]) summary svg { rotate: -90deg; }
+.tft-highlight-count { margin-inline-start: auto; color: #a6b0f2; font-variant-numeric: tabular-nums; }
+
+.tft-playback-chapters ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 5px;
+  padding: 0 6px 6px;
+}
+
+.tft-playback-chapters li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  padding: 5px 7px;
+  border: 1px solid rgb(255 255 255 / 0.08);
+  border-radius: 5px;
+  background: rgb(255 255 255 / 0.035);
+}
+
+/* In a very short viewport, one local tools scroller keeps the metadata and
+   highlight disclosure reachable without ever moving the video itself. */
+@container clip-body (height < 24rem) {
+  .tft-review-player-tools { display: block; overflow-y: auto; }
+  .tft-review-timeline-tools,
+  .tft-review-playback-details { max-block-size: none; overflow: visible; }
+  .tft-review-playback-details { margin-block-start: 5px; }
 }
 
 .tft-review-arrow-inline {
@@ -144,14 +245,6 @@
   letter-spacing: normal;
   text-transform: none;
 }
-.review-video-info > .dpm-glass {
-  background: none;
-  border: 0;
-  box-shadow: none;
-  padding: 0;
-  grid-template-columns: auto minmax(0, 1fr);
-  overflow-wrap: anywhere;
-}
 .review-discord-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 0.8fr));
@@ -206,6 +299,7 @@
 
   .tft-review-playback-content {
     block-size: 100%;
+    max-block-size: none;
   }
 
   .tft-review-player-tools {
