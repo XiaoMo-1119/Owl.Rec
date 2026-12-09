@@ -10,6 +10,39 @@ import { findContentTrait, type TftContentReference } from './tftContentReferenc
 const gap = 6;
 const margin = 8;
 
+type TooltipPosition = { left: number; width: number; maxHeight: number } & (
+  | { bottom: number; top?: never }
+  | { top: number; bottom?: never }
+);
+
+function positionAboveBadge(anchor: DOMRect, w: number, h: number, rem: number, inspect: boolean): TooltipPosition {
+  const width = Math.min((inspect ? 19.5 : 19) * rem, Math.max(0, w - 2 * margin));
+  const left = Math.max(margin, Math.min(anchor.left + (anchor.width - width) / 2, w - margin - width));
+  const cap = Math.min(20 * rem, h * 0.6);
+  const above = anchor.top - gap - margin;
+  if (above >= 4 * rem) {
+    // Pin the bottom, not the top, so new text and scrollbar changes cannot
+    // displace the tooltip from the icon. Long tables scroll above the badge.
+    return { left, width, bottom: h - anchor.top + gap, maxHeight: Math.min(above, cap) };
+  }
+
+  // Less than a heading and one line fit above. Dock a compact reader at the
+  // viewport top instead of flipping down. Use the roomier side of the badge
+  // to keep the trigger exposed; the 2px bridge stays within the icon gutter.
+  const top = Math.max(0, Math.min(margin, anchor.top - gap));
+  const maxHeight = Math.min(11 * rem, cap, h - top - margin);
+  const leftRoom = anchor.left - 2 - margin;
+  const rightRoom = w - margin - anchor.right - 2;
+  const sideWidth = Math.min(width, Math.max(leftRoom, rightRoom));
+  if (sideWidth >= 8 * rem) {
+    return { top, left: rightRoom >= leftRoom ? anchor.right + 2 : anchor.left - 2 - sideWidth,
+      width: sideWidth, maxHeight };
+  }
+  // At very narrow widths neither side can fit a legible table. The top-
+  // docked reader may overlap its icon; focus stays on the trigger for Escape.
+  return { top, left, width, maxHeight };
+}
+
 type TftTraitInfoBadgeProps = {
   trait: TftFinalTrait;
   recordedSet?: number | null;
@@ -35,7 +68,7 @@ export function TftTraitInfoBadge({ trait, recordedSet, content, className, chil
   const closeTimer = useRef<number | undefined>(undefined);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
-  const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  const [position, setPosition] = useState<TooltipPosition | null>(null);
   const inspect = intent === 'inspect';
 
   const cancelTimer = () => {
@@ -60,8 +93,7 @@ export function TftTraitInfoBadge({ trait, recordedSet, content, className, chil
 
     const place = () => {
       const anchor = trigger.current?.getBoundingClientRect();
-      const size = bubble.current?.getBoundingClientRect();
-      if (!anchor || !size) return;
+      if (!anchor) return;
       const width = document.documentElement.clientWidth;
       const height = document.documentElement.clientHeight;
       if (anchor.bottom <= 0 || anchor.top >= height || anchor.right <= 0 || anchor.left >= width) {
@@ -69,15 +101,11 @@ export function TftTraitInfoBadge({ trait, recordedSet, content, className, chil
         setPosition(null);
         return;
       }
-      const above = anchor.top - margin;
-      const below = height - anchor.bottom - margin;
-      const preferredTop = above >= size.height + gap || above > below
-        ? anchor.top - gap - size.height
-        : anchor.bottom + gap;
-      setPosition({
-        top: Math.max(margin, Math.min(preferredTop, height - margin - size.height)),
-        left: Math.max(margin, Math.min(anchor.left + (anchor.width - size.width) / 2, width - margin - size.width)),
-      });
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      setPosition(positionAboveBadge(anchor, width, height, rem, inspect));
+    };
+    const onScroll = (event: Event) => {
+      if (!(event.target instanceof Node && bubble.current?.contains(event.target))) place();
     };
 
     const escape = (event: KeyboardEvent) => {
@@ -97,15 +125,15 @@ export function TftTraitInfoBadge({ trait, recordedSet, content, className, chil
     place();
     window.addEventListener('resize', place);
     // Match both the main scroll area and the standalone review window.
-    window.addEventListener('scroll', place, true);
+    window.addEventListener('scroll', onScroll, true);
     window.addEventListener('keydown', escape, true);
     if (inspect) window.addEventListener('pointerdown', outside, true);
     const observer = new ResizeObserver(place);
-    if (bubble.current) observer.observe(bubble.current);
+    if (trigger.current) observer.observe(trigger.current);
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', place);
-      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('keydown', escape, true);
       if (inspect) window.removeEventListener('pointerdown', outside, true);
     };
@@ -155,7 +183,7 @@ export function TftTraitInfoBadge({ trait, recordedSet, content, className, chil
         onBlur={() => { focused.current = false; closeSoon(); }}
         onKeyDown={event => {
           const target = bubble.current;
-          if (!inspect || !open || !target || target.scrollHeight <= target.clientHeight) return;
+          if (!open || !target || target.scrollHeight <= target.clientHeight) return;
           // Keep focus on the inspected icon (Tab still moves to the next
           // icon); allow reading a long, clamped tooltip without a mouse.
           const amount = event.key === 'ArrowUp' ? -32 : event.key === 'ArrowDown' ? 32
@@ -179,9 +207,8 @@ export function TftTraitInfoBadge({ trait, recordedSet, content, className, chil
           role="tooltip"
           hidden={!open}
           style={position ?? { visibility: 'hidden' }}
-          className={`fixed z-[90] max-h-[min(20rem,60vh)] overflow-y-auto rounded-lg border border-[#7781A6]/50 bg-[#151C2B] text-[#E8E8E8] shadow-[0_6px_18px_rgba(0,0,0,0.35)] [overflow-wrap:anywhere] ${inspect
-            ? 'w-[min(19.5rem,calc(100vw-16px))] px-2.5 py-2 text-xs leading-relaxed'
-            : 'w-[min(19rem,calc(100vw-16px))] p-3 text-[11px] leading-relaxed'}`}
+          className={`fixed z-[90] overflow-y-auto overscroll-contain rounded-lg border border-[#7781A6]/50 bg-[#151C2B] text-[#E8E8E8] shadow-[0_6px_18px_rgba(0,0,0,0.35)] [overflow-wrap:anywhere] ${inspect
+            ? 'px-2.5 py-2 text-xs leading-relaxed' : 'p-3 text-[11px] leading-relaxed'}`}
           onClick={inspect ? event => event.stopPropagation() : undefined}
           onPointerEnter={() => { inBubble.current = true; cancelTimer(); }}
           onPointerLeave={() => { inBubble.current = false; closeSoon(); }}

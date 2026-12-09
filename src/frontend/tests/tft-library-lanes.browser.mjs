@@ -147,6 +147,21 @@ try {
       scope:box('.library-game-scope'), search:box('.library-search'), select:box('.library-select') };
   });
   const tooltipText = () => evaluate(() => document.querySelector('[role="tooltip"]:not([hidden])')?.innerText);
+  const tooltipBox = () => evaluate(() => {
+    const tip = document.querySelector('[role=tooltip]:not([hidden])');
+    const trigger = tip && [...document.querySelectorAll('[data-testid=tft-visible-traits] button')]
+      .find(el => el.getAttribute('aria-describedby') === tip.id);
+    if (!trigger || getComputedStyle(tip).visibility === 'hidden') return null;
+    const a = trigger.getBoundingClientRect(), p = tip.getBoundingClientRect();
+    return { name:trigger.getAttribute('aria-label'), y:a.top, x:a.left, right:a.right, height:a.height,
+      tipTop:p.top, tipBottom:p.bottom, tipLeft:p.left, tipRight:p.right, scrollTop:tip.scrollTop,
+      maxScroll:tip.scrollHeight-tip.clientHeight,
+      inView:p.left>=0 && p.top>=0 && p.right<=document.documentElement.clientWidth+1 && p.bottom<=innerHeight+1 };
+  });
+  const assertAbove = (name) => eventually(async () => {
+    const box = await tooltipBox();
+    return box?.name.startsWith(name) && box.inView && Math.abs(box.y - box.tipBottom - 6) < 1 && box;
+  }, name + ': tooltip stays immediately above its own icon');
   const inspectVisibleTrait = label => eventually(async () => {
     const selector = JSON.stringify('[data-testid=tft-visible-traits] button[aria-label^="' + label + '"]');
     const { result } = await cdp('Runtime.evaluate', { expression: `(() => {
@@ -335,10 +350,31 @@ try {
   assert.match(frontman.marked, /2.*與影片辨識數量相符/);
   assert.match(await tooltipText(), /100.*生命/);
   assert.match(await tooltipText(), /參考效果，不是對局實測值/);
+  await assertAbove('主唱');
   if (screenshots) {
     const { data } = await cdp('Page.captureScreenshot',{format:'png'});
     await writeFile(join(screenshots,'library-frontman-effect.png'),Buffer.from(data,'base64'));
   }
+  // Real pointer hover on the longer of the reported tooltips. More empty
+  // space below the first row is not permission to flip down.
+  const pentakillPoint = await evaluate(() => {
+    const r = document.querySelector('[data-testid=tft-visible-traits] [aria-label^="殺五社"]').getBoundingClientRect();
+    return {x:r.x+r.width/2,y:r.y+r.height/2};
+  });
+  await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...pentakillPoint});
+  const pentakill = await assertAbove('殺五社');
+  assert.ok(pentakill.maxScroll > 0 && pentakill.y < 710/2, 'long first-row note must scroll above, never expand below');
+  if (screenshots) {
+    const { data } = await cdp('Page.captureScreenshot',{format:'png'});
+    await writeFile(join(screenshots,'library-pentakill-above.png'),Buffer.from(data,'base64'));
+  }
+  const inside = {x:(pentakill.tipLeft+pentakill.tipRight)/2,y:pentakill.tipBottom-12};
+  await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...inside});
+  await cdp('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:0,deltaY:130,...inside});
+  await eventually(async () => (await tooltipBox())?.scrollTop > 0, 'pointer can enter the tooltip and wheel through the trait table');
+  assert.equal((await assertAbove('殺五社')).y,pentakill.y, 'scroll does not move the clip');
+  await evaluate(() => [...document.querySelectorAll('[data-testid=tft-visible-traits] [aria-label^="主唱"]')].at(-1).focus({preventScroll:true}));
+  assert.equal((await assertAbove('主唱')).maxScroll,0, 'lower row keeps the full short description above without a scrollbar');
   await evaluate(() => document.querySelector('[aria-label^="K/DA"]').focus());
   await eventually(async () => (await tooltipText())?.includes('10% → 8%'), 'K/DA separates 19.1 launch and the Dec 8 value');
   await load(true, '&details=tier-effects&evidence=deduced&language=en');
@@ -383,6 +419,44 @@ try {
   }
   await key('Escape',27);
   await eventually(async () => !(await tooltipText()), 'long tooltip still dismisses with Escape');
+
+  // Expose the upper edge by scrolling the fixture's outer host. The Library
+  // component, badge, clipped rails, tooltip portal and pointer events are real.
+  await evaluate(() => {
+    document.body.style.overflow = document.documentElement.style.overflow = 'visible';
+    const spacer = document.createElement('div');
+    spacer.style.height = '100vh'; document.body.append(spacer);
+    const badge = document.querySelector('[data-testid=tft-visible-traits] button');
+    window.scrollBy(0, badge.getBoundingClientRect().top - 4);
+  });
+  await moveToFirstTrait();
+  const dock = await eventually(async () => {
+    const box = await tooltipBox();
+    return box?.name.startsWith('K/DA') && box.y >= 0 && box.y < 10 && box.inView && box.tipTop <= box.y &&
+      (box.tipRight <= box.x || box.tipLeft >= box.right) && box;
+  }, 'flush-top icon opens a compact top-docked tooltip beside the icon, not below it');
+  assert.ok(dock.maxScroll > 0 && dock.tipBottom-dock.tipTop < 200);
+  if (screenshots) {
+    const { data } = await cdp('Page.captureScreenshot',{format:'png'});
+    await writeFile(join(screenshots,'library-top-edge-375.png'),Buffer.from(data,'base64'));
+  }
+  await key('End',35);
+  await eventually(async () => {
+    const box = await tooltipBox();
+    return box?.y === dock.y && box.scrollTop >= box.maxScroll - 1;
+  }, 'top-docked reference scrolls through the footer without moving the badge or losing focus');
+  await evaluate(() => window.scrollTo(0,0));
+  const restored = await assertAbove('K/DA');
+  assert.ok(restored.y > dock.y && restored.scrollTop > 0, 'same open reference follows host scroll without resetting reading position');
+  await key('Home',36);
+  assert.equal((await tooltipBox()).scrollTop,0);
+  await key('Escape',27);
+  await eventually(async () => !(await tooltipText()), 'narrow reference still closes with Escape');
+  console.log('PASS: short and tall trait notes above their own badges; first-row Pentakill y=' +
+    pentakill.y.toFixed(1) + ', tooltip bottom=' + pentakill.tipBottom.toFixed(1) +
+    '; 375px top-edge badge y=' + dock.y.toFixed(1) + ', top-docked reader y=' + dock.tipTop.toFixed(1) +
+    '; real hover, wheel, scroll tracking, Home/End and Escape.');
+  await load(true, '&details=all-effects');
 
   await cdp('Emulation.setDeviceMetricsOverride',{width:500,height:520,deviceScaleFactor:1,mobile:false});
   await inspectVisibleTrait('合成波');
