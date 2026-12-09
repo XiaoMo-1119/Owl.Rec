@@ -29,9 +29,15 @@ foreach ($entry in $delta.files) {
     $files.Add($entry.path, $entry)
 }
 $required = @("OwlRec.dll", "OwlRec.Core.dll", "OwlRec.exe", "wwwroot/index.html", "tft-helper.sha256")
+
 foreach ($path in $required) {
     if (-not $files.ContainsKey($path)) { throw "Delta payload missing $path." }
 }
+
+$reviewKey = Get-TftReviewToolPublicKey (Split-Path -Parent $PSScriptRoot)
+$baseCore = Get-Item -LiteralPath (Join-Path $DistDirectory 'Owl.Rec/OwlRec.Core.dll') -ErrorAction Stop
+Assert-Bytes 'TFT Review Tool trust root: Setup Core vs delta' $baseCore.Length (Get-FileHash -LiteralPath $baseCore.FullName).Hash $files['OwlRec.Core.dll']
+Assert-TftReviewToolEmbeddedTrust $baseCore.FullName $reviewKey
 
 $tftUi = Get-VerifiedTftUiPackage (Join-Path $DistDirectory 'Owl.Rec/wwwroot') (Join-Path $DistDirectory 'tft-ui-package') $version
 Assert-TftLegacyUiMigration (Join-Path $DistDirectory 'Owl.Rec/wwwroot') (Join-Path (Split-Path -Parent $PSScriptRoot) 'installer/Owl.Rec.iss')

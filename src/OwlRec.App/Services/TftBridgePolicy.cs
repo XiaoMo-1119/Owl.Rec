@@ -9,7 +9,8 @@ internal static class TftBridgePolicy
     // base application's installer contract. Generic commands are untouched.
     internal static bool RequiresPlugin(string method) =>
         method.StartsWith("tft-augments:", StringComparison.Ordinal) &&
-        method is not ("tft-augments:status" or "tft-augments:uiStatus" or "tft-augments:install" or "tft-augments:remove");
+        method is not ("tft-augments:status" or "tft-augments:uiStatus" or "tft-augments:install" or "tft-augments:remove" or
+            "tft-augments:update-status" or "tft-augments:check-update" or "tft-augments:apply-update");
 
     internal static object? UnavailableResult(string method) => method switch
     {

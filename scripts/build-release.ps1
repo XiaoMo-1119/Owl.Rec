@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$SkipFfmpegDownload,
     [switch]$SkipRestore,
     [switch]$SkipInstaller,
@@ -38,6 +38,7 @@ foreach ($islName in @("ChineseTraditional.isl", "ChineseSimplified.isl")) {
 [xml]$projXml = Get-Content $appProj
 $appVersion = ($projXml.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
 if ([string]::IsNullOrWhiteSpace($appVersion)) { throw "OwlRec.App.csproj does not specify a release version." }
+$null = Get-TftReviewToolPublicKey $repoRoot
 if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$appVersion") {
     throw "GitHub tag '$env:GITHUB_REF_NAME' does not match version v$appVersion."
 }

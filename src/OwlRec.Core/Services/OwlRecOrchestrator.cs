@@ -31,6 +31,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private readonly EditorProjectStore _editorProjectStore;
     private readonly SqliteClipRepository _clipRepo;
     private readonly TftAugmentCatalog _tftAugmentCatalog;
+    private readonly TftReviewToolUpdater _tftReviewToolUpdater;
+    private TftReviewToolUpdater.TrustedModule? _startupReviewToolModule;
+    private Task? _tftUpdateCheckTask;
+    private DateTimeOffset _nextTftReviewToolCheckUtc;
     private readonly TftAugmentPluginLoader _tftPluginLoader = new();
     private readonly SemaphoreSlim _tftPackageGate = new(1, 1);
     private TftPluginLifetime? _tftPluginLifetime;
@@ -182,6 +186,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public event Action<TftAugmentReviewProgress>? TftAugmentReviewProgressChanged;
     public event Action<TftPluginInstallProgress>? TftPluginInstallProgressChanged;
     public event Action<bool>? TftPluginAvailabilityChanged;
+    public event Action<TftReviewToolUpdateStatus>? TftReviewToolUpdateStatusChanged;
     public event Action<string>? ClipDeleted;
     public event Action<ToastNotificationEvent>? ToastRequested;
     public event Action<string, string?>? GameExecutableSeen;
@@ -191,7 +196,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public OwlRecOrchestrator(AppPaths paths) : this(paths, null) { }
 
-    internal OwlRecOrchestrator(AppPaths paths, TftAugmentCatalog? tftAugmentCatalog)
+    internal OwlRecOrchestrator(AppPaths paths, TftAugmentCatalog? tftAugmentCatalog, TftReviewToolUpdater? reviewToolUpdater = null)
     {
         _paths = paths;
         _paths.EnsureDirectories();
@@ -201,6 +206,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         _clipRepo = new SqliteClipRepository(_paths.DatabasePath);
         _tftAugmentCatalog = tftAugmentCatalog ??
             new TftAugmentCatalog(_paths.TftAugmentCatalogPath, _paths.LegacyTftAugmentCatalogPath, _paths.TftCacheDir);
+        _tftReviewToolUpdater = reviewToolUpdater ?? new TftReviewToolUpdater(_tftAugmentCatalog, AppContext.BaseDirectory);
+        _tftReviewToolUpdater.Changed += status => TftReviewToolUpdateStatusChanged?.Invoke(status);
         _quotaCleaner = new StorageQuotaCleaner(_clipRepo);
         _ffmpegProvisioner = new FfmpegProvisioner(_paths);
         _encoderProber = new EncoderProber();
@@ -248,6 +255,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
+        _startupReviewToolModule = _tftReviewToolUpdater.SelectStartupModule();
+
         ActivateInstalledTftPlugin();
         var localPrograms = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -3386,9 +3395,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     _coalescer.Tick(DateTimeOffset.UtcNow);
                     await DrainCompletedHighlightsAsync();
                     await UpdatePendingMatchClipsAsync(ct);
-                    if (Volatile.Read(ref _tftPluginLifetime) is not null && !_tftAugmentCatalog.HasAvailablePackageFiles)
+                    if (Volatile.Read(ref _tftPluginLifetime) is not null && !HasTftReviewToolPackageFiles)
                         await DeactivateTftPluginAsync();
                     StartInstalledTftPluginRefresh(ct);
+                    StartReviewToolUpdateCheck(ct);
                     StartTftItemArtBackfill();
                     StartQueuedTftReview(ct);
                     if (DateTimeOffset.UtcNow - _lastTrashPurgeUtc >= TimeSpan.FromMinutes(10))
@@ -3434,16 +3444,35 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         return !plugin.Token.IsCancellationRequested && ReferenceEquals(GetTftPluginLifetime(), plugin) ? package : null;
     }
 
-    private TftPluginLifetime? GetTftPluginLifetime() => _tftAugmentCatalog.HasAvailablePackageFiles
+    private bool HasTftReviewToolPackageFiles => _tftAugmentCatalog.HasAvailablePackageFiles ||
+        (_tftAugmentCatalog.IsExplicitlyInstalled && _startupReviewToolModule is { } module &&
+         File.Exists(module.DllPath) && File.Exists(module.ManifestPath));
+
+    private TftPluginLifetime? GetTftPluginLifetime() => HasTftReviewToolPackageFiles
         ? Volatile.Read(ref _tftPluginLifetime) : null;
     private bool TftLiveFeaturesEnabled => _settings.TftAugmentReviewEnabled && GetTftPluginLifetime()?.SupportsLive == true;
 
     private ITftAugmentAnalyzer? LoadVerifiedTftAnalyzer(string? requiredVersion = null)
     {
-        if (!_tftAugmentCatalog.HasAvailablePackageFiles || !_tftAugmentCatalog.CanLoadDistributionModule) return null;
+        if (!HasTftReviewToolPackageFiles || !_tftAugmentCatalog.CanLoadDistributionModule) return null;
+        if (_startupReviewToolModule is { } module)
+        {
+            if (_tftPluginLoader.TryLoad(module.DllPath, module.ManifestPath,
+                    requiredVersion ?? _tftAugmentCatalog.DistributionVersion, module.Sha256) is { } updated)
+            {
+                _tftReviewToolUpdater.SetStartupModule(module);
+                return updated;
+            }
+            // Do not switch analyzers behind a running plugin lifetime.
+            if (Volatile.Read(ref _tftPluginLifetime) is not null) return null;
+            _startupReviewToolModule = null;
+            _tftReviewToolUpdater.SetStartupModule(null);
+        }
         var (dll, manifest) = _tftAugmentCatalog.GetActivePluginPaths();
-        return _tftPluginLoader.TryLoad(dll, manifest, requiredVersion ?? _tftAugmentCatalog.DistributionVersion,
+        var baseline = _tftPluginLoader.TryLoad(dll, manifest, requiredVersion ?? _tftAugmentCatalog.DistributionVersion,
             _tftAugmentCatalog.DistributionModuleSha256);
+        if (baseline is not null) _tftReviewToolUpdater.SetBaseModuleLoaded();
+        return baseline;
     }
 
     internal void ActivateInstalledTftPlugin()
@@ -3508,6 +3537,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             _tftCatalogLookupCache = null;
             _tftTraitPresentationCache = null;
             ActivateInstalledTftPlugin();
+            _nextTftReviewToolCheckUtc = DateTimeOffset.MinValue;
             if (!TftPluginFeaturesAvailable)
                 throw new InvalidDataException("The separately installed TFT plugin could not be verified or loaded.");
         }
@@ -3528,6 +3558,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                 await RunElevatedTftPluginOperationAsync(install: false);
                 _tftAugmentCatalog.RemoveCachedPluginModules();
             }
+            _startupReviewToolModule = null;
+            _tftReviewToolUpdater.ClearAfterRemoval();
             _tftAugmentCatalog.RemoveLegacyFiles();
         }
         finally { _tftPackageGate.Release(); }
@@ -4008,6 +4040,27 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         });
     }
 
+    public TftReviewToolUpdateStatus GetTftReviewToolUpdateStatus() => _tftReviewToolUpdater.Status;
+
+    public Task<TftReviewToolUpdateStatus> CheckTftReviewToolUpdateAsync() =>
+        _tftReviewToolUpdater.CheckAsync(_tickCts?.Token ?? CancellationToken.None);
+
+    public Task<TftReviewToolUpdateStatus> ApplyTftReviewToolUpdateAsync() =>
+        _tftReviewToolUpdater.ApplyAsync(_tftPackageGate, _tickCts?.Token ?? CancellationToken.None);
+
+    private void StartReviewToolUpdateCheck(CancellationToken shutdown)
+    {
+        if (_tftUpdateCheckTask is { IsCompleted: false } || DateTimeOffset.UtcNow < _nextTftReviewToolCheckUtc ||
+            !TftPluginFeaturesAvailable || _currentGame is not null || IsTftReviewPausedByActiveMatch) return;
+        _nextTftReviewToolCheckUtc = DateTimeOffset.UtcNow.AddHours(6);
+        _tftUpdateCheckTask = Task.Run(async () =>
+        {
+            if (!_tftReviewToolUpdater.CanCheckAutomatically) return;
+            try { await _tftReviewToolUpdater.CheckAsync(shutdown); }
+            catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
+        }, CancellationToken.None);
+    }
+
     private void StartInstalledTftPluginRefresh(CancellationToken shutdown)
     {
         if (Volatile.Read(ref _tftPluginLifetime) is not null || _tftPluginRefreshTask is { IsCompleted: false } ||
@@ -4289,6 +4342,10 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             if (_tftPluginRefreshTask is not null)
             {
                 try { await _tftPluginRefreshTask; } catch (OperationCanceledException) { }
+            }
+            if (_tftUpdateCheckTask is not null)
+            {
+                try { await _tftUpdateCheckTask; } catch (OperationCanceledException) { }
             }
             _tickCts.Dispose();
         }

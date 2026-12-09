@@ -86,7 +86,7 @@ internal sealed partial class TftAugmentCatalog
         catch { return true; } // Fail closed if the token cannot be inspected.
     }
 
-    private static bool IsLinked(string filePath)
+    internal static bool IsLinked(string filePath)
     {
         try { return File.GetAttributes(filePath).HasFlag(FileAttributes.ReparsePoint); }
         catch (FileNotFoundException) { return false; }
@@ -96,6 +96,8 @@ internal sealed partial class TftAugmentCatalog
     }
 
     private bool CanReadUserCache() => MayUseUserCache && !IsLinked(UserCacheRoot) && !IsLinked(CachePluginDirectory);
+    internal string ReviewToolCacheRoot => Path.Combine(UserCacheRoot, "review-tool");
+    internal bool CanUseReviewToolCache => MayUseUserCache && !IsLinked(UserCacheRoot) && !IsLinked(ReviewToolCacheRoot);
 
     private bool HasMatchingModule()
     {

@@ -90,6 +90,7 @@ public sealed class WebBridgeService
         };
         _orchestrator.TftPluginInstallProgressChanged += progress => PushEvent("tft-augments:installProgress", progress);
         _orchestrator.TftPluginAvailabilityChanged += PublishTftPluginStatus;
+        _orchestrator.TftReviewToolUpdateStatusChanged += status => PushEvent("tft-augments:update-statusChanged", status);
         _orchestrator.ClipDeleted += id => PushEvent("clip:deleted", new { clipId = id });
         _orchestrator.ToastRequested += toast => PushEvent("toast:event", toast);
         _orchestrator.SettingsUpdated += settings => PushEvent("settings:updated", settings);
@@ -262,6 +263,13 @@ public sealed class WebBridgeService
                 (sender is not CoreWebView2 primary || !ReferenceEquals(primary, _webView) || !IsTrustedDesktopPlannerPage(e.Source)))
             {
                 SendResponse(senderWindow, targetWebView, requestId, null, "Desktop companion request denied.");
+                return;
+            }
+            if ((method is "tft-augments:update-status" or "tft-augments:check-update" or "tft-augments:apply-update") &&
+                (sender is not CoreWebView2 reviewToolView || !ReferenceEquals(reviewToolView, _webView) ||
+                    !IsTrustedDesktopPlannerPage(e.Source)))
+            {
+                SendResponse(senderWindow, targetWebView, requestId, null, "Review Tool update request denied.");
                 return;
             }
             if (method == "tft-augments:uiStatus" &&
@@ -546,6 +554,15 @@ public sealed class WebBridgeService
 
             case "settings:get":
                 return _orchestrator.CurrentSettings;
+
+            case "tft-augments:update-status":
+                return _orchestrator.GetTftReviewToolUpdateStatus();
+
+            case "tft-augments:check-update":
+                return await _orchestrator.CheckTftReviewToolUpdateAsync();
+
+            case "tft-augments:apply-update":
+                return await _orchestrator.ApplyTftReviewToolUpdateAsync();
 
             case "tft-augments:status":
                 return _orchestrator.TftAugmentCatalogInstalled;

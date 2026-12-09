@@ -31,4 +31,7 @@
     </None>
   </ItemGroup>
 
+  <ItemGroup Condition="Exists('..\..\installer\trust\tft-review-tool-update.spki')">
+    <EmbeddedResource Include="..\..\installer\trust\tft-review-tool-update.spki" LogicalName="OwlRec.TftReviewTool.UpdateSpki" />
+  </ItemGroup>
 </Project>

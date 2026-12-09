@@ -1,4 +1,53 @@
 # Shared build/verification invariants. Loading this file has no side effects.
+function Get-TftReviewToolPublicKey([string]$RepoRoot) {
+    # No private signing material is read by the base release, and an
+    # unprovisioned repository builds with independent updates disabled.
+    $path = Join-Path $RepoRoot 'installer/trust/tft-review-tool-update.spki'
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    $file = Get-Item -LiteralPath $path
+    if ($file.PSIsContainer -or $file.LinkType -or $file.Length -le 0 -or $file.Length -gt 512) {
+        throw 'Invalid repository-pinned TFT Review Tool public key.'
+    }
+    node -e 'const fs=require("node:fs"),c=require("node:crypto");const b=fs.readFileSync(process.argv[1]);const k=c.createPublicKey({key:b,format:"der",type:"spki"});if(k.asymmetricKeyType!=="ec"||k.asymmetricKeyDetails.namedCurve!=="prime256v1"||!k.export({format:"der",type:"spki"}).equals(b))process.exit(1)' $file.FullName
+    if ($LASTEXITCODE -ne 0) { throw 'Review Tool trust root must be one canonical DER ECDSA P-256 public key.' }
+    return $file
+}
+function Assert-TftReviewToolEmbeddedTrust([string]$CoreDll, $ExpectedKey) {
+    $stream = [IO.File]::OpenRead($CoreDll)
+    $pe = $null
+    try {
+        $pe = [Reflection.PortableExecutable.PEReader]::new($stream)
+        $metadata = [Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
+        $found = 0
+        foreach ($id in $metadata.ManifestResources) {
+            $resource = $metadata.GetManifestResource($id)
+            if ($metadata.GetString($resource.Name) -cne 'OwlRec.TftReviewTool.UpdateSpki') { continue }
+            $found++
+            $header = $pe.PEHeaders.CorHeader.ResourcesDirectory
+            if (!$ExpectedKey -or !$resource.Implementation.IsNil -or $resource.Offset -lt 0 -or
+                $header.RelativeVirtualAddress -le 0 -or $resource.Offset -gt ($header.Size - 4)) {
+                throw 'Unexpected or invalid embedded Review Tool trust key.'
+            }
+            $section = $pe.GetSectionData($header.RelativeVirtualAddress)
+            $reader = $section.GetReader([int]$resource.Offset, [int]($header.Size - $resource.Offset))
+            $length = $reader.ReadInt32()
+            if ($length -ne $ExpectedKey.Length -or $length -gt $reader.RemainingBytes) {
+                throw 'Embedded Review Tool trust key size mismatch.'
+            }
+            $sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($reader.ReadBytes($length)))
+            if ($sha -ne (Get-FileHash -LiteralPath $ExpectedKey.FullName).Hash) {
+                throw 'Embedded Review Tool trust key digest mismatch.'
+            }
+        }
+        $required = if ($ExpectedKey) { 1 } else { 0 }
+        if ($found -ne $required) { throw 'Wrong number of protected Review Tool public keys in Core.' }
+    }
+    finally {
+        if ($null -ne $pe) { $pe.Dispose() }
+        $stream.Dispose()
+    }
+}
+
 function Write-TftModulePin([string]$DistRoot, [string]$DllSha256) {
     if ($DllSha256 -cnotmatch '\A[0-9A-Fa-f]{64}\z') { throw 'Invalid TFT Helper DLL SHA-256.' }
     [IO.File]::WriteAllText((Join-Path $DistRoot 'tft-helper.sha256'), $DllSha256.ToUpperInvariant() + "`n", [Text.Encoding]::ASCII)
@@ -121,7 +170,8 @@ function Assert-TftUiEmbeddedPackage([string]$AssemblyPath, $Package) {
         if ($header.RelativeVirtualAddress -le 0 -or $header.Size -le 0) { throw 'TFT UI DLL has no managed resources.' }
         $section = $pe.GetSectionData($header.RelativeVirtualAddress)
         $metadata = [Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
-        $required = @{ 'OwlRec.TftUi.Manifest.json' = @{ sha256 = $Package.Hash; size = (Get-Item -LiteralPath (Join-Path $Package.Directory 'manifest.json')).Length } }
+        $manifestPath = if ($Package.ManifestPath) { $Package.ManifestPath } else { Join-Path $Package.Directory 'manifest.json' }
+        $required = @{ 'OwlRec.TftUi.Manifest.json' = @{ sha256 = $Package.Hash; size = (Get-Item -LiteralPath $manifestPath).Length } }
         foreach ($asset in $Package.Descriptor.files) { $required.Add($asset.resource, $asset) }
         foreach ($handle in $metadata.ManifestResources) {
             $resource = $metadata.GetManifestResource($handle)
