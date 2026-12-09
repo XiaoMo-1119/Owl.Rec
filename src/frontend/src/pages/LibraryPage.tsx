@@ -178,6 +178,8 @@ function MatchRow({
       : members.find(member => member.metadata?.tftFinalBoard?.units?.length)?.metadata?.tftFinalBoard)
     : null;
   const hasTftSummary = tftTraits.length > 0 || Boolean(finalBoard?.units?.length);
+  // Keep horizontal truncation without clipping the lowered timestamp.
+  const clipMetaOverflow = hasTftSummary ? 'overflow-x-clip overflow-y-visible' : 'overflow-hidden';
 
   const typeText = getClipTypeLabel(clip, t, members);
 
@@ -247,9 +249,9 @@ function MatchRow({
         <ClipPortrait clip={clip} className="match-portrait" gameIconSize={34} />
 
         {/* Match Info */}
-        <div className={`min-w-0 overflow-hidden ${hasTftSummary
-          ? 'match-tft-card-lines w-fit max-w-[clamp(6.5rem,21cqw,13rem)] shrink-0 @max-[32rem]:max-w-[clamp(4rem,27cqw,7rem)]'
-          : 'flex-1 space-y-1'}`}>
+        <div className={`min-w-0 space-y-1 ${clipMetaOverflow} ${hasTftSummary
+          ? 'w-fit max-w-[clamp(6.5rem,21cqw,13rem)] shrink-0 @max-[32rem]:max-w-[clamp(4rem,27cqw,7rem)]'
+          : 'flex-1'}`}>
           <div className="flex items-center gap-2">
             <span className="text-[13px] font-bold text-white truncate" title={clip.title}>{clip.title}</span>
             {clip.isFavorite && <Star className="w-3.5 h-3.5 text-[#FFD47D] fill-current shrink-0" />}
@@ -260,8 +262,7 @@ function MatchRow({
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1.5 text-[11px] whitespace-nowrap overflow-hidden"
-            data-testid={hasTftSummary ? 'tft-library-clip-metadata' : undefined}>
+          <div className={`flex items-center gap-1.5 text-[11px] whitespace-nowrap ${clipMetaOverflow}`}>
             <span className="match-game inline-flex min-w-0 items-center gap-1 text-[#CDCECF] font-medium">
               {clip.gameId === 'lol' && <GameIcon gameId={clip.gameId} size={13} className="match-game-logo" />}
               <span className="truncate">{clip.gameName}</span>
@@ -275,7 +276,7 @@ function MatchRow({
                 {clip.metadata.championName ?? getCharacterDisplayName(clip.gameId, clip.metadata.characterName, language)}
               </span>
             )}
-            <span className="match-time shrink-0 text-[#9B9C9E] font-mono-stats">{relTime}</span>
+            <span className={`match-time shrink-0 text-[#9B9C9E] font-mono-stats ${hasTftSummary ? 'translate-y-[3px]' : ''}`}>{relTime}</span>
           </div>
         </div>
 

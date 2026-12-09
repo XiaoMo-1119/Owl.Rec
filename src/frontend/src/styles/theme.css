@@ -158,15 +158,6 @@
   /* TFT replaces the legacy glyphs in the same responsive-width slot. */
   .match-tft-summary-slot { width: 196px; flex: none; }
 
-  /* Keep the title and portraits on one line, metadata and traits on the next. */
-  .match-tft-card-lines {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: repeat(2, 1.5rem);
-    row-gap: 0.125rem;
-    align-items: center;
-  }
-
   .match-more { display: none; }
   .match-events:has(.has-overflow) .match-event:nth-child(8) { display: none; }
   .match-more.has-overflow { display: flex; }

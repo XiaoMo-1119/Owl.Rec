@@ -162,39 +162,36 @@ export function TftLibrarySummary({ units, traits, setNumber, mediaServerBaseUrl
         <div ref={traitMeasure} className="flex w-max gap-1">{traitPills(traits, true)}</div>
         <div ref={unitMeasure} className="flex w-max gap-1">{unitPills(units, true)}</div>
       </div>
-      <div aria-hidden="true" className="match-tft-card-lines min-w-0 overflow-hidden">
-        {visible.units > 0 && <div data-testid="tft-visible-units"
-          className={`flex gap-1 ${traits.length > 0 ? 'row-start-1' : 'row-start-2'}`}>{unitPills(units.slice(0, visible.units))}</div>}
-        {visible.traits > 0 && <div data-testid="tft-visible-traits" className="row-start-2 flex gap-1">{traitPills(traits.slice(0, visible.traits))}</div>}
+      <div aria-hidden="true" className="min-w-0 space-y-1 overflow-hidden">
+        {visible.traits > 0 && <div data-testid="tft-visible-traits" className="flex gap-1">{traitPills(traits.slice(0, visible.traits))}</div>}
+        {visible.units > 0 && <div data-testid="tft-visible-units" className="flex gap-1">{unitPills(units.slice(0, visible.units))}</div>}
       </div>
       <span id={screenSummaryId} className="sr-only">{accessibleParts.join('; ')}</span>
-      <div className="match-tft-card-lines shrink-0">
-        <button ref={button} type="button"
-          className="row-start-2 grid h-7 w-7 max-w-full shrink-0 cursor-pointer place-items-center rounded border border-white/15 bg-white/[0.06] px-0.5 text-[10px] font-semibold text-[#CDCECF] hover:bg-white/[0.12] focus-visible:outline focus-visible:outline-[#82DBF7]"
-          aria-label={title}
-          aria-expanded={open}
-          aria-controls={open ? id : undefined}
-          aria-describedby={screenSummaryId}
-          onPointerEnter={event => {
-            if (event.pointerType === 'touch') return;
-            anchorHover.current = true;
-            peekNow();
-          }}
-          onPointerLeave={() => { anchorHover.current = false; closeSoon(); }}
-          onFocus={() => { anchorFocus.current = true; peekNow(); }}
-          onBlur={() => { anchorFocus.current = false; closeSoon(); }}
-          onClick={event => {
-            event.stopPropagation();
-            if (pinned) { hide(); return; }
-            // Keyboard activation can move directly into the details for native
-            // scrolling. A hover or pointer activation does not steal focus.
-            focusPanel.current = event.detail === 0;
-            setPinned(true);
-          }}
-        >
-          {hidden > 0 ? '+' + hidden : <Ellipsis aria-hidden="true" className="size-3.5" />}
-        </button>
-      </div>
+      <button ref={button} type="button"
+        className="grid h-7 w-7 max-w-full shrink-0 cursor-pointer place-items-center rounded border border-white/15 bg-white/[0.06] px-0.5 text-[10px] font-semibold text-[#CDCECF] hover:bg-white/[0.12] focus-visible:outline focus-visible:outline-[#82DBF7]"
+        aria-label={title}
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        aria-describedby={screenSummaryId}
+        onPointerEnter={event => {
+          if (event.pointerType === 'touch') return;
+          anchorHover.current = true;
+          peekNow();
+        }}
+        onPointerLeave={() => { anchorHover.current = false; closeSoon(); }}
+        onFocus={() => { anchorFocus.current = true; peekNow(); }}
+        onBlur={() => { anchorFocus.current = false; closeSoon(); }}
+        onClick={event => {
+          event.stopPropagation();
+          if (pinned) { hide(); return; }
+          // Keyboard activation can move directly into the details for native
+          // scrolling. A hover or pointer activation does not steal focus.
+          focusPanel.current = event.detail === 0;
+          setPinned(true);
+        }}
+      >
+        {hidden > 0 ? '+' + hidden : <Ellipsis aria-hidden="true" className="size-3.5" />}
+      </button>
       {open && createPortal(
         <section ref={panel} id={id} role="region" aria-labelledby={titleId} tabIndex={-1}
           style={geometry ?? { visibility: 'hidden' }}
