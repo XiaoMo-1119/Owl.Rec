@@ -267,6 +267,7 @@ export const api = {
   installTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:install'),
   removeTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:remove'),
   getTftAugmentReview: (clipId: string) => bridge.invoke<TftAugmentReview | null>('tft-augments:review', { clipId }),
+  requestTftBoardArt: (clipId: string) => bridge.invoke<boolean>('tft-augments:requestBoardArt', { clipId }),
   getTftLibraryTraits: (clipIds: string[]) => bridge.invoke<TftLibraryTraits | null>('tft-augments:libraryTraits', { clipIds }),
   reanalyzeTftComps: (clipId: string) =>
     bridge.invoke<'ready' | 'noEvidence' | 'busy' | 'pluginUpdateRequired' | 'featureDisabled' | 'duringMatch'>('tft-augments:reanalyzeComps', { clipId }),

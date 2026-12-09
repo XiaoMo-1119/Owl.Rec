@@ -83,6 +83,14 @@ public sealed class TftBoardItemArtTests : IDisposable
         await repo.InsertClipAsync(Clip("gone", "tft", 19, new("DA_Bard19", 2, ["DA_Trash"])));
         Assert.True(await repo.SoftDeleteClipAsync("gone", DateTimeOffset.UtcNow));
         Assert.Equal(new[] { Valid }, await repo.GetRecentTftBoardItemIdsAsync(default));
+
+        await repo.InsertClipAsync(Clip("opened", "tft", 19, new("DA_Alune19", 2, ["DA_BlueBuff"])));
+        var opened = await repo.GetRecentTftBoardArtIdsAsync(default, "opened");
+        Assert.Equal(new[] { "DA_Alune19" }, opened.Champions);
+        Assert.Equal(new[] { "DA_BlueBuff" }, opened.Items);
+        var unavailable = await repo.GetRecentTftBoardArtIdsAsync(default, "gone");
+        Assert.Empty(unavailable.Champions);
+        Assert.Empty(unavailable.Items);
     }
 
     private sealed class StaticDataDragon : HttpMessageHandler

@@ -173,10 +173,11 @@ function MatchRow({
     ? (tftTraitsByClip[clip.id]?.length ? tftTraitsByClip[clip.id]
       : members.map(member => tftTraitsByClip[member.id]).find(list => list?.length)) ?? []
     : [];
-  const finalBoard = showTft
-    ? (clip.metadata?.tftFinalBoard?.units?.length ? clip.metadata.tftFinalBoard
-      : members.find(member => member.metadata?.tftFinalBoard?.units?.length)?.metadata?.tftFinalBoard)
+  const finalBoardSource = showTft
+    ? (clip.metadata?.tftFinalBoard?.units?.length ? clip
+      : members.find(member => member.metadata?.tftFinalBoard?.units?.length))
     : null;
+  const finalBoard = finalBoardSource?.metadata?.tftFinalBoard;
   const hasTftSummary = tftTraits.length > 0 || Boolean(finalBoard?.units?.length);
   // Keep horizontal truncation without clipping the lowered timestamp.
   const clipMetaOverflow = isTft ? 'overflow-x-clip overflow-y-visible' : 'overflow-hidden';
@@ -291,7 +292,8 @@ function MatchRow({
         {hasTftSummary && (
           <div className="min-w-0 flex-1">
             <Suspense fallback={null}>
-              <TftLibrarySummary units={finalBoard?.units ?? []} traits={tftTraits} setNumber={finalBoard?.setNumber} mediaServerBaseUrl={mediaServerBaseUrl} />
+              <TftLibrarySummary units={finalBoard?.units ?? []} traits={tftTraits} setNumber={finalBoard?.setNumber}
+                mediaServerBaseUrl={mediaServerBaseUrl} boardClipId={finalBoardSource?.id} />
             </Suspense>
           </div>
         )}

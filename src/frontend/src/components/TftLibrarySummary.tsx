@@ -8,6 +8,7 @@ import { readableTftId, tftBoardUnitName } from './tftBoardAssetPaths';
 import { tftTraitBadgeCount } from './tftReviewPresentation';
 
 type SummaryProps = {
+  boardClipId?: string;
   units: readonly TftBoardUnit[];
   traits: readonly TftFinalTrait[];
   setNumber?: number | null;
@@ -30,7 +31,7 @@ function countFitting(row: HTMLElement | null, available: number) {
   return count;
 }
 
-export function TftLibrarySummary({ units, traits, setNumber, mediaServerBaseUrl }: SummaryProps) {
+export function TftLibrarySummary({ units, traits, setNumber, mediaServerBaseUrl, boardClipId }: SummaryProps) {
   const { t, language } = useI18n();
   const [visible, setVisible] = useState({ traits: 0, units: 0 });
   const [peek, setPeek] = useState(false);
@@ -215,7 +216,8 @@ export function TftLibrarySummary({ units, traits, setNumber, mediaServerBaseUrl
           </div>}
           {units.length > 0 && <div>
             <h5 className="mb-1 text-[11px] text-[#AFC0E6]">{t('library.tftFinalBoard')}</h5>
-            <TftBoardGrid units={units} setNumber={setNumber} mediaServerBaseUrl={mediaServerBaseUrl} />
+            <TftBoardGrid units={units} setNumber={setNumber} mediaServerBaseUrl={mediaServerBaseUrl}
+              openedClipId={pinned ? boardClipId : undefined} />
           </div>}
         </section>,
         document.body,

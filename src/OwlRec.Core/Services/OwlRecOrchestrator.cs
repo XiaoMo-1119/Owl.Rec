@@ -3726,13 +3726,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     await _tftAugmentCatalog.PrewarmReviewIconsAsync(review, plugin.Token);
                     if (completedBoard is not null)
                     {
-                        var portraits = await _tftAugmentCatalog.WarmBoardPortraitsAsync(
-                            TftAugmentCatalog.TrustedSet19BoardChampionIds(completedBoard), CanWarmTftBoardArt, plugin.Token);
-                        if (portraits.Length > 0 && !plugin.Token.IsCancellationRequested) TftChampionArtUpdated?.Invoke(portraits);
-                        if (await _tftAugmentCatalog.WarmBoardItemArtAsync(
-                            TftAugmentCatalog.TrustedSet19BoardItemIds(completedBoard),
-                            () => !IsTftReviewPausedByActiveMatch, plugin.Token) && !plugin.Token.IsCancellationRequested)
-                            TftItemArtUpdated?.Invoke();
+                        await WarmTftBoardArtAsync(TftAugmentCatalog.TrustedSet19BoardChampionIds(completedBoard),
+                            TftAugmentCatalog.TrustedSet19BoardItemIds(completedBoard), requestedByReview: false, plugin.Token);
                     }
                 }
                 catch (OperationCanceledException) when (plugin.Token.IsCancellationRequested) { }
@@ -3748,7 +3743,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         if (work is null) return null;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, plugin.Token);
         ct = lifetime.Token;
-        if (!string.IsNullOrWhiteSpace(clipId)) Interlocked.Exchange(ref _preferredTftBoardArtClip, clipId);
         var review = await _clipRepo.GetTftAugmentReviewAsync(clipId);
         if (_inProgressTftReviews.TryGetValue(clipId, out var partial))
         {
@@ -4039,40 +4033,95 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private DateTimeOffset _nextTftBoardArtBackfillUtc;
     private DateTimeOffset _nextTftPreferredBoardCheckUtc;
+    private DateTimeOffset _lastTftPreferredBoardCheckUtc;
+    private string? _lastTftPreferredArtClip;
     private string? _preferredTftBoardArtClip;
     private Task? _tftBoardArtBackfillTask;
-    private bool CanWarmTftBoardArt() => _currentGame is null && !IsTftReviewPausedByActiveMatch;
+    private bool CanWarmTftBoardArt(bool requestedByReview) =>
+        TftBoardArtWarmPolicy.CanRun(_currentGame?.Profile.GameId, requestedByReview, IsTftReviewPausedByActiveMatch);
+
+    public bool RequestTftBoardArt(string clipId)
+    {
+        if (!TftPluginFeaturesAvailable || clipId.Length is 0 or > 100 ||
+            !clipId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')) return false;
+        Interlocked.Exchange(ref _preferredTftBoardArtClip, clipId);
+        return true;
+    }
 
     private void StartTftBoardArtBackfill()
     {
         var now = DateTimeOffset.UtcNow;
-        var prioritize = now >= _nextTftPreferredBoardCheckUtc && Volatile.Read(ref _preferredTftBoardArtClip) is not null;
-        if (!CanWarmTftBoardArt() || _tftBoardArtBackfillTask is { IsCompleted: false } ||
+        var pending = Volatile.Read(ref _preferredTftBoardArtClip);
+        var prioritize = pending is not null && (now >= _nextTftPreferredBoardCheckUtc ||
+            (pending != _lastTftPreferredArtClip && now - _lastTftPreferredBoardCheckUtc >= TimeSpan.FromSeconds(5)));
+        if (!CanWarmTftBoardArt(prioritize) || _tftBoardArtBackfillTask is { IsCompleted: false } ||
             (!prioritize && now < _nextTftBoardArtBackfillUtc) ||
             GetTftPluginLifetime() is not { } plugin || plugin.TryAcquire() is not { } work) return;
 
         // Recent recordings get art without reanalysis. An explicitly opened older recording
         // can get first priority, but repeated review opens don't start an unbounded job queue.
         var preferredClip = prioritize ? Interlocked.Exchange(ref _preferredTftBoardArtClip, null) : null;
-        _nextTftBoardArtBackfillUtc = now.AddMinutes(15);
-        if (prioritize) _nextTftPreferredBoardCheckUtc = now.AddMinutes(1);
+        if (prioritize)
+        {
+            _lastTftPreferredArtClip = preferredClip;
+            _lastTftPreferredBoardCheckUtc = now;
+            _nextTftPreferredBoardCheckUtc = now.AddMinutes(1);
+        }
+        else _nextTftBoardArtBackfillUtc = now.AddMinutes(15);
         _tftBoardArtBackfillTask = Task.Run(async () =>
         {
             using (work)
             {
                 try
                 {
-                    if (!CanWarmTftBoardArt()) return;
+                    if (!CanWarmTftBoardArt(prioritize)) return;
                     var ids = await _clipRepo.GetRecentTftBoardArtIdsAsync(plugin.Token, preferredClip);
-                    var portraits = await _tftAugmentCatalog.WarmBoardPortraitsAsync(ids.Champions, CanWarmTftBoardArt, plugin.Token);
-                    if (portraits.Length > 0 && !plugin.Token.IsCancellationRequested) TftChampionArtUpdated?.Invoke(portraits);
-                    if (await _tftAugmentCatalog.WarmBoardItemArtAsync(ids.Items, CanWarmTftBoardArt, plugin.Token) &&
-                        !plugin.Token.IsCancellationRequested) TftItemArtUpdated?.Invoke();
+                    await WarmTftBoardArtAsync(ids.Champions, ids.Items, prioritize, plugin.Token);
                 }
                 catch (OperationCanceledException) when (plugin.Token.IsCancellationRequested) { }
                 catch (Exception ex) { Debug.WriteLine(ex); }
+                finally
+                {
+                    if (preferredClip is not null && !plugin.Token.IsCancellationRequested && !CanWarmTftBoardArt(prioritize))
+                        Interlocked.CompareExchange(ref _preferredTftBoardArtClip, preferredClip, null);
+                }
             }
         });
+    }
+
+    private async Task WarmTftBoardArtAsync(IEnumerable<string> championIds, IEnumerable<string> itemIds,
+        bool requestedByReview, CancellationToken ct)
+    {
+        bool IsIdle() => CanWarmTftBoardArt(requestedByReview);
+        if (!IsIdle()) return;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var monitor = CancelWhenBusyAsync();
+        try { await Task.WhenAll(WarmItemsAsync(), WarmPortraitsAsync()); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        finally { stop.Cancel(); await monitor; }
+
+        async Task WarmItemsAsync()
+        {
+            if (await _tftAugmentCatalog.WarmBoardItemArtAsync(itemIds, IsIdle, stop.Token) &&
+                !ct.IsCancellationRequested) TftItemArtUpdated?.Invoke();
+        }
+
+        async Task WarmPortraitsAsync()
+        {
+            var portraits = await _tftAugmentCatalog.WarmBoardPortraitsAsync(championIds, IsIdle, stop.Token);
+            if (portraits.Length > 0 && !ct.IsCancellationRequested) TftChampionArtUpdated?.Invoke(portraits);
+        }
+
+        async Task CancelWhenBusyAsync()
+        {
+            try
+            {
+                using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(150));
+                while (await timer.WaitForNextTickAsync(stop.Token))
+                    if (!IsIdle()) { stop.Cancel(); break; }
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
     }
 
     public TftReviewToolUpdateStatus GetTftReviewToolUpdateStatus() => _tftReviewToolUpdater.Status;

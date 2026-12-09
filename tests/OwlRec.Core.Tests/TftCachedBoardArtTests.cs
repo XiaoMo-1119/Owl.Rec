@@ -79,6 +79,8 @@ public sealed class TftCachedBoardArtTests : IDisposable
     public async Task SavedBoardWarmsOnlyPinnedOfficialSquareAndReportsExactNewId()
     {
         Seed();
+        var legacySplash = Png.Concat(new byte[] { 7 }).ToArray();
+        Save(Path.Combine(Plugin, "champ-icons"), Id + "_Splash.png", legacySplash);
         var c = Catalog();
         var paths = new ConcurrentBag<string>();
         using var client = new HttpClient(new CdnStub(uri =>
@@ -100,7 +102,7 @@ public sealed class TftCachedBoardArtTests : IDisposable
             Assert.EndsWith("/img/tft-champion/DA_Annie19.png", uri.AbsolutePath);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Png) };
         }));
-        Assert.Null(await c.CachedBoardPortraitAsync(Id, 19, default));
+        Assert.Equal(legacySplash, await c.CachedBoardPortraitAsync(Id, 19, default));
         Assert.Empty(await c.WarmBoardPortraitsAsync([Id], () => false, default, client));
         Assert.Empty(await Catalog(false).WarmBoardPortraitsAsync([Id], () => true, default, client));
         Assert.Empty(paths);
@@ -116,6 +118,17 @@ public sealed class TftCachedBoardArtTests : IDisposable
         File.Delete(Path.Combine(Plugin, "catalog-19.1.json"));
         Assert.Null(await c.CachedBoardPortraitAsync(Id, 19, default));
     }
+
+    [Theory]
+    [InlineData(null, false, false, true)]
+    [InlineData("tft", false, false, false)]
+    [InlineData("tft", true, false, true)]
+    [InlineData("tft", true, true, false)]
+    [InlineData("lol", true, false, false)]
+    [InlineData(null, true, true, false)]
+    public void OnlyExplicitTftReviewCanWarmInTheLobbyAndNeverWhileRecording(
+        string? gameId, bool poppedOpen, bool active, bool expected) =>
+        Assert.Equal(expected, TftBoardArtWarmPolicy.CanRun(gameId, poppedOpen, active));
 
     private sealed class CdnStub(Func<Uri, HttpResponseMessage> response) : HttpMessageHandler
     {

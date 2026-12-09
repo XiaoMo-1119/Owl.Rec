@@ -282,6 +282,12 @@ public sealed class WebBridgeService
                 SendResponse(senderWindow, targetWebView, requestId, false, null);
                 return;
             }
+            if (method == "tft-augments:requestBoardArt" &&
+                (sender is not CoreWebView2 artView || !_tftOptionalUi.CanServe(artView) || !IsTrustedDesktopPlannerPage(e.Source)))
+            {
+                SendResponse(senderWindow, targetWebView, requestId, false, null);
+                return;
+            }
             if (method == "window:center" &&
                 (sender is not CoreWebView2 centerView || !ReferenceEquals(centerView, _webView) ||
                     !IsTrustedDesktopPlannerPage(e.Source)))
@@ -625,6 +631,9 @@ public sealed class WebBridgeService
                 var traitsByClip = await _orchestrator.Repository.GetCachedTftLibraryTraitsAsync(clipIds);
                 return _orchestrator.TftPluginFeaturesAvailable ? new { traitsByClip } : null;
             }
+
+            case "tft-augments:requestBoardArt":
+                return _orchestrator.RequestTftBoardArt(GetString(p, "clipId"));
 
             case "tft-augments:review":
             {

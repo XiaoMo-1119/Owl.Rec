@@ -222,10 +222,13 @@ internal sealed partial class TftAugmentCatalog
                     lock (_officialPortraitIndexGate) _officialPortraitIndexStamp = null;
                 }
                 await Parallel.ForEachAsync(ids.Where(known.Contains),
-                    new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = token }, async (id, cancellation) =>
+                    new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = token }, async (id, cancellation) =>
                     {
-                        if (!CanWarm() || await CachedBoardPortraitAsync(id, 19, cancellation) is not null) return;
                         var file = id + ".png";
+                        // A wide legacy splash is not the square portrait: upgrade it in-place
+                        // once, from the exact official image.icon for this known unit.
+                        if (!CanWarm() || IsVerifiedItemIcon(await ReadArtAsync(BoardPortraitDirectory, file, cancellation,
+                            square: true, maxBytes: MaxBoardPortraitBytes))) return;
                         var data = await DownloadLimitedAsync(http, "img/tft-champion/" + file, MaxBoardPortraitBytes, cancellation);
                         if (IsVerifiedItemIcon(data) && CanWarm())
                         {
@@ -251,7 +254,7 @@ internal sealed partial class TftAugmentCatalog
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             }
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        catch (OperationCanceledException) { } // Return only exact files already committed.
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or HttpRequestException) { }
         finally { _boardPortraitWarmGate.Release(); }
         return written.ToArray();

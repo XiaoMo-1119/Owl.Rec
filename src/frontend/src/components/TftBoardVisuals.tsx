@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Star } from 'lucide-react';
-import { bridge } from '../api/bridge';
+import { api, bridge } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { TftBoardUnit, TftFinalTrait } from '../types/models';
 import { cachedTftBoardItemIcon, cachedTftBoardPortrait, cachedTftTraitIcon, readableTftId, tftBoardEquipmentSet, tftBoardUnitName } from './tftBoardAssetPaths';
@@ -9,23 +9,23 @@ import { tftTraitBadgeCount } from './tftReviewPresentation';
 export function TftPortrait({ name, source, small, championId }: {
   name: string; source?: string | null; small?: boolean; championId: string;
 }) {
-  const [artRevision, setArtRevision] = useState(0);
+  const [upgradedSource, setUpgradedSource] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<{ source: string; revision: number; loaded: boolean } | null>(null);
   const current = attempt?.source === source ? attempt : null;
   const loaded = current?.loaded === true;
-  const revision = loaded ? current!.revision : artRevision;
+  const revision = source && upgradedSource === source ? 1 : 0;
   useEffect(() => {
-    if (!source || loaded) return;
+    if (!source || revision > 0) return;
     return bridge.on<{ championIds?: unknown }>('tft-augments:itemArtUpdated', event => {
       const ids = event?.championIds;
       if (Array.isArray(ids) && ids.length <= 64 && ids.every(id => typeof id === 'string' && /^[A-Za-z0-9_]{1,100}$/.test(id))
-        && ids.includes(championId)) setArtRevision(previous => previous + 1);
+        && ids.includes(championId)) setUpgradedSource(source);
     });
-  }, [source, championId, loaded]);
+  }, [source, championId, revision]);
   return <span aria-hidden="true" className={`grid shrink-0 place-items-center overflow-hidden rounded border border-[#7781A6]/45 bg-[#101624] font-semibold text-[#D7DFF1] ${small ? 'size-[19px] text-[9px]' : 'size-10 text-sm'}`}>
     {source && !(current && current.revision === revision && !loaded)
       ? <img key={`${source}:${revision}`} src={revision ? `${source}&warm=${revision}` : source} alt=""
-          draggable={false} loading="lazy" decoding="async" className="h-full w-full object-cover"
+          draggable={false} loading="lazy" decoding="async" className="h-full w-full object-contain"
           onLoad={() => setAttempt({ source, revision, loaded: true })}
           onError={() => setAttempt({ source, revision, loaded: false })} />
       : <span>{Array.from(name)[0]}</span>}
@@ -119,10 +119,17 @@ function TftBoardItems({ items, setNumber, mediaServerBaseUrl, artRevision }: {
   </ul>;
 }
 
-export function TftBoardGrid({ units, setNumber, mediaServerBaseUrl }: TftBoardProps) {
+export function TftBoardGrid({ units, setNumber, mediaServerBaseUrl, openedClipId }: TftBoardProps & { openedClipId?: string }) {
   const { t, language } = useI18n();
   const [artRevision, setArtRevision] = useState(0);
   const hasSet19Equipment = units.some(unit => unit.itemIds?.length && tftBoardEquipmentSet(unit.championId, setNumber) === 19);
+  const hasSet19Portraits = units.some(unit => cachedTftBoardPortrait(mediaServerBaseUrl, unit.championId, setNumber));
+  useEffect(() => {
+    // One request for the opened saved board, no per-image requests to the network.
+    if (openedClipId && (hasSet19Portraits || hasSet19Equipment)) {
+      void api.requestTftBoardArt(openedClipId).catch(() => { /* optional cache; local fallback remains */ });
+    }
+  }, [openedClipId, hasSet19Portraits, hasSet19Equipment]);
   useEffect(() => {
     if (!hasSet19Equipment || !mediaServerBaseUrl) return;
     // The existing Helper warms verified art once per batch, not on image requests.

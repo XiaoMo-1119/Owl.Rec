@@ -1455,7 +1455,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
       <h5 className="text-[11px] font-bold text-[#D7DFF1]">{t('library.tftFinalBoard')}</h5>
       <span className="text-[10px] text-[#AAB5CB]">{t('tftBoard.sourcePostgame')}</span>
     </div>
-    <TftBoardGrid units={finalBoard.units} setNumber={finalBoard.setNumber} mediaServerBaseUrl={mediaServerBaseUrl} />
+    <TftBoardGrid units={finalBoard.units} setNumber={finalBoard.setNumber} mediaServerBaseUrl={mediaServerBaseUrl} openedClipId={clipId} />
   </section> : null;
 
   if (!review) {

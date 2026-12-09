@@ -497,7 +497,7 @@ public sealed class SqliteClipRepository
     internal async Task<string[]> GetRecentTftBoardItemIdsAsync(CancellationToken ct) =>
         (await GetRecentTftBoardArtIdsAsync(ct)).Items;
 
-    internal async Task<(string[] Champions, string[] Items)> GetRecentTftBoardArtIdsAsync(CancellationToken ct, string? preferredClipId = null)
+    internal async Task<(string[] Champions, string[] Items)> GetRecentTftBoardArtIdsAsync(CancellationToken ct, string? onlyClipId = null)
     {
         // Limit the upgrade backfill to recent, intact TFT clips; never load video or event data.
         await using var conn = OpenConnection();
@@ -507,10 +507,10 @@ public sealed class SqliteClipRepository
                 SELECT id, created_at_utc,
                        CASE WHEN length(metadata_json) <= 65536 AND json_valid(metadata_json)
                             THEN json_extract(metadata_json, '$.tftFinalBoard') END AS board
-                FROM clips WHERE game_id = 'tft' AND deleted_at_utc IS NULL
-            ) WHERE board IS NOT NULL ORDER BY CASE WHEN id = $preferred THEN 0 ELSE 1 END, created_at_utc DESC LIMIT 48;
+                FROM clips WHERE game_id = 'tft' AND deleted_at_utc IS NULL AND ($clip = '' OR id = $clip)
+            ) WHERE board IS NOT NULL ORDER BY created_at_utc DESC LIMIT 48;
             """;
-        cmd.Parameters.AddWithValue("$preferred", preferredClipId ?? "");
+        cmd.Parameters.AddWithValue("$clip", onlyClipId ?? "");
         var itemIds = new HashSet<string>(StringComparer.Ordinal);
         var championIds = new HashSet<string>(StringComparer.Ordinal);
         var items = new List<string>();

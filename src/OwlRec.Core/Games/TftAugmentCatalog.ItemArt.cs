@@ -148,7 +148,7 @@ internal sealed partial class TftAugmentCatalog
             }
 
             var paths = ids.Where(known.Contains);
-            await Parallel.ForEachAsync(paths, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = token },
+            await Parallel.ForEachAsync(paths, new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = token },
                 async (id, cancellation) =>
                 {
                     if (!CanWarm() || await CachedBoardItemAsync(id, 19, cancellation) is not null) return;
@@ -161,7 +161,7 @@ internal sealed partial class TftAugmentCatalog
                     }
                 });
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        catch (OperationCanceledException) { } // Notify views of any icons committed before the pause.
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or HttpRequestException) { }
         finally { _itemArtWarmGate.Release(); }
         return written > 0;
