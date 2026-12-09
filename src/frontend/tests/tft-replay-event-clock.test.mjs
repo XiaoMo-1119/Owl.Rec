@@ -2,12 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hasNearbyRecordedAugmentOffer, mapTftReplayEvents } from '../src/utils/matchTimeline.ts';
 import { buildTftAugmentReplayEvents, buildTftShopReplayEvents } from '../src/components/tftAugmentReplayEvents.ts';
+import { packTftEventCenters, tftEventGap, tftEventHitSize } from '../src/components/tftDirectEventLayout.ts';
 
 const slice = (gameStart, gameEnd, videoStart, videoEnd, playbackStart) => ({
   gameStart, gameEnd, videoStart, videoEnd, playbackStart, playbackEnd: playbackStart + videoEnd - videoStart,
 });
 const event = (id, offsetSeconds, gameTimeSeconds) => Object.freeze({
   id, label: id, eventType: 'Objective', offsetSeconds, gameTimeSeconds,
+});
+
+test('icon packing keeps sparse events proportional and shares displacement around a collision', () => {
+  assert.deepEqual(packTftEventCenters([0, 2, 5, 8, 10], 400, 10), [14, 80, 200, 320, 386]);
+  assert.deepEqual(packTftEventCenters([2, 5, 5, 5, 8], 400, 10), [80, 170, 200, 230, 320]);
+  assert.deepEqual(packTftEventCenters([0, 0, 0, 10, 10, 10], 400, 10), [14, 44, 74, 326, 356, 386]);
+});
+
+test('icon rail uses every position at the exact limit and scrolls rather than dropping an event', () => {
+  const times = Array.from({ length: 20 }, (_, i) => i / 10);
+  const required = times.length * tftEventHitSize + (times.length - 1) * tftEventGap;
+  assert.equal(packTftEventCenters(times, required - 0.1, 4), null);
+  assert.deepEqual(packTftEventCenters(times, required, 4), times.map((_, i) => 14 + i * 30));
+  assert.deepEqual(packTftEventCenters([], 0, 1), []);
 });
 
 test('recorded TFT event keeps match clock, actual file position, and compressed replay position distinct', () => {

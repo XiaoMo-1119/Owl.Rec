@@ -84,6 +84,10 @@ if (gameId === 'tft' && params.get('timeline') === 'jump') {
   ] as const).map(([id, eventType, label, offsetSeconds, gameTimeSeconds]) => ({
     id, eventType, label, offsetSeconds, ...(gameTimeSeconds == null ? {} : { gameTimeSeconds }), timestampUtc: clip.createdAtUtc,
   })));
+  if (params.has('timelineOverflow')) clip.events.push(...Array.from({ length: 42 }, (_, i) => ({
+    id: `dense-bookmark-${i}`, eventType: 'Bookmark' as const, label: `Dense bookmark ${i + 1}`,
+    offsetSeconds: (745 + i * 10) / 100, gameTimeSeconds: (14545 + i * 10) / 100, timestampUtc: clip.createdAtUtc,
+  })));
 }
 if (gameId === 'generic' && params.get('timeline') === 'jump') {
   clip.events.push({ id: 'ordinary-bookmark', eventType: 'Bookmark', label: 'Ordinary bookmark', offsetSeconds: 3, timestampUtc: clip.createdAtUtc });
