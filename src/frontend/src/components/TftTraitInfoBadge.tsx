@@ -4,6 +4,7 @@ import { useI18n } from '../i18n';
 import type { TftFinalTrait } from '../types/models';
 import { tftTraitBadgeCount } from './tftReviewPresentation';
 import { getTftTraitReference } from './tftOfficialTraitReference';
+import { TftTraitEffectTable } from './TftTraitEffectTable';
 
 const gap = 6;
 const margin = 8;
@@ -115,6 +116,7 @@ export function TftTraitInfoBadge({ trait, recordedSet, className, children, ope
   // inspected tooltip; the playback variant keeps its existing full semantics.
   const reference = !inspect || open ? getTftTraitReference(trait.apiName, language, recordedSet) : null;
   const breakpoints = reference?.breakpoints ?? [];
+  const effects = inspect ? reference?.effects : null;
   return (
     <>
       <button
@@ -153,20 +155,29 @@ export function TftTraitInfoBadge({ trait, recordedSet, className, children, ope
           role="tooltip"
           hidden={!open}
           style={position ?? { visibility: 'hidden' }}
-          className="fixed z-[90] max-h-[min(20rem,60vh)] w-[min(19rem,calc(100vw-16px))] overflow-y-auto rounded-lg border border-[#7781A6]/50 bg-[#151C2B] p-3 text-[11px] leading-relaxed text-[#E8E8E8] shadow-[0_6px_18px_rgba(0,0,0,0.35)] [overflow-wrap:anywhere]"
+          className={`fixed z-[90] max-h-[min(20rem,60vh)] overflow-y-auto rounded-lg border border-[#7781A6]/50 bg-[#151C2B] text-[#E8E8E8] shadow-[0_6px_18px_rgba(0,0,0,0.35)] [overflow-wrap:anywhere] ${inspect
+            ? 'w-[min(19.5rem,calc(100vw-16px))] px-2.5 py-2 text-xs leading-relaxed'
+            : 'w-[min(19rem,calc(100vw-16px))] p-3 text-[11px] leading-relaxed'}`}
           onClick={inspect ? event => event.stopPropagation() : undefined}
           onPointerEnter={() => { inBubble.current = true; cancelTimer(); }}
           onPointerLeave={() => { inBubble.current = false; closeSoon(); }}
         >
-          <p className="font-semibold text-white">{trait.name}</p>
-          <p className="mt-1 whitespace-pre-line text-[#CDCECF]">{reference?.description ?? t('tftTraits.descriptionUnavailable')}</p>
-          <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 border-t border-white/10 pt-1.5 text-[#AFC0E6]">
-            <li>{countLabel}</li>
-            {count !== null && breakpoints.length > 0 && <li>{t('tftTraits.referenceBreakpoints', { n: breakpoints.join(' / ') })}</li>}
+          <div className={inspect ? 'flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5' : undefined}>
+            <p className={inspect ? 'text-[13px] font-semibold text-white' : 'font-semibold text-white'}>{trait.name}</p>
+            {inspect && <span className="rounded bg-white/[0.065] px-1.5 text-[10px] font-medium text-[#C2CFEB]">{countLabel}</span>}
+          </div>
+          <p className="mt-1 whitespace-pre-line text-[#CDCECF]">{effects?.intro ?? reference?.description ?? t('tftTraits.descriptionUnavailable')}</p>
+          {effects && <TftTraitEffectTable effects={effects} trait={trait} recordedSet={recordedSet} />}
+          <ul className={inspect
+            ? 'mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[#AFC0E6] empty:hidden'
+            : 'mt-2 flex flex-wrap gap-x-3 gap-y-0.5 border-t border-white/10 pt-1.5 text-[#AFC0E6]'}>
+            {!inspect && <li>{countLabel}</li>}
+            {!effects && count !== null && breakpoints.length > 0 && <li>{t('tftTraits.referenceBreakpoints', { n: breakpoints.join(' / ') })}</li>}
             {count !== null && (trait.nextBreakpoint ?? 0) > 0 && <li>{t('tftTraits.tooltipNextBreakpoint', { n: trait.nextBreakpoint! })}</li>}
             {trait.source === 'deduced' && <li>{t('tftTraits.sourceDeduced')}</li>}
           </ul>
-          {reference && <p className="mt-1 text-[10px] text-[#A8AFBE]">{t('tftTraits.referenceSource')}</p>}
+          {reference && <p className="mt-1 text-[10px] text-[#A8AFBE]">{t(effects ? 'tftTraits.effectReference'
+            : inspect && breakpoints.length > 1 ? 'tftTraits.effectNumbersNotVerified' : 'tftTraits.referenceSource')}</p>}
         </div>,
         document.body,
       )}

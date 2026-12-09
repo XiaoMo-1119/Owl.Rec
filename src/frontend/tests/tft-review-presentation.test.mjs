@@ -66,3 +66,27 @@ test('exact Riot IDs can identify old Set 19 saves but cannot override a conflic
   }
   assert.equal(getTftTraitReference('DA_IonicSpark19', 'fr', 19), null);
 });
+
+test('pinned trait effect tables agree with canonical thresholds and never claim unverified splits', () => {
+  const expected = {
+    DA_Frontman19: [['15%', '25%'], ['22%', '40%'], ['35%', '60%']],
+    DA_Arcanist19: [['12%'], ['18%'], ['30%']],
+    DA_Bodyguard19: [['22'], ['55'], ['105']],
+    DA_Choreographer19: [['150', '6%'], ['225', '9%'], ['375', '13%'], ['550', '18%']],
+    DA_Jazz19: [['1%', '1%'], ['1.5%', '1.5%'], ['2%', '1.75%']],
+  };
+  for (const language of ['zh-TW', 'zh-CN', 'en']) {
+    for (const [id, rows] of Object.entries(expected)) {
+      const { breakpoints, effects } = getTftTraitReference(id, language, 19);
+      assert.deepEqual(effects.rows.map(row => row.at), breakpoints);
+      assert.deepEqual(effects.rows.map(row => row.values), rows);
+      assert.equal(effects.columns.length, rows[0].length);
+      assert.ok(effects.intro.length > 0 && effects.columns.every(Boolean));
+      assert.equal(getTftTraitReference(id, language, 18), null);
+    }
+  }
+  assert.match(getTftTraitReference('DA_Frontman19', 'zh-TW', 19).effects.intro, /100/);
+  assert.match(getTftTraitReference('DA_Heartsteel19', 'en', 19).effects.rows.at(-1).values[0], /120%/);
+  assert.equal(getTftTraitReference('DA_KDA19', 'zh-TW', 19).effects, null);
+  assert.equal(getTftTraitReference('Frontman', 'en', undefined), null);
+});
