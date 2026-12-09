@@ -8,7 +8,7 @@ import { getTftTraitReference } from './tftOfficialTraitReference';
 const gap = 6;
 const margin = 8;
 
-interface TftTraitInfoBadgeProps {
+type TftTraitInfoBadgeProps = {
   trait: TftFinalTrait;
   recordedSet?: number | null;
   className: string;
@@ -16,11 +16,12 @@ interface TftTraitInfoBadgeProps {
   open: boolean;
   onOpen: () => void;
   onClose: () => void;
-  canSeek: boolean;
-  onSeek: (seconds: number) => void;
-}
+} & (
+  | { intent?: 'seek'; canSeek: boolean; onSeek: (seconds: number) => void }
+  | { intent: 'inspect'; canSeek?: never; onSeek?: never }
+);
 
-export function TftTraitInfoBadge({ trait, recordedSet, className, children, open, onOpen, onClose, canSeek, onSeek }: TftTraitInfoBadgeProps) {
+export function TftTraitInfoBadge({ trait, recordedSet, className, children, open, onOpen, onClose, intent, canSeek, onSeek }: TftTraitInfoBadgeProps) {
   const { t, language } = useI18n();
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -32,6 +33,7 @@ export function TftTraitInfoBadge({ trait, recordedSet, className, children, ope
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  const inspect = intent === 'inspect';
 
   const cancelTimer = () => {
     window.clearTimeout(closeTimer.current);
@@ -81,12 +83,20 @@ export function TftTraitInfoBadge({ trait, recordedSet, className, children, ope
       event.stopPropagation();
       closeRef.current();
     };
+    const outside = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && !trigger.current?.contains(target) && !bubble.current?.contains(target)) {
+        cancelTimer();
+        closeRef.current();
+      }
+    };
 
     place();
     window.addEventListener('resize', place);
     // Match both the main scroll area and the standalone review window.
     window.addEventListener('scroll', place, true);
     window.addEventListener('keydown', escape, true);
+    if (inspect) window.addEventListener('pointerdown', outside, true);
     const observer = new ResizeObserver(place);
     if (bubble.current) observer.observe(bubble.current);
     return () => {
@@ -94,21 +104,31 @@ export function TftTraitInfoBadge({ trait, recordedSet, className, children, ope
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('keydown', escape, true);
+      if (inspect) window.removeEventListener('pointerdown', outside, true);
     };
-  }, [open]);
+  }, [open, inspect]);
 
   const count = tftTraitBadgeCount(trait);
-  const reference = getTftTraitReference(trait.apiName, language, recordedSet);
+  const countLabel = count === null ? t('tftTraits.uniqueTrait')
+    : count === '?' ? t('tftTraits.countUnknown') : t('tftTraits.tooltipCount', { n: count });
+  // Library lists may contain many visible traits. Only mount the currently
+  // inspected tooltip; the playback variant keeps its existing full semantics.
+  const reference = !inspect || open ? getTftTraitReference(trait.apiName, language, recordedSet) : null;
   const breakpoints = reference?.breakpoints ?? [];
   return (
     <>
       <button
         ref={trigger}
         type="button"
-        aria-label={trait.name}
-        aria-describedby={id}
-        aria-disabled={!canSeek}
-        onClick={() => { if (canSeek) onSeek(trait.offsetSeconds); }}
+        aria-label={inspect ? `${trait.name} · ${countLabel}` : trait.name}
+        aria-describedby={!inspect || open ? id : undefined}
+        aria-disabled={inspect ? undefined : !canSeek}
+        onClick={event => {
+          if (inspect) {
+            event.stopPropagation();
+            onOpen();
+          } else if (canSeek) onSeek?.(trait.offsetSeconds);
+        }}
         onPointerEnter={event => {
           if (event.pointerType === 'touch') return;
           hovered.current = true;
@@ -126,7 +146,7 @@ export function TftTraitInfoBadge({ trait, recordedSet, className, children, ope
       >
         {children}
       </button>
-      {createPortal(
+      {(!inspect || open) && createPortal(
         <div
           ref={bubble}
           id={id}
@@ -134,14 +154,14 @@ export function TftTraitInfoBadge({ trait, recordedSet, className, children, ope
           hidden={!open}
           style={position ?? { visibility: 'hidden' }}
           className="fixed z-[90] max-h-[min(20rem,60vh)] w-[min(19rem,calc(100vw-16px))] overflow-y-auto rounded-lg border border-[#7781A6]/50 bg-[#151C2B] p-3 text-[11px] leading-relaxed text-[#E8E8E8] shadow-[0_6px_18px_rgba(0,0,0,0.35)] [overflow-wrap:anywhere]"
+          onClick={inspect ? event => event.stopPropagation() : undefined}
           onPointerEnter={() => { inBubble.current = true; cancelTimer(); }}
           onPointerLeave={() => { inBubble.current = false; closeSoon(); }}
         >
           <p className="font-semibold text-white">{trait.name}</p>
           <p className="mt-1 whitespace-pre-line text-[#CDCECF]">{reference?.description ?? t('tftTraits.descriptionUnavailable')}</p>
           <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 border-t border-white/10 pt-1.5 text-[#AFC0E6]">
-            <li>{count === null ? t('tftTraits.uniqueTrait')
-              : count === '?' ? t('tftTraits.countUnknown') : t('tftTraits.tooltipCount', { n: count })}</li>
+            <li>{countLabel}</li>
             {count !== null && breakpoints.length > 0 && <li>{t('tftTraits.referenceBreakpoints', { n: breakpoints.join(' / ') })}</li>}
             {count !== null && (trait.nextBreakpoint ?? 0) > 0 && <li>{t('tftTraits.tooltipNextBreakpoint', { n: trait.nextBreakpoint! })}</li>}
             {trait.source === 'deduced' && <li>{t('tftTraits.sourceDeduced')}</li>}
