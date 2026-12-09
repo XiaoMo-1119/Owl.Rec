@@ -33,7 +33,7 @@ import { getCharacterDisplayName } from '../utils/characterPortraits';
 import { ClipPortrait } from '../components/ClipPortrait';
 import { formatEventLabel, selectionNames, withoutDuplicateTftStages } from '../utils/eventLabels';
 import { useGameSessionPlayback } from '../utils/useGameSessionPlayback';
-import { buildHighlightReel, selectionRanges, buildMatchTimeline, gameTimeAt, matchEventTime, segmentAt, videoTimeAt, type MatchSegment } from '../utils/matchTimeline';
+import { buildHighlightReel, selectionRanges, buildMatchTimeline, gameTimeAt, mapTftReplayEvents, matchEventTime, segmentAt, videoTimeAt, type MatchSegment } from '../utils/matchTimeline';
 
 const TftAugmentReviewPanel = lazy(() => import('../components/TftAugmentTools').then(m => ({ default: m.TftAugmentReviewPanel })));
 
@@ -194,10 +194,18 @@ export function ClipDetailPage({
   const visibleMatchTimeline = session?.timeline ?? singleMatchTimeline;
   const matchSegment = singleMatchTimeline?.segments.find(({ id }) => id === selectedSegmentId) ?? singleMatchTimeline?.segments[0];
   const activeSegment = matchSegment ?? reel?.playback;
+  const tftReplayEvents = useMemo(() => {
+    if (!tftReviewLayout || trimEnabled || !reel) return undefined;
+    const mapped = mapTftReplayEvents(reel.playback.slices, clip.events);
+    return {
+      events: mapped.map(({ event }) => event),
+      sourceOffsets: new Map(mapped.map(({ event, sourceOffset }) => [event.id, sourceOffset])),
+    };
+  }, [tftReviewLayout, trimEnabled, reel, clip.events]);
   const sourceTimelineEvents = session?.events ?? (visibleMatchTimeline ? clip.events : reel?.events ?? clip.events);
   const timelineEvents = useMemo(() => clip.gameId === 'tft'
-    ? withoutDuplicateTftStages(sourceTimelineEvents)
-    : sourceTimelineEvents, [clip.gameId, sourceTimelineEvents]);
+    ? withoutDuplicateTftStages(tftReplayEvents?.events ?? sourceTimelineEvents)
+    : sourceTimelineEvents, [clip.gameId, sourceTimelineEvents, tftReplayEvents]);
   const activeSlice = activeSegment?.slices[playbackSliceRef.current] ?? activeSegment?.slices[0];
   const playerDuration = session?.playerDuration ?? activeSegment?.duration ?? duration;
   const playerTime = session?.playerTime ?? (activeSlice
@@ -783,6 +791,14 @@ export function ClipDetailPage({
             }}
             onSelectChapter={selectChapter}
             onSeek={seekPlayer}
+            onSelectCompactEvent={tftReviewLayout ? event => {
+              if (mediaClip.fileMissing) return;
+              if (!tftReplayEvents) seekPlayer(event.offsetSeconds);
+              else {
+                const offset = tftReplayEvents.sourceOffsets.get(event.id);
+                if (offset != null) seekToVideoOffset(offset);
+              }
+            } : undefined}
             onTrimChange={session?.changeTrim ?? ((s, e) => {
               setTrimStart(s);
               setTrimEnd(e);

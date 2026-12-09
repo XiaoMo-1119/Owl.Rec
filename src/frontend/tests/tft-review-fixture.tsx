@@ -62,6 +62,31 @@ if (gameId === 'tft' && params.get('timeline') === 'physicalGap') {
     { id: 'late-bookmark', eventType: 'Bookmark', label: 'Late bookmark', offsetSeconds: 16, timestampUtc: '2026-12-01T00:02:36Z' },
   );
 }
+if (gameId === 'tft' && params.get('timeline') === 'jump') {
+  // 1:00–1:05 maps to file 0–5; 2:25–2:35 maps to file 7–17.
+  // The displayed highlight reel joins these as 0–15, without either gap.
+  const secondChapter = clip.metadata?.chapters?.[1];
+  if (secondChapter) {
+    secondChapter.startSeconds = 7;
+    secondChapter.gameEndSeconds = 155;
+  }
+  clip.events.push(...([
+    ['near-stage-two', 'Objective', 'Shop refresh', 1.9, 61.9],
+    ['near-stage-three', 'Objective', 'Augment chosen', 12.2, 150.2],
+    ['excluded-match-gap', 'Bookmark', 'Excluded match gap', 8, 100],
+    ['excluded-end-of-slice', 'Bookmark', 'Excluded cut endpoint', 5, 65],
+    ['excluded-file-gap', 'Bookmark', 'Excluded file gap', 5.5, null],
+    ['valid-start-of-slice', 'Bookmark', 'Included cut start', 7, 145],
+    ['offset-only', 'Bookmark', 'Offset-only bookmark', 13.2, null],
+    ['last-bookmark', 'Bookmark', 'Last bookmark', 16.8, 154.8],
+    ['last-augment', 'Objective', 'Late augment', 16.95, 154.95],
+  ] as const).map(([id, eventType, label, offsetSeconds, gameTimeSeconds]) => ({
+    id, eventType, label, offsetSeconds, ...(gameTimeSeconds == null ? {} : { gameTimeSeconds }), timestampUtc: clip.createdAtUtc,
+  })));
+}
+if (gameId === 'generic' && params.get('timeline') === 'jump') {
+  clip.events.push({ id: 'ordinary-bookmark', eventType: 'Bookmark', label: 'Ordinary bookmark', offsetSeconds: 3, timestampUtc: clip.createdAtUtc });
+}
 const chapterScenario = params.get('chapters');
 if (clip.metadata && chapterScenario === 'none') clip.metadata.chapters = [];
 if (clip.metadata && chapterScenario === 'long') {
