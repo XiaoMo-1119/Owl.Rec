@@ -9,7 +9,7 @@ using Windows.Security.Cryptography;
 
 namespace OwlRec.Core.Games;
 
-internal static class TftTraitsReviewer
+internal static partial class TftTraitsReviewer
 {
     private const int SampleRate = 1;
     private const int FinalSampleLimit = 13;
@@ -184,6 +184,7 @@ internal static class TftTraitsReviewer
                     sidebarRows.AddRange(pass.Rows);
                 }
                 var digitEngine = engines.FirstOrDefault(e => e.Locale == "en_US").Engine ?? engines[0].Engine;
+                IReadOnlyList<RailBand>? rail = null;
                 foreach (var (locale, engine) in engines)
                 {
                     var localeTraits = traits.Where(t => string.Equals(t.Locale, locale, StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -195,6 +196,17 @@ internal static class TftTraitsReviewer
                     {
                         var boostedParsed = await ScanFrameLeftBar2TilesAsync(buffer, engine, digitEngine, pool, offset, enhanceContrast: true, digitReads, ct);
                         AddPass(boostedParsed);
+                    }
+
+                    // The rescue reader is more expensive than the dense text tile.
+                    // Use at most the last five frame positions on the existing cadence.
+                    if (endSeconds - offset < 15)
+                    {
+                        rail ??= FindTraitRailBands(buffer);
+                        if (rail.Count >= 3 &&
+                            candidates.Where(o => o.ExactNameConfirmed && o.Count.HasValue)
+                                .Select(o => o.ApiName).Distinct(StringComparer.OrdinalIgnoreCase).Count() < rail.Count)
+                            AddPass(await ScanAlignedTraitRailAsync(buffer, rail, engine, digitEngine, pool, offset, ct));
                     }
                 }
 
@@ -423,7 +435,7 @@ internal static class TftTraitsReviewer
         return results;
     }
 
-    private static int? TryExtractExplicitCountNearLine(string[] lines, int index, TftTraitCatalogItem trait,
+    internal static int? TryExtractExplicitCountNearLine(string[] lines, int index, TftTraitCatalogItem trait,
         bool allowUnpositionedNeighbors = true)
     {
         var line = lines[index].Normalize(System.Text.NormalizationForm.FormKC);
@@ -444,6 +456,22 @@ internal static class TftTraitsReviewer
 
         // An overflow glyph is evidence about hidden rows, never a row count.
         if (remainder.Contains('+') || remainder.Contains('＋')) return null;
+
+        if (!allowUnpositionedNeighbors)
+        {
+            // In the live HUD the actual count precedes the name; the row
+            // beneath shows breakpoints (sometimes rendered with slash/star).
+            // A clipped track to the right is not a current count.
+            if (nameAt > 0 && int.TryParse(compact.AsSpan(0, nameAt).Trim(),
+                NumberStyles.None, CultureInfo.InvariantCulture, out var leading) && leading is >= 1 and <= 15)
+                return leading;
+            var cleanLead = CountAndNameRegex.Match(line);
+            if (nameAt < 0 && cleanLead.Success && cleanLead.Index == 0 &&
+                StandaloneCountRegex.Matches(line).Count == 1 &&
+                int.TryParse(cleanLead.Groups[1].Value, out var fuzzyLeading) && fuzzyLeading is >= 1 and <= 15)
+                return fuzzyLeading;
+            return null;
+        }
 
         // Match inactive trait fraction format like "主唱 1/2" (excluding multi-slash breakpoint lists like "2/4/6")
         if (remainder.Contains('/')) return nameAt >= 0 ? ParseCurrentThreshold(remainder, trait) : null;
@@ -525,6 +553,7 @@ internal static class TftTraitsReviewer
 
             var lineInfos = new List<(string Text, double RawTopY, TftTraitOverflowReader.Bounds? Box,
                 TftTraitOverflowReader.Bounds? Label)>(ocrResult.Lines.Count);
+            var positionedFractions = new List<(string Text, TftTraitOverflowReader.Bounds Box)>();
             foreach (var l in ocrResult.Lines)
             {
                 var text = l.Text?.Trim();
@@ -565,13 +594,22 @@ internal static class TftTraitsReviewer
                     (labelRight - TilePad) / TileScale, srcY + (labelBottom - TilePad) / TileScale);
                 lineInfos.Add((text, rawTop, box, label));
                 if (TftTraitOverflowReader.ParseMarker(text, box) is { } marker) markers.Add(marker);
+                if (text.Contains('/') || text.Contains('／'))
+                    AddPositionedFractions(l.Words.Select(word =>
+                    {
+                        var r = word.BoundingRect;
+                        return (word.Text, new TftTraitOverflowReader.Bounds((r.X - TilePad) / TileScale,
+                            srcY + (r.Y - TilePad) / TileScale, (r.X + r.Width - TilePad) / TileScale,
+                            srcY + (r.Y + r.Height - TilePad) / TileScale));
+                    }).ToArray(), positionedFractions);
             }
 
             // Sort top-to-bottom so neighbor-line checks (fraction / breakpoint track) are accurate
             lineInfos.Sort((a, b) => a.RawTopY.CompareTo(b.RawTopY));
             var texts = lineInfos.Select(x => x.Text).ToArray();
             var labelRows = lineInfos.Select(x => x.Label).ToArray();
-            var boxes = lineInfos.Where(x => x.Box.HasValue).Select(x => (x.Text, x.Box!.Value)).ToArray();
+            var boxes = lineInfos.Where(x => x.Box.HasValue).Select(x => (x.Text, x.Box!.Value))
+                .Concat(positionedFractions).ToArray();
             var foldBoxes = markers.Select(m => m.Box).ToArray();
 
             for (var i = 0; i < lineInfos.Count; i++)
@@ -587,7 +625,7 @@ internal static class TftTraitsReviewer
                 {
                     var previous = labelRows.Take(i).LastOrDefault(x => x.HasValue);
                     var following = labelRows.Skip(i + 1).FirstOrDefault(x => x.HasValue);
-                    recovered = ReadAnchoredRowToken(label, previous, following, boxes, matched);
+                    recovered = ReadAnchoredRowToken(label, previous, following, boxes, matched, allowLowerTrackRatios: false);
                     if (!recovered.Count.HasValue && !recovered.Conflicted)
                     {
                         var key = (matched.ApiName, (int)Math.Round(RowCenter(label) / 4));
@@ -644,7 +682,7 @@ internal static class TftTraitsReviewer
         var left = PillRelX - PillLeftAllowance;
         var right = Math.Min(PillRelX + PillWidth - 1 + PillLeftAllowance, (int)Math.Floor(label.Left) - 3);
         var top = Math.Max(0, (int)Math.Floor(Math.Max(label.Top - 5, center - 13)));
-        var bottom = Math.Min(CropHeight - 1, (int)Math.Ceiling(Math.Min(label.Bottom + 5, center + 13)));
+        var bottom = Math.Min(CropHeight - 1, (int)Math.Ceiling(Math.Min(label.Bottom + 12, center + 19)));
         if (previous is { } p && RowCenter(p) < center - 3)
             top = Math.Max(top, (int)Math.Ceiling((RowCenter(p) + center) / 2.0) + 1);
         if (following is { } n && RowCenter(n) > center + 3)
@@ -654,7 +692,8 @@ internal static class TftTraitsReviewer
 
     internal static PillRead ReadAnchoredRowToken(TftTraitOverflowReader.Bounds label,
         TftTraitOverflowReader.Bounds? previous, TftTraitOverflowReader.Bounds? following,
-        IReadOnlyList<(string Text, TftTraitOverflowReader.Bounds Box)> lines, TftTraitCatalogItem trait)
+        IReadOnlyList<(string Text, TftTraitOverflowReader.Bounds Box)> lines, TftTraitCatalogItem trait,
+        bool allowLowerTrackRatios = true)
     {
         var roi = PillRegion(label, previous, following);
         var counts = new HashSet<int>();
@@ -662,17 +701,51 @@ internal static class TftTraitsReviewer
         {
             var text = raw.Trim().Normalize(System.Text.NormalizationForm.FormKC);
             var onRow = roi is { } bounds && box.Left >= bounds.Left - 1 && box.Right <= bounds.Right + 1 &&
-                box.Top >= bounds.Top - 1 && box.Bottom <= bounds.Bottom + 1 && Math.Abs(RowCenter(label) - RowCenter(box)) <= 7;
+                box.Top >= bounds.Top - 1 && box.Bottom <= bounds.Bottom + 1 && Math.Abs(RowCenter(label) - RowCenter(box)) <= 11;
             var underLabel = box.Top - label.Bottom is >= -2 and <= 24 && box.Bottom <= label.Bottom + 39 &&
                 box.Left - label.Left is >= -18 and <= 36 && box.Right <= label.Left + 90 &&
                 box.Right - box.Left is >= 12 and <= 76 && box.Bottom - box.Top is >= 5 and <= 25 &&
                 (following is null || box.Bottom <= following.Value.Top - 2);
             if (onRow && int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count is >= 1 and <= 15)
                 counts.Add(count);
-            else if ((onRow || underLabel) && ParseCurrentThreshold(text, trait) is { } numerator)
+            else if ((onRow || allowLowerTrackRatios && underLabel) && ParseCurrentThreshold(text, trait) is { } numerator)
                 counts.Add(numerator);
         }
         return counts.Count switch { 0 => default, 1 => new(counts.Single()), _ => new(null, true) };
+    }
+
+    internal static void AddPositionedFractions(IReadOnlyList<(string Text, TftTraitOverflowReader.Bounds Box)> words,
+        ICollection<(string Text, TftTraitOverflowReader.Bounds Box)> destination)
+    {
+        if (words.Count == 0) return;
+        // OCR can return the separately painted current fraction as one word,
+        // or split 1 / 2 into three adjacent words on an otherwise named line.
+        var pieces = words.Select(p => (Text: p.Text.Trim().Normalize(System.Text.NormalizationForm.FormKC), p.Box))
+            .OrderBy(p => p.Box.Left).ToArray();
+        for (var i = 0; i < pieces.Length; i++)
+        {
+            var (text, box) = pieces[i];
+            var whole = FractionCountRegex.Match(text);
+            if (whole.Success && whole.Length == text.Length)
+            {
+                if ((i == 0 || pieces[i - 1].Text != "/") && (i + 1 == pieces.Length || pieces[i + 1].Text != "/"))
+                    destination.Add((text, box));
+                continue;
+            }
+            if (i + 2 >= pieces.Length || pieces[i + 1].Text != "/" ||
+                (i > 0 && pieces[i - 1].Text == "/") || (i + 3 < pieces.Length && pieces[i + 3].Text == "/"))
+                continue;
+            var slash = pieces[i + 1].Box;
+            var end = pieces[i + 2].Box;
+            var ratio = text + "/" + pieces[i + 2].Text;
+            var combined = FractionCountRegex.Match(ratio);
+            if (!combined.Success || combined.Length != ratio.Length || slash.Left - box.Right is < -2 or > 5 ||
+                end.Left - slash.Right is < -2 or > 5 || Math.Abs(RowCenter(box) - RowCenter(end)) > 3 ||
+                Math.Abs(RowCenter(box) - RowCenter(slash)) > 4)
+                continue;
+            destination.Add((ratio, new(box.Left, Math.Min(box.Top, Math.Min(slash.Top, end.Top)),
+                end.Right, Math.Max(box.Bottom, Math.Max(slash.Bottom, end.Bottom)))));
+        }
     }
 
     private static int? ParseCurrentThreshold(string value, TftTraitCatalogItem trait)
@@ -730,7 +803,7 @@ internal static class TftTraitsReviewer
         var height = maxY - minY + 1;
         if (height is < 7 or > 24 || width is < 2 or > 24 ||
             minX <= roi.Left || maxX >= roi.Right || minY <= roi.Top || maxY >= roi.Bottom ||
-            Math.Abs((minY + maxY) / 2.0 - RowCenter(label)) > 7 ||
+            Math.Abs((minY + maxY) / 2.0 - RowCenter(label)) > 11 ||
             foldMarkers.Any(m => m.Left <= maxX && m.Right >= minX && m.Top <= maxY && m.Bottom >= minY)) return null;
 
         var digitRuns = 0;
@@ -763,7 +836,7 @@ internal static class TftTraitsReviewer
         soft.HasValue && hard.HasValue && soft != hard ? new(null, true) : new(soft ?? hard);
 
     private static async Task<int?> ReadPillContrastAsync(byte[] frame, PillGlyph glyph,
-        OcrEngine digitEngine, bool hardThreshold, CancellationToken ct, int sourceStride = CropWidth)
+        OcrEngine digitEngine, bool hardThreshold, CancellationToken ct, int sourceStride = CropWidth, int widthScale = 3)
     {
 
         // Crop the tight glyph bound, invert to black-on-white, and repeat 4x horizontally with padding.
@@ -778,7 +851,7 @@ internal static class TftTraitsReviewer
         const int gap = 6;
         const int reps = 4;
 
-        var cellW = bw * scale;
+        var cellW = bw * widthScale;
         var outW = pad * 2 + reps * cellW + (reps - 1) * gap;
         var outH = pad * 2 + bh * scale;
         var canvas = new byte[outW * outH];
@@ -796,11 +869,11 @@ internal static class TftTraitsReviewer
                 var inv = (byte)(255 - v);
                 for (var r = 0; r < reps; r++)
                 {
-                    var dstX0 = pad + r * (cellW + gap) + rx * scale;
+                    var dstX0 = pad + r * (cellW + gap) + rx * widthScale;
                     for (var sy = 0; sy < scale; sy++)
                     {
                         var rowOff = (dstY0 + sy) * outW + dstX0;
-                        for (var sx = 0; sx < scale; sx++)
+                        for (var sx = 0; sx < widthScale; sx++)
                         {
                             canvas[rowOff + sx] = inv;
                         }
@@ -928,7 +1001,7 @@ internal static class TftTraitsReviewer
         var normalized = TftAugmentText.Normalize(text);
         var normalizedWidth = text.Normalize(System.Text.NormalizationForm.FormKC);
         var fraction = FractionCountRegex.Match(normalizedWidth);
-        var withoutFraction = fraction.Success && normalizedWidth.Count(c => c == '/') == 1
+        var withoutFraction = fraction.Success && FractionCountRegex.Matches(normalizedWidth).Count == 1
             ? TftAugmentText.Normalize(normalizedWidth.Remove(fraction.Index, fraction.Length)) : null;
         var withoutDigits = numberRead ? TftAugmentText.Normalize(Regex.Replace(text, @"\d+", string.Empty)) : normalized;
         bool NameMatches(string name)
@@ -1005,6 +1078,7 @@ internal static class TftTraitsReviewer
     private static IEnumerable<string> EnumerateTraitNames(TftTraitCatalogItem trait)
     {
         if (!string.IsNullOrWhiteSpace(trait.Name)) yield return trait.Name;
+        if (string.Equals(trait.ApiName, "DA_Bodyguard19", StringComparison.OrdinalIgnoreCase)) yield return "保鏢";
         if (PluginTraitEvidence.Aliases(trait) is { } aliases)
         {
             foreach (var alias in aliases)
