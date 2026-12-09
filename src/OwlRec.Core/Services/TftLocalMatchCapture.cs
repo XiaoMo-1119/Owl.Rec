@@ -10,6 +10,7 @@ internal sealed class TftLocalMatchCapture
     private readonly Dictionary<string, CaptureExtent> _clips = new(StringComparer.Ordinal);
     private sealed record CaptureExtent(double LatestStart, double LatestEnd, bool Stitched);
     private sealed record CompletedCapture(DateTimeOffset Start, DateTimeOffset End, TftLocalMatchLink? Link, string[] ClipIds);
+    internal sealed record QueueModeEvidence(DateTimeOffset Start, string Mode, string[] ClipIds);
     private CompletedCapture? _completed;
     // FFmpeg exports whole two-second buffer segments for highlights. The last
     // stitched part may end slightly past the cue without mixing in the next match.
@@ -62,8 +63,11 @@ internal sealed class TftLocalMatchCapture
         _clips.Add(clip.Id, new(latestStart, latestEnd, clip.ClipType == ClipType.AutoHighlight));
     }
 
-    internal (TftLocalMatchLink Link, string[] ClipIds)? TakeCompleted(MatchResultInfo result)
+    internal (TftLocalMatchLink Link, string[] ClipIds)? TakeCompleted(MatchResultInfo result) => TakeCompleted(result, out _);
+
+    internal (TftLocalMatchLink Link, string[] ClipIds)? TakeCompleted(MatchResultInfo result, out QueueModeEvidence? queueMode)
     {
+        queueMode = null;
         if (result.GameId != "tft" || _start is not { } start || result.TimestampUtc <= start) return null;
         var link = result.TftLocalMatch?.Link;
         if (result.TftLocalMatch is { } observation &&
@@ -74,6 +78,8 @@ internal sealed class TftLocalMatchCapture
         var lateIds = _clips.Where(entry => entry.Value.LatestEnd <= duration ||
             entry.Value is { Stitched: true } extent && extent.LatestStart < duration &&
             extent.LatestEnd <= duration + StitchedSegmentEndPaddingSeconds).Select(entry => entry.Key).ToArray();
+        if (lateIds.Length > 0 && TftQueueMode.Known(result.ConfirmedTftQueueMode) is { } mode)
+            queueMode = new(start, mode, lateIds);
         _completed = result.Metadata?.TftFinalBoard is null && lateIds.Length > 0
             ? new(start, result.TimestampUtc, link, lateIds) : null;
         _start = null;

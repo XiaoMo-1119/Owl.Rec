@@ -34,6 +34,7 @@ import { groupGameSessionClips, type LibraryEntry } from '../utils/gameSessions'
 import { formatEventLabel } from '../utils/eventLabels';
 import { getRecordingTitle } from '../utils/recordingTitle';
 import { englishTftPlacement, getRecordedTftPlacement } from '../utils/tftRecordedPlacement';
+import { getRecordedTftQueueMode } from '../utils/tftRecordedQueueMode';
 
 const TftLibrarySummary = lazy(() => import('../components/TftLibrarySummary').then(m => ({ default: m.TftLibrarySummary })));
 
@@ -176,6 +177,7 @@ function MatchRow({
   // Group members are scoped to the same TFT match by gameSessionKey. Read
   // their records so one highlight cannot hide the saved final result.
   const tftPlacement = isTft ? getRecordedTftPlacement(members.length ? members : [clip]) : undefined;
+  const tftQueueMode = isTft ? getRecordedTftQueueMode(members.length ? members : [clip]) : undefined;
   const placementText = tftPlacement == null ? null : language === 'en' ? englishTftPlacement(tftPlacement)
     : t('library.tftPlacement', { n: tftPlacement });
   const groupedEvents = isTft ? [] : groupClipEvents(clip.events);
@@ -284,6 +286,9 @@ function MatchRow({
           <div className="match-game flex min-w-0 items-center gap-1 text-[11px] leading-4 text-[#CDCECF] font-medium">
             <GameIcon gameId={clip.gameId} size={13} />
             <span className="min-w-0 truncate" title={clip.gameName}>{clip.gameName}</span>
+            {tftQueueMode && <span data-testid="tft-library-queue-mode"
+              className="shrink-0 whitespace-nowrap rounded bg-white/[0.065] px-1 text-[10px] leading-[13px] text-[#B6C1D2]"
+              title={t(`library.tftQueue.${tftQueueMode}.full`)}>{t(`library.tftQueue.${tftQueueMode}`)}</span>}
           </div>
           <div className="match-recording flex min-w-0 items-center gap-1.5 text-[10px] leading-[14px]">
             <span title={typeText} className={'match-type min-w-0 truncate rounded bg-white/[0.06] px-1.5 font-semibold ' + typeTextColor[clip.clipType]}>

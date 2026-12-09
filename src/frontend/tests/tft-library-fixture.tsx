@@ -122,6 +122,16 @@ if (uniformExample) {
     }),
   );
 }
+if (params.has('queueMode')) {
+  const normal = clips.find(clip => clip.id === 'tft-trait-only');
+  const fakeLoL = clips.find(clip => clip.gameId === 'lol');
+  base.metadata!.tftQueueMode = 'ranked';
+  if (normal?.metadata) normal.metadata.tftQueueMode = 'normal';
+  if (fakeLoL?.metadata) fakeLoL.metadata.tftQueueMode = 'ranked'; // hostile/stale projection; must never show
+  if (params.get('language') === 'en') {
+    for (const clip of clips.filter(clip => clip.gameId === 'tft')) clip.gameName = 'Teamfight Tactics';
+  }
+}
 if (params.has('modeTime')) {
   clips.push(
     { ...base, id: 'darktide-mode', gameId: 'darktide', gameName: 'Warhammer 40,000: Darktide', clipType: 'FullMatch', metadata: {} },

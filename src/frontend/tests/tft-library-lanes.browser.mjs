@@ -443,6 +443,51 @@ try {
   await evaluate(() => document.querySelector('.match-row .match-actions button').click());
   await eventually(() => evaluate(() => !!document.documentElement.dataset.restored &&
     !document.documentElement.dataset.rowOpened), 'restore action still reaches its original handler');
+
+  for (const [width,language,enabled,ranked,normal,rankedTip] of [
+    [1422,'zh-TW',true,'積分','一般','積分模式'], [500,'zh-TW',false,'積分','一般','積分模式'],
+    [375,'zh-CN',true,'排位','普通','排位模式'], [375,'en',false,'Ranked','Normal','Ranked TFT match'],
+  ]) {
+    await cdp('Emulation.setDeviceMetricsOverride',{width,height:1010,deviceScaleFactor:1,mobile:false});
+    await load(enabled, `&example=uniformCards&queueMode=1&language=${language}` + (width < 900 ? '&compact=1' : ''));
+    await eventually(() => evaluate(() => document.querySelectorAll('[data-testid=tft-library-queue-mode]').length === 2),
+      'two canonically classified TFT rows');
+    if (enabled) await eventually(() => evaluate(() =>
+      document.querySelectorAll('[data-testid=tft-library-summary]').length === 2), 'separate optional TFT artwork state');
+    const queues = await evaluate(() => [...document.querySelectorAll('.match-row')].map(row => {
+      const game = row.querySelector('.match-game'), badge = game.querySelector('[data-testid=tft-library-queue-mode]');
+      const q = badge?.getBoundingClientRect(), name = game.querySelector('span[title]')?.getBoundingClientRect();
+      const type = row.querySelector('.match-recording').getBoundingClientRect(), cell = game.getBoundingClientRect();
+      const details = row.querySelector('.match-details').getBoundingClientRect();
+      return {
+        name:row.querySelector('.match-title span').textContent, label:badge?.textContent, title:badge?.title,
+        fit:!q || name.right <= q.left && q.right <= cell.right + 0.5 && q.bottom <= type.top,
+        start:details.left, end:details.right, type: row.querySelector('.match-type').textContent,
+        age: row.querySelector('time').textContent,
+      };
+    }));
+    const rankedRow = queues.find(r=>r.name.startsWith('心鋼之聲'));
+    const normalRow = queues.find(r=>r.name.startsWith('爵士樂'));
+    assert.equal(rankedRow.label, ranked);
+    assert.equal(normalRow.label, normal);
+    assert.equal(rankedRow.title, rankedTip);
+    for (const row of queues) {
+      assert.ok(row.fit && row.type && row.age, `queue on the game line and not displacing time: ${width}, ${row.name}`);
+      assert.ok(Math.abs(row.start-rankedRow.start) < 1 && Math.abs(row.end-rankedRow.end) < 1,
+        'mode label does not move the shared evidence column');
+    }
+    assert.equal(queues.filter(r=>r.label).length, 2, 'unverified TFT and the stale non-TFT projection stay unlabelled');
+    if (!enabled) assert.equal(await evaluate(() => !!document.documentElement.dataset.tftRequests), false);
+    if (screenshots && language === 'zh-TW') {
+      await evaluate(() => Promise.race([
+        Promise.all([...document.querySelectorAll('.match-row img')].filter(img=>img.offsetWidth).map(img=>img.decode().catch(()=>{}))),
+        new Promise(resolve => setTimeout(resolve, 500)),
+      ]));
+      const { data } = await cdp('Page.captureScreenshot',{format:'png'});
+      await writeFile(join(screenshots,`library-tft-queue-${width}.png`),Buffer.from(data,'base64'));
+    }
+  }
+  console.log('PASS: normal/ranked labels beside the TFT game name, independent of the recording type, optional Helper, and shared geometry.');
   if (screenshots) {
     await cdp('Emulation.setDeviceMetricsOverride',{width:1510,height:820,deviceScaleFactor:1,mobile:false});
     await load(false,'&example=withoutHelper&language=zh-TW');
