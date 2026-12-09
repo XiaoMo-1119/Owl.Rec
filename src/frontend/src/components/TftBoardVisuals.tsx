@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Star } from 'lucide-react';
+import { Layers3, Star } from 'lucide-react';
 import { api, bridge } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { TftBoardUnit, TftFinalTrait } from '../types/models';
@@ -42,20 +42,33 @@ function traitTier(style: number) {
   return 'border-white/[0.10] bg-white/[0.04] text-[#CDCECF]';
 }
 
-export function TftObservedTraitBadge({ trait, mediaServerBaseUrl, measure = false, compact = false, condensedMaxWidth }: {
-  trait: TftFinalTrait; mediaServerBaseUrl: string; measure?: boolean; compact?: boolean; condensedMaxWidth?: number;
+export function TftCompactTraitIcon({ trait, mediaServerBaseUrl }: {
+  trait: TftFinalTrait; mediaServerBaseUrl: string;
+}) {
+  const [failedSource, setFailedSource] = useState<string | null>(null);
+  const source = cachedTftTraitIcon(mediaServerBaseUrl, trait.iconFile);
+  return <span aria-hidden="true" className={`grid size-full place-items-center rounded border ${traitTier(trait.activeStyle)}`}>
+    {source && source !== failedSource
+      ? <img src={source} alt="" draggable={false} loading="lazy" decoding="async"
+          className="size-3.5 object-contain" onError={() => setFailedSource(source)} />
+      : <Layers3 className="size-3.5 opacity-80" />}
+  </span>;
+}
+
+export function TftObservedTraitBadge({ trait, mediaServerBaseUrl }: {
+  trait: TftFinalTrait; mediaServerBaseUrl: string;
 }) {
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const source = cachedTftTraitIcon(mediaServerBaseUrl, trait.iconFile);
   const count = tftTraitBadgeCount(trait);
-  return <span title={count === null ? trait.name : `${trait.name} · ${count}`} style={condensedMaxWidth ? { maxWidth: condensedMaxWidth } : undefined}
-    className={`inline-flex min-w-0 items-center gap-1 rounded border text-[11px] leading-[18px] ${traitTier(trait.activeStyle)} ${compact ? 'max-w-36 shrink-0 ps-0.5 pe-1.5' : 'max-w-full px-1.5'}`}>
-    {source && (condensedMaxWidth == null || condensedMaxWidth >= 48) && <span aria-hidden="true" className="size-3.5 shrink-0">
-      {!measure && source !== failedSource && <img src={source} alt="" draggable={false} loading="lazy" decoding="async"
+  return <span title={count === null ? trait.name : `${trait.name} · ${count}`}
+    className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded border px-1.5 text-[11px] leading-[18px] ${traitTier(trait.activeStyle)}`}>
+    {source && <span aria-hidden="true" className="size-3.5 shrink-0">
+      {source !== failedSource && <img src={source} alt="" draggable={false} loading="lazy" decoding="async"
         className="h-full w-full object-contain" onError={() => setFailedSource(source)} />}
     </span>}
     {count !== null && <span className="shrink-0 font-mono-stats font-bold">{count}</span>}
-    <span className={compact ? 'min-w-0 truncate' : '[overflow-wrap:anywhere]'}>{trait.name}</span>
+    <span className="[overflow-wrap:anywhere]">{trait.name}</span>
   </span>;
 }
 
