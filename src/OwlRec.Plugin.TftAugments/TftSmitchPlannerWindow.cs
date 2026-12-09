@@ -427,15 +427,21 @@ internal sealed class TftSmitchPlannerWindow : Window
             {
                 var choices = new System.Windows.Controls.Primitives.UniformGrid { Columns = _displayGroups.Length, Margin = new Thickness(0, 0, 0, 8) };
                 var group = "options-" + Guid.NewGuid().ToString("N");
+                var labels = _displayGroups.Select((entry, index) => GroupLabel(_options[entry.OptionIndices[0]], index + 1)).ToArray();
                 for (var i = 0; i < _displayGroups.Length; i++)
                 {
-                    var indices = _displayGroups[i].OptionIndices;
+                    var display = _displayGroups[i];
+                    var indices = display.OptionIndices;
+                    var label = labels.Count(other => other == labels[i]) > 1 ? $"{i + 1} · {labels[i]}" : labels[i];
+                    var summary = GroupSummary(display);
                     var choice = new RadioButton
                     {
-                        Style = _darkOption, GroupName = group, Content = GroupLabel(_options[indices[0]], i + 1),
+                        Style = _darkOption, GroupName = group, Content = label, ToolTip = summary,
                         IsChecked = indices.Contains(_selectionIndex),
                         MinHeight = 30, Margin = new Thickness(i == 0 ? 0 : 5, 0, 0, 0)
                     };
+                    AutomationProperties.SetName(choice, label);
+                    AutomationProperties.SetHelpText(choice, summary);
                     choice.Checked += (_, _) =>
                     {
                         if (indices.Contains(_selectionIndex)) return;
@@ -450,10 +456,19 @@ internal sealed class TftSmitchPlannerWindow : Window
         }
         else if (state is "none" or "budget")
         {
-            var limits = new Expander { Header = text("showConditions"), Foreground = Muted,
-                Content = Text(text("assumptions"), Muted, TypeRole.Caption) };
-            limits.Expanded += (_, _) => { limits.Header = text("hideConditions"); RefreshWindowSize(); };
-            limits.Collapsed += (_, _) => { limits.Header = text("showConditions"); RefreshWindowSize(); };
+            var toggle = new Button { Style = _darkButton, Content = text("showConditions"), HorizontalAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(9, 4, 9, 4), MinHeight = 28 };
+            var limits = Text(text("assumptions"), Muted, TypeRole.Caption);
+            limits.Margin = new Thickness(2, 6, 2, 0);
+            limits.Visibility = Visibility.Collapsed;
+            toggle.Click += (_, _) =>
+            {
+                _showDetails = !_showDetails;
+                limits.Visibility = _showDetails ? Visibility.Visible : Visibility.Collapsed;
+                toggle.Content = text(_showDetails ? "hideConditions" : "showConditions");
+                RefreshWindowSize();
+            };
+            _selection.Children.Add(toggle);
             _selection.Children.Add(limits);
         }
         _scroll.ScrollToTop();
@@ -500,6 +515,20 @@ internal sealed class TftSmitchPlannerWindow : Window
         if (option.Removed.Length == 1 && option.TraitChanges.Length > 0)
             return string.Format(_text("benchChampion"), UnitName(option.Removed[0]));
         return $"{_text("option")} {number}";
+    }
+
+    private string GroupSummary(TftSmitchPlannerDisplayGroups.Group group)
+    {
+        var lines = new List<string>();
+        if (group.FixedAdded.Length > 0) lines.Add($"{_text("field")}：{string.Join(" / ", group.FixedAdded.Select(UnitName))}");
+        if (group.OptionIndices.Length > 1)
+        {
+            var incoming = group.OptionIndices.Select(index =>
+                _options[index].Added.Single(unit => group.FixedAdded.All(fixedUnit => fixedUnit.Key != unit.Key))).Select(UnitName);
+            lines.Add($"{_text("pickOne")}：{string.Join(" / ", incoming)}");
+        }
+        if (group.Removed.Length > 0) lines.Add($"{_text("bench")}：{string.Join(" / ", group.Removed.Select(UnitName))}");
+        return lines.Count == 0 ? _text("noChange") : string.Join("\n", lines);
     }
 
     private void RenderOption(StackPanel target)
@@ -561,14 +590,10 @@ internal sealed class TftSmitchPlannerWindow : Window
                 kept.Margin = new Thickness(2, -3, 0, 5);
                 target.Children.Add(kept);
             }
-            var sharedGoal = display.OptionIndices.Length > 1
-                ? option.TraitChanges.Where(c => c.NewlyActive).Select(c => c.Trait).ToArray() : [];
-            var deltas = option.TraitChanges.Where(c => c.NewlyActive || c.Lost ||
-                c.ActiveOnBoth && c.BeforeCount != c.AfterCount).Where(c => sharedGoal.Length != 1 || c.Trait != sharedGoal[0])
-                .OrderByDescending(c => c.Lost).ThenByDescending(c => c.NewlyActive).ToArray();
+            var deltas = SummaryDeltas(option, display);
             AddComparison(target, "traitResult", deltas, "retainedHint", limit: 5);
             if (deltas.Length == 0 && display.OptionIndices.Length > 1 &&
-                display.OptionIndices.Any(index => _options[index].TraitChanges.Any(c => c.ActiveOnBoth && c.BeforeCount != c.AfterCount)))
+                display.OptionIndices.Any(index => SummaryDeltas(_options[index], display).Length > 0))
                 target.Children.Add(new Border { MinHeight = 30 });
             AddComparison(target, "sharedSwapTraits", shared, "sharedSwapNote", limit: 5);
         }
@@ -621,6 +646,20 @@ internal sealed class TftSmitchPlannerWindow : Window
         target.Children.Add(expand);
         target.Children.Add(details);
         RefreshPortraits();
+    }
+
+    private TftPlanTraitChange[] OptionSecondaryDifferences(TftPlanOption option, TftSmitchPlannerDisplayGroups.Group group) =>
+        option.TraitChanges.Where(c => c.ActiveOnBoth && c.AfterCount != c.BeforeCount &&
+            group.OptionIndices.Any(other => _options[other].TraitChanges.Any(d => d.Trait == c.Trait && d.AfterCount != c.AfterCount))).ToArray();
+
+    private TftPlanTraitChange[] SummaryDeltas(TftPlanOption option, TftSmitchPlannerDisplayGroups.Group group)
+    {
+        var grouped = group.OptionIndices.Length > 1;
+        var sharedGoal = grouped ? option.TraitChanges.Where(c => c.NewlyActive).ToArray() : [];
+        var duplicateBadge = grouped ? OptionSecondaryDifferences(option, group).FirstOrDefault() : null;
+        return option.TraitChanges.Where(c => c.NewlyActive || c.Lost || c.ActiveOnBoth && c.BeforeCount != c.AfterCount)
+            .Where(c => (sharedGoal.Length != 1 || c != sharedGoal[0]) && c != duplicateBadge)
+            .OrderByDescending(c => c.Lost).ThenByDescending(c => c.NewlyActive).ToArray();
     }
 
     private void AddComparison(StackPanel parent, string title, TftPlanTraitChange[] changes, string? help = null, int limit = int.MaxValue)
@@ -693,8 +732,7 @@ internal sealed class TftSmitchPlannerWindow : Window
             {
                 var option = _options[index];
                 var candidate = option.Added.Single(unit => choices.FixedAdded.All(fixedUnit => fixedUnit.Key != unit.Key));
-                var differences = option.TraitChanges.Where(c => c.ActiveOnBoth && c.AfterCount != c.BeforeCount &&
-                    choices.OptionIndices.Any(other => _options[other].TraitChanges.Any(d => d.Trait == c.Trait && d.AfterCount != c.AfterCount))).ToArray();
+                var differences = OptionSecondaryDifferences(option, choices);
                 var secondary = differences.Select(c => $"{TraitName(c.Trait)} {c.BeforeCount} → {c.AfterCount}").ToArray();
                 var name = UnitName(candidate);
                 var tooltip = secondary.Length == 0 ? name : name + "\n" + string.Join("\n", secondary);
@@ -703,7 +741,7 @@ internal sealed class TftSmitchPlannerWindow : Window
                 var face = new StackPanel { Children = { art } };
                 if (differences.FirstOrDefault() is { BeforeCount: { } was } delta)
                 {
-                    var stat = TraitTile(delta.Trait, $"{was}→{delta.AfterCount}", delta.AfterCount > was ? Gain : Bench,
+                    var stat = TraitTile(delta.Trait, $"{was} → {delta.AfterCount}", delta.AfterCount > was ? Gain : Bench,
                         _text("traitResult"), tight: true);
                     stat.HorizontalAlignment = HorizontalAlignment.Center;
                     face.Children.Add(stat);
