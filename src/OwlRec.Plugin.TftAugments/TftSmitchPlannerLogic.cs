@@ -7,7 +7,17 @@ namespace OwlRec.Plugin.TftAugments;
 internal enum TftPlanImportError { None, Invalid, WrongSet, UnknownUnit, AmbiguousUnit }
 internal sealed record TftPlanUnit(string Key, string English, string Chinese, int Cost, int Slots, bool Locked, int[] Traits);
 internal sealed record TftPlanTrait(string English, string Chinese, int MinUnits);
-internal sealed record TftPlanOption(TftPlanUnit[] Units, TftPlanUnit[] Added, TftPlanUnit[] Removed, TftPlanTrait[] Traits);
+internal sealed record TftPlanTraitChange(TftPlanTrait Trait, int? BeforeCount, int AfterCount, bool SharedBySwaps)
+{
+    internal bool ActiveOnBoth => BeforeCount >= Trait.MinUnits && AfterCount >= Trait.MinUnits;
+    internal bool Lost => BeforeCount >= Trait.MinUnits && AfterCount < Trait.MinUnits;
+    internal bool NewlyActive => BeforeCount < Trait.MinUnits && AfterCount >= Trait.MinUnits;
+}
+internal sealed record TftPlanOption(TftPlanUnit[] Units, TftPlanUnit[] Added, TftPlanUnit[] Removed, TftPlanTrait[] Traits)
+{
+    internal TftPlanTraitChange[] TraitChanges { get; init; } = [];
+    internal int ChangeCount => Math.Max(Added.Length, Removed.Length);
+}
 internal enum TftPlanOutcome { AlreadyQualifies, Solved, NoSolution, Incomplete, Unsupported }
 internal sealed record TftPlanSearch(TftPlanOption[] Options, bool BudgetReached, bool RemovedTarget)
 {
@@ -94,7 +104,7 @@ internal sealed record TftPlanCatalog(TftPlanUnit[] Units, TftPlanTrait[] Traits
 
 internal static partial class TftSmitchPlannerLogic
 {
-    internal const int RequiredTraits = 9, Level = 9, MaxChanges = 3;
+    internal const int RequiredTraits = 9, Level = 9, MaxChanges = 4;
 
     // 02 + ten 3-hex codes + explicit set. No extraction from unrelated notes or URLs.
     [GeneratedRegex(@"\A02[0-9a-fA-F]{30}TFTSet[0-9]{1,3}\z", RegexOptions.CultureInvariant)]

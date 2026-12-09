@@ -28,18 +28,27 @@ public sealed class TftSmitchPlannerExactSearchTests
     }
 
     [Fact]
-    public void ABoardThatNeedsFourChangesIsProvenUnsolvableWithinTheSupportedRadius()
+    public void FourChangesAreNowSearchedAndFiveChangesAreNot()
     {
         var original = Enumerable.Range(0, 9).Select(i => Unit($"A{i}", [0, 1, 2, 3, 4])).ToArray();
         var needed = Enumerable.Range(5, 4).Select(i => Unit($"Z{i}", [i])).ToArray();
         var catalog = new TftPlanCatalog([.. original, .. needed], Traits(9), []);
-        var exact = TftSmitchPlannerLogic.Find(catalog, original, default, maxChanges: 9);
-        Assert.Equal(TftPlanOutcome.NoSolution, exact.Outcome);
-        Assert.Empty(exact.Options);
-        Assert.Equal("none", TftSmitchPlannerExtension.ResultState(exact, live: true));
-        var witnessBeyondCap = original[..5].Concat(needed).ToArray();
+        var three = TftSmitchPlannerLogic.Find(catalog, original, default, maxChanges: 3);
+        Assert.Equal(TftPlanOutcome.NoSolution, three.Outcome);
+        var four = TftSmitchPlannerLogic.Find(catalog, original, default);
+        Assert.Equal(TftPlanOutcome.Solved, four.Outcome);
+        Assert.All(four.Options, o => { Assert.Equal(4, o.ChangeCount); Assert.Equal(needed, o.Added); });
+
+        original = original.Select(u => u with { Traits = [0, 1, 2, 3] }).ToArray();
+        needed = [Unit("Z4", [4]), .. needed];
+        catalog = catalog with { Units = [.. original, .. needed] };
+        var five = TftSmitchPlannerLogic.Find(catalog, original, default, maxChanges: 9);
+        Assert.Equal(TftPlanOutcome.NoSolution, five.Outcome);
+        Assert.Empty(five.Options);
+        Assert.Equal("none", TftSmitchPlannerExtension.ResultState(five, live: true));
+        var witnessBeyondCap = original[..4].Concat(needed).ToArray();
         Assert.Equal(9, Active(witnessBeyondCap, catalog));
-        Assert.Equal(4, Changes(original, witnessBeyondCap));
+        Assert.Equal(5, Changes(original, witnessBeyondCap));
     }
 
     [Fact]
@@ -81,11 +90,50 @@ public sealed class TftSmitchPlannerExactSearchTests
     }
 
     [Fact]
+    public void MeetInTheMiddleFindsFourLateStockMembersAndRespectsASingleFourthContributor()
+    {
+        var original = Enumerable.Range(0, 9).Select(i => Unit($"A{i:D2}", [0, 1, 2, 3, 4])).ToArray();
+        var distractors = Enumerable.Range(0, 76).Select(i => Unit($"Decoy{i:D2}", [0])).ToArray();
+        var needed = Enumerable.Range(5, 4).Select(i => Unit($"ZZ{i}", [i, 9], 7)).ToArray();
+        var traits = Traits(10);
+        traits[9] = traits[9] with { MinUnits = 4 };
+        var catalog = new TftPlanCatalog([.. original, .. distractors, .. needed], traits, []);
+        var incomplete = TftSmitchPlannerLogic.Find(catalog, original, default, budget: 400_000, required: 10);
+        Assert.Equal(TftPlanOutcome.Incomplete, incomplete.Outcome);
+        var result = TftSmitchPlannerLogic.Find(catalog, original, default, required: 10);
+        Assert.Equal(TftPlanOutcome.Solved, result.Outcome);
+        Assert.All(result.Options, o =>
+        {
+            Assert.Equal(4, o.ChangeCount);
+            Assert.Equal(needed, o.Added);
+            Assert.Equal(10, o.Traits.Length);
+        });
+        Assert.Throws<OperationCanceledException>(() => TftSmitchPlannerLogic.Find(catalog, original, new(true), required: 10));
+    }
+
+    [Fact]
+    public void BundledRosterProducesAnActualFourChangePlanWithVerifiedComparisons()
+    {
+        var now = new DateTimeOffset(2026, 12, 9, 0, 0, 0, TimeSpan.Zero);
+        var catalog = TftSmitchPlannerBundledRules.At(now)!;
+        const string synthetic = "024414124474354154224303f743f000TFTSet19";
+        var input = TftSmitchPlannerLocalInput.ReadBundledHotkey(() => synthetic, () => true,
+            new TftSmitchPlannerClipboardSession(), false, now).Input!;
+        Assert.Same(catalog, input.Catalog);
+        Assert.Equal(TftPlanOutcome.NoSolution, TftSmitchPlannerLogic.Find(catalog, input.Units, default, maxChanges: 3).Outcome);
+        var exact = TftSmitchPlannerLogic.Find(catalog, input.Units, default);
+        Assert.Equal(TftPlanOutcome.Solved, exact.Outcome);
+        Assert.All(exact.Options, o => Assert.Equal(4, o.ChangeCount));
+        Assert.Contains(exact.Options[0].TraitChanges, c => c.ActiveOnBoth);
+        Assert.Contains(exact.Options[0].TraitChanges, c => c.SharedBySwaps);
+    }
+
+    [Fact]
     public void MatchesAnIndependentWholeBoardOracleAcrossRandomThresholdsAndSlotConstraints()
     {
         // The oracle enumerates whole final boards, not removal/addition combinations or bitsets.
         var rng = new Random(69713);
-        for (var i = 0; i < 220; i++)
+        for (var i = 0; i < 350; i++)
         {
             var traitCount = rng.Next(1, 9);
             var traits = Traits(traitCount).Select(t => t with { MinUnits = rng.Next(1, 5) }).ToArray();
@@ -132,7 +180,7 @@ public sealed class TftSmitchPlannerExactSearchTests
                 board.Count(u => u.Key is "AkaliKDA" or "AkaliTrueDamage") > 1 ||
                 board.Any(u => u.Locked && !original.Contains(u))) continue;
             var edits = Changes(original, board);
-            if (edits > 3 || edits > distance || Active(board, catalog) < goal) continue;
+            if (edits > 4 || edits > distance || Active(board, catalog) < goal) continue;
             var cost = board.Except(original).Sum(u => u.Cost);
             if (edits < distance || cost < price) { distance = edits; price = cost; }
         }
