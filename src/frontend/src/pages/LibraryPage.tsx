@@ -179,7 +179,7 @@ function MatchRow({
     : null;
   const finalBoard = finalBoardSource?.metadata?.tftFinalBoard;
   const hasTftSummary = tftTraits.length > 0 || Boolean(finalBoard?.units?.length);
-  // Keep horizontal truncation without clipping the lowered timestamp.
+  // The TFT time contributes height for centering, but not width for the adjacent summary.
   const clipMetaOverflow = isTft ? 'overflow-x-clip overflow-y-visible' : 'overflow-hidden';
 
   const typeText = getClipTypeLabel(clip, t, members);
@@ -282,7 +282,7 @@ function MatchRow({
             </div>
             {isTft && (
               <time dateTime={clip.createdAtUtc} data-testid="tft-library-recorded-time"
-                className="absolute left-0 top-full mt-px max-w-full truncate text-[11px] leading-[14px] text-[#9B9C9E] font-mono-stats">
+                className="block mt-px truncate text-[11px] leading-[14px] text-[#9B9C9E] font-mono-stats [contain:inline-size]">
                 {relTime}
               </time>
             )}
