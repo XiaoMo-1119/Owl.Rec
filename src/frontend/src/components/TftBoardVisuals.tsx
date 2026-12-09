@@ -28,7 +28,9 @@ export function TftPortrait({ name, source, small, championId }: {
           draggable={false} loading="lazy" decoding="async" className="h-full w-full object-contain"
           onLoad={() => setAttempt({ source, revision, loaded: true })}
           onError={() => setAttempt({ source, revision, loaded: false })} />
-      : <span>{Array.from(name)[0]}</span>}
+      : small ? <svg className="size-3 opacity-70" viewBox="0 0 16 16" fill="currentColor">
+        <circle cx="8" cy="5" r="2.5" /><path d="M2.5 14a5.5 5.5 0 0 1 11 0z" />
+      </svg> : <span>{Array.from(name)[0]}</span>}
   </span>;
 }
 
@@ -52,23 +54,24 @@ export function TftObservedTraitBadge({ trait, mediaServerBaseUrl, measure = fal
       {!measure && source !== failedSource && <img src={source} alt="" draggable={false} loading="lazy" decoding="async"
         className="h-full w-full object-contain" onError={() => setFailedSource(source)} />}
     </span>}
-    {count !== null && <span className="font-mono-stats font-bold">{count}</span>}
+    {count !== null && <span className="shrink-0 font-mono-stats font-bold">{count}</span>}
     <span className={compact ? 'min-w-0 truncate' : '[overflow-wrap:anywhere]'}>{trait.name}</span>
   </span>;
 }
 
-export function TftCompactUnit({ unit, setNumber, mediaServerBaseUrl, measure, condensedMaxWidth }: {
-  unit: TftBoardUnit; setNumber?: number | null; mediaServerBaseUrl: string; measure?: boolean; condensedMaxWidth?: number;
+export function TftCompactUnit({ unit, setNumber, mediaServerBaseUrl, measure }: {
+  unit: TftBoardUnit; setNumber?: number | null; mediaServerBaseUrl: string; measure?: boolean;
 }) {
   const { t, language } = useI18n();
   const name = tftBoardUnitName(unit.championId, setNumber, language);
   const stars = t('library.tftFinalBoardStars', { n: unit.stars });
-  return <span title={`${name} · ${stars}`} style={condensedMaxWidth ? { maxWidth: condensedMaxWidth } : undefined}
-    className="inline-flex min-w-0 max-w-32 shrink-0 items-center gap-1 rounded border border-white/10 bg-white/[0.03] px-0.5 pr-1.5 text-[10px] leading-5 text-[#D7DFF1]">
+  const starCount = Number.isInteger(unit.stars) ? Math.max(0, Math.min(unit.stars, 4)) : 0;
+  return <span title={`${name} · ${stars}`} data-testid="tft-library-champion"
+    className="relative inline-flex shrink-0 pt-[5px]">
     <TftPortrait name={name} championId={unit.championId} source={measure ? null : cachedTftBoardPortrait(mediaServerBaseUrl, unit.championId, setNumber)} small />
-    <span className="min-w-0 truncate">{name}</span>
-    {(condensedMaxWidth == null || condensedMaxWidth >= 52) && <span className="inline-flex shrink-0 items-center gap-px font-mono-stats text-[#FFD47D]" aria-label={stars}>
-      <span>{unit.stars}</span><Star aria-hidden="true" className="size-2.5 fill-current" />
+    {starCount > 0 && <span aria-hidden="true" data-testid="tft-library-champion-stars"
+      className="pointer-events-none absolute inset-x-0 top-0 flex h-2 items-center justify-center gap-px text-[#FFD47D] drop-shadow-[0_1px_1px_#060708]">
+      {Array.from({ length: starCount }, (_, i) => <Star key={i} className="size-1.5 shrink-0 fill-current" />)}
     </span>}
   </span>;
 }

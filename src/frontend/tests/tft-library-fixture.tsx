@@ -29,6 +29,7 @@ const clips: ClipRecord[] = [
   base,
   { ...base, id: 'tft-empty', title: '尚無覆盤的戰棋影片', metadata: { result: 'Defeat' } },
   { ...base, id: 'tft-trait-only', title: '只有羈絆的戰棋影片', metadata: { result: 'Win' } },
+  ...(params.has('rhythm') ? [{ ...base, id: 'tft-unit-only', title: '只有棋子的戰棋影片' }] : []),
   { ...base, id: 'lol-one', gameId: 'lol', gameName: '英雄聯盟', title: '一般遊戲的事件列', metadata: { result: 'Win' }, events: [
     { id: 'lol-event', eventType: 'Kill', label: 'Kill', timestampUtc: '2026-12-01T00:00:10Z', offsetSeconds: 10 },
   ] },
