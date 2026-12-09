@@ -128,12 +128,13 @@ internal static partial class TftShopReviewer
         Action<int>? onPercent = null,
         bool collectLuck = false)
     {
-        var priceProbe = collectLuck && TftShopLuckAnalyzer.LastObservedTwoStar(clip) is double lastObservedUpgrade
-            ? new RerollPriceProbe(clip.Metadata?.TftShopActionHints ?? [], lastObservedUpgrade) : null;
+        var priceProbe = collectLuck && clip.Metadata is { HasRebasedChapters: false, TftShopActionHints: { Count: > 0 } hints }
+            ? new RerollPriceProbe(hints, clip.DurationSeconds) : null;
         ShopAnalysis BuildAnalysis(IReadOnlyList<ObservedShopFrame> observed)
         {
             var rounds = BuildShopRounds(observed, clip.Events ?? [], BuildCostLookup(champions),
-                BuildImageLookup(champions), clip.Metadata?.TftShopActionHints);
+                BuildImageLookup(champions), clip.Metadata?.TftShopActionHints,
+                allowOwnedUpgrades: clip.Metadata?.HasRebasedChapters != true);
             return new(rounds, collectLuck ? TftShopLuckAnalyzer.Analyze(clip, observed, champions, priceProbe?.Evidence) : null);
         }
 
@@ -915,7 +916,8 @@ internal static partial class TftShopReviewer
         IReadOnlyList<TimelineEvent> events,
         IReadOnlyDictionary<string, int>? championCosts = null,
         IReadOnlyDictionary<string, string>? championImages = null,
-        IReadOnlyList<TftShopActionHint>? shopActionHints = null)
+        IReadOnlyList<TftShopActionHint>? shopActionHints = null,
+        bool allowOwnedUpgrades = true)
     {
         var stageMarkers = events
             .Select(ev => (Event: ev, Match: StageEventRegex.Match(ev.Label ?? string.Empty)))
@@ -927,15 +929,20 @@ internal static partial class TftShopReviewer
             .OrderBy(x => x.Offset)
             .ToList();
 
-        var starEvents = events
-            .Select(ev => (Event: ev, Match: StarEventRegex.Match((ev.Label ?? string.Empty).Trim())))
-            .Where(x => x.Match.Success)
-            .Select(x => (
-                StarLevel: x.Match.Groups[1].Value.StartsWith("三", StringComparison.Ordinal) ? 3 : 2,
-                UnitName: x.Match.Groups[2].Success ? x.Match.Groups[2].Value.Trim() : string.Empty,
-                Offset: x.Event.OffsetSeconds))
-            .OrderBy(x => x.Offset)
-            .ToList();
+        var starEvents = new List<(int StarLevel, string UnitName, double Offset, string Source)>();
+        foreach (var ev in events.Where(ev => double.IsFinite(ev.OffsetSeconds) && ev.OffsetSeconds >= 0))
+        {
+            if (allowOwnedUpgrades && TftOwnedUpgradeInterop.ReadNamedUpgrade(ev) is { } owned)
+            {
+                starEvents.Add((owned.StarLevel, owned.UnitName, ev.OffsetSeconds, owned.Source));
+                continue;
+            }
+            var match = StarEventRegex.Match((ev.Label ?? string.Empty).Trim());
+            if (match.Success)
+                starEvents.Add((match.Groups[1].Value.StartsWith("三", StringComparison.Ordinal) ? 3 : 2,
+                    match.Groups[2].Success ? match.Groups[2].Value.Trim() : string.Empty, ev.OffsetSeconds, "event"));
+        }
+        starEvents.Sort((a, b) => a.Offset.CompareTo(b.Offset));
 
         var levelEvents = events
             .Where(ev => ev.EventType == TimelineEventType.Assist)
@@ -1003,9 +1010,11 @@ internal static partial class TftShopReviewer
                          string.Equals(h.Action, "reroll", StringComparison.OrdinalIgnoreCase)))
             .OrderBy(h => h.OffsetSeconds)
             .ToArray();
-        if (buckets.Count == 0 && actionHints.Length > 0)
+        if (buckets.Count == 0 && (actionHints.Length > 0 || starEvents.Count > 0))
         {
-            buckets.Add(("Round 1", actionHints[0].OffsetSeconds, double.MaxValue, []));
+            var time = Math.Min(actionHints.Length > 0 ? actionHints[0].OffsetSeconds : double.MaxValue,
+                starEvents.Count > 0 ? starEvents[0].Offset : double.MaxValue);
+            buckets.Add(("Round 1", time, double.MaxValue, []));
         }
         var nextHint = 0;
         var purchaseCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -1027,7 +1036,9 @@ internal static partial class TftShopReviewer
 
             foreach (var se in starEvents)
             {
-                if (se.Offset >= bucket.StartOffset - 1.0 && se.Offset < bucket.EndOffset)
+                var starEnd = stageMarkers.Count > 0 && bucketIndex + 1 < buckets.Count
+                    ? bucket.EndOffset - 1.0 : bucket.EndOffset;
+                if ((bucketIndex == 0 || se.Offset >= bucket.StartOffset - (stageMarkers.Count > 0 ? 1.0 : 0.0)) && se.Offset < starEnd)
                 {
                     var cost = 0;
                     string? img = null;
@@ -1042,7 +1053,7 @@ internal static partial class TftShopReviewer
                         se.StarLevel,
                         cost,
                         Math.Round(se.Offset, 1),
-                        "event",
+                        se.Source,
                         img));
                 }
             }
@@ -1394,7 +1405,8 @@ internal static partial class TftShopReviewer
         }
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var hit in hits.OrderByDescending(h => h.Source == "event" && h.UnitName is not ("二星英雄" or "三星英雄"))
+        foreach (var hit in hits.OrderByDescending(h => h.Source is "ownedLog" or "ownedHudFeed")
+                                .ThenByDescending(h => h.Source == "event" && h.UnitName is not ("二星英雄" or "三星英雄"))
                                 .ThenBy(h => h.OffsetSeconds))
         {
             if ((hit.UnitName is "二星英雄" or "三星英雄") && hasNamedAtLevel.Contains(hit.StarLevel))

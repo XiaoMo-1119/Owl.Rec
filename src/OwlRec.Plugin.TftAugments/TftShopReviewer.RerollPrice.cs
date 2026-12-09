@@ -53,10 +53,10 @@ internal static partial class TftShopReviewer
         }
     }
 
-    private sealed class RerollPriceProbe(IReadOnlyList<TftShopActionHint> hints, double beforeUpgrade)
+    private sealed class RerollPriceProbe(IReadOnlyList<TftShopActionHint> hints, double clipEnd)
     {
         private readonly double[] _buttons = hints.Where(hint => double.IsFinite(hint.OffsetSeconds) &&
-                hint.OffsetSeconds > 0 && hint.OffsetSeconds < beforeUpgrade &&
+                hint.OffsetSeconds > 0 && hint.OffsetSeconds < clipEnd &&
                 string.Equals(hint.Action, "reroll", StringComparison.OrdinalIgnoreCase) &&
                 (string.Equals(hint.Source, "key", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(hint.Source, "click", StringComparison.OrdinalIgnoreCase)))

@@ -20,12 +20,16 @@ internal static class TftOwnedUpgradeInterop
             property.SetValue(ev, ctor.Invoke([unit, stars, source]));
     }
 
-    internal static string? ReadNamedTwoStar(TimelineEvent ev)
+    internal static string? ReadNamedTwoStar(TimelineEvent ev) =>
+        ReadNamedUpgrade(ev) is { StarLevel: 2 } upgrade ? upgrade.UnitName : null;
+
+    internal static (string UnitName, int StarLevel, string Source)? ReadNamedUpgrade(TimelineEvent ev)
     {
         if (ev.EventType != TimelineEventType.Multikill || ReadProperty?.GetValue(ev) is not { } owned ||
-            Stars?.GetValue(owned) is not 2 ||
-            Source?.GetValue(owned) is not ("ownedLog" or "ownedHudFeed"))
+            Stars?.GetValue(owned) is not int stars || stars is not (2 or 3) ||
+            Source?.GetValue(owned) is not string source || source is not ("ownedLog" or "ownedHudFeed") ||
+            Unit?.GetValue(owned) is not string name || string.IsNullOrWhiteSpace(name) || name.Length > 24)
             return null;
-        return Unit?.GetValue(owned) is string name && !string.IsNullOrWhiteSpace(name) && name.Length <= 24 ? name : null;
+        return (name, stars, source);
     }
 }

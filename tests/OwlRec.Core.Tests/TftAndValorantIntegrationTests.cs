@@ -440,6 +440,12 @@ public class TftAndValorantIntegrationTests
         Assert.Equal(new TftOwnedUpgradeObservation("Lux", 2, "ownedLog"), ownLog?.TftOwnedUpgrade);
         var chat = parser.ParseHudRegion(TftEventParser.RegionChatFeed, "Kaice#TW1 upgraded Garen to 2-star", time.AddSeconds(1));
         Assert.Null(Assert.Single(chat).TftOwnedUpgrade);
+        var g = Assert.Single(parser.ParseHudRegion(TftEventParser.RegionRightFeed,
+            "Kaice#TW1 upgraded Garen to 2-star", time.AddSeconds(2)));
+        Assert.Equal(new TftOwnedUpgradeObservation("Garen", 2, "ownedHudFeed"), g.TftOwnedUpgrade);
+        Assert.True(g.SuppressNotification);
+        var three = parser.ParseLogLine("Kaice#TW1 upgraded Lux to 3-star", time.AddSeconds(3));
+        Assert.Equal(new TftOwnedUpgradeObservation("Lux", 3, "ownedLog"), three?.TftOwnedUpgrade);
         Assert.Equal("三星升級", parser.ParseLogLine("000181.000| ALWAYS| Kaice # TW1 upgraded unit to a 3-star", time.AddSeconds(1))?.Label);
     }
 

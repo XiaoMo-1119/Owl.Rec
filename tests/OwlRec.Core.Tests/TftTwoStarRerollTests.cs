@@ -113,6 +113,78 @@ public sealed class TftTwoStarRerollTests
     }
 
     [Fact]
+    public void WholeClipPriceProofDoesNotRequireAnyObservedStarOrCompleteShop()
+    {
+        var clip = Clip();
+        var prices = Prices();
+        prices.Remove(13.18);
+        var result = TftShopLuckAnalyzer.Analyze(clip, Replay(), Catalog, prices);
+        Assert.All(result.Targets, target => Assert.Null(target.TwoStarReroll));
+        var confirmed = Assert.IsType<TftShopLuckAnalyzer.RerollPriceCoverage>(result.PriceCoverage);
+        Assert.Equal(new(1, 1, 1, 0, 2), confirmed);
+        var unstamped = TftShopLuckAnalyzer.Analyze(clip, Replay(), Catalog);
+        Assert.Equal(new(0, 0, 3, 0, 0), unstamped.PriceCoverage);
+
+        clip.Metadata!.HasRebasedChapters = true;
+        Assert.Null(TftShopLuckAnalyzer.Analyze(clip, Replay(), Catalog, prices).PriceCoverage);
+    }
+
+    [Fact]
+    public void OverlappingSourceCopiesDoNotDoubleCountOnePaidRollOrHideConflictingPrices()
+    {
+        var clip = Clip();
+        var frames = Replay();
+        // Stage markers surround the replay, with two reel sections covering the
+        // original input's game time. Second timestamp is a copy of the first.
+        clip.Metadata!.Chapters = [new("one", "one", 0, 10.5, 0, 10.5), new("two", "two", 10.5, 28, 8.5, 26)];
+        clip.Metadata.TftShopActionHints![1] = Hint(11.18) with { TimestampUtc = Hint(9.18).TimestampUtc };
+        var result = TftShopLuckAnalyzer.Analyze(clip, frames, Catalog, Prices());
+        var coverage = Assert.IsType<TftShopLuckAnalyzer.RerollPriceCoverage>(result.PriceCoverage);
+        Assert.Equal(new(1, 0, 1, 0, 2), coverage);
+        Assert.Equal(2, result.ConfirmedRerolls);
+        Assert.Equal(1, result.SampledRerolls); // Conflicting duplicate draw is not usable.
+
+        // A clean duplicate of the same draw contributes once, including all five slots.
+        frames[2] = frames[2] with { Slots = frames[1].Slots };
+        Assert.Equal(10, TftShopLuckAnalyzer.Analyze(clip, frames, Catalog, Prices()).SampledSlots);
+
+        // When a second copy cannot prove price, it cannot erase or duplicate
+        // the first independent proof of the same input.
+        var incomplete = Prices();
+        incomplete.Remove(11.18);
+        Assert.Equal(new(2, 0, 0, 0, 4), TftShopLuckAnalyzer.Analyze(clip, frames, Catalog, incomplete).PriceCoverage);
+    }
+
+    [Fact]
+    public void OwnedTwoAndThreeStarsAppearEvenWithNoStageOrShopFrames()
+    {
+        var two = Event("Older locale display label", 12.25, "Ahri");
+        var three = Event("No parsed display text needed", 24.25, "Mel", "ownedHudFeed") with
+        {
+            TftOwnedUpgrade = new("Mel", 3, "ownedHudFeed")
+        };
+        var round = Assert.Single(TftShopReviewer.BuildShopRounds([], [two, three]));
+        Assert.Equal(new[] { 2, 3 }, round.StarHits.Select(hit => hit.StarLevel));
+        Assert.Equal(new[] { "ownedLog", "ownedHudFeed" }, round.StarHits.Select(hit => hit.Source));
+        Assert.Equal(new[] { "Ahri", "Mel" }, round.StarHits.Select(hit => hit.UnitName));
+        Assert.Empty(TftShopReviewer.BuildShopRounds([], [two, three], allowOwnedUpgrades: false));
+    }
+
+    [Fact]
+    public void OwnedEvidenceWinsOverAnEarlierPlainNotificationAtARoundBoundary()
+    {
+        var early = Event("二星升級 · Ahri", 19.1);
+        var corroborated = Event("二星升級 · Ahri", 19.2, "Ahri", "ownedHudFeed");
+        var rounds = TftShopReviewer.BuildShopRounds([], [
+            Event("Stage 4-1", 10, type: TimelineEventType.Objective),
+            Event("Stage 4-2", 20, type: TimelineEventType.Objective), early, corroborated
+        ]);
+        var round = Assert.Single(rounds);
+        Assert.Equal("4-2", round.Stage);
+        Assert.Equal("ownedHudFeed", Assert.Single(round.StarHits).Source);
+    }
+
+    [Fact]
     public void TwoTargetsKeepIndependentWindowsAndDoNotCountTheNearUpgradeReroll()
     {
         var clip = Clip(Event("二星升級 · 阿璃", 14.25, "阿璃"), Event("二星升級 · Mel", 11.15, "Mel", "ownedHudFeed"));

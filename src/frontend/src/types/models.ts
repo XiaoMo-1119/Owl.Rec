@@ -301,7 +301,16 @@ export interface TftShopLuckTarget {
   twoStarReroll?: TftShopTwoStarReroll | null;
 }
 
+export interface TftShopRerollPriceCoverage {
+  confirmedPaidRerolls: number;
+  confirmedFreeRerolls: number;
+  unknownPriceRerolls: number;
+  unmatchedInputRerolls: number;
+  confirmedPaidGold: number;
+}
+
 export interface TftShopLuck {
+  priceCoverage?: TftShopRerollPriceCoverage | null;
   confirmedRerolls: number;
   confirmedFreeRerolls?: number | null;
   sampledRerolls: number;

@@ -200,12 +200,16 @@ public sealed record TftShopLuckTarget(
     public TftTwoStarRerollReview? TwoStarReroll { get; init; }
 }
 
+public sealed record TftShopRerollPriceCoverage(int ConfirmedPaidRerolls, int ConfirmedFreeRerolls,
+    int UnknownPriceRerolls, int UnmatchedInputRerolls, int ConfirmedPaidGold);
+
 public sealed record TftShopLuckReview(
     int ConfirmedRerolls, int? ConfirmedFreeRerolls, int SampledRerolls, int SampledSlots,
     string BaselineStatus, string? BaselinePatch, IReadOnlyList<TftShopLuckTarget> Targets)
 {
     public IReadOnlyList<string>? PlayedChampionIds { get; init; }
     public int? TwoStarAnalysisVersion { get; init; }
+    public TftShopRerollPriceCoverage? PriceCoverage { get; init; }
 }
 
 public sealed record TftAugmentReview

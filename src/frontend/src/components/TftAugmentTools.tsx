@@ -43,6 +43,7 @@ import type {
 } from '../types/models';
 import { TftBoardGrid } from './TftBoardVisuals';
 import { TftShopLuckPanel } from './TftShopLuckPanel';
+import { TftShopEvidenceSummary, isVerifiedTftUpgrade } from './TftShopEvidenceSummary';
 import { cachedTftTraitIcon } from './tftBoardAssetPaths';
 
 function normalizeCapturedTftKey(event: KeyboardEvent): string | null {
@@ -1108,6 +1109,7 @@ function TftShopReviewView({
   if (shopRounds.length === 0) {
     return (
       <div className="space-y-2">
+        <TftShopEvidenceSummary rounds={shopRounds} luck={shopLuck} finalBoard={finalBoard} compact={compact} />
         {shopLuck && <TftShopLuckPanel luck={shopLuck} compact={compact} onSeek={canSeek ? onSeek : undefined}
           finalBoard={finalBoard} mediaServerBaseUrl={mediaServerBaseUrl} />}
         <div className={compact ? 'text-[11px] text-[#9B9C9E]' : 'dpm-glass rounded-lg border border-white/[0.09] p-6 text-center text-xs text-[#9B9C9E]'}>
@@ -1118,42 +1120,11 @@ function TftShopReviewView({
   }
 
   const rollDownRounds = shopRounds.filter((r) => r.isRollDown);
-  const totalRolls = shopRounds.reduce((sum, r) => sum + r.rollCount, 0);
-  const totalRollGold = shopRounds.reduce((sum, r) => sum + r.rollGoldSpent, 0);
-  const totalXpGold = shopRounds.reduce((sum, r) => sum + (r.xpGoldSpent ?? 0), 0);
-  const totalStarHits = shopRounds.reduce((sum, r) => sum + r.starHits.length, 0);
+
 
   return (
     <div className={compact ? 'space-y-3' : 'space-y-5'}>
-      {/* Summary Strip */}
-      <div className={`grid ${compact ? 'grid-cols-2 gap-1.5' : 'grid-cols-2 md:grid-cols-5 gap-2.5'}`}>
-        <div className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5">
-          <div className="text-[10px] text-[#9B9C9E]">{t('tftShop.summaryRollDowns')}</div>
-          <div className="font-mono-stats text-xs font-bold text-[#F5D08A]">{rollDownRounds.length}</div>
-        </div>
-        <div className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5">
-          <div className="text-[10px] text-[#9B9C9E]">{t('tftShop.summaryTotalRolls')}</div>
-          <div className="font-mono-stats text-xs font-bold text-[#82DBF7]">
-            {t('tftShop.rollsUnit', { count: totalRolls })}
-          </div>
-        </div>
-        <div className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5">
-          <div className="text-[10px] text-[#9B9C9E]">{t('tftShop.summaryRollGold')}</div>
-          <div className="font-mono-stats text-xs font-bold text-amber-200">
-            {t('tftShop.goldUnit', { gold: totalRollGold })}
-          </div>
-        </div>
-        <div className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5">
-          <div className="text-[10px] text-[#9B9C9E]">{t('tftShop.summaryXpGold')}</div>
-          <div className="font-mono-stats text-xs font-bold text-[#A6B0F2]">
-            {t('tftShop.goldUnit', { gold: totalXpGold })}
-          </div>
-        </div>
-        <div className={`rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 ${compact ? 'col-span-2' : ''}`}>
-          <div className="text-[10px] text-[#9B9C9E]">{t('tftShop.summaryStarHits')}</div>
-          <div className="font-mono-stats text-xs font-bold text-emerald-200">{totalStarHits}</div>
-        </div>
-      </div>
+      <TftShopEvidenceSummary rounds={shopRounds} luck={shopLuck} finalBoard={finalBoard} compact={compact} />
 
       {shopLuck && <TftShopLuckPanel luck={shopLuck} compact={compact} onSeek={canSeek ? onSeek : undefined}
         finalBoard={finalBoard} mediaServerBaseUrl={mediaServerBaseUrl} />}
@@ -1169,6 +1140,7 @@ function TftShopReviewView({
               const lvl = formatLevelTransition(round);
               const xpBuys = round.xpBuyCount ?? 0;
               const xpGold = round.xpGoldSpent ?? 0;
+              const verifiedStars = round.starHits.filter(isVerifiedTftUpgrade);
               return (
                 <div
                   key={`rd-${round.stage}-${round.offsetSeconds}`}
@@ -1191,12 +1163,12 @@ function TftShopReviewView({
                       )}
                       <span className="inline-flex items-center gap-1 rounded bg-[#82DBF7]/15 px-1.5 py-0.5 font-mono-stats text-[10px] font-semibold text-[#82DBF7]">
                         <Dices className="h-2.5 w-2.5" />
-                        {t('tftShop.rollsUnit', { count: round.rollCount })} · {t('tftShop.goldUnit', { gold: round.rollGoldSpent })}
+                        {t('tftShop.rollsUnit', { count: round.rollCount })} · {t('tftShopProof.oldEstimate')}
                       </span>
                       {xpBuys > 0 && (
                         <span className="inline-flex items-center gap-1 rounded bg-[#A6B0F2]/18 px-1.5 py-0.5 font-mono-stats text-[10px] font-semibold text-[#C5D0FF]">
                           <ArrowUp className="h-2.5 w-2.5" />
-                          {t('tftShop.xpBuys', { count: xpBuys })} · {t('tftShop.goldUnit', { gold: xpGold })}
+                          {t('tftShop.xpBuys', { count: xpBuys })} · {t('tftShop.goldUnit', { gold: xpGold })} · {t('tftShopProof.oldEstimate')}
                         </span>
                       )}
                       {round.startGold != null && round.endGold != null && (
@@ -1217,9 +1189,9 @@ function TftShopReviewView({
                     </button>
                   </div>
 
-                  {round.starHits.length > 0 && (
+                  {verifiedStars.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {round.starHits.map((hit, idx) => (
+                      {verifiedStars.map((hit, idx) => (
                         <button
                           key={`rd-hit-${idx}-${hit.unitName}`}
                           type="button"
@@ -1264,13 +1236,14 @@ function TftShopReviewView({
             const lvl = formatLevelTransition(round);
             const xpBuys = round.xpBuyCount ?? 0;
             const xpGold = round.xpGoldSpent ?? 0;
+            const verifiedStars = round.starHits.filter(isVerifiedTftUpgrade);
             const initialSnap = round.snapshots[0] ?? null;
             const rerollSnaps = round.snapshots.slice(1);
 
             return (
               <details
                 key={`shop-${round.stage}-${round.offsetSeconds}`}
-                open={!compact && (round.isRollDown || xpBuys > 0 || round.starHits.length > 0)}
+                open={!compact && (round.isRollDown || xpBuys > 0 || verifiedStars.length > 0)}
                 className={`dpm-glass rounded-lg border px-3 py-2.5 text-xs ${
                   round.isRollDown
                     ? 'border-[#F5D08A]/35 bg-[#F5D08A]/[0.035]'
@@ -1299,15 +1272,15 @@ function TftShopReviewView({
                     )}
                     {round.rollCount > 0 && (
                       <span className="rounded bg-[#82DBF7]/14 px-1.5 py-0.5 font-mono-stats text-[10px] text-[#82DBF7]">
-                        {t('tftShop.rollsUnit', { count: round.rollCount })} · {t('tftShop.goldUnit', { gold: round.rollGoldSpent })}
+                        {t('tftShop.rollsUnit', { count: round.rollCount })} · {t('tftShopProof.oldEstimate')}
                       </span>
                     )}
                     {xpBuys > 0 && (
                       <span className="rounded bg-[#A6B0F2]/16 px-1.5 py-0.5 font-mono-stats text-[10px] text-[#C5D0FF]">
-                        {t('tftShop.xpBuys', { count: xpBuys })} · {t('tftShop.goldUnit', { gold: xpGold })}
+                        {t('tftShop.xpBuys', { count: xpBuys })} · {t('tftShop.goldUnit', { gold: xpGold })} · {t('tftShopProof.oldEstimate')}
                       </span>
                     )}
-                    {round.starHits.map((hit, idx) => (
+                    {verifiedStars.map((hit, idx) => (
                       <span
                         key={`sum-hit-${idx}-${hit.unitName}`}
                         className="inline-flex items-center gap-1 rounded bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200"
@@ -1388,7 +1361,7 @@ function TftShopReviewView({
                                   </span>
                                   {snap.isFreeRoll && (
                                     <span className="rounded bg-emerald-400/18 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200">
-                                      {t('tftShop.freeRoll')}
+                                      {t('tftShopProof.possibleFree')}
                                     </span>
                                   )}
                                   {snap.gold != null && (

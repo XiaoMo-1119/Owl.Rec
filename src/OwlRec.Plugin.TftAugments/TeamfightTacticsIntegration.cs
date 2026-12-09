@@ -723,21 +723,21 @@ public sealed class TftEventParser
         var unitSuffix = !isGenericPlaceholder && cleanUnit.Length is >= 1 and <= 24
             ? $" · {cleanUnit}"
             : string.Empty;
-        if (ThreeStar.IsMatch(target))
-        {
-            return AllowHudEvent($"3star:{unit}", timestampUtc, 10)
-                ? Emit(3, $"三星升級{unitSuffix}")
-                : null;
-        }
+        if (ThreeStar.IsMatch(target)) return Emit(3, $"三星升級{unitSuffix}", 10);
+        return TwoStar.IsMatch(target) ? Emit(2, $"二星升級{unitSuffix}", 8) : null;
 
-        return TwoStar.IsMatch(target) && AllowHudEvent($"2star:{unit}", timestampUtc, 8)
-            ? Emit(2, $"二星升級{unitSuffix}")
-            : null;
-
-        DetectedGameEvent Emit(int stars, string label)
+        DetectedGameEvent? Emit(int stars, string label, double cooldown)
         {
-            var ev = new DetectedGameEvent(Id, TimelineEventType.Multikill, label, timestampUtc);
-            if (unitSuffix.Length > 0 && source is not null) TftOwnedUpgradeInterop.Write(ev, cleanUnit, stars, source);
+            var key = $"{stars}star:{unit}";
+            var verified = unitSuffix.Length > 0 && source is not null;
+            if (verified && !AllowHudEvent("owned:" + key, timestampUtc, cooldown)) return null;
+            var firstNotification = AllowHudEvent(key, timestampUtc, cooldown);
+            // Chat may have appeared first; don't let its cooldown swallow the
+            // first independently verified owner record, nor beep twice.
+            if (!verified && !firstNotification) return null;
+            var ev = new DetectedGameEvent(Id, TimelineEventType.Multikill, label, timestampUtc,
+                SuppressNotification: !firstNotification);
+            if (verified) TftOwnedUpgradeInterop.Write(ev, cleanUnit, stars, source!);
             return ev;
         }
     }

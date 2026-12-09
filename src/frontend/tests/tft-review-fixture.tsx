@@ -160,6 +160,31 @@ if (luckFixture) {
     };
   }
 }
+if (luckFixture === 'shopProofOld' || luckFixture === 'shopProofNew') {
+  const hasProof = luckFixture === 'shopProofNew';
+  if (fixtureBoard) {
+    fixtureBoard.units = [
+      'DA_19_Ahri', 'DA_Alune19', 'DA_KSante19', 'DA_Yone19', 'DA_Malzahar19', 'DA_Garen19', 'DA_Leona19', 'DA_Viego19',
+    ].map((championId, i) => ({ championId, stars: i < 5 ? 2 : 1, itemIds: [] }));
+  }
+  review.shopRounds = [{
+    stage: '4-2', offsetSeconds: 10, rollCount: 20, rollGoldSpent: 6, totalGoldSpent: 66, xpGoldSpent: 40, xpBuyCount: 14,
+    isRollDown: true, snapshots: [], level: 8,
+    starHits: hasProof ? [
+      { unitName: 'Ahri', cost: 4, starLevel: 2, offsetSeconds: 12, source: 'ownedHudFeed' },
+      { unitName: 'Viego', cost: 5, starLevel: 3, offsetSeconds: 13, source: 'ownedLog' },
+      { unitName: 'UnverifiedOnly', cost: 4, starLevel: 3, offsetSeconds: 14, source: 'shop' },
+    ] : [],
+  }];
+  review.shopLuck = {
+    confirmedRerolls: 4, confirmedFreeRerolls: null, sampledRerolls: 0, sampledSlots: 0, baselineStatus: 'noCompleteSamples',
+    twoStarAnalysisVersion: 1, targets: [], playedChampionIds: fixtureBoard?.units.map(unit => unit.championId),
+    priceCoverage: hasProof ? {
+      confirmedPaidRerolls: 2, confirmedFreeRerolls: 1, unknownPriceRerolls: 1, unmatchedInputRerolls: 11, confirmedPaidGold: 4,
+    } : null,
+  };
+}
+
 let webViewListener: ((event: { data: unknown }) => void) | undefined;
 const fixturePush = (event: string, payload: unknown) => webViewListener?.({ data: { event, payload } });
 const fixtureProgress = (percent: number) => ({ clipId: clip.id, phase: 'AnalyzingTraits', percent, completedRounds: 3, totalRounds: 4 });
