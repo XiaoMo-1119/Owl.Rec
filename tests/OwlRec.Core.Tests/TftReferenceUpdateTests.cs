@@ -43,13 +43,18 @@ public sealed class TftReferenceUpdateTests
         var catalog = new TftAugmentCatalog(paths.TftAugmentCatalogPath, paths.LegacyTftAugmentCatalogPath, paths.TftCacheDir,
             http, "2.10.21", true, sha);
         var helperUpdater = new TftReviewToolUpdater(catalog, area.Dir, http, []); // separate native channel stays offline
-        await using var host = new OwlRecOrchestrator(paths, catalog, helperUpdater, _ => true, referenceFeed: http, referenceTestPublicKey: feed.Key);
+        var idle = true;
+        await using var host = new OwlRecOrchestrator(paths, catalog, helperUpdater, _ => idle, referenceFeed: http, referenceTestPublicKey: feed.Key);
         var changes = new List<(int, string, int)>();
         host.TftReferenceChanged += (s, p, r) => changes.Add((s, p, r));
+        Assert.Null(await host.GetTftReferenceDataStatusAsync());
         host.ActivateInstalledTftPlugin();
         host.CurrentSettings.Language = "en";
         Assert.True(host.TftPluginFeaturesAvailable);
         Assert.Null(await host.GetTftReferenceAsync(19, Patch)); // view/cache-only, no HTTP
+        var missing = Assert.IsType<TftReferenceDataStatus>(await host.GetTftReferenceDataStatusAsync());
+        Assert.Equal("missing", missing.State);
+        Assert.Empty(missing.Revisions);
         Assert.Empty(feed.Requests);
         for (var revision = 1; revision <= 2; revision++)
         {
@@ -59,6 +64,9 @@ public sealed class TftReferenceUpdateTests
             var pack = await host.GetTftReferenceAsync(19, Patch);
             Assert.NotNull(pack);
             Assert.Equal(revision, pack.Revision);
+            var summary = Assert.IsType<TftReferenceDataStatus>(await host.GetTftReferenceDataStatusAsync());
+            Assert.Equal("updated", summary.State);
+            Assert.Equal(new(19, Patch, revision), Assert.Single(summary.Revisions));
             Assert.Equal($"Trait {revision}", Assert.Single(pack.Traits).Locales["en"].Description);
             Assert.Equal($"Champion {revision}", Assert.Single(pack.Champions).Locales["zh-TW"].Name);
             var round = Assert.Single((await host.GetEnrichedTftAugmentReviewAsync("exact"))!.Rounds);
@@ -71,6 +79,23 @@ public sealed class TftReferenceUpdateTests
             Assert.Null(await host.GetTftReferenceAsync(19, null));
             Assert.Null(await host.GetTftReferenceAsync(19, "16.23"));
         }
+        Assert.Equal([(19, Patch, 1), (19, Patch, 2)], changes);
+        var before = feed.Requests.Count;
+        idle = false;
+        await host.CheckTftReviewToolUpdateAsync();
+        await host.ReferenceWork;
+        var deferred = Assert.IsType<TftReferenceDataStatus>(await host.GetTftReferenceDataStatusAsync());
+        Assert.Equal("deferred", deferred.State);
+        Assert.Equal(new(19, Patch, 2), Assert.Single(deferred.Revisions));
+        Assert.Equal(before, feed.Requests.Count);
+
+        idle = true;
+        feed.Set(3, "signature");
+        await host.CheckTftReviewToolUpdateAsync();
+        await host.ReferenceWork;
+        var rejected = Assert.IsType<TftReferenceDataStatus>(await host.GetTftReferenceDataStatusAsync());
+        Assert.Equal("unavailable", rejected.State);
+        Assert.Equal(new(19, Patch, 2), Assert.Single(rejected.Revisions));
         Assert.Equal([(19, Patch, 1), (19, Patch, 2)], changes);
         Assert.All(feed.Requests, u => Assert.StartsWith(TftReferenceStore.Feed + "sets/19/patches/16.24/", u));
         Assert.Equal(sha, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(paths.TftAugmentPluginDllPath))));
@@ -158,7 +183,7 @@ public sealed class TftReferenceUpdateTests
         Assert.Equal(expected, RecordedTftGamePatch.Read(a.RootElement, b.RootElement, 19));
     }
 
-    private sealed class Feed : HttpMessageHandler
+    internal sealed class Feed : HttpMessageHandler
     {
         private readonly ECDsa _key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         public byte[] Key => _key.ExportSubjectPublicKeyInfo();

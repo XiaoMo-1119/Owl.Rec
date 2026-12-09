@@ -25,6 +25,7 @@ internal sealed class TftReferenceStore(string root, Func<bool> permitted,
 
     private byte[]? PublicKey => testPublicKey ?? Key.Value;
     private bool Allowed => permitted() && PublicKey is { Length: > 0 and <= 256 } && SafeBranch(root);
+    internal bool CanUseCache => Allowed;
     private static bool SafeBranch(string path)
     {
         for (DirectoryInfo? dir = new(Path.GetFullPath(path)); dir is not null; dir = dir.Parent)

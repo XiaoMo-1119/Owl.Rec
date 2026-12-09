@@ -28,6 +28,7 @@ public sealed class TftWebBridgeBoundaryTests
     [InlineData("tft-augments:openWindow")]
     [InlineData("tft-augments:seek")]
     [InlineData("tft-augments:new-feature")]
+    [InlineData("tft-content:update-status")]
     public void TftFeatureRoutesNeedInstalledPlugin(string command) =>
         Assert.True(TftBridgePolicy.RequiresPlugin(command));
 

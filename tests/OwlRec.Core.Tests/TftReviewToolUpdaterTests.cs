@@ -65,6 +65,63 @@ public sealed class TftReviewToolUpdaterTests
         Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(area.CatalogFile)!, "OwlRec.Plugin.TftAugments.dll")));
     }
 
+    [Fact]
+    public async Task SharedApplyStagesTheBinaryAndRefreshesSignedReferenceDataIndependently()
+    {
+        var loaded = File.ReadAllBytes(typeof(Plugin.TftAugments.TftAugmentPluginEntry).Assembly.Location);
+        var sha = Convert.ToHexString(SHA256.HashData(loaded));
+        using var area = new Fixtures(baseDigest: sha);
+        using var helperHttp = new HttpClient(area.Feed);
+        using var dataFeed = new TftReferenceUpdateTests.Feed();
+        using var dataHttp = new HttpClient(dataFeed);
+        var paths = new AppPaths(Path.Combine(area.App, "data"), Path.Combine(area.App, "unused"), Path.GetDirectoryName(area.CatalogFile)!);
+        paths.EnsureDirectories();
+        File.WriteAllBytes(paths.TftAugmentPluginDllPath, loaded);
+        File.WriteAllBytes(paths.TftAugmentPluginManifestPath, JsonSerializer.SerializeToUtf8Bytes(
+            new TftPluginManifest(Fixtures.Host, Path.GetFileName(paths.TftAugmentPluginDllPath), loaded.Length, sha, null), OwlJsonOptions.Default));
+        await using var host = new OwlRecOrchestrator(paths, area.Catalog, area.Updater(helperHttp), _ => true,
+            referenceFeed: dataHttp, referenceTestPublicKey: dataFeed.Key);
+        host.ActivateInstalledTftPlugin();
+        Assert.True(host.TftPluginFeaturesAvailable);
+        Assert.Equal("noScope", (await host.GetTftReferenceDataStatusAsync())!.State);
+        Assert.Empty(dataFeed.Requests);
+        await host.Repository.InsertClipAsync(new ClipRecord
+        {
+            Id = "synthetic-settings-proof", GameId = "tft",
+            Metadata = new() { TftFinalBoard = new([new("DA_C", 2, [])], 19) { GamePatch = "16.24" } }
+        });
+        dataFeed.Set(1);
+        Assert.Equal("available", (await host.CheckTftReviewToolUpdateAsync()).State);
+        await host.ReferenceWork;
+        Assert.Equal(1, Assert.Single((await host.GetTftReferenceDataStatusAsync())!.Revisions).Revision);
+
+        var dataSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseData = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        dataFeed.Set(2);
+        dataFeed.OnPayload = () =>
+        {
+            dataSeen.TrySetResult();
+            releaseData.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+        };
+        try
+        {
+            var binary = await host.ApplyTftReviewToolUpdateAsync();
+            Assert.Equal("restartRequired", binary.State);
+            Assert.Equal(Fixtures.Host, binary.InstalledVersion);
+            await dataSeen.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            Assert.Equal("checking", (await host.GetTftReferenceDataStatusAsync())!.State);
+            Assert.Equal(1, Assert.Single((await host.GetTftReferenceDataStatusAsync())!.Revisions).Revision);
+        }
+        finally { releaseData.TrySetResult(); }
+        await host.ReferenceWork;
+        var refreshed = Assert.IsType<TftReferenceDataStatus>(await host.GetTftReferenceDataStatusAsync());
+        Assert.Equal("updated", refreshed.State);
+        Assert.Equal(new(19, "16.24", 2), Assert.Single(refreshed.Revisions));
+        Assert.Equal("restartRequired", host.GetTftReviewToolUpdateStatus().State);
+        Assert.Equal(sha, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(paths.TftAugmentPluginDllPath))));
+        Assert.All(dataFeed.Requests, request => Assert.StartsWith(TftReferenceStore.Feed + "sets/19/patches/16.24/", request));
+    }
+
     [Theory]
     [InlineData("invalid-signature", "error")]
     [InlineData("local-pair-without-trusted-signature", "error")]
@@ -365,7 +422,7 @@ public sealed class TftReviewToolUpdaterTests
         internal byte[] Key => _signer.ExportSubjectPublicKeyInfo();
         internal string ModuleSha => Convert.ToHexString(SHA256.HashData(ModuleBytes));
 
-        internal Fixtures(bool optedIn = true, bool ordinaryToken = true)
+        internal Fixtures(bool optedIn = true, bool ordinaryToken = true, string? baseDigest = null)
         {
             var www = Path.Combine(App, "wwwroot");
             Directory.CreateDirectory(www);
@@ -374,13 +431,13 @@ public sealed class TftReviewToolUpdaterTests
             ModuleBytes = MakeModule(Ui);
             File.WriteAllBytes(descriptor, Ui);
             Catalog = new(CatalogFile, userCacheDir: Path.Combine(_root, "cache"), distributionVersion: Host,
-                allowUserCache: ordinaryToken, expectedModuleSha256: BaseSha);
+                allowUserCache: ordinaryToken, expectedModuleSha256: baseDigest ?? BaseSha);
             if (optedIn)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(CatalogFile)!);
                 File.WriteAllText(CatalogFile, "[]");
             }
-            Index = new(2, TftReviewToolUpdater.Channel, 1, Next, Host, TftReviewToolUpdater.NativeAbi, BaseSha,
+            Index = new(2, TftReviewToolUpdater.Channel, 1, Next, Host, TftReviewToolUpdater.NativeAbi, baseDigest ?? BaseSha,
                 Convert.ToHexString(SHA256.HashData(Ui)), ModuleBytes.Length, ModuleSha);
             Feed.Module = ModuleBytes;
             WriteFeed(Index);
@@ -406,7 +463,16 @@ public sealed class TftReviewToolUpdaterTests
             var actual = Path.GetFullPath(_root);
             if (actual.StartsWith(Path.GetFullPath(Path.Combine(Path.GetTempPath(), "owl-tft-review-channel-")), StringComparison.OrdinalIgnoreCase) &&
                 Directory.Exists(actual) && !File.GetAttributes(actual).HasFlag(FileAttributes.ReparsePoint))
+            {
+                var database = Path.Combine(App, "data", "owlrec.db");
+                if (File.Exists(database))
+                {
+                    using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+                        { DataSource = database, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = true }.ToString());
+                    SqliteConnection.ClearPool(connection);
+                }
                 Directory.Delete(actual, recursive: true);
+            }
         }
 
         private const string ScriptName = "owl-tft-ui-ABCdef12.js";
