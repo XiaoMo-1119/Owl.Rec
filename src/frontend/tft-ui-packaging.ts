@@ -9,7 +9,7 @@ const prefix = 'assets/tft-optional/';
 const descriptor = 'tft-ui-manifest.json';
 const files = [
   'TftShopLuckPanel.tsx',
-  'tftShopTwoStar.ts',
+  'tftShopTwoStar.ts', 'tftReviewPresentation.ts',
   'TftAugmentTools.tsx', 'TftBoardVisuals.tsx', 'tftBoardAssetPaths.ts', 'TftDesktopCompanionSettings.tsx', 'tftDesktopPlannerShortcut.ts', 'TftLibrarySummary.tsx', 'TftTraitInfoBadge.tsx',
 ];
 const normalized = (id: string) => id.replaceAll('\\', '/').split('?')[0];

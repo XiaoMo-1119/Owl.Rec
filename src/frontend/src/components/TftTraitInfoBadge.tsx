@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { createPortal } from 'react-dom';
 import { useI18n } from '../i18n';
 import type { TftFinalTrait } from '../types/models';
+import { tftTraitBadgeCount } from './tftReviewPresentation';
 
 const gap = 6;
 const margin = 8;
@@ -94,6 +95,7 @@ export function TftTraitInfoBadge({ trait, className, children, open, onOpen, on
     };
   }, [open]);
 
+  const count = tftTraitBadgeCount(trait);
   const breakpoints = Array.from(new Set((trait.breakpoints ?? [])
     .filter(n => Number.isInteger(n) && n > 0))).sort((a, b) => a - b);
   const locale = trait.descriptionLocale?.replaceAll('_', '-').toLowerCase();
@@ -139,9 +141,10 @@ export function TftTraitInfoBadge({ trait, className, children, open, onOpen, on
           <p className="font-semibold text-white">{trait.name}</p>
           <p className="mt-1 whitespace-pre-line text-[#CDCECF]">{description || t('tftTraits.descriptionUnavailable')}</p>
           <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 border-t border-white/10 pt-1.5 text-[#AFC0E6]">
-            <li>{trait.count > 0 ? t('tftTraits.tooltipCount', { n: trait.count }) : t('tftTraits.countUnknown')}</li>
-            {breakpoints.length > 0 && <li>{t('tftTraits.tooltipBreakpoints', { n: breakpoints.join(' / ') })}</li>}
-            {(trait.nextBreakpoint ?? 0) > 0 && <li>{t('tftTraits.tooltipNextBreakpoint', { n: trait.nextBreakpoint! })}</li>}
+            <li>{count === null ? t('tftTraits.uniqueTrait')
+              : count === '?' ? t('tftTraits.countUnknown') : t('tftTraits.tooltipCount', { n: count })}</li>
+            {count !== null && breakpoints.length > 0 && <li>{t('tftTraits.tooltipBreakpoints', { n: breakpoints.join(' / ') })}</li>}
+            {count !== null && (trait.nextBreakpoint ?? 0) > 0 && <li>{t('tftTraits.tooltipNextBreakpoint', { n: trait.nextBreakpoint! })}</li>}
             {trait.source === 'deduced' && <li>{t('tftTraits.sourceDeduced')}</li>}
           </ul>
           {description && source && <p className="mt-1 text-[10px] text-[#A8AFBE]">{t('tftTraits.tooltipSource', { source })}</p>}

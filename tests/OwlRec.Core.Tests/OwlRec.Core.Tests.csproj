@@ -27,6 +27,7 @@
     <Compile Include="..\..\src\OwlRec.App\Services\GlobalHotkeyService.cs" Link="App\GlobalHotkeyService.cs" />
     <Compile Include="..\..\src\OwlRec.App\Services\TftBridgePolicy.cs" Link="App\TftBridgePolicy.cs" />
     <Compile Include="..\..\src\OwlRec.App\Services\TftOptionalUiRequestPolicy.cs" Link="App\TftOptionalUiRequestPolicy.cs" />
+    <Compile Include="..\..\src\OwlRec.App\Services\WindowCenterGeometry.cs" Link="App\WindowCenterGeometry.cs" />
     <ProjectReference Include="..\..\src\OwlRec.Core\OwlRec.Core.csproj" />
     <ProjectReference Include="..\..\src\OwlRec.Plugin.TftAugments\OwlRec.Plugin.TftAugments.csproj" />
   </ItemGroup>

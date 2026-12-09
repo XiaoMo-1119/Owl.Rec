@@ -3,16 +3,31 @@ import { Star } from 'lucide-react';
 import { bridge } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { TftBoardUnit, TftFinalTrait } from '../types/models';
-import { cachedTftBoardItemIcon, cachedTftBoardPortrait, cachedTftTraitIcon, readableTftId, tftBoardUnitName } from './tftBoardAssetPaths';
+import { cachedTftBoardItemIcon, cachedTftBoardPortrait, cachedTftTraitIcon, readableTftId, tftBoardEquipmentSet, tftBoardUnitName } from './tftBoardAssetPaths';
+import { tftTraitBadgeCount } from './tftReviewPresentation';
 
-export function TftPortrait({ name, source, small }: {
-  name: string; source?: string | null; small?: boolean;
+export function TftPortrait({ name, source, small, championId }: {
+  name: string; source?: string | null; small?: boolean; championId: string;
 }) {
-  const [failedSource, setFailedSource] = useState<string | null>(null);
+  const [artRevision, setArtRevision] = useState(0);
+  const [attempt, setAttempt] = useState<{ source: string; revision: number; loaded: boolean } | null>(null);
+  const current = attempt?.source === source ? attempt : null;
+  const loaded = current?.loaded === true;
+  const revision = loaded ? current!.revision : artRevision;
+  useEffect(() => {
+    if (!source || loaded) return;
+    return bridge.on<{ championIds?: unknown }>('tft-augments:itemArtUpdated', event => {
+      const ids = event?.championIds;
+      if (Array.isArray(ids) && ids.length <= 64 && ids.every(id => typeof id === 'string' && /^[A-Za-z0-9_]{1,100}$/.test(id))
+        && ids.includes(championId)) setArtRevision(previous => previous + 1);
+    });
+  }, [source, championId, loaded]);
   return <span aria-hidden="true" className={`grid shrink-0 place-items-center overflow-hidden rounded border border-[#7781A6]/45 bg-[#101624] font-semibold text-[#D7DFF1] ${small ? 'size-[19px] text-[9px]' : 'size-10 text-sm'}`}>
-    {source && source !== failedSource
-      ? <img src={source} alt="" draggable={false} loading="lazy" decoding="async" className="h-full w-full object-cover"
-          onError={() => setFailedSource(source)} />
+    {source && !(current && current.revision === revision && !loaded)
+      ? <img key={`${source}:${revision}`} src={revision ? `${source}&warm=${revision}` : source} alt=""
+          draggable={false} loading="lazy" decoding="async" className="h-full w-full object-cover"
+          onLoad={() => setAttempt({ source, revision, loaded: true })}
+          onError={() => setAttempt({ source, revision, loaded: false })} />
       : <span>{Array.from(name)[0]}</span>}
   </span>;
 }
@@ -30,12 +45,13 @@ export function TftObservedTraitBadge({ trait, mediaServerBaseUrl, measure = fal
 }) {
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const source = cachedTftTraitIcon(mediaServerBaseUrl, trait.iconFile);
-  return <span title={`${trait.name} · ${trait.count}`} className={`inline-flex min-w-0 items-center gap-1 rounded border px-1.5 text-[11px] leading-[18px] ${traitTier(trait.activeStyle)} ${compact ? 'max-w-36 shrink-0' : 'max-w-full'}`}>
+  const count = tftTraitBadgeCount(trait);
+  return <span title={count === null ? trait.name : `${trait.name} · ${count}`} className={`inline-flex min-w-0 items-center gap-1 rounded border px-1.5 text-[11px] leading-[18px] ${traitTier(trait.activeStyle)} ${compact ? 'max-w-36 shrink-0' : 'max-w-full'}`}>
     {source && <span aria-hidden="true" className="size-3.5 shrink-0">
       {!measure && source !== failedSource && <img src={source} alt="" draggable={false} loading="lazy" decoding="async"
         className="h-full w-full object-contain" onError={() => setFailedSource(source)} />}
     </span>}
-    <span className="font-mono-stats font-bold">{trait.count}</span>
+    {count !== null && <span className="font-mono-stats font-bold">{count}</span>}
     <span className={compact ? 'truncate' : '[overflow-wrap:anywhere]'}>{trait.name}</span>
   </span>;
 }
@@ -47,7 +63,7 @@ export function TftCompactUnit({ unit, setNumber, mediaServerBaseUrl, measure }:
   const name = tftBoardUnitName(unit.championId, setNumber, language);
   const stars = t('library.tftFinalBoardStars', { n: unit.stars });
   return <span title={`${name} · ${stars}`} className="inline-flex max-w-32 shrink-0 items-center gap-1 rounded border border-white/10 bg-white/[0.03] px-0.5 pr-1.5 text-[10px] leading-5 text-[#D7DFF1]">
-    <TftPortrait name={name} source={measure ? null : cachedTftBoardPortrait(mediaServerBaseUrl, unit.championId, setNumber)} small />
+    <TftPortrait name={name} championId={unit.championId} source={measure ? null : cachedTftBoardPortrait(mediaServerBaseUrl, unit.championId, setNumber)} small />
     <span className="min-w-0 truncate">{name}</span>
     <span className="inline-flex shrink-0 items-center gap-px font-mono-stats text-[#FFD47D]" aria-label={stars}>
       <span>{unit.stars}</span><Star aria-hidden="true" className="size-2.5 fill-current" />
@@ -78,7 +94,7 @@ function TftItemIcon({ item, source, artRevision }: { item: string; source: stri
   return <span role="img" aria-label={name} title={name}
     className="grid size-[18px] shrink-0 place-items-center overflow-hidden rounded-[3px] border border-[#7781A6]/45 bg-[#111725] text-[#B7C4DD]">
     {source && !(current && current.revision === revision && !current.loaded)
-      ? <img key={`${source}:${revision}`} src={source} alt="" draggable={false} loading="lazy" decoding="async" className="size-full object-contain"
+      ? <img key={`${source}:${revision}`} src={revision ? `${source}&warm=${revision}` : source} alt="" draggable={false} loading="lazy" decoding="async" className="size-full object-contain"
           onLoad={() => setAttempt({ source, revision, loaded: true })}
           onError={() => setAttempt({ source, revision, loaded: false })} />
       : <ItemGlyph kind="item" />}
@@ -106,12 +122,15 @@ function TftBoardItems({ items, setNumber, mediaServerBaseUrl, artRevision }: {
 export function TftBoardGrid({ units, setNumber, mediaServerBaseUrl }: TftBoardProps) {
   const { t, language } = useI18n();
   const [artRevision, setArtRevision] = useState(0);
+  const hasSet19Equipment = units.some(unit => unit.itemIds?.length && tftBoardEquipmentSet(unit.championId, setNumber) === 19);
   useEffect(() => {
-    if (setNumber !== 19 || !mediaServerBaseUrl) return;
+    if (!hasSet19Equipment || !mediaServerBaseUrl) return;
     // The existing Helper warms verified art once per batch, not on image requests.
     // Missing icons can retry when notified; already-loaded images keep their DOM keys.
-    return bridge.on('tft-augments:itemArtUpdated', () => setArtRevision(revision => revision + 1));
-  }, [setNumber, mediaServerBaseUrl]);
+    return bridge.on<{ championIds?: unknown }>('tft-augments:itemArtUpdated', event => {
+      if (!Array.isArray(event?.championIds)) setArtRevision(revision => revision + 1);
+    });
+  }, [hasSet19Equipment, mediaServerBaseUrl]);
   return <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(5rem,100%),1fr))] gap-1.5" data-testid="tft-board-grid">
     {units.map((unit, index) => {
       const name = tftBoardUnitName(unit.championId, setNumber, language);
@@ -120,9 +139,10 @@ export function TftBoardGrid({ units, setNumber, mediaServerBaseUrl }: TftBoardP
         <span aria-label={stars} role="img" className="flex h-3 items-center gap-px text-[#FFD47D]" title={stars}>
           {Array.from({ length: Math.max(0, Math.min(unit.stars, 4)) }, (_, i) => <Star key={i} aria-hidden="true" className="size-2.5 fill-current" />)}
         </span>
-        <TftPortrait name={name} source={cachedTftBoardPortrait(mediaServerBaseUrl, unit.championId, setNumber)} />
+        <TftPortrait name={name} championId={unit.championId} source={cachedTftBoardPortrait(mediaServerBaseUrl, unit.championId, setNumber)} />
         <span className="w-full break-words text-[11px] font-semibold leading-tight text-[#E8E8E8]" title={name}>{name}</span>
-        <TftBoardItems items={unit.itemIds} setNumber={setNumber} mediaServerBaseUrl={mediaServerBaseUrl} artRevision={artRevision} />
+        <TftBoardItems items={unit.itemIds} setNumber={tftBoardEquipmentSet(unit.championId, setNumber)}
+          mediaServerBaseUrl={mediaServerBaseUrl} artRevision={artRevision} />
       </li>;
     })}
   </ul>;

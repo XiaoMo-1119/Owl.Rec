@@ -360,6 +360,7 @@ export const api = {
   startWindowResize: (hitTest: number) => bridge.invoke('window:startResize', { hitTest }),
   minimizeWindow: () => bridge.invoke('window:minimize'),
   maximizeWindow: () => bridge.invoke('window:maximize'),
+  centerWindow: () => bridge.invoke<{ ok: boolean }>('window:center'),
   closeWindow: () => bridge.invoke('window:close'),
   closeToTray: () => bridge.invoke('window:hideToTray'),
   exitApp: () => bridge.invoke('window:exitApp'),

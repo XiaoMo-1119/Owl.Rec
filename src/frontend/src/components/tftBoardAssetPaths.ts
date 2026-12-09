@@ -121,13 +121,20 @@ export function exactTftBoardUnitName(id: string, setNumber: number | null | und
   return set19Names[id][index];
 }
 
+export function tftBoardEquipmentSet(championId: string, setNumber?: number | null) {
+  // Some local final-board messages omit setCoreName. Recover it only for an
+  // exact official archived Set 19 champion, never from an equipment name.
+  return setNumber ?? (Object.hasOwn(set19Names, championId) ? 19 : null);
+}
+
 export function cachedTftBoardPortrait(base: string, championId: string, setNumber?: number | null) {
   if (!base || championId.length > 160 || !/^DA_[A-Za-z0-9_]+$/i.test(championId)) return null;
   // Archive or mismatched sets never receive art from the current official roster.
   const documentedSet = /^DA_(\d+)_/i.exec(championId)?.[1];
   if (documentedSet && documentedSet !== '19') return null;
   if (setNumber != null && setNumber !== 19) return null;
-  if (setNumber == null && !documentedSet && !/^DA_[A-Za-z_][A-Za-z0-9_]*19$/i.test(championId)) return null;
+  if (setNumber == null && !documentedSet && !Object.hasOwn(set19Names, championId)
+    && !/^DA_[A-Za-z_][A-Za-z0-9_]*19$/i.test(championId)) return null;
   return `${base.replace(/\/$/, '')}/tft-champion-icon/by-id/${encodeURIComponent(championId)}?set=19`;
 }
 

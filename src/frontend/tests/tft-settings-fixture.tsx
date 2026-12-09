@@ -89,7 +89,8 @@ function Fixture() {
   const { status, refresh } = useTftPluginStatus();
   const [settings, setSettings] = useState(() => ({ tftAugmentReviewEnabled: true, tftCompSource: 'both', resolution: 'P1080', fps: 60,
     tftDesktopPlannerShortcut: sessionStorage.getItem('fixture-planner-shortcut') ?? 'F10',
-    tftPlannerPosition: sessionStorage.getItem('fixture-planner-position') ?? undefined }) as AppSettings);
+    tftPlannerPosition: sessionStorage.getItem('fixture-planner-position') ?? undefined,
+    uiZoomPercent: 100, startWithWindows: params.get('startup') !== 'off', startMinimizedToTray: false }) as AppSettings);
   const save = async (next: AppSettings | ((current: AppSettings) => AppSettings)) => {
     const updated = typeof next === 'function' ? next(settings) : next;
     setSettings(updated);
@@ -97,7 +98,7 @@ function Fixture() {
     sessionStorage.setItem('fixture-planner-position', updated.tftPlannerPosition ?? 'underOsd');
   };
   return <I18nProvider language={language}><div className="dpm-ambient-bg h-screen">
-    <SettingsPage section={params.get('section') === 'about' ? 'about' : 'tft'} tftPluginStatus={status}
+    <SettingsPage section={params.get('section') === 'general' ? 'general' : params.get('section') === 'about' ? 'about' : 'tft'} tftPluginStatus={status}
       onRefreshTftPluginStatus={refresh} onOpenDisclaimer={noop} appVersion="2.9.23"
       settings={settings}
       status={{} as RecorderStatusSnapshot} monitors={[]} playbackDevices={[]} recordingDevices={[]} usedStorageBytes={0}

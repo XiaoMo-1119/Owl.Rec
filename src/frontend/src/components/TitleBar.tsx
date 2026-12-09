@@ -1,7 +1,8 @@
-import { Minus, Square, X, Disc, Play, Bookmark } from 'lucide-react';
+import { Minus, Square, X, Disc, Play, Bookmark, LocateFixed } from 'lucide-react';
 import { api, formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { AppSettings, RecorderStatusSnapshot } from '../types/models';
+import { useWindowTitleBarGestures } from '../utils/useWindowTitleBarGestures';
 
 interface TitleBarProps {
   status: RecorderStatusSnapshot;
@@ -25,21 +26,11 @@ export function TitleBar({
   onOpenRecordingSettings,
 }: TitleBarProps) {
   const { t } = useI18n();
+  const gestures = useWindowTitleBarGestures();
   const isBuffering = status.state === 'Buffering';
   const isRecording = status.state === 'RecordingMatch';
   const isRunning = isBuffering || isRecording;
   const replayPre = settings.replayBufferSeconds;
-
-  const handleMouseDown = (e: React.MouseEvent<HTMLElement>) => {
-    if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest('button, a, input, [data-no-drag]')) return;
-    void api.startWindowDrag();
-  };
-
-  const handleDoubleClick = (e: React.MouseEvent<HTMLElement>) => {
-    if ((e.target as HTMLElement).closest('button, a, input, [data-no-drag]')) return;
-    void api.maximizeWindow();
-  };
 
   const resolutionLabel =
     settings.resolution === 'Native'
@@ -50,8 +41,7 @@ export function TitleBar({
 
   return (
     <header
-      onMouseDown={handleMouseDown}
-      onDoubleClick={handleDoubleClick}
+      {...gestures}
       className="h-[48px] shrink-0 bg-[#0B0E17]/65 backdrop-blur-xl border-b border-white/[0.09] flex items-center justify-between px-3.5 gap-3 select-none cursor-default"
     >
       {/* Left: Live Status Pill */}
@@ -85,7 +75,7 @@ export function TitleBar({
       </div>
 
       {/* Center Drag Spacer */}
-      <div className="flex-1" />
+      <div className="h-full flex-1" />
 
       {/* Right: Glowing Cyan Resolution & FPS + Compact Quick Actions + Window Controls */}
       <div data-no-drag className="flex items-center gap-2 shrink-0">
@@ -148,6 +138,15 @@ export function TitleBar({
         <div className="h-4 w-px bg-white/[0.12] mx-0.5" />
 
         <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => void api.centerWindow()}
+            className="btn-press w-7 h-7 rounded flex items-center justify-center text-[#9B9C9E] hover:text-white hover:bg-white/[0.06] cursor-pointer"
+            aria-label={t('title.centerWindow')}
+            title={t('title.centerWindow')}
+          >
+            <LocateFixed className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
           <button
             onClick={() => api.minimizeWindow()}
             className="btn-press w-7 h-7 rounded flex items-center justify-center text-[#9B9C9E] hover:text-white hover:bg-white/[0.06] cursor-pointer"

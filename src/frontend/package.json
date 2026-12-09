@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test:tft-boundary": "node --experimental-strip-types --test tests/tft-plugin-availability.test.mjs tests/tft-feature-intro.test.mjs tests/tft-highlight-label.test.mjs tests/tft-planner-shortcut.test.mjs tests/tft-board-assets.test.mjs tests/tft-review-tool-updates.test.mjs tests/tft-shop-two-star.test.mjs"
+    "test:tft-boundary": "node --experimental-strip-types --test tests/tft-plugin-availability.test.mjs tests/tft-feature-intro.test.mjs tests/tft-highlight-label.test.mjs tests/tft-planner-shortcut.test.mjs tests/tft-board-assets.test.mjs tests/tft-review-tool-updates.test.mjs tests/tft-shop-two-star.test.mjs tests/tft-review-presentation.test.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.475.0",

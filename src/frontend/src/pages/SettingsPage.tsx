@@ -498,12 +498,12 @@ export function SettingsPage({
           </section>
 
           {/* Startup Section */}
-          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--cyan rounded-md p-5 space-y-4 text-xs">
+          <section className="@container/startup dpm-glass neon-edge-bottom neon-edge-bottom--cyan rounded-md p-5 space-y-4 text-xs">
             <h2 className="text-[11px] font-bold text-[#82DBF7] uppercase tracking-[0.08em]">{t('settings.startupSection')}</h2>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <label className="card-hover-lift flex items-center justify-between p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
-                <div>
+            <div data-testid="settings-startup-grid" className="grid min-w-0 grid-cols-1 gap-3 @[32rem]/startup:grid-cols-2">
+              <label className="card-hover-lift flex min-w-0 items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+                <div className="min-w-0">
                   <p className="font-semibold text-white">{t('settings.startWithWin')}</p>
                   <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.startWithWinDesc')}</p>
                 </div>
@@ -511,16 +511,16 @@ export function SettingsPage({
                   type="checkbox"
                   checked={settings.startWithWindows}
                   onChange={(e) => patch({ startWithWindows: e.target.checked })}
-                  className="w-4 h-4 accent-[#A6B0F2]"
+                  className="w-4 h-4 shrink-0 accent-[#A6B0F2] disabled:opacity-60"
                 />
               </label>
 
               <label
-                className={`card-hover-lift flex items-center justify-between p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] ${
-                  settings.startWithWindows ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'
+                className={`card-hover-lift flex min-w-0 items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] ${
+                  settings.startWithWindows ? 'cursor-pointer' : 'cursor-not-allowed'
                 }`}
               >
-                <div>
+                <div className={`min-w-0 ${settings.startWithWindows ? '' : 'opacity-60'}`}>
                   <p className="font-semibold text-white">{t('settings.startMin')}</p>
                   <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.startMinDesc')}</p>
                 </div>
@@ -532,12 +532,12 @@ export function SettingsPage({
                     const checked = e.target.checked;
                     patch({ startMinimizedToTray: checked });
                   }}
-                  className="w-4 h-4 accent-[#A6B0F2]"
+                  className="w-4 h-4 shrink-0 accent-[#A6B0F2] disabled:opacity-60"
                 />
               </label>
 
-              <label className="md:col-span-2 card-hover-lift flex items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
-                <div>
+              <label className="col-span-full card-hover-lift flex min-w-0 items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+                <div className="min-w-0">
                   <p className="font-semibold text-white">{t('settings.releaseWebViewOnTray')}</p>
                   <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.releaseWebViewOnTrayDesc')}</p>
                 </div>
@@ -548,7 +548,7 @@ export function SettingsPage({
                     const checked = e.target.checked;
                     patch({ releaseWebViewOnTray: checked });
                   }}
-                  className="w-4 h-4 accent-[#A6B0F2]"
+                  className="w-4 h-4 shrink-0 accent-[#A6B0F2] disabled:opacity-60"
                 />
               </label>
             </div>

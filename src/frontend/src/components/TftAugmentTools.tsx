@@ -23,7 +23,9 @@ import {
 } from 'lucide-react';
 import { api, bridge, formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
+import { useWindowTitleBarGestures } from '../utils/useWindowTitleBarGestures';
 import { TftTraitInfoBadge } from './TftTraitInfoBadge';
+import { hasComparableTftBoard, tftProviderHasCatalog, tftTraitBadgeCount } from './tftReviewPresentation';
 import type {
   ClipRecord,
   TftAugmentChoice,
@@ -907,12 +909,17 @@ function compTierBadgeStyle(tier?: string | null): string {
 const compSourceName = (provider: TftCompProvider, t: ReturnType<typeof useI18n>['t']) =>
   provider === 'tftacademy' ? 'TFTAcademy' : t('tftComp.choko');
 
-export function TftCompositionPanel({ clipId, review, busy }: { clipId: string; review: TftAugmentReview; busy: boolean }) {
+export function TftCompositionPanel({ clipId, review, busy, finalBoard, boardKnown = true }: {
+  clipId: string; review: TftAugmentReview; busy: boolean; finalBoard?: TftFinalBoard | null; boardKnown?: boolean;
+}) {
   const { t, language } = useI18n();
   const [working, setWorking] = useState(false);
   const [feedback, setFeedback] = useState<'ready' | 'noEvidence' | 'busy' | 'pluginUpdateRequired' | 'featureDisabled' | 'duringMatch' | 'error' | null>(null);
   const sources: TftCompProviderReview[] = review.compProviderReviews ?? [];
   const traitSummary = review.detectedComp?.source === 'traits' ? review.detectedComp : null;
+  const hasBoard = boardKnown && hasComparableTftBoard(finalBoard);
+  const reportMissingBoard = boardKnown && !hasBoard &&
+    sources.some(source => !source.match && tftProviderHasCatalog(source.status));
   const shortDate = (iso?: string | null) => iso && !Number.isNaN(Date.parse(iso))
     ? new Intl.DateTimeFormat(language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
     : null;
@@ -961,13 +968,16 @@ export function TftCompositionPanel({ clipId, review, busy }: { clipId: string; 
                     </button>
                   )}
                 </div>
-              ) : status !== 'unavailable' && status !== 'notAnalyzed' && (
+              ) : hasBoard && tftProviderHasCatalog(status) && (
                 <p className="text-[11px] text-[#CDCECF]">{t('tftComp.noMatch')}</p>
               )}
             </div>
           ))}
         </div>
       )}
+      {reportMissingBoard && <p data-testid="tft-comp-missing-board" className="text-[11px] leading-relaxed text-[#C2CDDF]">
+        {t('tftComp.insufficientBoard')}
+      </p>}
       {traitSummary && !sources.some(s => s.match) && (
         <p className="text-[11px] text-[#CDCECF]">{t('tftComp.traitLabel')}：{traitSummary.name}</p>
       )}
@@ -999,6 +1009,7 @@ function FinalTraitsStrip({
   const [activeTrait, setActiveTrait] = useState<string | null>(null);
   const hasTraits = Array.isArray(traits) && traits.length > 0;
   const measuredTraits = hasTraits ? traits.filter((trait) => trait.count > 0) : [];
+  const countMissing = hasTraits && traits.some(trait => tftTraitBadgeCount(trait) === '?');
   if (!hasTraits && !showEmpty) return null;
 
   return (
@@ -1013,7 +1024,7 @@ function FinalTraitsStrip({
               {measuredTraits.filter((tr) => tr.activeStyle > 0).length} / {measuredTraits.length}
             </span>
           )}
-          {(!hasTraits || measuredTraits.length < traits.length) && onQuickScan && (
+          {(!hasTraits || countMissing) && onQuickScan && (
             <button
               type="button"
               disabled={scanning}
@@ -1031,6 +1042,7 @@ function FinalTraitsStrip({
         <div className="flex flex-wrap gap-1.5">
           {traits.map((tr) => {
             const key = tr.apiName + ':' + tr.name;
+            const count = tftTraitBadgeCount(tr);
             return (
               <TftTraitInfoBadge
                 key={key}
@@ -1045,7 +1057,7 @@ function FinalTraitsStrip({
                 } ${traitTierStyle(tr.activeStyle)}`}
               >
                 <TraitIcon trait={tr} mediaServerBaseUrl={mediaServerBaseUrl} size={compact ? 13 : 16} />
-                <span className="font-mono-stats font-bold">{tr.count > 0 ? tr.count : '?'}</span>
+                {count !== null && <span className="font-mono-stats font-bold">{count}</span>}
                 <span className="truncate max-w-[110px]">{tr.name}</span>
                 {tr.source === 'deduced' && (
                   <span className="rounded bg-white/10 px-1 text-[8px] opacity-80">
@@ -1550,7 +1562,8 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
         }
       />
 
-      <TftCompositionPanel key={`composition:${clipId}`} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing} />
+      <TftCompositionPanel key={`composition:${clipId}`} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing}
+        finalBoard={finalBoard} />
 
       {(!isAnalyzing || review.rounds.length > 0 || shopRounds.length > 0) && (
         <div className="grid grid-cols-2 gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] p-0.5 text-[10px]">
@@ -1777,6 +1790,7 @@ export function TftAugmentReviewStandaloneView({
   mediaServerBaseUrl: string;
 }) {
   const { t } = useI18n();
+  const titleBarGestures = useWindowTitleBarGestures();
   const [clipId, setClipId] = useState(initialClipId);
   const [clipInfo, setClipInfo] = useState<{ id: string; title: string; finalBoard?: TftFinalBoard | null } | null>(null);
   const selectedClip = clipInfo?.id === clipId ? clipInfo : null;
@@ -1842,7 +1856,7 @@ export function TftAugmentReviewStandaloneView({
     <div className="h-full flex flex-col dpm-ambient-bg text-[#E8E8E8] overflow-hidden select-none">
       {/* Custom Frameless Titlebar */}
       <header
-        onMouseDown={() => void api.startWindowDrag()}
+        {...titleBarGestures}
         className="h-11 shrink-0 border-b border-white/[0.09] bg-[#0B0E17]/80 backdrop-blur-md px-3.5 flex items-center justify-between gap-3"
       >
         <div className="flex min-w-0 items-center gap-2.5">
@@ -1854,7 +1868,7 @@ export function TftAugmentReviewStandaloneView({
         </div>
 
         <div
-          onMouseDown={(e) => e.stopPropagation()}
+          data-no-drag
           className="flex shrink-0 items-center gap-1.5"
         >
           {!isAnalyzing && (
@@ -1922,7 +1936,8 @@ export function TftAugmentReviewStandaloneView({
           />
         )}
 
-        {review && <TftCompositionPanel key={`composition:${clipId}`} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing} />}
+        {review && <TftCompositionPanel key={`composition:${clipId}`} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing}
+          finalBoard={selectedClip?.finalBoard} boardKnown={Boolean(selectedClip)} />}
 
         {review && (!isAnalyzing || review.rounds.length > 0 || shopRounds.length > 0) && (
           <div className="inline-flex items-center gap-1 rounded-lg border border-white/[0.09] bg-white/[0.03] p-1 text-xs">

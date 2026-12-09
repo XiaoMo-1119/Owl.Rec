@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cachedTftBoardItemIcon, cachedTftBoardPortrait, cachedTftTraitIcon, readableTftId, tftBoardUnitName } from '../src/components/tftBoardAssetPaths.ts';
+import { cachedTftBoardItemIcon, cachedTftBoardPortrait, cachedTftTraitIcon, readableTftId, tftBoardEquipmentSet, tftBoardUnitName } from '../src/components/tftBoardAssetPaths.ts';
 
 const base = 'http://127.0.0.1:8123';
 
@@ -8,7 +8,16 @@ test('TFT match art references the local cache and original game ID, never a gue
   assert.equal(cachedTftBoardPortrait(base, 'DA_Ahri19', 19), `${base}/tft-champion-icon/by-id/DA_Ahri19?set=19`);
   assert.equal(cachedTftBoardPortrait(`${base}/`, 'DA_19_Ahri'), `${base}/tft-champion-icon/by-id/DA_19_Ahri?set=19`);
   assert.equal(cachedTftBoardPortrait(base, 'DA_Ahri19'), `${base}/tft-champion-icon/by-id/DA_Ahri19?set=19`);
+  assert.equal(cachedTftBoardPortrait(base, 'DA_Seraphine19_Indie'), `${base}/tft-champion-icon/by-id/DA_Seraphine19_Indie?set=19`);
   assert.equal(cachedTftTraitIcon(base, 'DA_Jazz19.png'), `${base}/tft-trait-icon/DA_Jazz19.png?cached=1`);
+});
+
+test('archived equipment recovers a missing set only from an exact Set 19 board champion', () => {
+  assert.equal(cachedTftBoardItemIcon(base, 'DA_JeweledGauntlet', tftBoardEquipmentSet('DA_Katarina19')),
+    `${base}/tft-item-icon/by-id/DA_JeweledGauntlet?set=19`);
+  assert.equal(tftBoardEquipmentSet('DA_Katarina19', 18), 18);
+  assert.equal(tftBoardEquipmentSet('TFT18_MissFortune'), null);
+  assert.equal(tftBoardEquipmentSet('DA_Unsupported19'), null);
 });
 
 test('old or unknown sets and malformed asset IDs are not sent to the current roster', () => {

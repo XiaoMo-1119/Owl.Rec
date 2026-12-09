@@ -5,6 +5,7 @@ import { useI18n } from '../i18n';
 import type { TftBoardUnit, TftFinalTrait } from '../types/models';
 import { TftBoardGrid, TftCompactUnit, TftObservedTraitBadge } from './TftBoardVisuals';
 import { readableTftId, tftBoardUnitName } from './tftBoardAssetPaths';
+import { tftTraitBadgeCount } from './tftReviewPresentation';
 
 type SummaryProps = {
   units: readonly TftBoardUnit[];
@@ -148,7 +149,10 @@ export function TftLibrarySummary({ units, traits, setNumber, mediaServerBaseUrl
 
   const title = t('library.tftSummaryTitle');
   const accessibleParts = [
-    ...traits.map(trait => trait.name + ' (' + trait.count + ')'),
+    ...traits.map(trait => {
+      const count = tftTraitBadgeCount(trait);
+      return count === null ? trait.name : `${trait.name} (${count === '?' ? t('tftTraits.countUnknown') : count})`;
+    }),
     ...units.map(unit => tftBoardUnitName(unit.championId, setNumber, language) +
       ' (' + t('library.tftFinalBoardStars', { n: unit.stars }) +
       (unit.itemIds?.length ? '; ' + unit.itemIds.map(readableTftId).join(', ') : '') + ')'),

@@ -84,6 +84,10 @@ public sealed class WebBridgeService
         {
             if (_orchestrator.TftPluginFeaturesAvailable) PushEvent("tft-augments:itemArtUpdated", new { });
         };
+        _orchestrator.TftChampionArtUpdated += championIds =>
+        {
+            if (_orchestrator.TftPluginFeaturesAvailable) PushEvent("tft-augments:itemArtUpdated", new { championIds });
+        };
         _orchestrator.TftAugmentReviewProgressChanged += progress =>
         {
             if (_orchestrator.TftPluginFeaturesAvailable) PushEvent("tft-augments:progress", progress);
@@ -276,6 +280,13 @@ public sealed class WebBridgeService
                 (sender is not CoreWebView2 requestingView || !_tftOptionalUi.CanServe(requestingView) || !DesktopCompanionPermission.IsTrustedPage(e.Source)))
             {
                 SendResponse(senderWindow, targetWebView, requestId, false, null);
+                return;
+            }
+            if (method == "window:center" &&
+                (sender is not CoreWebView2 centerView || !ReferenceEquals(centerView, _webView) ||
+                    !IsTrustedDesktopPlannerPage(e.Source)))
+            {
+                SendResponse(senderWindow, targetWebView, requestId, new { ok = false }, null);
                 return;
             }
             var result = await DispatchAsync(method, hasParams ? paramsEl : default, senderWindow);
@@ -908,6 +919,9 @@ public sealed class WebBridgeService
                         : WindowState.Maximized;
                 });
                 return new { ok = true };
+
+            case "window:center":
+                return new { ok = senderWindow.Dispatcher.Invoke(() => senderWindow is MainWindow app && app.TryCenterWindow()) };
 
             case "window:close":
             case "window:hideToTray":

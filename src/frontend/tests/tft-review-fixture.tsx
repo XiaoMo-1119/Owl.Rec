@@ -19,7 +19,8 @@ const clip: ClipRecord = {
     { id: 'stage-three', eventType: 'Objective', label: 'Stage 3-2', offsetSeconds: 10, gameTimeSeconds: 150, timestampUtc: '2026-12-01T00:02:30Z' },
   ] : [],
   metadata: gameId === 'tft' ? { matchDurationSeconds: 210,
-    tftFinalBoard: params.get('board') === 'empty' ? undefined : { setNumber: params.get('art') === 'wrongset' ? 18 : 19, units: [
+    tftFinalBoard: params.get('board') === 'empty' ? undefined : {
+      setNumber: params.get('art') === 'wrongset' ? 18 : params.get('art') === 'missingSet' ? undefined : 19, units: [
       { championId: 'DA_19_Ahri', stars: 2, itemIds: ['DA_JeweledGauntlet', 'DA_SpearOfShojin'] },
       { championId: 'DA_Bard19', stars: params.get('luck')?.startsWith('twoStar') ? 2 : 1, itemIds: [] },
       { championId: 'DA_Galio19', stars: 3, itemIds: null },
@@ -73,6 +74,28 @@ const review: TftAugmentReview = {
     { provider: 'tftacademy', status: 'cached', match: { name: '海灘流行樂・彈性雙核心轉型路線（介面測試資料）', tier: 'S', confidence: 0.91, source: 'tftacademy', url: 'https://tftacademy.com/' } },
   ],
 };
+const boardVariant = params.get('board');
+const fixtureBoard = clip.metadata?.tftFinalBoard;
+if (fixtureBoard && boardVariant === 'single') fixtureBoard.units = fixtureBoard.units.slice(0, 1);
+if (fixtureBoard && boardVariant === 'duplicate') {
+  fixtureBoard.units = [fixtureBoard.units[0], { ...fixtureBoard.units[0], championId: 'DA_Ahri19' }];
+}
+const traitVariant = params.get('traits');
+if (traitVariant === 'unique' || traitVariant === 'uniqueOnly') {
+  review.finalTraits = [
+    { apiName: 'DA_Malzahar19_UniqueTrait', name: '作曲', count: 0, activeStyle: 0, offsetSeconds: 14, source: 'left_bar_name', breakpoints: [1] },
+    { apiName: 'DA_Garen19_UniqueTrait', name: '合成波', count: 1, activeStyle: 3, offsetSeconds: 14, source: 'left_bar', breakpoints: [1] },
+    ...(traitVariant === 'unique' ? [
+      { apiName: 'DA_RnB19', name: '節奏藍調', count: 0, activeStyle: 0, offsetSeconds: 14, source: 'left_bar_name', breakpoints: [1, 2] },
+    ] : []),
+  ];
+}
+const compVariant = params.get('comp');
+if (compVariant === 'noMatch' || compVariant === 'unavailable') {
+  review.compProviderReviews = compVariant === 'unavailable'
+    ? [{ provider: 'chokomkp', status: 'unavailable' }, { provider: 'tftacademy', status: 'notAnalyzed' }]
+    : [{ provider: 'chokomkp', status: 'stale' }, { provider: 'tftacademy', status: 'cached' }];
+}
 const luckFixture = params.get('luck');
 if (luckFixture) {
   const noSamples = luckFixture === 'noSamples';
@@ -139,6 +162,7 @@ if (luckFixture) {
 }
 let webViewListener: ((event: { data: unknown }) => void) | undefined;
 const fixturePush = (event: string, payload: unknown) => webViewListener?.({ data: { event, payload } });
+window.addEventListener('fixture:boardArtUpdated', event => fixturePush('tft-augments:itemArtUpdated', (event as CustomEvent).detail));
 window.addEventListener('fixture:shopRescan', () => fixturePush('tft-augments:progress',
   { clipId: clip.id, phase: 'AnalyzingShop', completedRounds: 0, totalRounds: 2, percent: 2 }));
 window.addEventListener('fixture:shopRescanDone', () => {
@@ -151,6 +175,8 @@ window.chrome.webview = {
   addEventListener(_name, listener) { webViewListener = listener; },
   postMessage(payload) {
     const { id, method, params: args } = payload as { id: string; method: string; params?: unknown };
+    if (method.startsWith('window:')) document.documentElement.dataset.windowRequests =
+      JSON.stringify([...JSON.parse(document.documentElement.dataset.windowRequests ?? '[]'), method]);
     if (method.startsWith('tft-augments:')) document.documentElement.dataset.reviewCalls =
       String(Number(document.documentElement.dataset.reviewCalls ?? 0) + 1);
     if (method === 'tft-augments:review') {

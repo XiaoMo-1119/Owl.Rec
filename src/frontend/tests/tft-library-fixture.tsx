@@ -39,6 +39,12 @@ const traits: TftFinalTrait[] = [
   { apiName: 'swiftstriker', name: '迅捷先鋒', count: 3, offsetSeconds: 58, activeStyle: 2, source: 'left_bar' },
   { apiName: 'rnb', name: 'R&B', count: 1, offsetSeconds: 58, activeStyle: 1, source: 'left_bar' },
 ];
+if (params.get('traits') === 'unique') {
+  traits.unshift(
+    { apiName: 'DA_Malzahar19_UniqueTrait', name: '作曲', count: 1, activeStyle: 3, offsetSeconds: 58, source: 'left_bar' },
+    { apiName: 'DA_Garen19_UniqueTrait', name: '合成波', count: 1, activeStyle: 3, offsetSeconds: 58, source: 'left_bar' },
+  );
+}
 let fromHost: ((event: { data: unknown }) => void) | undefined;
 window.chrome ??= {};
 window.chrome.webview = {

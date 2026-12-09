@@ -719,6 +719,37 @@ public partial class MainWindow : Window
         SendMessage(hwnd, WM_NCLBUTTONDOWN, (IntPtr)hitTestEdge, IntPtr.Zero);
     }
 
+    internal bool TryCenterWindow()
+    {
+        if (_isWebFullscreen || WindowState == WindowState.Minimized) return false;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero || !TryGetMonitorWorkRectPx(hwnd, out var work)) return false;
+
+        // Capture the user's current monitor before restore can move the HWND to its old monitor.
+        var targetDpi = GetDpiForWindow(hwnd);
+        if (targetDpi == 0) return false;
+        if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
+        if (!GetWindowRect(hwnd, out var current)) return false;
+        var frame = WindowCenterGeometry.Center(work.Left, work.Top, work.Right, work.Bottom,
+            current.Right - current.Left, current.Bottom - current.Top, GetDpiForWindow(hwnd), targetDpi);
+        if (frame is not { } placement) return false;
+
+        var minimumWidth = MinWidth;
+        var minimumHeight = MinHeight;
+        // A very small work area must be able to fit the exterior window even at high UI zoom.
+        MinWidth = Math.Min(MinWidth, placement.Width * 96.0 / targetDpi);
+        MinHeight = Math.Min(MinHeight, placement.Height * 96.0 / targetDpi);
+        if (!SetWindowPos(hwnd, IntPtr.Zero, placement.X, placement.Y, placement.Width, placement.Height, SWP_NOZORDER | SWP_NOACTIVATE))
+        {
+            MinWidth = minimumWidth;
+            MinHeight = minimumHeight;
+            return false;
+        }
+
+        ScheduleWindowBoundsSave();
+        return true;
+    }
+
     private IntPtr WindowProcHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == WM_GETMINMAXINFO && lParam != IntPtr.Zero)
@@ -1488,6 +1519,9 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);

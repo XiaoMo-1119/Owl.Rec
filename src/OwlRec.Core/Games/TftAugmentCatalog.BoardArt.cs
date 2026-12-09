@@ -13,6 +13,14 @@ internal sealed partial class TftAugmentCatalog
     private (long, long, long, long)? _boardArtCatalogStamp;
     private Dictionary<string, string[]> _boardArtIndex = new(StringComparer.Ordinal);
     private const int MaxArtBytes = 4 * 1024 * 1024;
+    private const int MaxBoardPortraitIndexBytes = 512 * 1024;
+    private const int MaxBoardPortraitBytes = 256 * 1024;
+    private readonly SemaphoreSlim _boardPortraitWarmGate = new(1, 1);
+    private readonly object _officialPortraitIndexGate = new();
+    private (long Length, long Ticks)? _officialPortraitIndexStamp;
+    private HashSet<string> _officialPortraitIds = new(StringComparer.Ordinal);
+    private string BoardPortraitDirectory => Path.Combine(UserCacheRoot, "board-portraits-" + BoardItemArtBuild);
+    private string BoardPortraitIndexPath => Path.Combine(BoardPortraitDirectory, "tft-champion.json");
 
     internal static bool IsSafeArtFile(string? value) =>
         value is { Length: > 4 and <= 160 } && ValidIconName(value) &&
@@ -106,7 +114,11 @@ internal sealed partial class TftAugmentCatalog
 
     internal async Task<byte[]?> CachedBoardPortraitAsync(string id, int? set, CancellationToken ct)
     {
-        if (!IsExplicitlyInstalled || set != 19 || !IsBoardId(id) || !ReadBoardArtIndex().TryGetValue(id, out var files)) return null;
+        if (!IsExplicitlyInstalled || set != 19 || !IsBoardId(id)) return null;
+        if (MayUseUserCache && ReadOfficialPortraitIds().Contains(id) &&
+            await ReadArtAsync(BoardPortraitDirectory, id + ".png", ct, square: true, maxBytes: MaxBoardPortraitBytes) is { } official &&
+            IsVerifiedItemIcon(official)) return official;
+        if (!ReadBoardArtIndex().TryGetValue(id, out var files)) return null;
         // The optional planner also caches official square, exact-ID portraits from its pinned set.
         // A known champion may have a square locally even when the older champion JSON listed only a splash.
         var square = id + ".png";
@@ -122,16 +134,128 @@ internal sealed partial class TftAugmentCatalog
     internal Task<byte[]?> CachedBoardTraitAsync(string file, CancellationToken ct) =>
         IsExplicitlyInstalled && MayUseUserCache ? ReadArtAsync(CacheTraitIconsDirectory, file, ct) : Task.FromResult<byte[]?>(null);
 
-    internal async Task WarmFinalBoardArtAsync(TftFinalBoard board, CancellationToken ct)
+    internal static IEnumerable<string> TrustedSet19BoardChampionIds(TftFinalBoard board)
     {
-        if (!IsExplicitlyInstalled || board.SetNumber is not (null or 19) || board.Units.Count is 0 or > 40) return;
-        var index = ReadBoardArtIndex();
-        foreach (var id in board.Units.Select(u => u.ChampionId).Where(IsBoardId).Distinct(StringComparer.Ordinal).Take(12))
+        if (board.SetNumber is not (null or 19) || board.Units is not { Count: > 0 and <= 40 }) yield break;
+        foreach (var unit in board.Units)
+            if (unit is not null && IsBoardId(unit.ChampionId)) yield return unit.ChampionId;
+    }
+
+    private static HashSet<string> ParseOfficialPortraitIds(byte[] data)
+    {
+        using var doc = JsonDocument.Parse(data);
+        var root = doc.RootElement;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        if (root.ValueKind != JsonValueKind.Object || StringValue(root, "type") != "tft-champion" ||
+            StringValue(root, "version") != BoardItemArtBuild || !root.TryGetProperty("data", out var champs) ||
+            champs.ValueKind != JsonValueKind.Object) return ids;
+        foreach (var champ in champs.EnumerateObject())
         {
-            ct.ThrowIfCancellationRequested();
-            if (!index.TryGetValue(id, out var files) || await CachedBoardPortraitAsync(id, 19, ct) is not null) continue;
-            // Reuse the normal verified name-to-asset install pipeline, once after analysis, not from Library.
-            await EnsureChampionIconAsync(files[0], ct);
+            var row = champ.Value;
+            if (!IsBoardId(champ.Name) || StringValue(row, "id") != champ.Name ||
+                !row.TryGetProperty("image", out var image) || StringValue(image, "group") != "tft-champion" ||
+                StringValue(image, "icon") != champ.Name + ".png") continue;
+            ids.Add(champ.Name);
+            if (ids.Count > 1024) return new(StringComparer.Ordinal);
         }
+        return ids;
+
+        static string? StringValue(JsonElement node, string name) =>
+            node.ValueKind == JsonValueKind.Object && node.TryGetProperty(name, out var value) &&
+            value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    }
+
+    private HashSet<string> ReadOfficialPortraitIds()
+    {
+        lock (_officialPortraitIndexGate)
+        {
+            var path = BoardPortraitIndexPath;
+            if (!PlainFile(path, MaxBoardPortraitIndexBytes, out var info))
+            {
+                _officialPortraitIndexStamp = null;
+                _officialPortraitIds = new(StringComparer.Ordinal);
+                return _officialPortraitIds;
+            }
+            var stamp = (info!.Length, info.LastWriteTimeUtc.Ticks);
+            if (_officialPortraitIndexStamp == stamp) return _officialPortraitIds;
+            try
+            {
+                using var stream = File.OpenRead(path);
+                if (stream.Length is <= 0 or > MaxBoardPortraitIndexBytes) return new(StringComparer.Ordinal);
+                var bytes = new byte[(int)stream.Length];
+                stream.ReadExactly(bytes);
+                _officialPortraitIds = ParseOfficialPortraitIds(bytes);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            { _officialPortraitIds = new(StringComparer.Ordinal); }
+            _officialPortraitIndexStamp = stamp;
+            return _officialPortraitIds;
+        }
+    }
+
+    internal async Task<string[]> WarmBoardPortraitsAsync(IEnumerable<string> championIds, Func<bool> isIdle,
+        CancellationToken ct, HttpClient? testingHttp = null)
+    {
+        if (!MayUseUserCache || !IsExplicitlyInstalled || !isIdle()) return [];
+        var ids = championIds.Where(IsBoardId).Distinct(StringComparer.Ordinal).Take(64).ToArray();
+        if (ids.Length == 0 || !await _boardPortraitWarmGate.WaitAsync(0, ct)) return [];
+        var written = new System.Collections.Concurrent.ConcurrentBag<string>();
+        try
+        {
+            for (var dir = new DirectoryInfo(BoardPortraitDirectory); dir is not null; dir = dir.Parent)
+                if (IsLinked(dir.FullName)) return [];
+            if (!CanWarm()) return [];
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            budget.CancelAfter(TimeSpan.FromSeconds(20));
+            var token = budget.Token;
+            var whenBusy = StopWarmWhenBusyAsync();
+            try
+            {
+                var http = testingHttp ?? BoardItemHttp;
+                var known = ReadOfficialPortraitIds();
+                if (known.Count == 0)
+                {
+                    var data = await DownloadLimitedAsync(http, "data/en_US/tft-champion.json", MaxBoardPortraitIndexBytes, token);
+                    if (data is null || (known = ParseOfficialPortraitIds(data)).Count == 0 || !CanWarm()) return [];
+                    Directory.CreateDirectory(BoardPortraitDirectory);
+                    await WriteBytesAtomicAsync(BoardPortraitIndexPath, data, token);
+                    lock (_officialPortraitIndexGate) _officialPortraitIndexStamp = null;
+                }
+                await Parallel.ForEachAsync(ids.Where(known.Contains),
+                    new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = token }, async (id, cancellation) =>
+                    {
+                        if (!CanWarm() || await CachedBoardPortraitAsync(id, 19, cancellation) is not null) return;
+                        var file = id + ".png";
+                        var data = await DownloadLimitedAsync(http, "img/tft-champion/" + file, MaxBoardPortraitBytes, cancellation);
+                        if (IsVerifiedItemIcon(data) && CanWarm())
+                        {
+                            await WriteBytesAtomicAsync(Path.Combine(BoardPortraitDirectory, file), data!, cancellation);
+                            written.Add(id);
+                        }
+                    });
+            }
+            finally
+            {
+                budget.Cancel();
+                await whenBusy;
+            }
+
+            async Task StopWarmWhenBusyAsync()
+            {
+                try
+                {
+                    using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(150));
+                    while (await timer.WaitForNextTickAsync(token))
+                        if (!isIdle()) { budget.Cancel(); break; }
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or HttpRequestException) { }
+        finally { _boardPortraitWarmGate.Release(); }
+        return written.ToArray();
+
+        bool CanWarm() => IsExplicitlyInstalled && isIdle() && !IsLinked(BoardPortraitDirectory) && !IsLinked(UserCacheRoot);
     }
 }

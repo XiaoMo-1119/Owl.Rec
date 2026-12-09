@@ -184,6 +184,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public event Action<ClipRecord>? ClipUpdated;
     public event Action<string>? TftAugmentReviewUpdated;
     public event Action? TftItemArtUpdated;
+    public event Action<string[]>? TftChampionArtUpdated;
     public event Action<TftAugmentReviewProgress>? TftAugmentReviewProgressChanged;
     public event Action<TftPluginInstallProgress>? TftPluginInstallProgressChanged;
     public event Action<bool>? TftPluginAvailabilityChanged;
@@ -3419,7 +3420,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                         await DeactivateTftPluginAsync();
                     StartInstalledTftPluginRefresh(ct);
                     StartReviewToolUpdateCheck(ct);
-                    StartTftItemArtBackfill();
+                    StartTftBoardArtBackfill();
                     StartQueuedTftReview(ct);
                     if (DateTimeOffset.UtcNow - _lastTrashPurgeUtc >= TimeSpan.FromMinutes(10))
                     {
@@ -3724,7 +3725,9 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     await _tftAugmentCatalog.PrewarmReviewIconsAsync(review, plugin.Token);
                     if (completedBoard is not null)
                     {
-                        await _tftAugmentCatalog.WarmFinalBoardArtAsync(completedBoard, plugin.Token);
+                        var portraits = await _tftAugmentCatalog.WarmBoardPortraitsAsync(
+                            TftAugmentCatalog.TrustedSet19BoardChampionIds(completedBoard), CanWarmTftBoardArt, plugin.Token);
+                        if (portraits.Length > 0 && !plugin.Token.IsCancellationRequested) TftChampionArtUpdated?.Invoke(portraits);
                         if (await _tftAugmentCatalog.WarmBoardItemArtAsync(
                             TftAugmentCatalog.TrustedSet19BoardItemIds(completedBoard),
                             () => !IsTftReviewPausedByActiveMatch, plugin.Token) && !plugin.Token.IsCancellationRequested)
@@ -3744,6 +3747,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         if (work is null) return null;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, plugin.Token);
         ct = lifetime.Token;
+        if (!string.IsNullOrWhiteSpace(clipId)) Interlocked.Exchange(ref _preferredTftBoardArtClip, clipId);
         var review = await _clipRepo.GetTftAugmentReviewAsync(clipId);
         if (_inProgressTftReviews.TryGetValue(clipId, out var partial))
         {
@@ -4032,26 +4036,36 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         return true;
     }
 
-    private DateTimeOffset _nextTftItemArtBackfillUtc;
+    private DateTimeOffset _nextTftBoardArtBackfillUtc;
+    private DateTimeOffset _nextTftPreferredBoardCheckUtc;
+    private string? _preferredTftBoardArtClip;
+    private Task? _tftBoardArtBackfillTask;
+    private bool CanWarmTftBoardArt() => _currentGame is null && !IsTftReviewPausedByActiveMatch;
 
-    private void StartTftItemArtBackfill()
+    private void StartTftBoardArtBackfill()
     {
-        if (_currentGame is not null || IsTftReviewPausedByActiveMatch ||
-            DateTimeOffset.UtcNow < _nextTftItemArtBackfillUtc ||
+        var now = DateTimeOffset.UtcNow;
+        var prioritize = now >= _nextTftPreferredBoardCheckUtc && Volatile.Read(ref _preferredTftBoardArtClip) is not null;
+        if (!CanWarmTftBoardArt() || _tftBoardArtBackfillTask is { IsCompleted: false } ||
+            (!prioritize && now < _nextTftBoardArtBackfillUtc) ||
             GetTftPluginLifetime() is not { } plugin || plugin.TryAcquire() is not { } work) return;
 
-        // Old completed clips don't have to be re-analyzed to receive artwork.
-        // Throttle retries (offline, interrupted by gameplay), and never block the recorder.
-        _nextTftItemArtBackfillUtc = DateTimeOffset.UtcNow.AddMinutes(15);
-        _ = Task.Run(async () =>
+        // Recent recordings get art without reanalysis. An explicitly opened older recording
+        // can get first priority, but repeated review opens don't start an unbounded job queue.
+        var preferredClip = prioritize ? Interlocked.Exchange(ref _preferredTftBoardArtClip, null) : null;
+        _nextTftBoardArtBackfillUtc = now.AddMinutes(15);
+        if (prioritize) _nextTftPreferredBoardCheckUtc = now.AddMinutes(1);
+        _tftBoardArtBackfillTask = Task.Run(async () =>
         {
             using (work)
             {
                 try
                 {
-                    var ids = await _clipRepo.GetRecentTftBoardItemIdsAsync(plugin.Token);
-                    if (await _tftAugmentCatalog.WarmBoardItemArtAsync(ids,
-                        () => _currentGame is null && !IsTftReviewPausedByActiveMatch, plugin.Token) &&
+                    if (!CanWarmTftBoardArt()) return;
+                    var ids = await _clipRepo.GetRecentTftBoardArtIdsAsync(plugin.Token, preferredClip);
+                    var portraits = await _tftAugmentCatalog.WarmBoardPortraitsAsync(ids.Champions, CanWarmTftBoardArt, plugin.Token);
+                    if (portraits.Length > 0 && !plugin.Token.IsCancellationRequested) TftChampionArtUpdated?.Invoke(portraits);
+                    if (await _tftAugmentCatalog.WarmBoardItemArtAsync(ids.Items, CanWarmTftBoardArt, plugin.Token) &&
                         !plugin.Token.IsCancellationRequested) TftItemArtUpdated?.Invoke();
                 }
                 catch (OperationCanceledException) when (plugin.Token.IsCancellationRequested) { }

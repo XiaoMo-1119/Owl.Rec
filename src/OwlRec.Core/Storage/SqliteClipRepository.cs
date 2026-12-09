@@ -494,21 +494,27 @@ public sealed class SqliteClipRepository
 
     public const int TftLibraryTraitsBatchLimit = 100;
 
-    internal async Task<string[]> GetRecentTftBoardItemIdsAsync(CancellationToken ct)
+    internal async Task<string[]> GetRecentTftBoardItemIdsAsync(CancellationToken ct) =>
+        (await GetRecentTftBoardArtIdsAsync(ct)).Items;
+
+    internal async Task<(string[] Champions, string[] Items)> GetRecentTftBoardArtIdsAsync(CancellationToken ct, string? preferredClipId = null)
     {
         // Limit the upgrade backfill to recent, intact TFT clips; never load video or event data.
         await using var conn = OpenConnection();
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT board FROM (
-                SELECT created_at_utc,
+                SELECT id, created_at_utc,
                        CASE WHEN length(metadata_json) <= 65536 AND json_valid(metadata_json)
                             THEN json_extract(metadata_json, '$.tftFinalBoard') END AS board
                 FROM clips WHERE game_id = 'tft' AND deleted_at_utc IS NULL
-            ) WHERE board IS NOT NULL ORDER BY created_at_utc DESC LIMIT 48;
+            ) WHERE board IS NOT NULL ORDER BY CASE WHEN id = $preferred THEN 0 ELSE 1 END, created_at_utc DESC LIMIT 48;
             """;
-        var ids = new HashSet<string>(StringComparer.Ordinal);
-        var ordered = new List<string>();
+        cmd.Parameters.AddWithValue("$preferred", preferredClipId ?? "");
+        var itemIds = new HashSet<string>(StringComparer.Ordinal);
+        var championIds = new HashSet<string>(StringComparer.Ordinal);
+        var items = new List<string>();
+        var champions = new List<string>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
@@ -516,15 +522,17 @@ public sealed class SqliteClipRepository
             {
                 if (JsonSerializer.Deserialize<TftFinalBoard>(reader.GetString(0), OwlJsonOptions.Default) is not { Units: not null } board)
                     continue;
+                foreach (var id in TftAugmentCatalog.TrustedSet19BoardChampionIds(board))
+                    if (champions.Count < 64 && championIds.Add(id)) champions.Add(id);
                 foreach (var id in TftAugmentCatalog.TrustedSet19BoardItemIds(board))
                 {
-                    if (ids.Add(id)) ordered.Add(id);
-                    if (ordered.Count == 64) return ordered.ToArray();
+                    if (items.Count < 64 && itemIds.Add(id)) items.Add(id);
                 }
+                if (items.Count == 64 && champions.Count == 64) break;
             }
             catch (JsonException) { } // Skip one malformed archived clip.
         }
-        return ordered.ToArray();
+        return (champions.ToArray(), items.ToArray());
     }
 
     public async Task<IReadOnlyDictionary<string, TftFinalTrait[]>> GetCachedTftLibraryTraitsAsync(

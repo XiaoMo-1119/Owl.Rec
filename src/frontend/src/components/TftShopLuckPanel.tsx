@@ -215,7 +215,7 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBas
             {roster.map(entry => {
               const selected = championId === entry.championId;
               const setNumber = finalBoard?.setNumber;
-              const portrait = setNumber === 19 ? cachedTftBoardPortrait(mediaServerBaseUrl, entry.championId, setNumber) : null;
+              const portrait = cachedTftBoardPortrait(mediaServerBaseUrl, entry.championId, setNumber);
               const starring = entry.stars ? t('library.tftFinalBoardStars', { n: entry.stars }) : null;
               const label = [entry.label, starring, showFocus && focusChampionIds.includes(entry.championId) ? t('tftTwoStar.focusMember') : null]
                 .filter(Boolean).join(' · ');
@@ -225,7 +225,7 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBas
                   focus-visible:outline focus-visible:outline-[#82DBF7] ${selected
                     ? 'border-[#82DBF7]/55 bg-[#82DBF7]/[0.12] text-[#C2E9F5]'
                     : 'border-white/[0.12] bg-white/[0.04] text-[#D0D8EB] hover:bg-white/[0.08]'}`}>
-                <TftPortrait name={entry.label} source={portrait} small />
+                <TftPortrait name={entry.label} championId={entry.championId} source={portrait} small />
                 <span className="min-w-0 [overflow-wrap:anywhere]">{entry.label}</span>
                 {!!entry.stars && <span aria-hidden="true" className="shrink-0 font-mono-stats text-[10px] text-[#F5D08A]">{entry.stars}★</span>}
                 {showFocus && focusChampionIds.includes(entry.championId) &&

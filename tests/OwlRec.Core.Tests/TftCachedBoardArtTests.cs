@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Collections.Concurrent;
+using System.Net;
 using OwlRec.Core.Games;
 using OwlRec.Core.Plugins;
 using Xunit;
@@ -71,6 +73,54 @@ public sealed class TftCachedBoardArtTests : IDisposable
         Assert.Null(await Catalog(false).CachedBoardTraitAsync("trait.png", default));
         File.Delete(Path.Combine(Plugin, "catalog-19.1.json"));
         Assert.Null(await c.CachedBoardTraitAsync("trait.png", default));
+    }
+
+    [Fact]
+    public async Task SavedBoardWarmsOnlyPinnedOfficialSquareAndReportsExactNewId()
+    {
+        Seed();
+        var c = Catalog();
+        var paths = new ConcurrentBag<string>();
+        using var client = new HttpClient(new CdnStub(uri =>
+        {
+            Assert.Equal("ddragon.leagueoflegends.com", uri.Host);
+            paths.Add(uri.AbsolutePath);
+            if (uri.AbsolutePath.EndsWith("/tft-champion.json", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""
+                        {"type":"tft-champion","version":"16.24.1","data":{
+                           "DA_Annie19":{"id":"DA_Annie19","image":{"group":"tft-champion","icon":"DA_Annie19.png"}},
+                           "DA_Bard19":{"id":"DA_Bard19","image":{"group":"tft-champion","icon":"DA_Annie19.png"}},
+                           "DA_18_Kayle":{"id":"DA_18_Kayle","image":{"group":"tft-champion","icon":"DA_18_Kayle.png"}}}}
+                        """),
+                };
+            }
+            Assert.EndsWith("/img/tft-champion/DA_Annie19.png", uri.AbsolutePath);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Png) };
+        }));
+        Assert.Null(await c.CachedBoardPortraitAsync(Id, 19, default));
+        Assert.Empty(await c.WarmBoardPortraitsAsync([Id], () => false, default, client));
+        Assert.Empty(await Catalog(false).WarmBoardPortraitsAsync([Id], () => true, default, client));
+        Assert.Empty(paths);
+        Assert.Equal(new[] { Id }, await c.WarmBoardPortraitsAsync([Id, Id, "DA_Bard19", "DA_18_Kayle", "../unknown"], () => true, default, client));
+        Assert.Equal(2, paths.Count);
+        Assert.All(paths, path => Assert.StartsWith("/cdn/16.24.1/", path));
+        Assert.Equal(Png, await c.CachedBoardPortraitAsync(Id, 19, default));
+        Assert.Null(await c.CachedBoardPortraitAsync("DA_Bard19", 19, default));
+        Assert.Null(await c.CachedBoardPortraitAsync("DA_18_Kayle", 19, default));
+        Assert.Null(await c.CachedBoardPortraitAsync(Id, 18, default));
+        Assert.Empty(await c.WarmBoardPortraitsAsync([Id], () => true, default, client));
+        Assert.Equal(2, paths.Count);
+        File.Delete(Path.Combine(Plugin, "catalog-19.1.json"));
+        Assert.Null(await c.CachedBoardPortraitAsync(Id, 19, default));
+    }
+
+    private sealed class CdnStub(Func<Uri, HttpResponseMessage> response) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(response(request.RequestUri!));
     }
 
     public void Dispose()
