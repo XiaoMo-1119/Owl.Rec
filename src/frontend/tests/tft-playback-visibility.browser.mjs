@@ -382,17 +382,97 @@ try {
       await until(() => js(`JSON.parse(document.documentElement.dataset.exportCalls ?? '[]').some(x=>x.args.ranges[0].startSeconds>0)`),'trim save keeps edited source ranges');
     }
   }
+  // A short viewport gives the real playback tools room to scroll vertically.
+  // Trusted Chromium wheel input exercises native scroll chaining.
+  await resize(510, 305);
   const overflow = `${jumpPath}&timelineOverflow`;
   await cdp('Page.navigate',{url:overflow});
   await until(() => js(`location.href===${JSON.stringify(overflow)} && ${ready} && !!(${seekStage})`), 'narrow dense recording');
   await until(() => iconGeometry(true), 'only unusually dense recordings use a contained scrollbar without losing icon hit targets');
   assert.equal(await js(`${allButtons}.length`), 51);
+  const rail = `(${shelf}).querySelector('[role=group]')`;
+  const scrollState = () => js(`(() => { const r=${rail}, p=${tools}; return {
+    left:r.scrollLeft, right:r.scrollWidth-r.clientWidth, top:p.scrollTop, bottom:p.scrollHeight-p.clientHeight,
+    page:window.scrollY,
+  }; })()`);
+  const resetScroll = (left, top = 0) => js(`${rail}.scrollLeft=${left}; ${tools}.scrollTop=${top}; true`);
+  const watchWheel = () => js(`window.addEventListener('wheel', e => {
+    window.fixtureWheel = { prevented:e.defaultPrevented, trusted:e.isTrusted };
+  }, {passive:true}); true`);
+  const wheel = async (deltaX, deltaY) => {
+    const p = await until(() => js(`(() => { const r=${rail}, a=r.getBoundingClientRect(), b=${tools}.getBoundingClientRect();
+      const x=a.left+14, y=(Math.max(a.top,b.top)+Math.min(a.top+28,b.bottom))/2;
+      return r.contains(document.elementFromPoint(x,y)) && {x,y};
+    })()`), 'wheel points at the icon rail inside the tools viewport');
+    await js('delete window.fixtureWheel; true');
+    await cdp('Input.dispatchMouseEvent', {type:'mouseWheel',...p,deltaX,deltaY});
+    const result = await until(() => js('window.fixtureWheel'), 'trusted browser wheel reached the fixture');
+    assert.equal(result.trusted,true);
+    return result.prevented;
+  };
+  await seekId('stage-three');
+  await sought(12, 'known paused playhead before the wheel');
+  await watchWheel();
+  await resetScroll(0);
+  const initialScroll = await scrollState();
+  assert.ok(initialScroll.bottom > 12 && initialScroll.right > 400, JSON.stringify(initialScroll));
+  assert.equal(await wheel(0,95),true,'vertical wheel pans a rail that has more events');
+  await until(async () => (await scrollState()).left > 0, 'wheel moves toward later events');
+  const firstPan = await scrollState();
+  assert.equal(await wheel(0,75),true,'continues horizontally from the middle');
+  await until(async () => (await scrollState()).left > firstPan.left, 'forward pan from the middle');
+  const secondPan = await scrollState();
+  assert.equal(await wheel(0,-60),true,'opposite wheel direction pans toward earlier events');
+  await until(async () => (await scrollState()).left < secondPan.left, 'reverse pan from the middle');
+  assert.equal((await scrollState()).top,0,'panning never moves the surrounding tools vertically');
+
+  const beforeTrackpad = await scrollState();
+  assert.equal(await wheel(90,0),false,'native horizontal touchpad wheel is not intercepted');
+  await until(async () => (await scrollState()).left > beforeTrackpad.left, 'native horizontal handling still moves icons');
+  const beforeDiagonal = await scrollState();
+  assert.equal(await wheel(65,8),false,'diagonal touchpad wheel is not converted to horizontal-only');
+  await until(async () => (await scrollState()).left > beforeDiagonal.left, 'native diagonal input still has horizontal movement');
+
+  const localWheel = init => js(`(() => { const e=new WheelEvent('wheel',{bubbles:true,cancelable:true,...${JSON.stringify(init)}});
+    const rail=${rail}, before=rail.scrollLeft;
+    rail.querySelector('button').dispatchEvent(e);
+    return { prevented:e.defaultPrevented, moved:rail.scrollLeft-before };
+  })()`);
+  for (const modifier of ['ctrlKey','metaKey','shiftKey','altKey']) {
+    assert.deepEqual(await localWheel({deltaY:100,[modifier]:true}),{prevented:false,moved:0},
+      `${modifier} uses the existing browser/app behavior`);
+  }
+  assert.deepEqual(await localWheel({deltaY:2,deltaMode:1}),{prevented:true,moved:32},'line wheel deltas converted to pixels');
+
+  await resetScroll(initialScroll.right);
+  assert.equal(await wheel(0,80),false,'at the right edge the next downward wheel remains native');
+  await until(async () => (await scrollState()).top > 0, 'right edge passes the wheel into the vertical tools');
+  assert.equal((await scrollState()).left,initialScroll.right);
+  await resetScroll(0,12);
+  assert.equal(await wheel(0,-80),false,'at the left edge the next upward wheel remains native');
+  await until(async () => (await scrollState()).top < 12, 'left edge passes the wheel into the vertical tools');
+  assert.equal((await scrollState()).left,0);
+  assert.equal((await scrollState()).page,0);
+  await sought(12,'scrolling, native gestures and wheel edge handoff never seek or play');
+  await resetScroll(0);
   await seekId('dense-bookmark-41');
   await sought(11.55, 'a far-offscreen dense icon can be revealed and clicked directly');
   await key('End','End',35);
   assert.equal(await js('document.activeElement.dataset.eventJump'), 'last-augment');
   await key('Enter','Enter',13);
   await sought(16.95, 'keyboard also reaches and seeks the final dense icon');
+  const fitting = jumpPath.replace('timeline=jump', 'timeline=sparse');
+  await cdp('Page.navigate',{url:fitting});
+  await until(() => js(`location.href===${JSON.stringify(fitting)} && ${ready} && (${shelf})?.dataset.layout==='positioned'`),
+    'the same short viewport with ordinary, non-overflowing events');
+  await until(() => iconGeometry(false), 'no horizontal overflow in the ordinary rail');
+  await watchWheel();
+  await resetScroll(0);
+  assert.equal(await wheel(0,80),false,'a rail that fits does not capture the vertical wheel');
+  await until(async () => (await scrollState()).top > 0, 'native vertical scroll over a non-overflowing rail');
+  assert.equal((await scrollState()).left,0);
+  await sought(0,'vertical scrolling a fitting rail never seeks');
+  console.log('PASS: trusted wheel pans 51 overflowing icons without seeking, hands off at both edges, and leaves native horizontal and fitting-rail scroll alone.');
   await cdp('Page.navigate',{url:`${jumpPath}&fileMissing=true`});
   await until(() => js(`location.search.includes('fileMissing=true') && !!(${seekStage})`),'missing media still lists markers');
   assert.ok(await js(`${allButtons}.every(b=>b.disabled)`));
