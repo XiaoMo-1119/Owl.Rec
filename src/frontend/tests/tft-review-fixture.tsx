@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { I18nProvider } from '../src/i18n';
 import { TftAugmentReviewStandaloneView } from '../src/components/TftAugmentTools';
 import { ClipDetailPage } from '../src/pages/ClipDetailPage';
-import type { ClipRecord, TftAugmentReview } from '../src/types/models';
+import type { AppLanguage, ClipRecord, TftAugmentReview, TftShopTwoStarReroll } from '../src/types/models';
 import { useSelectionExports } from '../src/utils/useSelectionExports';
 import '../src/styles/theme.css';
 
@@ -21,7 +21,7 @@ const clip: ClipRecord = {
   metadata: gameId === 'tft' ? { matchDurationSeconds: 210,
     tftFinalBoard: params.get('board') === 'empty' ? undefined : { setNumber: params.get('art') === 'wrongset' ? 18 : 19, units: [
       { championId: 'DA_19_Ahri', stars: 2, itemIds: ['DA_JeweledGauntlet', 'DA_SpearOfShojin'] },
-      { championId: 'DA_Bard19', stars: 1, itemIds: [] },
+      { championId: 'DA_Bard19', stars: params.get('luck')?.startsWith('twoStar') ? 2 : 1, itemIds: [] },
       { championId: 'DA_Galio19', stars: 3, itemIds: null },
     ] }, chapters: [
     { id: 'opening', label: 'Stage 2-1', startSeconds: 0, endSeconds: 5, gameStartSeconds: 60, gameEndSeconds: 65 },
@@ -46,6 +46,16 @@ if (gameId === 'tft' && params.get('timeline') === 'polished') {
     { id: 'fixture-bookmark', eventType: 'Bookmark', label: 'Bookmark', offsetSeconds: 16.5, gameTimeSeconds: 156.5, timestampUtc: '2026-12-01T00:02:36Z' },
   );
 }
+if (gameId === 'tft' && params.get('timeline') === 'physicalGap') {
+  // The file contains frames at 00:05–00:08, but neither recorded chapter includes them.
+  // The linked review transport also skips the much longer 01:05–02:25 match-clock gap.
+  const secondChapter = clip.metadata?.chapters?.[1];
+  if (secondChapter) secondChapter.startSeconds = 8;
+  clip.events.push(
+    { id: 'excluded-gap', eventType: 'Bookmark', label: 'Excluded gap marker', offsetSeconds: 6.5, gameTimeSeconds: 100, timestampUtc: '2026-12-01T00:01:40Z' },
+    { id: 'late-bookmark', eventType: 'Bookmark', label: 'Late bookmark', offsetSeconds: 16, timestampUtc: '2026-12-01T00:02:36Z' },
+  );
+}
 const augment = { name: '測試增幅：前線支援', offsetSeconds: 12, category: 'combat' };
 const review: TftAugmentReview = {
   state: 'Ready',
@@ -63,6 +73,26 @@ const luckFixture = params.get('luck');
 if (luckFixture) {
   const noSamples = luckFixture === 'noSamples';
   const hasBaseline = luckFixture === 'reference';
+  const twoStarVariant = luckFixture.startsWith('twoStar');
+  const zeroConfirmedPaid = luckFixture === 'twoStarZero';
+  const twoStar: TftShopTwoStarReroll | null | undefined = !twoStarVariant ? undefined
+    : luckFixture === 'twoStarUnverified' ? null : {
+      firstObservedAtSeconds: 16,
+      startOffsetSeconds: 5,
+      stage: '3-2',
+      confirmedRerolls: 6,
+      confirmedPaidRerolls: zeroConfirmedPaid ? 0 : 4,
+      confirmedFreeRerolls: zeroConfirmedPaid ? 5 : 1,
+      unknownPriceRerolls: 1,
+      unmatchedInputRerolls: 1,
+      confirmedPaidGold: zeroConfirmedPaid ? 0 : 8,
+      sampledRerolls: 3,
+      sampledSlots: 15,
+      offeredCopies: 3,
+      equalTierReference: luckFixture === 'twoStar' ? {
+        expectedCopies: 8 / 11, sameTierSlots: 8, ordinaryChampionCount: 11, catalogVersion: '16.24.1',
+      } : null,
+    };
   review.shopRounds = [{
     stage: '3-2', offsetSeconds: 10, rollCount: 9, rollGoldSpent: 16, totalGoldSpent: 18,
     isRollDown: true, snapshots: [], starHits: [], level: 8,
@@ -75,27 +105,47 @@ if (luckFixture) {
       sampledSlots: noSamples ? 0 : 20,
       baselineStatus: noSamples ? 'noCompleteSamples' : hasBaseline ? 'available' : 'unknownPatch',
       baselinePatch: hasBaseline ? '19.1' : null,
+      twoStarAnalysisVersion: twoStarVariant ? 1 : null,
+      playedChampionIds: twoStarVariant && luckFixture !== 'twoStarNoBoard' ? ['DA_19_Ahri', 'DA_Bard19'] : null,
       targets: noSamples ? [] : [
         { championId: 'DA_19_Ahri', name: 'Ahri', names: { zh_TW: '阿璃', zh_CN: '阿狸', en_US: 'Ahri' },
           cost: 4, offeredCopies: 3, acquiredCopies: null, expectedCopies: hasBaseline ? 1.875 : null,
           equalTierReference: luckFixture === 'equalTier'
             ? { expectedCopies: 8 / 11, sameTierSlots: 8, ordinaryChampionCount: 11, catalogVersion: '16.24.1' }
-            : null },
+            : null, twoStarReroll: twoStar ?? null },
         { championId: 'DA_Jax19', name: 'Jax', names: { zh_TW: '賈克斯', zh_CN: '贾克斯', en_US: 'Jax' },
-          cost: 2, offeredCopies: 0, acquiredCopies: null, expectedCopies: hasBaseline ? 0.985 : null },
+          cost: 2, offeredCopies: 0, acquiredCopies: null, expectedCopies: hasBaseline ? 0.985 : null,
+          twoStarReroll: null },
+        ...(twoStarVariant ? [{
+          championId: 'DA_Bard19', name: 'Bard', names: { zh_TW: '巴德', zh_CN: '巴德', en_US: 'Bard' },
+          cost: 2, offeredCopies: 1, acquiredCopies: null, expectedCopies: null, twoStarReroll: twoStar && {
+            ...twoStar, firstObservedAtSeconds: 15, confirmedRerolls: 2, confirmedPaidRerolls: 1,
+            confirmedFreeRerolls: 1, unknownPriceRerolls: 0, unmatchedInputRerolls: 0, confirmedPaidGold: 2,
+            sampledRerolls: 1, sampledSlots: 5, offeredCopies: 1, equalTierReference: null,
+          },
+        }] : []),
       ],
     };
   }
 }
 let webViewListener: ((event: { data: unknown }) => void) | undefined;
+const fixturePush = (event: string, payload: unknown) => webViewListener?.({ data: { event, payload } });
+window.addEventListener('fixture:shopRescan', () => fixturePush('tft-augments:progress',
+  { clipId: clip.id, phase: 'AnalyzingShop', completedRounds: 0, totalRounds: 2, percent: 2 }));
+window.addEventListener('fixture:shopRescanDone', () => {
+  fixturePush('tft-augments:progress', { clipId: clip.id, phase: 'Done', completedRounds: 2, totalRounds: 2, percent: 100 });
+  fixturePush('tft-augments:updated', { clipId: clip.id });
+});
+window.addEventListener('fixture:selectAnotherClip', () => fixturePush('tft-augments:selectClip', { clipId: 'another-synthetic-clip' }));
 window.chrome ??= {};
 window.chrome.webview = {
   addEventListener(_name, listener) { webViewListener = listener; },
   postMessage(payload) {
-    const { id, method } = payload as { id: string; method: string };
+    const { id, method, params: args } = payload as { id: string; method: string; params?: unknown };
     if (method === 'tft-augments:review') {
       document.documentElement.dataset.reviewLoads = String(Number(document.documentElement.dataset.reviewLoads ?? 0) + 1);
     }
+    if (method === 'tft-augments:seek') document.documentElement.dataset.reviewSeek = JSON.stringify(args);
     const result = method === 'tft-augments:review' && params.get('review') !== 'missing' ? review : method === 'clips:get' ? clip : null;
     queueMicrotask(() => webViewListener?.({ data: { id, result } }));
   },
@@ -105,7 +155,7 @@ function Fixture() {
   const selectionExports = useSelectionExports();
   const nothing = () => {};
   const noopAsync = async () => {};
-  return <I18nProvider language="zh-TW">
+  return <I18nProvider language={(params.get('language') ?? 'zh-TW') as AppLanguage}>
     <div className="dpm-ambient-bg h-screen">
       {params.get('window') === 'standalone' && ready ? <TftAugmentReviewStandaloneView initialClipId={clip.id}
         mediaServerBaseUrl={window.location.origin + '/tests'} />

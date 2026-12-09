@@ -106,7 +106,14 @@ public sealed record TimelineEvent(
     double OffsetSeconds,
     DateTimeOffset TimestampUtc,
     double? GameTimeSeconds = null
-);
+)
+{
+    [JsonIgnore]
+    public TftOwnedUpgradeObservation? TftOwnedUpgrade { get; init; }
+}
+
+// Owner checked at capture. This is a detection timestamp, not a backdated exact upgrade time.
+public sealed record TftOwnedUpgradeObservation(string UnitName, int StarLevel, string Source);
 
 public sealed record HighlightChapter(
     string Id,

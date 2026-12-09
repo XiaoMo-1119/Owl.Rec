@@ -1,0 +1,202 @@
+using System.Text.Json;
+using OwlRec.Core.Games;
+using OwlRec.Core.Models;
+using OwlRec.Core.Plugins;
+using OwlRec.Plugin.TftAugments;
+using Xunit;
+
+namespace OwlRec.Core.Tests;
+
+public sealed class TftTwoStarRerollTests
+{
+    private static readonly TftChampionInfo[] Catalog =
+    [
+        new("DA_19_Ahri", "Ahri", 4, "en_US"),
+        new("DA_19_Ahri", "阿璃", 4, "zh_TW"),
+        new("DA_Mel19", "Mel", 4, "en_US"),
+        new("DA_Leona19", "Leona", 4, "en_US"),
+        new("DA_Ekko19", "Ekko", 3, "en_US"),
+        new("DA_Ziggs19", "Ziggs", 1, "en_US")
+    ];
+
+    private static TimelineEvent Event(string label, double second, string? unit = null, string source = "ownedLog",
+        TimelineEventType type = TimelineEventType.Multikill) =>
+        new(Guid.NewGuid().ToString(), "clip", type, label, second, DateTimeOffset.UnixEpoch.AddSeconds(second))
+        {
+            TftOwnedUpgrade = unit is null ? null : new(unit, 2, source)
+        };
+
+    private static ClipRecord Clip(params TimelineEvent[] milestones) => new()
+    {
+        Id = "clip", GameId = "tft", DurationSeconds = 28,
+        Events = [Event("Stage 3-2", 4, type: TimelineEventType.Objective), .. milestones],
+        Metadata = new()
+        {
+            TftFinalBoard = new([new("DA_19_Ahri", 2, []), new("DA_Mel19", 2, [])], 19),
+            TftShopActionHints = [Hint(9.18), Hint(11.18), Hint(13.18)]
+        }
+    };
+
+    private static TftShopActionHint Hint(double offset, string action = "reroll") =>
+        new(offset, DateTimeOffset.UnixEpoch.AddSeconds(offset), action, "key");
+
+    private static TftShopReviewer.ObservedSlot[] Cards(params int[] indices) => indices.Select((which, slot) =>
+    {
+        var entry = Catalog[which];
+        return new TftShopReviewer.ObservedSlot(slot + 1, entry.Name, entry.Cost, false, ExactChampionId: entry.Id);
+    }).ToArray();
+
+    private static TftShopReviewer.ObservedShopFrame[] Replay() =>
+    [
+        new(8, 20, 8, Cards(3, 4, 5, 3, 2), XpCur: 4, XpMax: 40, LastMatchingVisualOffset: 9, FirstMatchingVisualOffset: 7.5),
+        new(10, 18, 8, Cards(0, 4, 2, 0, 5), XpCur: 4, XpMax: 40, LastMatchingVisualOffset: 11, FirstMatchingVisualOffset: 9.5),
+        new(12, 18, 8, Cards(2, 4, 5, 2, 3), XpCur: 4, XpMax: 40, LastMatchingVisualOffset: 13, FirstMatchingVisualOffset: 11.5),
+        new(14, 16, 8, Cards(0, 2, 3, 4, 5), XpCur: 4, XpMax: 40, LastMatchingVisualOffset: 15, FirstMatchingVisualOffset: 13.5)
+    ];
+
+    private static Dictionary<double, TftShopLuckAnalyzer.ButtonPrice> Prices() => new()
+    {
+        [9.18] = new(9, 2, 20, 8, 4, 40),
+        [11.18] = new(11, 0, 18, 8, 4, 40),
+        [13.18] = new(13, 2, 18, 8, 4, 40)
+    };
+
+    [Fact]
+    public void TwoTargetsKeepIndependentWindowsAndDoNotCountTheNearUpgradeReroll()
+    {
+        var clip = Clip(Event("二星升級 · 阿璃", 14.25, "阿璃"), Event("二星升級 · Mel", 11.15, "Mel", "ownedHudFeed"));
+        var result = TftShopLuckAnalyzer.Analyze(clip, Replay(), Catalog, Prices());
+        Assert.Equal(new[] { "DA_19_Ahri", "DA_Mel19" }, result.PlayedChampionIds);
+        var ahri = Assert.IsType<TftShopLuckAnalyzer.TwoStarReroll>(
+            Assert.Single(result.Targets, target => target.ChampionId == "DA_19_Ahri").TwoStarReroll);
+        Assert.Equal(14.25, ahri.FirstObservedAtSeconds);
+        Assert.Equal(0, ahri.StartOffsetSeconds);
+        Assert.Equal("3-2", ahri.Stage);
+        Assert.Equal(2, ahri.ConfirmedRerolls);
+        Assert.Equal(1, ahri.ConfirmedPaidRerolls);
+        Assert.Equal(1, ahri.ConfirmedFreeRerolls);
+        Assert.Equal(0, ahri.UnknownPriceRerolls);
+        Assert.Equal(1, ahri.UnmatchedInputRerolls);
+        Assert.Equal(2, ahri.ConfirmedPaidGold);
+        Assert.Equal(2, ahri.OfferedCopies);
+        Assert.Equal(10, ahri.SampledSlots);
+        Assert.Equal(6, ahri.EqualTierReference?.SameTierSlots);
+        var mel = Assert.IsType<TftShopLuckAnalyzer.TwoStarReroll>(
+            Assert.Single(result.Targets, target => target.ChampionId == "DA_Mel19").TwoStarReroll);
+        Assert.Equal(1, mel.ConfirmedRerolls);
+        Assert.Equal(2, mel.ConfirmedPaidGold); // overlaps Ahri's window; not additive
+        Assert.Equal(1, mel.OfferedCopies);
+        Assert.Equal(5, mel.SampledSlots);
+        Assert.Equal(3, result.ConfirmedRerolls);
+    }
+
+    [Theory]
+    [InlineData("zeroWithoutButton")]
+    [InlineData("exactPriceConflictedWithXp")]
+    [InlineData("twoHintTypes")]
+    [InlineData("purchase")]
+    [InlineData("priceMismatch")]
+    [InlineData("unknownPrice")]
+    public void PriceEvidenceAbstainsWithoutAnExactUncontestedPriceAndCurrentHud(string scenario)
+    {
+        var clip = Clip(Event("owned", 14.25, "Ahri"));
+        var frames = Replay();
+        var evidence = Prices();
+        if (scenario == "zeroWithoutButton") evidence.Remove(11.18);
+        if (scenario == "exactPriceConflictedWithXp") frames[2] = frames[2] with { XpCur = 8 };
+        if (scenario == "twoHintTypes") clip.Metadata!.TftShopActionHints!.Add(Hint(11.19, "buy_xp"));
+        if (scenario == "purchase") frames[2] = frames[2] with
+        {
+            Slots = [.. frames[2].Slots.Take(4), frames[2].Slots[4] with { Purchased = true, PurchasedAt = 11.95 }]
+        };
+        if (scenario == "priceMismatch") evidence[11.18] = new(11, 2, 18, 8, 4, 40);
+        if (scenario == "unknownPrice") evidence[11.18] = new(11, 4, 18, 8, 4, 40);
+        var result = TftShopLuckAnalyzer.Analyze(clip, frames, Catalog, evidence);
+        var odds = Assert.Single(result.Targets, target => target.ChampionId == "DA_19_Ahri").TwoStarReroll!;
+        Assert.Equal(2, odds.ConfirmedRerolls);
+        Assert.Equal(1, odds.UnknownPriceRerolls);
+        Assert.Equal(0, odds.ConfirmedFreeRerolls);
+        Assert.Equal(2, odds.ConfirmedPaidGold);
+    }
+
+    [Theory]
+    [InlineData("legacy")]
+    [InlineData("foreign")]
+    [InlineData("unknownChampion")]
+    [InlineData("edited")]
+    [InlineData("bookmark")]
+    [InlineData("ambiguousAlias")]
+    public void UntrustedTimelineAndStaleExportsNeverCreateAnUpgradeWindow(string kind)
+    {
+        var milestone = kind switch
+        {
+            "legacy" => Event("二星升級 · Ahri", 14.25),
+            "foreign" => Event("二星升級 · Ahri", 14.25, "Ahri", "unknownSource"),
+            "unknownChampion" => Event("二星升級 · Ahr", 14.25, "Ahr"),
+            "bookmark" => Event("二星升級 · Ahri", 14.25, "Ahri", type: TimelineEventType.Bookmark),
+            _ => Event("二星升級 · Ahri", 14.25, "Ahri")
+        };
+        var clip = Clip(milestone);
+        if (kind == "edited") clip.Metadata!.HasRebasedChapters = true;
+        var catalog = kind == "ambiguousAlias" ? Catalog.Append(new TftChampionInfo("other-ahri", "Ahri", 4, "en_US")).ToArray() : Catalog;
+        var result = TftShopLuckAnalyzer.Analyze(clip, Replay(), catalog, Prices());
+        Assert.Equal(1, result.TwoStarAnalysisVersion);
+        Assert.All(result.Targets, target => Assert.Null(target.TwoStarReroll));
+        if (kind == "edited") Assert.Null(result.PlayedChampionIds);
+    }
+
+    [Fact]
+    public void CurrentNativeChapterCannotCountRerollsFromBeforeACut()
+    {
+        var clip = Clip(Event("owned", 14.25, "Ahri"));
+        clip.Metadata!.Chapters = [new("first", "first", 0, 10.5), new("second", "second", 10.5, 18)];
+        // Need two real shop states inside the new continuous chapter.
+        var frames = Replay().ToList();
+        frames[1] = frames[1] with { OffsetSeconds = 10.8 };
+        var odds = Assert.Single(TftShopLuckAnalyzer.Analyze(clip, frames, Catalog, Prices()).Targets,
+            target => target.ChampionId == "DA_19_Ahri").TwoStarReroll!;
+        Assert.Equal(10.5, odds.StartOffsetSeconds);
+        Assert.Equal(1, odds.ConfirmedRerolls);
+        Assert.Equal(0, odds.ConfirmedPaidGold);
+        Assert.Equal(1, odds.ConfirmedFreeRerolls);
+        Assert.Null(odds.Stage); // old chapter's stage is not assumed
+    }
+
+    [Theory]
+    [InlineData("Refresh (D) 2", 2)]
+    [InlineData("重抽\n２", 2)]
+    [InlineData("免費重抽", 0)]
+    [InlineData("Free Refresh", 0)]
+    [InlineData("Reroll [R] 0", 0)]
+    [InlineData("2", null)]
+    [InlineData("Buy XP 2", null)]
+    [InlineData("Refresh", null)]
+    [InlineData("Refresh 1", null)]
+    [InlineData("Refresh 2 0", null)]
+    [InlineData("Refresh free 2", null)]
+    public void RerollCostRequiresTheExplicitLabelAndUnambiguousPrice(string text, int? expected) =>
+        Assert.Equal(expected, TftShopReviewer.DecodeRerollButtonPrice(text));
+
+    [Fact]
+    public void TypedSidecarSurvivesCoalescingButIsNotInTheUiTimeline()
+    {
+        var source = new DetectedGameEvent("tft", TimelineEventType.Multikill, "二星升級 · Ahri", DateTimeOffset.UtcNow);
+        TftOwnedUpgradeInterop.Write(source, "Ahri", 2, "ownedLog");
+        var coalescer = new EventCoalescer();
+        coalescer.PushEvent(source);
+        var item = Assert.Single(coalescer.FlushNow()!.Events);
+        Assert.Equal("Ahri", TftOwnedUpgradeInterop.ReadNamedTwoStar(item));
+        Assert.DoesNotContain("tftOwnedUpgrade", JsonSerializer.Serialize(item, OwlJsonOptions.Default));
+    }
+
+    [Fact]
+    public void OptionalPayloadRoundTripsThroughTheVerifiedHostModel()
+    {
+        var evidence = TftShopLuckAnalyzer.Analyze(Clip(Event("owned", 14.25, "Ahri")), Replay(), Catalog, Prices());
+        var review = TftAugmentPluginEntry.WithShopLuck(new TftAugmentReview("Ready", []), evidence);
+        var host = Assert.IsType<TftShopLuckReview>(review.ShopLuck);
+        Assert.Equal(1, host.TwoStarAnalysisVersion);
+        var target = Assert.Single(host.Targets, x => x.ChampionId == "DA_19_Ahri");
+        Assert.Equal(2, target.TwoStarReroll?.ConfirmedPaidGold);
+    }
+}

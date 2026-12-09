@@ -5,7 +5,9 @@ namespace OwlRec.Core.Games;
 
 internal static partial class TftShopReviewer
 {
-    internal static bool IsShopStageEvent(TimelineEvent item) => StageEventRegex.IsMatch(item.Label ?? string.Empty);
+    internal static bool IsShopStageEvent(TimelineEvent item) => ShopStageName(item) is not null;
+    internal static string? ShopStageName(TimelineEvent item) => StageEventRegex.Match(item.Label ?? string.Empty) is { Success: true } match
+        ? match.Groups[1].Value : null;
 }
 
 /// <summary>Postgame comparison, not live odds or an estimate of unrecorded offers/buys.</summary>
@@ -16,19 +18,38 @@ internal static class TftShopLuckAnalyzer
     private const double MaxInputToVisualSeconds = 1.5;
     private const double MaxGapBetweenVisualsSeconds = 2.0;
     private const double StageMarkerDelaySeconds = 2.0;
+    private const double UpgradeBoundarySeconds = 0.75;
 
     // These plugin-local DTOs are reflected/converted at the host boundary.
     // Old hosts can still load the analyzer without referencing new host types.
     internal sealed record EqualTierReference(double ExpectedCopies, int SameTierSlots, int OrdinaryChampionCount, string CatalogVersion);
+    internal sealed record TwoStarReroll(double FirstObservedAtSeconds, double StartOffsetSeconds, string? Stage,
+        int ConfirmedRerolls, int ConfirmedPaidRerolls, int ConfirmedFreeRerolls, int UnknownPriceRerolls,
+        int UnmatchedInputRerolls, int ConfirmedPaidGold, int SampledRerolls, int SampledSlots,
+        int? OfferedCopies, EqualTierReference? EqualTierReference);
     internal sealed record Target(string ChampionId, string Name, IReadOnlyDictionary<string, string> Names, int Cost,
-        int? OfferedCopies, int? AcquiredCopies = null, double? ExpectedCopies = null, EqualTierReference? EqualTierReference = null);
+        int? OfferedCopies, int? AcquiredCopies = null, double? ExpectedCopies = null, EqualTierReference? EqualTierReference = null)
+    {
+        public TwoStarReroll? TwoStarReroll { get; init; }
+    }
     internal sealed record Result(int ConfirmedRerolls, int? ConfirmedFreeRerolls, int SampledRerolls, int SampledSlots,
-        string BaselineStatus, string? BaselinePatch, IReadOnlyList<Target> Targets);
+        string BaselineStatus, string? BaselinePatch, IReadOnlyList<Target> Targets)
+    {
+        public IReadOnlyList<string>? PlayedChampionIds { get; init; }
+        public int? TwoStarAnalysisVersion { get; init; }
+    }
+
+    internal readonly record struct ButtonPrice(double ObservedAtSeconds, int Gold, int? GoldBalance = null,
+        int? Level = null, int? XpCur = null, int? XpMax = null);
+    private sealed record MatchedRoll(ButtonEvidence Button, double ConfirmedAt, int? Price,
+        IReadOnlyList<TftShopReviewer.ObservedSlot> Sample);
 
     private readonly record struct ButtonEvidence(int Index, double Offset);
+    private sealed record Milestone(TimelineEvent Event, double Start);
 
     internal static Result Analyze(ClipRecord clip,
-        IReadOnlyList<TftShopReviewer.ObservedShopFrame> frames, IReadOnlyList<TftChampionInfo> catalog)
+        IReadOnlyList<TftShopReviewer.ObservedShopFrame> frames, IReadOnlyList<TftChampionInfo> catalog,
+        IReadOnlyDictionary<double, ButtonPrice>? buttonPrices = null)
     {
         var visibleStageOffsets = (clip.Events ?? [])
             .Where(TftShopReviewer.IsShopStageEvent)
@@ -47,6 +68,19 @@ internal static class TftShopLuckAnalyzer
             .OrderBy(button => button.Offset).ToArray();
         var units = BuildIdentities(catalog);
         var shownTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var played = clip.Metadata is { HasRebasedChapters: false, TftFinalBoard.Units: { Count: > 0 } board }
+            ? board.Select(unit => unit.ChampionId).Where(id => !string.IsNullOrWhiteSpace(id))
+                .Select(id => units.GetValueOrDefault(id)?.ChampionId ?? id)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+            : null;
+        if (played is not null)
+            foreach (var id in played.Where(units.ContainsKey)) shownTargets.Add(id);
+        var milestones = frames.Count == 0 ? new Dictionary<string, Milestone>(StringComparer.OrdinalIgnoreCase)
+            : ReadTwoStarMilestones(clip, catalog, units);
+        foreach (var id in milestones.Keys) shownTargets.Add(id);
+        var timeline = new List<MatchedRoll>();
+        var allHints = (clip.Metadata?.TftShopActionHints ?? []).Where(hint => double.IsFinite(hint.OffsetSeconds))
+            .OrderBy(hint => hint.OffsetSeconds).ToArray();
         var offers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var ordinaryTierSlots = new int[6];
         var consumed = new HashSet<int>();
@@ -71,6 +105,7 @@ internal static class TftShopLuckAnalyzer
                 consumed.Add(input.Index))
             {
                 confirmed++;
+                TftShopReviewer.ObservedSlot[] sample = [];
                 if (!unsupportedMode)
                 {
                     var matches = after.Slots.Where(card => card.Slot is >= 1 and <= SlotsPerShop &&
@@ -83,6 +118,7 @@ internal static class TftShopLuckAnalyzer
                     if (after.Level is >= 1 and <= 11 && after.Slots.Count == SlotsPerShop && matches.Length == SlotsPerShop &&
                         matches.Select(card => card.Slot).Distinct().Count() == SlotsPerShop)
                     {
+                        sample = matches;
                         sampled++;
                         foreach (var card in matches)
                         {
@@ -91,6 +127,13 @@ internal static class TftShopLuckAnalyzer
                             if (tier > 0 && tier == card.Cost) ordinaryTierSlots[tier]++;
                         }
                     }
+                }
+                if (!unsupportedMode && milestones.Count > 0)
+                {
+                    var price = buttonPrices?.TryGetValue(input.Offset, out var shownPrice) == true
+                        ? VerifyPrice(input, before, after, frames, allHints, visibleStageOffsets, editOffsets, shownPrice)
+                        : null;
+                    timeline.Add(new(input, after.OffsetSeconds, price, sample));
                 }
             }
             previous = after;
@@ -106,7 +149,9 @@ internal static class TftShopLuckAnalyzer
             .Select(target => target with
             {
                 OfferedCopies = sampled > 0 ? offers.GetValueOrDefault(target.ChampionId) : null,
-                EqualTierReference = BuildEqualTierReference(target)
+                EqualTierReference = BuildEqualTierReference(target, sampled, ordinaryTierSlots),
+                TwoStarReroll = !unsupportedMode && milestones.TryGetValue(target.ChampionId, out var milestone)
+                    ? SummarizeBefore(milestone, target) : null
             })
             .OrderBy(target => target.Cost).ThenBy(target => target.ChampionId, StringComparer.OrdinalIgnoreCase)
             .ToArray();
@@ -116,15 +161,48 @@ internal static class TftShopLuckAnalyzer
         // This replay contains neither a trusted patch fingerprint nor per-match shop rules.
         // Do not substitute the running catalog version or pretend its pool is this match's pool.
         var eligibility = unsupportedMode ? "unsupportedRules" : sampled == 0 ? "noCompleteSamples" : "unknownPatch";
-        return new(confirmed, null, sampled, sampled * SlotsPerShop, eligibility, null, result);
+        return new(confirmed, null, sampled, sampled * SlotsPerShop, eligibility, null, result)
+        { PlayedChampionIds = played is { Length: > 0 } ? played : null, TwoStarAnalysisVersion = 1 };
 
-        EqualTierReference? BuildEqualTierReference(Target target)
+        TwoStarReroll SummarizeBefore(Milestone observation, Target target)
         {
-            if (!verifiedSet19 || sampled == 0) return null;
+            var milestone = observation.Event;
+            var start = observation.Start;
+            // The feed/log timestamp is when it was seen, not a backdated game
+            // clock. Exclude the immediate boundary and any interval crossing it.
+            var end = Math.Max(start, milestone.OffsetSeconds - UpgradeBoundarySeconds);
+            var available = timeline.Where(roll => roll.Button.Offset >= start + FpsWindowTolerance &&
+                roll.ConfirmedAt + FpsWindowTolerance <= end).ToArray();
+            var sampledRolls = available.Where(roll => roll.Sample.Count == SlotsPerShop).ToArray();
+            var sampleCards = sampledRolls.SelectMany(roll => roll.Sample).ToArray();
+            var paid = available.Count(roll => roll.Price == 2);
+            var free = available.Count(roll => roll.Price == 0);
+            var stageEvent = (clip.Events ?? []).Where(item => TftShopReviewer.IsShopStageEvent(item) &&
+                    item.OffsetSeconds >= start && item.OffsetSeconds <= end && item.OffsetSeconds + StageMarkerDelaySeconds < milestone.OffsetSeconds)
+                .MaxBy(item => item.OffsetSeconds);
+            var referenceCounts = new int[6];
+            if (verifiedSet19)
+                foreach (var card in sampleCards)
+                {
+                    var tier = TftShopSet19Reference.OrdinaryTier(card.ExactChampionId!);
+                    if (tier > 0 && tier == card.Cost) referenceCounts[tier]++;
+                }
+            return new(milestone.OffsetSeconds, start, stageEvent is null ? null : TftShopReviewer.ShopStageName(stageEvent),
+                available.Length, paid, free, available.Length - paid - free,
+                buttons.Count(button => button.Offset >= start && button.Offset < milestone.OffsetSeconds) - available.Length,
+                paid * 2, sampledRolls.Length, sampleCards.Length,
+                sampledRolls.Length == 0 ? null : sampleCards.Count(card =>
+                    string.Equals(card.ExactChampionId, target.ChampionId, StringComparison.OrdinalIgnoreCase)),
+                BuildEqualTierReference(target, sampledRolls.Length, referenceCounts));
+        }
+
+        EqualTierReference? BuildEqualTierReference(Target target, int sampleCount, int[] tierSlots)
+        {
+            if (!verifiedSet19 || sampleCount == 0) return null;
             var tier = TftShopSet19Reference.OrdinaryTier(target.ChampionId);
             if (tier == 0 || tier != target.Cost) return null;
             var cohort = TftShopSet19Reference.OrdinaryChampionCount(tier);
-            var slots = ordinaryTierSlots[tier];
+            var slots = tierSlots[tier];
             if (cohort == 0 || slots == 0) return null;
 
             // Conditional scenario only: among the observed *ordinary* same-tier
@@ -132,6 +210,91 @@ internal static class TftShopLuckAnalyzer
             // current pool contents, unlocks or changes in actual play are inferred.
             return new(slots / (double)cohort, slots, cohort, TftShopSet19Reference.CatalogVersion);
         }
+    }
+
+    internal static double? LastObservedTwoStar(ClipRecord clip) => clip.Metadata?.HasRebasedChapters == true ? null :
+        (clip.Events ?? []).Where(item => double.IsFinite(item.OffsetSeconds) && item.OffsetSeconds > 0 &&
+            item.OffsetSeconds < clip.DurationSeconds && TftOwnedUpgradeInterop.ReadNamedTwoStar(item) is not null)
+            .Select(item => (double?)item.OffsetSeconds).DefaultIfEmpty(null).Max();
+
+    private static Dictionary<string, Milestone> ReadTwoStarMilestones(ClipRecord clip,
+        IReadOnlyList<TftChampionInfo> catalog, Dictionary<string, Target> units)
+    {
+        var found = new Dictionary<string, Milestone>(StringComparer.OrdinalIgnoreCase);
+        if (LastObservedTwoStar(clip) is null || !double.IsFinite(clip.DurationSeconds)) return found;
+
+        var aliases = catalog.Where(row => units.ContainsKey(row.Id) && !string.IsNullOrWhiteSpace(row.Name))
+            .GroupBy(row => TftAugmentText.Normalize(row.Name), StringComparer.Ordinal)
+            .Where(group => group.Key.Length > 0)
+            .ToDictionary(group => group.Key,
+                group => group.Select(row => row.Id).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray(),
+                StringComparer.Ordinal);
+        var chapters = clip.Metadata?.Chapters ?? [];
+        var earliest = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in (clip.Events ?? []).Where(item => double.IsFinite(item.OffsetSeconds) &&
+                     item.OffsetSeconds > 0 && item.OffsetSeconds < clip.DurationSeconds).OrderBy(item => item.OffsetSeconds))
+        {
+            if (TftOwnedUpgradeInterop.ReadNamedTwoStar(item) is not { } name) continue;
+            var id = units.TryGetValue(name.Trim(), out var direct) ? direct.ChampionId :
+                aliases.GetValueOrDefault(TftAugmentText.Normalize(name)) is [var unique] ? unique : null;
+            if (id is null || !earliest.Add(id)) continue;
+            var start = 0d;
+            if (chapters.Count > 0)
+            {
+                var covering = chapters.Where(chapter => double.IsFinite(chapter.StartSeconds) &&
+                    double.IsFinite(chapter.EndSeconds) && chapter.StartSeconds >= 0 &&
+                    chapter.StartSeconds < item.OffsetSeconds && item.OffsetSeconds < chapter.EndSeconds)
+                    .Take(2).ToArray();
+                if (covering.Length != 1 || item.OffsetSeconds - covering[0].StartSeconds <= FpsWindowTolerance ||
+                    covering[0].EndSeconds - item.OffsetSeconds <= FpsWindowTolerance)
+                    continue;
+                start = covering[0].StartSeconds;
+            }
+            found.Add(id, new(item, start));
+        }
+        return found;
+    }
+
+    private static int? VerifyPrice(ButtonEvidence input, TftShopReviewer.ObservedShopFrame before,
+        TftShopReviewer.ObservedShopFrame after, IReadOnlyList<TftShopReviewer.ObservedShopFrame> frames,
+        IReadOnlyList<TftShopActionHint> allHints, double[] stages, double[] edits, ButtonPrice price)
+    {
+        if (price.Gold is not (0 or 2) || !double.IsFinite(price.ObservedAtSeconds) ||
+            price.ObservedAtSeconds >= input.Offset || input.Offset - price.ObservedAtSeconds > .55 ||
+            before.LastMatchingVisualOffset is not double last || price.ObservedAtSeconds < before.OffsetSeconds ||
+            price.ObservedAtSeconds > last + .001)
+            return null;
+        // Use the last *fresh* HUD proof before the action and the changed shop's
+        // own fresh post-action HUD. We cannot impute a missing balance/XP value.
+        var hudBefore = frames.LastOrDefault(frame => frame.OffsetSeconds >= before.OffsetSeconds &&
+            frame.OffsetSeconds < input.Offset && frame.GoldIsFresh && frame.Gold.HasValue);
+        if (!after.GoldIsFresh || after.Gold is not int afterGold || !after.XpIsFresh) return null;
+        double from;
+        if (price is { GoldBalance: int preGold, Level: int preLevel, XpCur: int preXp, XpMax: int preMax })
+        {
+            if (preGold - afterGold != price.Gold || after.Level != preLevel || after.XpCur != preXp || after.XpMax != preMax)
+                return null;
+            from = price.ObservedAtSeconds;
+        }
+        else
+        {
+            if (hudBefore is null || input.Offset - hudBefore.OffsetSeconds > .75 ||
+                hudBefore.Gold!.Value - afterGold != price.Gold || !hudBefore.XpIsFresh ||
+                hudBefore.Level is not int level || after.Level != level || hudBefore.XpCur is not int xp ||
+                after.XpCur != xp || hudBefore.XpMax is not int max || after.XpMax != max)
+                return null;
+            from = Math.Min(hudBefore.OffsetSeconds, price.ObservedAtSeconds);
+        }
+        var until = after.OffsetSeconds;
+        // A matching priced button is necessary even with identical gold.
+        // Overlapping hints, purchases, phase/cut boundaries all make price unknown.
+        if (HasBoundary(stages, from, until + StageMarkerDelaySeconds) ||
+            HasBoundary(edits, from, until + FpsWindowTolerance) ||
+            allHints.Count(hint => hint.OffsetSeconds >= from && hint.OffsetSeconds <= until + FpsWindowTolerance) != 1 ||
+            frames.SelectMany(frame => frame.Slots).Any(slot => slot.Purchased &&
+                (slot.PurchasedAt is double bought ? bought >= from && bought <= until : true)))
+            return null;
+        return price.Gold;
     }
 
     private static ButtonEvidence? TryMatchButton(TftShopReviewer.ObservedShopFrame before,

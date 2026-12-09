@@ -33,7 +33,11 @@ public sealed record DetectedGameEvent(
     ClipMetadata? MetadataSnapshot = null,
     double? GameTimeSeconds = null,
     bool SuppressNotification = false
-);
+)
+{
+    [JsonIgnore]
+    public TftOwnedUpgradeObservation? TftOwnedUpgrade { get; init; }
+}
 
 public interface IGameIntegration : IAsyncDisposable
 {

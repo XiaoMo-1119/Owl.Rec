@@ -335,7 +335,14 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         TimelineEventType eventType,
         string label,
         DateTimeOffset timestampUtc,
-        double? gameTimeSeconds = null)
+        double? gameTimeSeconds = null) => RecordTimelineEvent(eventType, label, timestampUtc, gameTimeSeconds, null);
+
+    internal void RecordTimelineEvent(
+        TimelineEventType eventType,
+        string label,
+        DateTimeOffset timestampUtc,
+        double? gameTimeSeconds,
+        TftOwnedUpgradeObservation? tftOwnedUpgrade)
     {
         lock (_eventsGate)
         {
@@ -346,7 +353,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
                 label,
                 0,
                 timestampUtc,
-                gameTimeSeconds));
+                gameTimeSeconds) { TftOwnedUpgrade = tftOwnedUpgrade });
         }
     }
 

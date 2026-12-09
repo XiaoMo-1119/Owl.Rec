@@ -63,6 +63,27 @@ public sealed class ClipRepositoryAndQuotaTests : IDisposable
     }
 
     [Fact]
+    public async Task KeepsTftOwnerProofInSqlButNotInSerializedClipTimeline()
+    {
+        var first = new TimelineEvent("typed", "tft-proof", TimelineEventType.Multikill, "二星升級 · Ahri", 14, DateTimeOffset.UtcNow)
+        {
+            TftOwnedUpgrade = new("Ahri", 2, "ownedLog")
+        };
+        var legacy = new TimelineEvent("legacy", "tft-proof", TimelineEventType.Multikill, "二星升級 · Mel", 16, DateTimeOffset.UtcNow);
+        var clip = new ClipRecord
+        {
+            Id = "tft-proof", GameId = "tft", FilePath = Path.Combine(_tempDir, "proof.mp4"), DurationSeconds = 20,
+            Events = [first, legacy]
+        };
+        await _repo.InsertClipAsync(clip);
+        var stored = await _repo.GetClipByIdAsync(clip.Id);
+        Assert.NotNull(stored);
+        Assert.Equal(first.TftOwnedUpgrade, Assert.Single(stored.Events, item => item.Id == "typed").TftOwnedUpgrade);
+        Assert.Null(Assert.Single(stored.Events, item => item.Id == "legacy").TftOwnedUpgrade);
+        Assert.DoesNotContain("tftOwnedUpgrade", System.Text.Json.JsonSerializer.Serialize(stored, OwlJsonOptions.Default));
+    }
+
+    [Fact]
     public async Task InsertsQueriesAndCascadeDeletesEvents()
     {
         var clip = new ClipRecord

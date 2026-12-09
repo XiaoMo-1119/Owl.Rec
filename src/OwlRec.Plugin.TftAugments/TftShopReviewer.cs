@@ -132,11 +132,13 @@ internal static partial class TftShopReviewer
         Action<int>? onPercent = null,
         bool collectLuck = false)
     {
+        var priceProbe = collectLuck && TftShopLuckAnalyzer.LastObservedTwoStar(clip) is double lastObservedUpgrade
+            ? new RerollPriceProbe(clip.Metadata?.TftShopActionHints ?? [], lastObservedUpgrade) : null;
         ShopAnalysis BuildAnalysis(IReadOnlyList<ObservedShopFrame> observed)
         {
             var rounds = BuildShopRounds(observed, clip.Events ?? [], BuildCostLookup(champions),
                 BuildImageLookup(champions), clip.Metadata?.TftShopActionHints);
-            return new(rounds, collectLuck ? TftShopLuckAnalyzer.Analyze(clip, observed, champions) : null);
+            return new(rounds, collectLuck ? TftShopLuckAnalyzer.Analyze(clip, observed, champions, priceProbe?.Evidence) : null);
         }
 
         if (string.IsNullOrWhiteSpace(clip.FilePath) || !File.Exists(clip.FilePath) || champions.Count == 0 ||
@@ -173,7 +175,8 @@ internal static partial class TftShopReviewer
             onPercent,
             ct,
             collectLuck,
-            ShopRereadBoundaries(clip, includeTriggers: true));
+            ShopRereadBoundaries(clip, includeTriggers: true),
+            priceProbe);
         ct.ThrowIfCancellationRequested();
         await RecoverShopSlotsAsync(clip, ffmpegPath, baseline, engines, championsByLocale, ct);
 
@@ -218,7 +221,8 @@ internal static partial class TftShopReviewer
         Action<int>? onPercent,
         CancellationToken ct,
         bool collectLuck,
-        IReadOnlyList<double> rereadBoundaries)
+        IReadOnlyList<double> rereadBoundaries,
+        RerollPriceProbe? priceProbe)
     {
         var vf = $"fps={SampleRate},{ShopCropFilter}";
 
@@ -333,6 +337,9 @@ internal static partial class TftShopReviewer
                     pendingOccupied = null;
                     continue;
                 }
+
+                if (occupiedCount >= 2 && priceProbe is not null)
+                    await priceProbe.TryReadAsync(offsetSeconds, buffer, PickEngine(engines, preferredLocale).Engine, ct);
 
                 if (reread is not null && !await reread.ObserveAsync(offsetSeconds, buffer, occupied, sigs, rereadBudget, ct))
                 {

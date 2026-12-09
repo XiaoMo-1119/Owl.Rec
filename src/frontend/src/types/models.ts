@@ -266,6 +266,29 @@ export interface TftShopRound {
   xpGoldSpent?: number;
 }
 
+export interface TftShopEqualTierReference {
+  expectedCopies: number;
+  sameTierSlots: number;
+  ordinaryChampionCount: number;
+  catalogVersion: string;
+}
+
+export interface TftShopTwoStarReroll {
+  firstObservedAtSeconds: number;
+  startOffsetSeconds: number;
+  stage?: string | null;
+  confirmedRerolls: number;
+  confirmedPaidRerolls: number;
+  confirmedFreeRerolls: number;
+  unknownPriceRerolls: number;
+  unmatchedInputRerolls: number;
+  confirmedPaidGold: number;
+  sampledRerolls: number;
+  sampledSlots: number;
+  offeredCopies?: number | null;
+  equalTierReference?: TftShopEqualTierReference | null;
+}
+
 export interface TftShopLuckTarget {
   championId: string;
   name: string;
@@ -274,12 +297,8 @@ export interface TftShopLuckTarget {
   offeredCopies: number | null;
   acquiredCopies: number | null;
   expectedCopies: number | null;
-  equalTierReference?: {
-    expectedCopies: number;
-    sameTierSlots: number;
-    ordinaryChampionCount: number;
-    catalogVersion: string;
-  } | null;
+  equalTierReference?: TftShopEqualTierReference | null;
+  twoStarReroll?: TftShopTwoStarReroll | null;
 }
 
 export interface TftShopLuck {
@@ -289,6 +308,8 @@ export interface TftShopLuck {
   sampledSlots: number;
   baselineStatus: string;
   baselinePatch?: string | null;
+  twoStarAnalysisVersion?: number | null;
+  playedChampionIds?: readonly string[] | null;
   targets: readonly TftShopLuckTarget[];
 }
 

@@ -1094,7 +1094,7 @@ function TftShopReviewView({
   if (shopRounds.length === 0) {
     return (
       <div className="space-y-2">
-        {shopLuck && <TftShopLuckPanel luck={shopLuck} compact={compact} />}
+        {shopLuck && <TftShopLuckPanel luck={shopLuck} compact={compact} onSeek={canSeek ? onSeek : undefined} />}
         <div className={compact ? 'text-[11px] text-[#9B9C9E]' : 'dpm-glass rounded-lg border border-white/[0.09] p-6 text-center text-xs text-[#9B9C9E]'}>
           {t('tftShop.empty')}
         </div>
@@ -1140,7 +1140,7 @@ function TftShopReviewView({
         </div>
       </div>
 
-      {shopLuck && <TftShopLuckPanel luck={shopLuck} compact={compact} />}
+      {shopLuck && <TftShopLuckPanel luck={shopLuck} compact={compact} onSeek={canSeek ? onSeek : undefined} />}
 
       {/* Key Roll-Down Highlights */}
       {rollDownRounds.length > 0 && (
@@ -1546,7 +1546,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
         }
       />
 
-      <TftCompositionPanel key={clipId} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing} />
+      <TftCompositionPanel key={`composition:${clipId}`} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing} />
 
       {(!isAnalyzing || review.rounds.length > 0 || shopRounds.length > 0) && (
         <div className="grid grid-cols-2 gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] p-0.5 text-[10px]">
@@ -1579,9 +1579,9 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
 
       {activeTab === 'shop' && (!isAnalyzing || shopRounds.length > 0) ? (
         <TftShopReviewView
-          key={clipId}
+          key={`shop:${clipId}`}
           shopRounds={shopRounds}
-          shopLuck={review.shopLuck}
+          shopLuck={isAnalyzing ? null : review.shopLuck}
           mediaServerBaseUrl={mediaServerBaseUrl}
           onSeek={onSeek}
           canSeek={canSeek}
@@ -1916,7 +1916,7 @@ export function TftAugmentReviewStandaloneView({
           />
         )}
 
-        {review && <TftCompositionPanel key={clipId} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing} />}
+        {review && <TftCompositionPanel key={`composition:${clipId}`} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing} />}
 
         {review && (!isAnalyzing || review.rounds.length > 0 || shopRounds.length > 0) && (
           <div className="inline-flex items-center gap-1 rounded-lg border border-white/[0.09] bg-white/[0.03] p-1 text-xs">
@@ -1947,9 +1947,9 @@ export function TftAugmentReviewStandaloneView({
 
         {activeTab === 'shop' && (!isAnalyzing || shopRounds.length > 0) ? (
           <TftShopReviewView
-            key={clipId}
+            key={`shop:${clipId}`}
             shopRounds={shopRounds}
-            shopLuck={review?.shopLuck}
+            shopLuck={isAnalyzing ? null : review?.shopLuck}
             mediaServerBaseUrl={mediaServerBaseUrl}
             onSeek={seekClip}
             canSeek

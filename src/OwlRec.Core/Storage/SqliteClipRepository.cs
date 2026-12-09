@@ -71,7 +71,8 @@ public sealed class SqliteClipRepository
                 label TEXT NOT NULL,
                 offset_seconds REAL NOT NULL,
                 timestamp_utc TEXT NOT NULL,
-                game_time_seconds REAL NULL
+                game_time_seconds REAL NULL,
+                tft_owned_upgrade_json TEXT NULL
             );
 
             CREATE INDEX IF NOT EXISTS idx_events_clip ON timeline_events(clip_id, offset_seconds);
@@ -94,6 +95,7 @@ public sealed class SqliteClipRepository
         cmd.ExecuteNonQuery();
 
         EnsureColumnExists(conn, "timeline_events", "game_time_seconds", "REAL NULL");
+        EnsureColumnExists(conn, "timeline_events", "tft_owned_upgrade_json", "TEXT NULL");
         EnsureColumnExists(conn, "clips", "deleted_at_utc", "TEXT NULL");
     }
 
@@ -966,8 +968,8 @@ public sealed class SqliteClipRepository
         await using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
-            INSERT INTO timeline_events (id, clip_id, event_type, label, offset_seconds, timestamp_utc, game_time_seconds)
-            VALUES ($id, $clipId, $eventType, $label, $offset, $ts, $gameTime);
+            INSERT INTO timeline_events (id, clip_id, event_type, label, offset_seconds, timestamp_utc, game_time_seconds, tft_owned_upgrade_json)
+            VALUES ($id, $clipId, $eventType, $label, $offset, $ts, $gameTime, $tftOwnedUpgrade);
             """;
         cmd.Parameters.AddWithValue("$id", ev.Id);
         cmd.Parameters.AddWithValue("$clipId", clipId);
@@ -976,6 +978,8 @@ public sealed class SqliteClipRepository
         cmd.Parameters.AddWithValue("$offset", ev.OffsetSeconds);
         cmd.Parameters.AddWithValue("$ts", ev.TimestampUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
         cmd.Parameters.AddWithValue("$gameTime", ev.GameTimeSeconds.HasValue ? ev.GameTimeSeconds.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("$tftOwnedUpgrade", ev.TftOwnedUpgrade is { } upgrade
+            ? JsonSerializer.Serialize(upgrade, OwlJsonOptions.Default) : DBNull.Value);
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
@@ -1000,7 +1004,7 @@ public sealed class SqliteClipRepository
         }
 
         cmd.CommandText = $"""
-            SELECT id, clip_id, event_type, label, offset_seconds, timestamp_utc, game_time_seconds
+            SELECT id, clip_id, event_type, label, offset_seconds, timestamp_utc, game_time_seconds, tft_owned_upgrade_json
             FROM timeline_events
             WHERE clip_id IN ({string.Join(",", paramNames)})
             ORDER BY offset_seconds ASC;
@@ -1028,10 +1032,16 @@ public sealed class SqliteClipRepository
                 reader.GetDouble(4),
                 ts,
                 gameTime
-            ));
+            ) { TftOwnedUpgrade = reader.IsDBNull(7) ? null : ReadTftOwnedUpgrade(reader.GetString(7)) });
         }
 
         return map;
+    }
+
+    private static TftOwnedUpgradeObservation? ReadTftOwnedUpgrade(string json)
+    {
+        try { return JsonSerializer.Deserialize<TftOwnedUpgradeObservation>(json, OwlJsonOptions.Default); }
+        catch (JsonException) { return null; }
     }
 
     private static ClipRecord ReadClipRow(SqliteDataReader reader)

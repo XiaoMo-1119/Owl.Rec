@@ -2965,7 +2965,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
             if (!_recorder.IsRunning) return;
 
-            _recorder.RecordTimelineEvent(ev.EventType, ev.Label, ev.TimestampUtc, effectiveGameTime);
+            _recorder.RecordTimelineEvent(ev.EventType, ev.Label, ev.TimestampUtc, effectiveGameTime, ev.TftOwnedUpgrade);
             if (profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights)
             {
                 var reviewAugment = ev.GameId == "tft" && ev.EventType == TimelineEventType.Objective &&

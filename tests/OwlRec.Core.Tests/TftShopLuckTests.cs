@@ -122,7 +122,8 @@ public sealed class TftShopLuckTests
         var result = TftShopLuckAnalyzer.Analyze(clip, [before, After(CompleteSlots)], Catalog);
         Assert.Equal(0, result.ConfirmedRerolls);
         Assert.Equal(0, result.SampledSlots);
-        Assert.Empty(result.Targets);
+        // Even without readable shops the verified final-board target remains selectable.
+        Assert.Null(Assert.Single(result.Targets).OfferedCopies);
     }
 
     [Theory]
@@ -160,7 +161,8 @@ public sealed class TftShopLuckTests
         Assert.Equal(0, luck.ConfirmedRerolls);
         Assert.Equal(0, luck.SampledSlots);
         Assert.Equal("noCompleteSamples", luck.BaselineStatus);
-        Assert.Empty(luck.Targets);
+        Assert.Null(Assert.Single(luck.Targets).TwoStarReroll);
+        Assert.Equal(new[] { "DA_19_Ahri" }, luck.PlayedChampionIds);
         // The existing rolling accounting still records hints. It is intentionally separate.
         Assert.Equal(1, Assert.Single(review.ShopRounds!).RollCount);
     }

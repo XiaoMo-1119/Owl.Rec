@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowLeft,
+  ArrowRight,
   Check,
   ChevronDown,
   Copy,
@@ -152,7 +153,7 @@ export function ClipDetailPage({
     sourceChapters.every((chapter) => chapter.gameStartSeconds != null && chapter.gameEndSeconds != null)
     ? buildHighlightReel(matchTimeline, clip.events) : undefined, [matchTimeline, sourceChapters, clip.events]);
   const chapters = reel?.chapters ?? sourceChapters;
-  const singleMatchTimeline = !trimEnabled && !showVideoTimeline ? matchTimeline ?? undefined : undefined;
+  const singleMatchTimeline = !tftReviewLayout && !trimEnabled && !showVideoTimeline ? matchTimeline ?? undefined : undefined;
   const visibleMatchTimeline = session?.timeline ?? singleMatchTimeline;
   const matchSegment = singleMatchTimeline?.segments.find(({ id }) => id === selectedSegmentId) ?? singleMatchTimeline?.segments[0];
   const activeSegment = matchSegment ?? reel?.playback;
@@ -230,8 +231,12 @@ export function ClipDetailPage({
       }
     }
     if (activeSegment) {
-      const index = activeSegment.slices.findIndex((slice) => slice.videoStart <= seconds && seconds < slice.videoEnd);
+      const slices = activeSegment.slices;
+      const inside = slices.findIndex((slice) => slice.videoStart <= seconds && seconds < slice.videoEnd);
+      const index = inside >= 0 || !tftReviewLayout ? inside
+        : slices.findIndex((slice) => seconds === slice.videoEnd);
       if (index >= 0) playbackSliceRef.current = index;
+      else if (tftReviewLayout) return; // A physical offset outside the reviewed reel cannot be played here.
     }
     seekTo(seconds);
   };
@@ -370,7 +375,7 @@ export function ClipDetailPage({
       return;
     }
     if (trimEnabled) {
-      if (!showVideoTimeline && matchTimeline) returnToMatch();
+      if (!tftReviewLayout && !showVideoTimeline && matchTimeline) returnToMatch();
     } else {
       enterVideoTimeline();
       setTrimStart(selectedChapter?.startSeconds ?? 0);
@@ -560,11 +565,19 @@ export function ClipDetailPage({
 
       {/* Main Split Content */}
       <div data-testid="clip-playback-layout" data-layout={tftReviewLayout ? 'tft-review' : 'standard'}
-        className={tftReviewLayout ? 'flex-1 min-h-0 flex flex-col overflow-y-auto overflow-x-hidden' : 'flex-1 min-h-0 flex overflow-hidden'}>
+        className={tftReviewLayout ? '@container/clip-body flex-1 min-h-0 overflow-hidden' : 'flex-1 min-h-0 flex overflow-hidden'}>
+        <div data-testid={tftReviewLayout ? 'tft-review-dock' : undefined} className={tftReviewLayout
+          ? 'grid h-full min-h-0 grid-cols-1 content-start overflow-x-hidden overflow-y-auto @[58rem]/clip-body:grid-cols-[minmax(0,1.75fr)_minmax(21rem,1fr)] @[58rem]/clip-body:grid-rows-[minmax(0,1fr)] @[58rem]/clip-body:overflow-hidden'
+          : 'contents'}>
         {/* Left Player + Timeline */}
-        <div className={tftReviewLayout
-          ? 'shrink-0 min-w-0 px-2.5 py-2 sm:px-3.5 flex flex-col gap-1.5'
+        <div data-testid={tftReviewLayout ? 'tft-review-playback-pane' : undefined} className={tftReviewLayout
+          ? 'min-w-0 px-2.5 py-2 sm:px-3.5 @[58rem]/clip-body:min-h-0 @[58rem]/clip-body:overflow-y-auto @[58rem]/clip-body:overscroll-contain'
           : 'flex-1 min-w-0 p-5 flex flex-col gap-3.5 overflow-y-auto'}>
+          <div className={tftReviewLayout
+            ? `mx-auto flex min-w-0 flex-col gap-1.5 ${videoExpanded
+              ? 'max-w-[min(100%,calc((100dvh-7rem)*1.7778))] @[58rem]/clip-body:max-w-[min(100%,calc(max(13rem,100dvh-11rem)*1.7778))]'
+              : 'max-w-[44rem] @[58rem]/clip-body:max-w-[min(44rem,calc(max(13rem,100dvh-11rem)*1.7778))]'}`
+            : 'contents'}>
           <VideoPlayer
             reviewLayout={tftReviewLayout ? (videoExpanded ? 'expanded' : 'compact') : undefined}
             src={videoSrc}
@@ -601,11 +614,13 @@ export function ClipDetailPage({
 
           <EventTimeline
             compact={tftReviewLayout}
+            seekDisabled={mediaClip.fileMissing}
             compactActions={tftReviewLayout && (
-              <nav aria-label={t('tftAugment.title')} className="flex items-center gap-1">
+              <nav aria-label={t('tftAugment.title')} className="flex flex-wrap items-center gap-1">
                 <button type="button" onClick={() => jumpTo(reviewSectionRef.current)}
                   className={`${tftReviewNavClass} text-[#A6B0F2]`}>
-                  <ArrowDown className="size-3" aria-hidden="true" />
+                  <ArrowDown className="size-3 @[58rem]/clip-body:hidden" aria-hidden="true" />
+                  <ArrowRight className="hidden size-3 @[58rem]/clip-body:block" aria-hidden="true" />
                   {t('tftAugment.title')}
                 </button>
                 <button type="button" onClick={() => jumpTo(clipInspectorRef.current)} className={tftReviewNavClass}>
@@ -628,8 +643,10 @@ export function ClipDetailPage({
             events={timelineEvents}
             chapters={session ? undefined : chapters}
             matchTimeline={visibleMatchTimeline}
-            hasMatchTimeline={!session && Boolean(matchTimeline)}
-            matchTime={session?.matchTime ?? (activeSlice ? gameTimeAt(activeSlice, currentTime) : undefined)}
+            hasMatchTimeline={!tftReviewLayout && !session && Boolean(matchTimeline)}
+            matchTime={session?.matchTime ?? (activeSlice ? gameTimeAt(activeSlice, currentTime)
+              : tftReviewLayout && matchTimeline?.sourceSlices.length === 1
+                ? gameTimeAt(matchTimeline.sourceSlices[0], currentTime) : undefined)}
             activeSegment={session?.activeSegment ?? matchSegment}
             timelineLabel={session ? (matchIndex < 0 ? t('session.gameTime') : t('session.matchTime', { n: matchIndex + 1 })) : undefined}
             timelineControls={session && session.matches.length > 0 && (
@@ -669,11 +686,15 @@ export function ClipDetailPage({
             )}
           </div>}
         </div>
+        </div>
 
+        <div data-testid={tftReviewLayout ? 'tft-review-sidebar' : undefined} className={tftReviewLayout
+          ? 'min-w-0 @[58rem]/clip-body:min-h-0 @[58rem]/clip-body:overflow-x-hidden @[58rem]/clip-body:overflow-y-auto @[58rem]/clip-body:overscroll-contain @[58rem]/clip-body:border-l @[58rem]/clip-body:border-white/[0.09] @[58rem]/clip-body:bg-[#0B0E17]/45'
+          : 'contents'}>
         {tftReviewLayout && (
           <section ref={reviewSectionRef} tabIndex={-1} aria-label={t('tftAugment.title')}
             data-testid="tft-review-workspace"
-            className="min-w-0 scroll-mt-2 outline-none px-2.5 sm:px-3.5 pb-6">
+            className="min-w-0 scroll-mt-2 outline-none px-2.5 sm:px-3.5 pb-5">
             <Suspense fallback={<p role="status" className="text-xs text-[#9B9C9E]">{t('clip.tftLoadingReview')}</p>}>
               <TftAugmentReviewPanel
                 clipId={clip.id}
@@ -691,7 +712,7 @@ export function ClipDetailPage({
         <aside ref={clipInspectorRef} tabIndex={tftReviewLayout ? -1 : undefined}
           data-testid="clip-inspector"
           className={tftReviewLayout
-            ? 'min-w-0 shrink-0 scroll-mt-4 grid grid-cols-1 sm:grid-cols-2 items-start gap-5 border-t border-white/[0.09] bg-[#0B0E17]/58 p-4 sm:px-5 outline-none'
+            ? 'min-w-0 shrink-0 scroll-mt-4 grid grid-cols-1 sm:grid-cols-2 @[58rem]/clip-body:grid-cols-1 items-start gap-5 border-t border-white/[0.09] bg-[#0B0E17]/58 p-4 sm:px-5 outline-none'
             : 'w-[316px] shrink-0 border-l border-white/[0.09] bg-[#0B0E17]/58 backdrop-blur-xl p-4 overflow-y-auto space-y-5'}>
           {/* Export */}
           <div className="space-y-2">
@@ -854,8 +875,8 @@ export function ClipDetailPage({
           )}
 
 
-          {/* Events Jump List */}
-          <div className="border-t border-white/[0.08] pt-4 space-y-2">
+          {/* TFT has its own horizontal event lane; avoid a duplicate global list. */}
+          {!tftReviewLayout && <div className="border-t border-white/[0.08] pt-4 space-y-2">
             <div className="flex items-center justify-between">
               <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">{t('clip.timelineEvents')}</h4>
               <span className="text-[11px] font-mono-stats text-[#9B9C9E]">{timelineEvents.length}</span>
@@ -891,8 +912,10 @@ export function ClipDetailPage({
                 })}
               </div>
             )}
-          </div>
+          </div>}
         </aside>
+        </div>
+        </div>
       </div>
 
 

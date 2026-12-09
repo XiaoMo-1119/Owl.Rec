@@ -187,13 +187,26 @@ public sealed record TftCompProviderReview(string Provider, string Status, TftDe
 public sealed record TftShopEqualTierReference(
     double ExpectedCopies, int SameTierSlots, int OrdinaryChampionCount, string CatalogVersion);
 
+public sealed record TftTwoStarRerollReview(
+    double FirstObservedAtSeconds, double StartOffsetSeconds, string? Stage,
+    int ConfirmedRerolls, int ConfirmedPaidRerolls, int ConfirmedFreeRerolls, int UnknownPriceRerolls,
+    int UnmatchedInputRerolls, int ConfirmedPaidGold, int SampledRerolls, int SampledSlots,
+    int? OfferedCopies, TftShopEqualTierReference? EqualTierReference = null);
+
 public sealed record TftShopLuckTarget(
     string ChampionId, string Name, IReadOnlyDictionary<string, string> Names, int Cost,
-    int? OfferedCopies, int? AcquiredCopies, double? ExpectedCopies, TftShopEqualTierReference? EqualTierReference = null);
+    int? OfferedCopies, int? AcquiredCopies, double? ExpectedCopies, TftShopEqualTierReference? EqualTierReference = null)
+{
+    public TftTwoStarRerollReview? TwoStarReroll { get; init; }
+}
 
 public sealed record TftShopLuckReview(
     int ConfirmedRerolls, int? ConfirmedFreeRerolls, int SampledRerolls, int SampledSlots,
-    string BaselineStatus, string? BaselinePatch, IReadOnlyList<TftShopLuckTarget> Targets);
+    string BaselineStatus, string? BaselinePatch, IReadOnlyList<TftShopLuckTarget> Targets)
+{
+    public IReadOnlyList<string>? PlayedChampionIds { get; init; }
+    public int? TwoStarAnalysisVersion { get; init; }
+}
 
 public sealed record TftAugmentReview
 {

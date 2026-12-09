@@ -44,7 +44,7 @@ public sealed class EventCoalescer(Func<DateTimeOffset, IDisposable>? pinFrom = 
                 gameEvent.Label,
                 0,
                 now,
-                gameEvent.GameTimeSeconds);
+                gameEvent.GameTimeSeconds) { TftOwnedUpgrade = gameEvent.TftOwnedUpgrade };
 
             if (_pending is not null && !string.Equals(_pending.GameId, gameEvent.GameId, StringComparison.OrdinalIgnoreCase))
             {

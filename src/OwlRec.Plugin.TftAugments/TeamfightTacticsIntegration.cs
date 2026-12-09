@@ -241,7 +241,7 @@ public sealed class TftEventParser
         var lvl = LevelUpLog.Match(line);
         if (lvl.Success)
             return new DetectedGameEvent(Id, TimelineEventType.Assist, $"升級 (Lv.{lvl.Groups[1].Value})", timestampUtc);
-        if (ParseOwnedStarUpgrade(RiotLogPrefix.Replace(line, string.Empty), timestampUtc) is { } upgrade) return upgrade;
+        if (ParseOwnedStarUpgrade(RiotLogPrefix.Replace(line, string.Empty), timestampUtc, "ownedLog") is { } upgrade) return upgrade;
         if (RoundLoss.IsMatch(line))
             return new DetectedGameEvent(Id, TimelineEventType.Death, "回合失利", timestampUtc);
         if (RoundWin.IsMatch(line))
@@ -285,7 +285,8 @@ public sealed class TftEventParser
             RegionStage => ParseStageRegion(text, timestampUtc, elapsedSeconds),
             RegionLevelHud => ParseLevelRegion(text, timestampUtc),
             RegionCenterBanner => isUnchanged ? [] : ParseBannerRegion(text, timestampUtc, requireMatchResultContext),
-            RegionRightFeed or RegionChatFeed => isUnchanged ? [] : ParseFeedRegion(text, timestampUtc),
+            RegionRightFeed => isUnchanged ? [] : ParseFeedRegion(text, timestampUtc, trustedUpgradeSource: true),
+            RegionChatFeed => isUnchanged ? [] : ParseFeedRegion(text, timestampUtc),
             RegionScoreboard => ParseScoreboardRegion(text, timestampUtc, elapsedSeconds),
             _ => isUnchanged ? [] : ParseHudText(text, timestampUtc)
         };
@@ -641,7 +642,8 @@ public sealed class TftEventParser
         return events;
     }
 
-    private IReadOnlyList<DetectedGameEvent> ParseFeedRegion(string text, DateTimeOffset timestampUtc)
+    private IReadOnlyList<DetectedGameEvent> ParseFeedRegion(string text, DateTimeOffset timestampUtc,
+        bool trustedUpgradeSource = false)
     {
         var events = new List<DetectedGameEvent>();
 
@@ -657,7 +659,7 @@ public sealed class TftEventParser
 
         foreach (var line in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            if (ParseOwnedStarUpgrade(line, timestampUtc) is { } upgrade) events.Add(upgrade);
+            if (ParseOwnedStarUpgrade(line, timestampUtc, trustedUpgradeSource ? "ownedHudFeed" : null) is { } upgrade) events.Add(upgrade);
         }
 
         return events;
@@ -694,7 +696,7 @@ public sealed class TftEventParser
         return tagIndex < 0 ? name.Trim() : $"{name[..tagIndex].Trim()}#{name[(tagIndex + 1)..].Trim()}";
     }
 
-    private DetectedGameEvent? ParseOwnedStarUpgrade(string line, DateTimeOffset timestampUtc)
+    private DetectedGameEvent? ParseOwnedStarUpgrade(string line, DateTimeOffset timestampUtc, string? source)
     {
         if (_upgradeRiotId is null && _upgradeDisplayName is null) return null;
 
@@ -724,13 +726,20 @@ public sealed class TftEventParser
         if (ThreeStar.IsMatch(target))
         {
             return AllowHudEvent($"3star:{unit}", timestampUtc, 10)
-                ? new DetectedGameEvent(Id, TimelineEventType.Multikill, $"三星升級{unitSuffix}", timestampUtc)
+                ? Emit(3, $"三星升級{unitSuffix}")
                 : null;
         }
 
         return TwoStar.IsMatch(target) && AllowHudEvent($"2star:{unit}", timestampUtc, 8)
-            ? new DetectedGameEvent(Id, TimelineEventType.Multikill, $"二星升級{unitSuffix}", timestampUtc)
+            ? Emit(2, $"二星升級{unitSuffix}")
             : null;
+
+        DetectedGameEvent Emit(int stars, string label)
+        {
+            var ev = new DetectedGameEvent(Id, TimelineEventType.Multikill, label, timestampUtc);
+            if (unitSuffix.Length > 0 && source is not null) TftOwnedUpgradeInterop.Write(ev, cleanUnit, stars, source);
+            return ev;
+        }
     }
 
     private bool AllowHudEvent(string key, DateTimeOffset now, double cooldownSeconds)
