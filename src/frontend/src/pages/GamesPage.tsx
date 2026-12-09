@@ -754,7 +754,8 @@ export function GamesPage({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+              <div className="max-w-full min-w-0 overflow-x-auto p-0.5 -m-0.5" data-testid="recording-mode-scroll">
+              <div className="grid min-w-[40rem] grid-cols-5 gap-2" data-testid="recording-mode-row">
                 {modeOptions.map((opt) => {
                   const hasMatchBoundaries = hasRichEvents || gid === 'darktide';
                   const tftFullGameUnsupported = gid === 'tft' && opt.value === 'FullGame';
@@ -801,7 +802,7 @@ export function GamesPage({
                                 : 'text-[#686B6E] group-hover:text-[#CDCECF]'
                             }`}
                           />
-                          <span className="text-xs font-semibold truncate">{opt.label}</span>
+                          <span className="min-w-0 break-words text-xs font-semibold">{opt.label}</span>
                         </span>
                         {active && <span className={`size-2 rounded-full shrink-0 ${visual.activeDot}`} />}
                       </div>
@@ -820,6 +821,7 @@ export function GamesPage({
                     </button>
                   );
                 })}
+              </div>
               </div>
 
               {hasRichEvents && profile.recordingMode !== 'Disabled' && (
