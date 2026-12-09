@@ -9,12 +9,11 @@ import {
   Database,
   Scissors,
   Info,
-  Lock,
-  ScanSearch,
+  Puzzle,
 } from 'lucide-react';
 import { formatBytes } from '../api/bridge';
 import { useI18n } from '../i18n';
-import type { AppSettings, RecorderStatusSnapshot, TftPluginStatus, UpdateCheckResult } from '../types/models';
+import type { AppSettings, RecorderStatusSnapshot, UpdateCheckResult } from '../types/models';
 
 export type NavTab =
   | 'library'
@@ -37,7 +36,6 @@ interface SidebarProps {
   status: RecorderStatusSnapshot;
   settings: AppSettings;
   usedStorageBytes: number;
-  tftPluginStatus: TftPluginStatus;
 }
 
 export function Sidebar({
@@ -50,7 +48,6 @@ export function Sidebar({
   status,
   settings,
   usedStorageBytes,
-  tftPluginStatus,
 }: SidebarProps) {
   const { t } = useI18n();
   const maxBytes = settings.maxStorageGb * 1024 * 1024 * 1024;
@@ -149,6 +146,28 @@ export function Sidebar({
 
           {collapsed && <div className="h-px mx-2 bg-white/[0.08]" />}
 
+          {/* Add-on Navigation */}
+          <div className="space-y-1" aria-label={t('nav.section.addons')} role="group">
+            {!collapsed && (
+              <p className="px-2.5 text-[10px] font-bold uppercase tracking-[0.08em] text-[#686B6E]">
+                {t('nav.section.addons')}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => onSelectTab('settings-tft')}
+              aria-current={activeTab === 'settings-tft' ? 'page' : undefined}
+              aria-label={t('nav.plugins')}
+              title={collapsed ? t('nav.plugins') : undefined}
+              className={navBtnClass(activeTab === 'settings-tft')}
+            >
+              <Puzzle aria-hidden="true" className={`w-4 h-4 shrink-0 ${activeTab === 'settings-tft' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`} />
+              {!collapsed && <span className="truncate">{t('nav.plugins')}</span>}
+            </button>
+          </div>
+
+          {collapsed && <div className="h-px mx-2 bg-white/[0.08]" />}
+
           {/* SETTING Navigation */}
           <div className="space-y-1">
             {!collapsed && (
@@ -225,19 +244,6 @@ export function Sidebar({
                 className={`w-4 h-4 shrink-0 ${activeTab === 'settings-about' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`}
               />
               {!collapsed && <span className="truncate">{t('nav.about')}</span>}
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectTab('settings-tft')}
-              aria-current={activeTab === 'settings-tft' ? 'page' : undefined}
-              aria-label={t('nav.tft')}
-              title={tftPluginStatus === 'updateRequired' ? t('settings.tft.updateRequired') : tftPluginStatus === 'missing' ? t('settings.tft.installRequired') : collapsed ? t('nav.tft') : undefined}
-              className={navBtnClass(activeTab === 'settings-tft') + (tftPluginStatus !== 'ready' ? ' opacity-65 hover:opacity-100 focus-visible:opacity-100' : '')}
-            >
-              {tftPluginStatus === 'ready'
-                ? <ScanSearch aria-hidden="true" className={`w-4 h-4 shrink-0 ${activeTab === 'settings-tft' ? 'text-[#A6B0F2]' : 'text-[#686B6E]'}`} />
-                : <Lock aria-hidden="true" className="w-4 h-4 shrink-0 text-[#9B9C9E]" />}
-              {!collapsed && <span className="truncate">{t('nav.tft')}</span>}
             </button>
           </div>
         </div>

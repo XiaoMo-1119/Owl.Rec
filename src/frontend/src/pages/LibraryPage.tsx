@@ -269,12 +269,13 @@ function MatchRow({
             <GameIcon gameId={clip.gameId} size={13} />
             <span className="truncate" title={clip.gameName}>{clip.gameName}</span>
           </div>
-          <div className="match-recording grid min-w-0 items-center gap-1.5 text-[10px] leading-[14px]">
-            <span title={typeText} className={'match-type w-fit max-w-full truncate rounded bg-white/[0.06] px-1.5 font-semibold ' + typeTextColor[clip.clipType]}>
+          <div className="match-recording flex min-w-0 items-center gap-1.5 text-[10px] leading-[14px]">
+            <span title={typeText} className={'match-type min-w-0 truncate rounded bg-white/[0.06] px-1.5 font-semibold ' + typeTextColor[clip.clipType]}>
               {typeText}
             </span>
+            <span aria-hidden="true" className="shrink-0 text-[#9B9C9E]">·</span>
             <time dateTime={clip.createdAtUtc} title={relTime} data-testid={isTft ? 'tft-library-recorded-time' : undefined}
-              className="match-time min-w-0 truncate text-[#9B9C9E] font-mono-stats">
+              className="match-time shrink-0 whitespace-nowrap text-[#9B9C9E] font-mono-stats">
               {relTime}
             </time>
           </div>

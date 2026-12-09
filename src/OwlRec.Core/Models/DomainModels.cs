@@ -456,7 +456,10 @@ public sealed class AudioSettings
 public sealed class AppSettings
 {
     public static string GetDefaultOutputDirectory() =>
-        Path.Combine(InstallationLayout.InstallRoot, "Videos");
+        GetDefaultOutputDirectory(AppContext.BaseDirectory);
+
+    internal static string GetDefaultOutputDirectory(string programDirectory) =>
+        Path.Combine(InstallationLayout.ResolveInstallRoot(programDirectory), "Videos");
 
     public static string DetectDefaultLanguage(CultureInfo? culture = null)
     {
