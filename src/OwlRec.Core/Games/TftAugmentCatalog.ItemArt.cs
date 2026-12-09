@@ -19,7 +19,11 @@ internal sealed partial class TftAugmentCatalog
         AllowAutoRedirect = false,
         UseCookies = false,
         AutomaticDecompression = DecompressionMethods.All
-    }) { Timeout = TimeSpan.FromSeconds(5) };
+    }) { Timeout = Timeout.InfiniteTimeSpan };
+
+    // A cold connection to Riot can take more than five seconds to deliver a
+    // perfectly valid PNG. The per-attempt deadline is still enforced below.
+    private static readonly TimeSpan ItemArtRequestTimeout = TimeSpan.FromSeconds(12);
 
     private readonly SemaphoreSlim _itemArtWarmGate = new(1, 1);
     private readonly object _itemArtIndexGate = new();
@@ -120,7 +124,7 @@ internal sealed partial class TftAugmentCatalog
     // This is called off the UI/HTTP path. Only public CDN asset paths are requested:
     // no clips, identifiers for a player or match, cookies, or upload.
     internal async Task<bool> WarmBoardItemArtAsync(IEnumerable<string> itemIds, Func<bool> isIdle, CancellationToken ct,
-        HttpClient? testingHttp = null)
+        HttpClient? testingHttp = null, Action<string>? onCommitted = null, bool requestedByReview = false)
     {
         if (!MayUseUserCache || !IsExplicitlyInstalled || !isIdle()) return false;
         var ids = itemIds.Where(IsItemArtId).Distinct(StringComparer.Ordinal).Take(64).ToArray();
@@ -134,13 +138,13 @@ internal sealed partial class TftAugmentCatalog
                 if (IsLinked(folder.FullName)) return false;
 
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            budget.CancelAfter(TimeSpan.FromSeconds(28));
+            budget.CancelAfter(TimeSpan.FromSeconds(requestedByReview ? 75 : 40));
             var token = budget.Token;
             var http = testingHttp ?? BoardItemHttp;
             var known = ReadLocalBoardItemArtIndex();
             if (known.Count == 0)
             {
-                var data = await DownloadLimitedAsync(http, "data/en_US/" + ItemIndexFile, MaxItemIndexBytes, token);
+                var data = await DownloadLimitedAsync(http, "data/en_US/" + ItemIndexFile, MaxItemIndexBytes, token, ItemArtRequestTimeout, retryTransient: true);
                 if (data is null || (known = ParseBoardItemArtIndex(data)).Count == 0 || !CanWarm()) return false;
                 Directory.CreateDirectory(ItemArtDir);
                 await WriteBytesAtomicAsync(ItemArtIndexPath, data, token);
@@ -153,11 +157,14 @@ internal sealed partial class TftAugmentCatalog
                 {
                     if (!CanWarm() || await CachedBoardItemAsync(id, 19, cancellation) is not null) return;
                     var file = id + ".png";
-                    var data = await DownloadLimitedAsync(http, "img/tft-item/" + file, MaxItemPngBytes, cancellation);
+                    var data = await DownloadLimitedAsync(http, "img/tft-item/" + file, MaxItemPngBytes, cancellation, ItemArtRequestTimeout, retryTransient: true);
                     if (IsVerifiedItemIcon(data) && CanWarm())
                     {
                         await WriteBytesAtomicAsync(Path.Combine(ItemArtDir, file), data!, cancellation);
                         Interlocked.Increment(ref written);
+                        // The cache file is visible before readiness; unrelated
+                        // thumbnails can stay idle even while more icons download.
+                        onCommitted?.Invoke(id);
                     }
                 });
         }
@@ -169,25 +176,39 @@ internal sealed partial class TftAugmentCatalog
         bool CanWarm() => IsExplicitlyInstalled && isIdle() && !IsLinked(ItemArtDir) && !IsLinked(UserCacheRoot);
     }
 
-    private static async Task<byte[]?> DownloadLimitedAsync(HttpClient http, string relative, int max, CancellationToken ct)
+    private static async Task<byte[]?> DownloadLimitedAsync(HttpClient http, string relative, int max, CancellationToken ct,
+        TimeSpan? deadline = null, bool retryTransient = false)
     {
-        try
+        for (var attempt = 0; ; attempt++)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(5));
-            using var response = await http.GetAsync(ItemArtRoot + "/" + relative, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength > max) return null;
-            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
-            using var buffer = new MemoryStream();
-            var chunk = new byte[8192];
-            for (int n; (n = await stream.ReadAsync(chunk, timeout.Token)) != 0;)
+            timeout.CancelAfter(deadline ?? TimeSpan.FromSeconds(5));
+            try
             {
-                if (buffer.Length + n > max) return null;
-                buffer.Write(chunk, 0, n);
+                using var response = await http.GetAsync(ItemArtRoot + "/" + relative, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                if (response.StatusCode == HttpStatusCode.OK)
+                {
+                    if (response.Content.Headers.ContentLength > max) return null;
+                    await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+                    using var buffer = new MemoryStream();
+                    var chunk = new byte[8192];
+                    for (int n; (n = await stream.ReadAsync(chunk, timeout.Token)) != 0;)
+                    {
+                        if (buffer.Length + n > max) return null;
+                        buffer.Write(chunk, 0, n);
+                    }
+                    return buffer.ToArray();
+                }
+
+                // A missing path, rate-limited CDN, redirect, or invalid body
+                // isn't a reason to repeatedly request the same asset.
+                if (response.StatusCode is not (HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway or
+                    HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)) return null;
             }
-            return buffer.ToArray();
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is HttpRequestException or IOException) { }
+            if (!retryTransient || attempt > 0) return null;
+            await Task.Delay(250, ct);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
-        catch (Exception ex) when (ex is HttpRequestException or IOException) { return null; }
     }
 }

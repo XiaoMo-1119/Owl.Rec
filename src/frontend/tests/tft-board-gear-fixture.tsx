@@ -10,8 +10,13 @@ const champions = ['DA_Malzahar19', 'DA_Viego19', 'DA_Leona19', 'DA_19_Ahri', 'D
 const items = ['DA_Artifact_VoidGauntlet', 'DA_BlueBuff', 'DA_Component_GiantsBelt', 'DA_EdgeOfNight', 'DA_GargoyleStoneplate',
   'DA_HextechGunblade', 'DA_JeweledGauntlet', 'DA_Morellonomicon', 'DA_SteraksGage', 'DA_VoidStaff'];
 // Public assets assigned synthetically. There are no player, match, or recording identifiers.
-const units: TftBoardUnit[] = champions.map((championId, i) => ({ championId, stars: i % 3 + 1, itemIds: items.slice(i * 2, i * 2 + 2) }));
 const params = new URLSearchParams(window.location.search);
+const slowCase = params.get('scenario') === 'slow';
+const slowItems = ['DA_ArchangelsStaff', 'DA_SpearOfShojin', 'DA_SteadfastHeart', 'DA_Crownguard',
+  'DA_GargoyleStoneplate_Radiant', 'DA_ThiefsGloves', 'DA_Quicksilver', 'DA_ProtectorsVow', 'DA_SpiritVisage'];
+const equipped = slowCase ? [...items.slice(5), ...slowItems] : items;
+const slots = slowCase ? 3 : 2;
+const units: TftBoardUnit[] = champions.map((championId, i) => ({ championId, stars: i % 3 + 1, itemIds: equipped.slice(i * slots, i * slots + slots) }));
 const library = params.get('view') === 'library';
 const setNumber = params.get('set') === 'archive' ? 18 : params.get('set') === 'missing' ? undefined : 19;
 let fromHost: ((event: { data: unknown }) => void) | undefined;

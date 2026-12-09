@@ -103,8 +103,8 @@ function TftItemIcon({ item, source, artRevision }: { item: string; source: stri
   </span>;
 }
 
-function TftBoardItems({ items, setNumber, mediaServerBaseUrl, artRevision }: {
-  items: TftBoardUnit['itemIds']; setNumber?: number | null; mediaServerBaseUrl: string; artRevision: number;
+function TftBoardItems({ items, setNumber, mediaServerBaseUrl, artRevision, readyItems }: {
+  items: TftBoardUnit['itemIds']; setNumber?: number | null; mediaServerBaseUrl: string; artRevision: number; readyItems: ReadonlySet<string>;
 }) {
   const { t } = useI18n();
   if (!items?.length) {
@@ -116,7 +116,7 @@ function TftBoardItems({ items, setNumber, mediaServerBaseUrl, artRevision }: {
 
   return <ul aria-label={t('library.tftFinalBoardItems')} className="flex min-h-[18px] w-full flex-wrap justify-center gap-0.5">
     {items.map((item, i) => <li key={`${item}:${i}`}>
-      <TftItemIcon item={item} source={cachedTftBoardItemIcon(mediaServerBaseUrl, item, setNumber)} artRevision={artRevision} />
+      <TftItemIcon item={item} source={cachedTftBoardItemIcon(mediaServerBaseUrl, item, setNumber)} artRevision={artRevision + (readyItems.has(item) ? 1 : 0)} />
     </li>)}
   </ul>;
 }
@@ -124,6 +124,7 @@ function TftBoardItems({ items, setNumber, mediaServerBaseUrl, artRevision }: {
 export function TftBoardGrid({ units, setNumber, mediaServerBaseUrl, openedClipId }: TftBoardProps & { openedClipId?: string }) {
   const { t, language } = useI18n();
   const [artRevision, setArtRevision] = useState(0);
+  const [readyItems, setReadyItems] = useState<ReadonlySet<string>>(() => new Set());
   const hasSet19Equipment = units.some(unit => unit.itemIds?.length && tftBoardEquipmentSet(unit.championId, setNumber) === 19);
   const hasSet19Portraits = units.some(unit => cachedTftBoardPortrait(mediaServerBaseUrl, unit.championId, setNumber));
   useEffect(() => {
@@ -134,12 +135,22 @@ export function TftBoardGrid({ units, setNumber, mediaServerBaseUrl, openedClipI
   }, [openedClipId, hasSet19Portraits, hasSet19Equipment]);
   useEffect(() => {
     if (!hasSet19Equipment || !mediaServerBaseUrl) return;
-    // The existing Helper warms verified art once per batch, not on image requests.
-    // Missing icons can retry when notified; already-loaded images keep their DOM keys.
-    return bridge.on<{ championIds?: unknown }>('tft-augments:itemArtUpdated', event => {
-      if (!Array.isArray(event?.championIds)) setArtRevision(revision => revision + 1);
+    // Only the just-verified item retries; all other missing icons and all
+    // loaded images stay untouched. Older hosts emit an empty batch notice.
+    const boardItems = new Set(units.flatMap(unit => unit.itemIds ?? []));
+    return bridge.on<{ championIds?: unknown; itemIds?: unknown }>('tft-augments:itemArtUpdated', event => {
+      if (Array.isArray(event?.championIds)) return;
+      const ids = event?.itemIds;
+      if (ids === undefined) {
+        setArtRevision(revision => revision + 1);
+        return;
+      }
+      if (!Array.isArray(ids) || ids.length > 64 ||
+        !ids.every(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(id))) return;
+      const ready = ids.filter(id => boardItems.has(id));
+      if (ready.length > 0) setReadyItems(prev => ready.every(id => prev.has(id)) ? prev : new Set([...prev, ...ready]));
     });
-  }, [hasSet19Equipment, mediaServerBaseUrl]);
+  }, [hasSet19Equipment, mediaServerBaseUrl, units]);
   return <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(5rem,100%),1fr))] gap-1.5" data-testid="tft-board-grid">
     {units.map((unit, index) => {
       const name = tftBoardUnitName(unit.championId, setNumber, language);
@@ -151,7 +162,7 @@ export function TftBoardGrid({ units, setNumber, mediaServerBaseUrl, openedClipI
         <TftPortrait name={name} championId={unit.championId} source={cachedTftBoardPortrait(mediaServerBaseUrl, unit.championId, setNumber)} />
         <span className="w-full break-words text-[11px] font-semibold leading-tight text-[#E8E8E8]" title={name}>{name}</span>
         <TftBoardItems items={unit.itemIds} setNumber={tftBoardEquipmentSet(unit.championId, setNumber)}
-          mediaServerBaseUrl={mediaServerBaseUrl} artRevision={artRevision} />
+          mediaServerBaseUrl={mediaServerBaseUrl} artRevision={artRevision} readyItems={readyItems} />
       </li>;
     })}
   </ul>;
