@@ -74,9 +74,13 @@ public sealed class GitHubUpdateService
 
     public static bool IsInstalledViaSetup(string? baseDir = null)
     {
-        var dir = baseDir ?? AppContext.BaseDirectory;
+        var dir = baseDir ?? InstallationLayout.InstallRoot;
         return File.Exists(Path.Combine(dir, "unins000.exe"));
     }
+
+    internal static bool ShouldUseLayoutInstaller(string programDirectory, bool isSetupInstall, bool hasSetupAsset) =>
+        isSetupInstall && hasSetupAsset && !InstallationLayout.IsProgramSubfolder(programDirectory) &&
+        File.Exists(Path.Combine(programDirectory, InstallationLayout.InventoryFileName));
 
     public static bool IsAllowedUpdateHost(Uri? uri)
     {
@@ -334,7 +338,11 @@ public sealed class GitHubUpdateService
             var setupBytes = setupExeAsset?.SizeBytes ?? 0;
 
             var isSelfContained = IsSelfContainedInstall();
-            if (hasUpdate && isSelfContained)
+            // A bridge build may have reached a flat installation through an old
+            // client. Migrate that installation with Setup the next time it updates.
+            var needsLayoutSetup = ShouldUseLayoutInstaller(
+                AppContext.BaseDirectory, IsInstalledViaSetup(), setupExeAsset is not null);
+            if (hasUpdate && isSelfContained && !needsLayoutSetup)
             {
                 // Prefer per-file delta (~1-3 MB) first; fall back to -patch.zip (~9-10 MB).
                 // On Program Files installs without direct write access, ApplyStagedUpdateAndRestart
@@ -409,7 +417,7 @@ public sealed class GitHubUpdateService
                 ? assets
                 : assets.Where(a => !(a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
                                       a.Name.Contains("patch", StringComparison.OrdinalIgnoreCase))).ToList();
-            var best = SelectBestWindowsAsset(fallbackAssets, IsInstalledViaSetup());
+            var best = needsLayoutSetup ? setupExeAsset : SelectBestWindowsAsset(fallbackAssets, IsInstalledViaSetup());
             var isInstaller = best?.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ?? false;
             var isPatch = best is not null &&
                           best.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
@@ -822,7 +830,7 @@ public sealed class GitHubUpdateService
             Process.Start(new ProcessStartInfo
             {
                 FileName = downloadedPath,
-                Arguments = "/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS",
+                Arguments = "/SILENT /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS",
                 UseShellExecute = true
             });
             return;
@@ -933,6 +941,7 @@ public sealed class GitHubUpdateService
         script.AppendLine("function Assert-NoReparseChain([string]$rootDir, [string]$targetPath) {");
         script.AppendLine("    $rel = $targetPath.Substring($rootDir.Length).TrimStart('\\', '/')");
         script.AppendLine("    $cur = $rootDir");
+        script.AppendLine("    if (((Get-Item -LiteralPath $cur -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Linked update root' }");
         script.AppendLine("    foreach ($seg in ($rel -split '[\\\\/]')) {");
         script.AppendLine("        if ([string]::IsNullOrEmpty($seg)) { continue }");
         script.AppendLine("        $cur = Join-Path $cur $seg");
@@ -942,6 +951,37 @@ public sealed class GitHubUpdateService
         script.AppendLine("        }");
         script.AppendLine("    }");
         script.AppendLine("}");
+        script.AppendLine("""
+        function Get-UpdateHash([string]$path) {
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try {
+                $stream = [IO.File]::OpenRead($path)
+                try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+                finally { $stream.Dispose() }
+            } finally { $sha.Dispose() }
+        }
+        function Get-ManagedDlls([string]$root) {
+            $file = Join-Path $root 'owlrec-managed-dlls.txt'
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return }
+            Assert-NoReparseChain $root $file
+            if ((Get-Item -LiteralPath $file).Length -gt 262144) { return }
+            $map = @{}
+            foreach ($line in Get-Content -LiteralPath $file) {
+                if ($line -notmatch '^(?<hash>[a-f0-9]{64}) (?<name>[\w-][\w.-]*(?:/[\w-][\w.-]*)*\.dll)$') { return }
+                $name = $Matches.name
+                if ($name -match '\.\.|[.](/|$)|^(Videos|Plugins|tools|Config|wwwroot)/' -or $map.ContainsKey($name)) { return }
+                $map.Add($name, $Matches.hash)
+            }
+            if ($map.ContainsKey('OwlRec.dll') -and $map.ContainsKey('OwlRec.Core.dll')) { return $map }
+        }
+        $oldDlls = $null
+        $newDlls = $null
+        if ([IO.Path]::GetFileName($dstRoot) -ieq 'app' -and
+            (Test-Path -LiteralPath (Join-Path $dstRoot 'owlrec-install-layout.v1') -PathType Leaf)) {
+            $newDlls = Get-ManagedDlls $srcRoot
+            if ($null -ne $newDlls) { $oldDlls = Get-ManagedDlls $dstRoot }
+        }
+        """);
         script.AppendLine("$backedUp = New-Object System.Collections.Generic.List[object]");
         script.AppendLine("New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null");
         script.AppendLine("try {");
@@ -956,8 +996,8 @@ public sealed class GitHubUpdateService
         script.AppendLine("        if (-not (Test-Path -LiteralPath $dstParent)) { New-Item -ItemType Directory -Force -Path $dstParent | Out-Null }");
         script.AppendLine("        $needCopy = $true");
         script.AppendLine("        if (Test-Path -LiteralPath $dstFile) {");
-        script.AppendLine("            $h1 = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash");
-        script.AppendLine("            $h2 = (Get-FileHash -LiteralPath $dstFile -Algorithm SHA256).Hash");
+        script.AppendLine("            $h1 = Get-UpdateHash $f.FullName");
+        script.AppendLine("            $h2 = Get-UpdateHash $dstFile");
         script.AppendLine("            if ($h1 -eq $h2) { $needCopy = $false }");
         script.AppendLine("        }");
         script.AppendLine("        if ($needCopy) {");
@@ -972,6 +1012,22 @@ public sealed class GitHubUpdateService
         script.AppendLine("            Copy-Item -LiteralPath $f.FullName -Destination $dstFile -Force");
         script.AppendLine("        }");
         script.AppendLine("    }");
+        script.AppendLine("""
+            if ($null -ne $oldDlls -and $null -ne $newDlls) {
+                foreach ($name in $oldDlls.Keys) {
+                    if ($newDlls.ContainsKey($name)) { continue }
+                    $stale = Join-Path $dstRoot $name
+                    if (-not (Test-Path -LiteralPath $stale -PathType Leaf)) { continue }
+                    try { Assert-NoReparseChain $dstRoot $stale } catch { continue }
+                    try { $actual = Get-UpdateHash $stale } catch { continue }
+                    if ($actual -ne $oldDlls[$name]) { continue }
+                    $bak = Join-Path $backupRoot $name
+                    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $bak) | Out-Null
+                    Move-Item -LiteralPath $stale -Destination $bak
+                    [void]$backedUp.Add([pscustomobject]@{ Dst = $stale; Bak = $bak; Existed = $true })
+                }
+            }
+        """);
         if (isPerFileDelta)
         {
             // Prune only stale Vite hashed wwwroot files AFTER copy, backing them up & verifying no reparse chain
@@ -1054,6 +1110,7 @@ public sealed class GitHubUpdateService
         script.AppendLine("    Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue");
         script.AppendLine("}");
         script.AppendLine("catch {");
+        script.AppendLine("    Write-Warning (\"Owl.Rec update failed; restoring files: \" + $_.Exception.Message)");
         script.AppendLine("    $restoreFailed = $false");
         script.AppendLine("    for ($idx = $backedUp.Count - 1; $idx -ge 0; $idx--) {");
         script.AppendLine("        $entry = $backedUp[$idx]");

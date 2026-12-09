@@ -51,6 +51,9 @@ jobs:
       - name: Verify all release channels came from one build
         shell: pwsh
         run: |
+          $inno = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (!$inno) { $inno = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6/ISCC.exe' }
+          ./scripts/test-organized-install.ps1 -InnoCompiler $inno
           ./scripts/test-tft-ui-package.ps1
           ./scripts/verify-release-payload.ps1 -Tag $env:GITHUB_REF_NAME
 

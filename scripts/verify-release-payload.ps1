@@ -28,19 +28,51 @@ foreach ($entry in $delta.files) {
     Assert-Bytes $entry.path $file.Length (Get-FileHash -LiteralPath $file.FullName).Hash $entry
     $files.Add($entry.path, $entry)
 }
-$required = @("OwlRec.dll", "OwlRec.Core.dll", "OwlRec.exe", "wwwroot/index.html", "tft-helper.sha256")
+$required = @("OwlRec.dll", "OwlRec.Core.dll", "OwlRec.exe", "wwwroot/index.html", "tft-helper.sha256", "owlrec-managed-dlls.txt")
 
 foreach ($path in $required) {
     if (-not $files.ContainsKey($path)) { throw "Delta payload missing $path." }
 }
 
+$setupRoot = Join-Path $DistDirectory 'Owl.Rec'
+$installedApp = Join-Path $setupRoot 'app'
+$layoutMarker = 'owlrec-install-layout.v1'
+if (-not (Test-Path -LiteralPath (Join-Path $installedApp $layoutMarker) -PathType Leaf) -or
+    $files.ContainsKey($layoutMarker)) {
+    throw 'The organized layout marker must exist only in Setup, not in incremental payloads.'
+}
+if (@(Get-ChildItem -LiteralPath $setupRoot -File -Filter '*.dll').Count -ne 0 -or
+    (Test-Path -LiteralPath (Join-Path $setupRoot 'OwlRec.exe'))) {
+    throw 'Setup must not ship loose program files at the installation root.'
+}
+foreach ($tool in @('ffmpeg.exe', 'ffprobe.exe', 'LICENSE.txt')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $setupRoot "tools/ffmpeg/$tool") -PathType Leaf)) {
+        throw "Missing Setup FFmpeg tool: $tool"
+    }
+}
+$expectedDlls = @($files.Keys | Where-Object { $_ -like '*.dll' })
+$inventory = @(Get-Content -LiteralPath (Join-Path $installedApp 'owlrec-managed-dlls.txt'))
+$seen = @{}
+foreach ($line in $inventory) {
+    if ($line -notmatch '^(?<sha>[a-f0-9]{64}) (?<relative>.+\.dll)$') { throw "Invalid DLL inventory entry: $line" }
+    $rel = $Matches.relative
+    $sha = $Matches.sha
+    if ($seen.ContainsKey($rel) -or -not $files.ContainsKey($rel) -or $files[$rel].sha256 -ne $sha) {
+        throw "DLL inventory differs from release delta: $rel"
+    }
+    $setupDll = Get-Item -LiteralPath (Join-Path $installedApp $rel)
+    Assert-Bytes "Setup DLL $rel" $setupDll.Length (Get-FileHash -LiteralPath $setupDll.FullName).Hash $files[$rel]
+    $seen.Add($rel, $true)
+}
+if ($seen.Count -ne $expectedDlls.Count) { throw 'Setup DLL inventory is incomplete.' }
+
 $reviewKey = Get-TftReviewToolPublicKey (Split-Path -Parent $PSScriptRoot)
-$baseCore = Get-Item -LiteralPath (Join-Path $DistDirectory 'Owl.Rec/OwlRec.Core.dll') -ErrorAction Stop
+$baseCore = Get-Item -LiteralPath (Join-Path $DistDirectory 'Owl.Rec/app/OwlRec.Core.dll') -ErrorAction Stop
 Assert-Bytes 'TFT Review Tool trust root: Setup Core vs delta' $baseCore.Length (Get-FileHash -LiteralPath $baseCore.FullName).Hash $files['OwlRec.Core.dll']
 Assert-TftReviewToolEmbeddedTrust $baseCore.FullName $reviewKey
 
-$tftUi = Get-VerifiedTftUiPackage (Join-Path $DistDirectory 'Owl.Rec/wwwroot') (Join-Path $DistDirectory 'tft-ui-package') $version
-Assert-TftLegacyUiMigration (Join-Path $DistDirectory 'Owl.Rec/wwwroot') (Join-Path (Split-Path -Parent $PSScriptRoot) 'installer/Owl.Rec.iss')
+$tftUi = Get-VerifiedTftUiPackage (Join-Path $DistDirectory 'Owl.Rec/app/wwwroot') (Join-Path $DistDirectory 'tft-ui-package') $version
+Assert-TftLegacyUiMigration (Join-Path $DistDirectory 'Owl.Rec/app/wwwroot') (Join-Path (Split-Path -Parent $PSScriptRoot) 'installer/Owl.Rec.iss')
 Assert-TftUiBaseInventory (Join-Path $deltaRoot 'payload/wwwroot')
 $tftDescriptorPath = 'wwwroot/tft-ui-manifest.json'
 if (-not $files.ContainsKey($tftDescriptorPath) -or $files[$tftDescriptorPath].sha256 -ne $tftUi.Hash) {
@@ -102,7 +134,7 @@ $dllSha = (Get-FileHash -LiteralPath $pluginDll.FullName -Algorithm SHA256).Hash
 Assert-Bytes "TFT plugin" $pluginDll.Length $dllSha $plugin
 # Match the actual final native module, not just an adjacent plugin manifest.
 # The patch ZIP check above requires the same bytes as the verified delta.
-$pin = Assert-TftModulePin (Join-Path $DistDirectory 'Owl.Rec') $dllSha
+$pin = Assert-TftModulePin (Join-Path $DistDirectory 'Owl.Rec/app') $dllSha
 Assert-Bytes 'TFT Helper pin: installer source vs delta' $pin.Length (Get-FileHash -LiteralPath $pin.FullName).Hash $files['tft-helper.sha256']
 Assert-TftUiEmbeddedPackage $pluginDll.FullName $tftUi
 
