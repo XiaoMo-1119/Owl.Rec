@@ -673,8 +673,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             return true;
         }
 
-        var installRoot = Path.GetFullPath(AppContext.BaseDirectory).TrimEnd('\\', '/');
-        if (string.Equals(norm, installRoot, StringComparison.OrdinalIgnoreCase))
+        if (InstallationLayout.IsProtectedProgramDirectory(norm, AppContext.BaseDirectory))
         {
             return true;
         }

@@ -3,6 +3,7 @@ param(
     [switch]$SkipRestore,
     [switch]$SkipInstaller,
     [switch]$IncludeZip,
+    [string]$InnoCompiler,
     [ValidateSet("none", "patch", "minor", "major")]
     [string]$Bump = "none",
     [bool]$SelfContained = $true
@@ -14,7 +15,8 @@ $ProgressPreference = "SilentlyContinue"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $frontendDir = Join-Path $repoRoot "src\frontend"
 $appProj = Join-Path $repoRoot "src\OwlRec.App\OwlRec.App.csproj"
-$distDir = Join-Path $repoRoot "dist\Owl.Rec"
+$packageDir = Join-Path $repoRoot "dist\Owl.Rec"
+$distDir = Join-Path $packageDir "app"
 $releasesDir = Join-Path $repoRoot "dist\releases"
 $toolsDir = Join-Path $repoRoot "tools\ffmpeg"
 $issPath = Join-Path $repoRoot "installer\Owl.Rec.iss"
@@ -69,8 +71,8 @@ finally {
     Pop-Location
 }
 
-if (Test-Path $distDir) {
-    Remove-Item -Recurse -Force $distDir
+if (Test-Path $packageDir) {
+    Remove-Item -Recurse -Force $packageDir
 }
 New-Item -ItemType Directory -Force -Path $releasesDir | Out-Null
 
@@ -101,13 +103,18 @@ if ($SelfContained) {
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失敗" }
 
 if (Test-Path (Join-Path $toolsDir "ffmpeg.exe")) {
-    $distTools = Join-Path $distDir "tools\ffmpeg"
+    $distTools = Join-Path $packageDir "tools\ffmpeg"
     New-Item -ItemType Directory -Force -Path $distTools | Out-Null
     foreach ($name in $ffmpegBundle) {
         $source = Join-Path $toolsDir $name
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Incomplete bundled FFmpeg pair: $name" }
         Copy-Item -LiteralPath $source -Destination (Join-Path $distTools $name) -Force
     }
+}
+
+# These are API documentation, not files used by the WebView2 runtime.
+foreach ($docs in @('Microsoft.Web.WebView2.Core.xml', 'Microsoft.Web.WebView2.WinForms.xml', 'Microsoft.Web.WebView2.Wpf.xml')) {
+    [IO.File]::Delete((Join-Path $distDir $docs))
 }
 
 # Build optional TFT augment plugin separately for the `updates` branch (never bundled in Setup/patch)
@@ -166,9 +173,14 @@ $pluginManifest.downloadUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl
 Write-TftLegacyPackage (Join-Path $updatesPayloadRoot 'plugins/tft-augments')
 Write-Host "[Owl.Rec] 已封裝選用插件：$stagedPluginDll ($pluginLen bytes)" -ForegroundColor Cyan
 
-Get-ChildItem -Path $distDir -Force | Where-Object {
-    -not ($_.PSIsContainer -and $_.Name -ieq "tools")
-} | ForEach-Object {
+# Keep feed and patch paths relative to the executable. Both old flat clients
+# and organized clients can apply them; Setup alone changes the on-disk layout.
+$inventory = @(Get-ChildItem -LiteralPath $distDir -File -Recurse -Filter '*.dll' | ForEach-Object {
+    (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + ' ' +
+        [IO.Path]::GetRelativePath($distDir, $_.FullName).Replace('\', '/')
+} | Sort-Object)
+[IO.File]::WriteAllLines((Join-Path $distDir 'owlrec-managed-dlls.txt'), [string[]]$inventory, [Text.UTF8Encoding]::new($false))
+Get-ChildItem -Path $distDir -Force | ForEach-Object {
     Copy-Item -Path $_.FullName -Destination (Join-Path $updatesFilesDir $_.Name) -Recurse -Force
 }
 
@@ -196,7 +208,7 @@ New-Item -ItemType Directory -Force -Path $patchStage | Out-Null
 # Include the WinRT projection so older installs can use newly targeted capture APIs.
 Get-ChildItem -Path $distDir -File | Where-Object {
     $n = $_.Name
-    $n -like "OwlRec*" -or (
+    $n -ieq "owlrec-managed-dlls.txt" -or $n -like "OwlRec*" -or (
         $n -notlike "System.*" -and
         $n -notlike "Microsoft.CSharp*" -and
         $n -notlike "Microsoft.VisualBasic*" -and
@@ -249,18 +261,23 @@ Write-Host "[Owl.Rec] 封裝輕量增量更新包：$patchZipPath" -ForegroundCo
 Compress-Archive -Path (Join-Path $patchStage "*") -DestinationPath $patchZipPath -CompressionLevel Optimal
 Remove-Item -Recurse -Force $patchStage
 
+# This marker is ONLY present in an organized Setup or the same layout's ZIP.
+# Do not publish it to old flat clients in either incremental channel.
+[IO.File]::WriteAllText((Join-Path $distDir 'owlrec-install-layout.v1'), "app", [Text.UTF8Encoding]::new($false))
+
 $zipPath = $null
 if ($IncludeZip) {
     $zipPath = Join-Path $releasesDir "Owl.Rec-v$appVersion-win-x64.zip"
     if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
     Write-Host "[Owl.Rec] 封裝免安裝攜帶版 ZIP：$zipPath" -ForegroundColor Cyan
-    Compress-Archive -Path (Join-Path $distDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
+    Compress-Archive -Path (Join-Path $packageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
 }
 
 # Compile Inno Setup Installer if ISCC.exe is installed
 $setupPath = $null
 if (-not $SkipInstaller) {
     $isccCandidates = @(
+        $InnoCompiler,
         (Get-Command "ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
         "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
         "C:\Program Files\Inno Setup 6\ISCC.exe",
