@@ -535,8 +535,15 @@ public sealed class SqliteClipRepository
         return (champions.ToArray(), items.ToArray());
     }
 
-    public async Task<IReadOnlyDictionary<string, TftFinalTrait[]>> GetCachedTftLibraryTraitsAsync(
-        IReadOnlyList<string> clipIds, CancellationToken ct = default)
+    public Task<IReadOnlyDictionary<string, TftFinalTrait[]>> GetCachedTftLibraryTraitsAsync(
+        IReadOnlyList<string> clipIds, CancellationToken ct = default) =>
+        ReadCachedTftLibraryTraitsAsync(clipIds, includeDetails: false, ct);
+
+    internal async Task<IReadOnlyList<TftFinalTrait>> GetCachedTftLibraryTraitDetailsAsync(string clipId, CancellationToken ct) =>
+        (await ReadCachedTftLibraryTraitsAsync([clipId], includeDetails: true, ct)).GetValueOrDefault(clipId) ?? [];
+
+    private async Task<IReadOnlyDictionary<string, TftFinalTrait[]>> ReadCachedTftLibraryTraitsAsync(
+        IReadOnlyList<string> clipIds, bool includeDetails, CancellationToken ct)
     {
         var result = new Dictionary<string, TftFinalTrait[]>(StringComparer.Ordinal);
         if (clipIds.Count is 0 or > TftLibraryTraitsBatchLimit) return result;
@@ -571,8 +578,20 @@ public sealed class SqliteClipRepository
                         t.ApiName is { Length: > 0 and <= 160 } && t.Name is { Length: > 0 and <= 160 } &&
                         double.IsFinite(t.OffsetSeconds) && t.OffsetSeconds >= 0)
                     .DistinctBy(t => t.ApiName, StringComparer.OrdinalIgnoreCase).Take(32)
-                    .Select(t => new TftFinalTrait(t.ApiName, t.Name, t.Count, t.ActiveStyle, null, t.OffsetSeconds, "left_bar",
-                        TftAugmentCatalog.IsSafeArtFile(t.IconFile) ? t.IconFile : null))
+                    .Select(t =>
+                    {
+                        var row = new TftFinalTrait(t.ApiName, t.Name, t.Count, t.ActiveStyle,
+                            includeDetails ? t.NextBreakpoint : null, t.OffsetSeconds, "left_bar",
+                            TftAugmentCatalog.IsSafeArtFile(t.IconFile) ? t.IconFile : null);
+                        return includeDetails ? row with
+                        {
+                            Breakpoints = t.Breakpoints is { Count: <= 16 } ? t.Breakpoints : null,
+                            Description = t.Description is { Length: > 0 and <= 4096 } ? t.Description : null,
+                            DescriptionLocale = t.DescriptionLocale is { Length: <= 16 } ? t.DescriptionLocale : null,
+                            DescriptionSource = t.DescriptionSource is { Length: <= 128 } ? t.DescriptionSource : null,
+                            DescriptionVersion = t.DescriptionVersion is { Length: <= 128 } ? t.DescriptionVersion : null
+                        } : row;
+                    })
                     .ToArray();
                 if (visible.Length > 0) result.Add(reader.GetString(0), visible);
             }

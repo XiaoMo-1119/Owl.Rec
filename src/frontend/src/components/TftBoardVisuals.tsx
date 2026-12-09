@@ -40,34 +40,36 @@ function traitTier(style: number) {
   return 'border-white/[0.10] bg-white/[0.04] text-[#CDCECF]';
 }
 
-export function TftObservedTraitBadge({ trait, mediaServerBaseUrl, measure = false, compact = false }: {
-  trait: TftFinalTrait; mediaServerBaseUrl: string; measure?: boolean; compact?: boolean;
+export function TftObservedTraitBadge({ trait, mediaServerBaseUrl, measure = false, compact = false, condensedMaxWidth }: {
+  trait: TftFinalTrait; mediaServerBaseUrl: string; measure?: boolean; compact?: boolean; condensedMaxWidth?: number;
 }) {
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const source = cachedTftTraitIcon(mediaServerBaseUrl, trait.iconFile);
   const count = tftTraitBadgeCount(trait);
-  return <span title={count === null ? trait.name : `${trait.name} · ${count}`} className={`inline-flex min-w-0 items-center gap-1 rounded border px-1.5 text-[11px] leading-[18px] ${traitTier(trait.activeStyle)} ${compact ? 'max-w-36 shrink-0' : 'max-w-full'}`}>
-    {source && <span aria-hidden="true" className="size-3.5 shrink-0">
+  return <span title={count === null ? trait.name : `${trait.name} · ${count}`} style={condensedMaxWidth ? { maxWidth: condensedMaxWidth } : undefined}
+    className={`inline-flex min-w-0 items-center gap-1 rounded border px-1.5 text-[11px] leading-[18px] ${traitTier(trait.activeStyle)} ${compact ? 'max-w-36 shrink-0' : 'max-w-full'}`}>
+    {source && (condensedMaxWidth == null || condensedMaxWidth >= 48) && <span aria-hidden="true" className="size-3.5 shrink-0">
       {!measure && source !== failedSource && <img src={source} alt="" draggable={false} loading="lazy" decoding="async"
         className="h-full w-full object-contain" onError={() => setFailedSource(source)} />}
     </span>}
     {count !== null && <span className="font-mono-stats font-bold">{count}</span>}
-    <span className={compact ? 'truncate' : '[overflow-wrap:anywhere]'}>{trait.name}</span>
+    <span className={compact ? 'min-w-0 truncate' : '[overflow-wrap:anywhere]'}>{trait.name}</span>
   </span>;
 }
 
-export function TftCompactUnit({ unit, setNumber, mediaServerBaseUrl, measure }: {
-  unit: TftBoardUnit; setNumber?: number | null; mediaServerBaseUrl: string; measure?: boolean;
+export function TftCompactUnit({ unit, setNumber, mediaServerBaseUrl, measure, condensedMaxWidth }: {
+  unit: TftBoardUnit; setNumber?: number | null; mediaServerBaseUrl: string; measure?: boolean; condensedMaxWidth?: number;
 }) {
   const { t, language } = useI18n();
   const name = tftBoardUnitName(unit.championId, setNumber, language);
   const stars = t('library.tftFinalBoardStars', { n: unit.stars });
-  return <span title={`${name} · ${stars}`} className="inline-flex max-w-32 shrink-0 items-center gap-1 rounded border border-white/10 bg-white/[0.03] px-0.5 pr-1.5 text-[10px] leading-5 text-[#D7DFF1]">
+  return <span title={`${name} · ${stars}`} style={condensedMaxWidth ? { maxWidth: condensedMaxWidth } : undefined}
+    className="inline-flex min-w-0 max-w-32 shrink-0 items-center gap-1 rounded border border-white/10 bg-white/[0.03] px-0.5 pr-1.5 text-[10px] leading-5 text-[#D7DFF1]">
     <TftPortrait name={name} championId={unit.championId} source={measure ? null : cachedTftBoardPortrait(mediaServerBaseUrl, unit.championId, setNumber)} small />
     <span className="min-w-0 truncate">{name}</span>
-    <span className="inline-flex shrink-0 items-center gap-px font-mono-stats text-[#FFD47D]" aria-label={stars}>
+    {(condensedMaxWidth == null || condensedMaxWidth >= 52) && <span className="inline-flex shrink-0 items-center gap-px font-mono-stats text-[#FFD47D]" aria-label={stars}>
       <span>{unit.stars}</span><Star aria-hidden="true" className="size-2.5 fill-current" />
-    </span>
+    </span>}
   </span>;
 }
 

@@ -3736,6 +3736,39 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         });
     }
 
+    public async Task<IReadOnlyList<TftFinalTrait>> GetTftLibraryTraitDetailsAsync(string clipId, CancellationToken ct = default)
+    {
+        if (!_settings.TftAugmentReviewEnabled || GetTftPluginLifetime() is not { } plugin) return [];
+        using var work = plugin.TryAcquire();
+        if (work is null) return [];
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, plugin.Token);
+        ct = lifetime.Token;
+        var saved = await _clipRepo.GetCachedTftLibraryTraitDetailsAsync(clipId, ct);
+        if (saved.Count == 0 ||
+            await _clipRepo.GetClipByIdAsync(clipId, ct) is not { GameId: "tft", DeletedAtUtc: null } clip) return [];
+        var catalog = _tftTraitPresentationCache ??= await _tftAugmentCatalog.LoadTraitsAsync(ct);
+        var rows = catalog.Length > 0 ? TftTraitPresentation.WithCatalogBreakpoints(saved, catalog, _settings.Language) : saved;
+        var locale = _settings.Language?.Replace('_', '-');
+        var recordedSet = clip.Metadata?.TftFinalBoard?.SetNumber;
+        var catalogIds = catalog.Select(row => row.ApiName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool HasLocalizedDescription(TftFinalTrait row) => catalogIds.Contains(row.ApiName) &&
+            (recordedSet == 19 || recordedSet is null && System.Text.RegularExpressions.Regex.IsMatch(row.ApiName,
+                @"\A(?:TFT19_[A-Za-z0-9_]+|DA_[A-Za-z0-9_]+19(?:_[A-Za-z0-9_]+)?)\z",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)) &&
+            !string.IsNullOrWhiteSpace(locale) && !string.IsNullOrWhiteSpace(row.Description) &&
+            row.DescriptionSource == "Chokomkp Wiki" && row.DescriptionVersion?.StartsWith("rls-19.", StringComparison.Ordinal) == true &&
+            string.Equals(row.DescriptionLocale?.Replace('_', '-'), locale, StringComparison.OrdinalIgnoreCase);
+        var detailTargets = rows.Where(row => !HasLocalizedDescription(row))
+            .Select(row => row with { Description = null, DescriptionLocale = null, DescriptionSource = null, DescriptionVersion = null })
+            .ToArray();
+        if (detailTargets.Length == 0) return rows;
+        if (plugin.TraitDescriptions is { } descriptions && catalog.Length > 0)
+            detailTargets = (await descriptions.AddDescriptionsAsync(
+                detailTargets, catalog, recordedSet, ct)).ToArray();
+        var byId = detailTargets.ToDictionary(row => row.ApiName, StringComparer.OrdinalIgnoreCase);
+        return rows.Select(row => byId.TryGetValue(row.ApiName, out var enriched) ? enriched : row).ToArray();
+    }
+
     public async Task<TftAugmentReview?> GetEnrichedTftAugmentReviewAsync(string clipId, CancellationToken ct = default)
     {
         if (GetTftPluginLifetime() is not { } plugin) return null;

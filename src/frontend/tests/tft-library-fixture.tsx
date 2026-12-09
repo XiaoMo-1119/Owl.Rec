@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { I18nProvider } from '../src/i18n';
 import { LibraryPage } from '../src/pages/LibraryPage';
-import type { ClipRecord, RecorderStatusSnapshot, TftFinalTrait } from '../src/types/models';
+import type { AppLanguage, ClipRecord, RecorderStatusSnapshot, TftFinalTrait } from '../src/types/models';
 import '../src/styles/theme.css';
 
 const params = new URLSearchParams(window.location.search);
@@ -55,6 +55,17 @@ window.chrome.webview = {
   addEventListener(_name, listener) { fromHost = listener; },
   postMessage(payload) {
     const { id, method, params: args } = payload as { id: string; method: string; params?: unknown };
+    if (method === 'tft-augments:libraryTraitDetails') {
+      const keys = JSON.parse(document.documentElement.dataset.traitDetailsRequests ?? '[]') as string[];
+      const clipId = (args as { clipId?: string } | undefined)?.clipId;
+      document.documentElement.dataset.traitDetailsRequests = JSON.stringify([...keys, clipId]);
+      const result = params.get('details') === 'ready' && clipId === 'tft-one'
+        ? [{ ...traits[0], description: 'Verified fixture trait description.', descriptionLocale: 'zh-TW',
+            descriptionSource: 'Fixture catalog', descriptionVersion: 'set 19 test', breakpoints: [1] }]
+        : [];
+      window.setTimeout(() => fromHost?.({ data: { id, result } }), 100);
+      return;
+    }
     if (method !== 'tft-augments:libraryTraits') return;
     document.documentElement.dataset.tftRequests = String(Number(document.documentElement.dataset.tftRequests ?? 0) + 1);
     document.documentElement.dataset.tftRequestArgs = JSON.stringify(args);
@@ -65,7 +76,7 @@ window.chrome.webview = {
 const nothing = () => {};
 const noopAsync = async () => {};
 createRoot(document.getElementById('root')!).render(
-<I18nProvider language="zh-TW">
+<I18nProvider language={(params.get('language') ?? 'zh-TW') as AppLanguage}>
   <div className="dpm-ambient-bg h-screen">
     <LibraryPage clips={clips} allKnownClips={clips} tftSummariesEnabled={enabled} trashedClipsCount={0}
       trashRetentionDays={7} gameProfiles={[]} status={{ state: 'Idle', ffmpegReady: true } as RecorderStatusSnapshot}

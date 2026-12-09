@@ -263,7 +263,7 @@ public sealed class WebBridgeService
             }
 
             if ((method is "tft-augments:openDesktopPlanner" or "tft-augments:desktopPlannerStatus" or "tft-augments:desktopPlannerShortcutCapture" or
-                    "tft-augments:validateDesktopPlannerShortcut" or "tft-augments:libraryTraits") &&
+                    "tft-augments:validateDesktopPlannerShortcut" or "tft-augments:libraryTraits" or "tft-augments:libraryTraitDetails") &&
                 (sender is not CoreWebView2 primary || !ReferenceEquals(primary, _webView) || !IsTrustedDesktopPlannerPage(e.Source)))
             {
                 SendResponse(senderWindow, targetWebView, requestId, null, "Desktop companion request denied.");
@@ -634,6 +634,13 @@ public sealed class WebBridgeService
 
             case "tft-augments:requestBoardArt":
                 return _orchestrator.RequestTftBoardArt(GetString(p, "clipId"));
+
+            case "tft-augments:libraryTraitDetails":
+            {
+                if (!TftBridgePolicy.TryReadTftLibraryTraitClipId(p, out var clipId)) return null;
+                var details = await _orchestrator.GetTftLibraryTraitDetailsAsync(clipId);
+                return _orchestrator.TftPluginFeaturesAvailable ? details : null;
+            }
 
             case "tft-augments:review":
             {

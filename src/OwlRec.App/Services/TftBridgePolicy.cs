@@ -36,6 +36,16 @@ internal static class TftBridgePolicy
         return true;
     }
 
+    internal static bool TryReadTftLibraryTraitClipId(JsonElement parameters, out string clipId)
+    {
+        clipId = "";
+        if (parameters.ValueKind != JsonValueKind.Object || !parameters.TryGetProperty("clipId", out var id) ||
+            id.ValueKind != JsonValueKind.String || id.GetString() is not { Length: > 0 and <= 128 } value ||
+            string.IsNullOrWhiteSpace(value)) return false;
+        clipId = value;
+        return true;
+    }
+
     internal static bool RequiresPluginAsset(string path) =>
         path.StartsWith("/tft-augment-icon/", StringComparison.OrdinalIgnoreCase) ||
         path.StartsWith("/tft-champion-icon/", StringComparison.OrdinalIgnoreCase) ||

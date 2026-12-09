@@ -66,6 +66,13 @@ public sealed class TftLibraryCacheTests : IDisposable
         Assert.Null(t.Description);
         Assert.Null(t.Breakpoints);
         Assert.Null(t.NextBreakpoint);
+        var details = Assert.Single(await repo.GetCachedTftLibraryTraitDetailsAsync(found.Id, default));
+        Assert.Equal("Unneeded detail", details.Description);
+        Assert.Equal(new[] { 3, 5 }, details.Breakpoints);
+        Assert.Equal(5, details.NextBreakpoint);
+        Assert.Empty(await repo.GetCachedTftLibraryTraitDetailsAsync(deleted.Id, default));
+        Assert.Empty(await repo.GetCachedTftLibraryTraitDetailsAsync(noLongerTft.Id, default));
+        Assert.Empty(await repo.GetCachedTftLibraryTraitDetailsAsync(empty.Id, default));
         Assert.Empty(await repo.GetCachedTftLibraryTraitsAsync([]));
         Assert.Empty(await repo.GetCachedTftLibraryTraitsAsync(
             Enumerable.Repeat(found.Id, SqliteClipRepository.TftLibraryTraitsBatchLimit + 1).ToArray()));
@@ -84,6 +91,13 @@ public sealed class TftLibraryCacheTests : IDisposable
     {
         Assert.True(TftBridgePolicy.RequiresPlugin("tft-augments:libraryTraits"));
         Assert.Null(TftBridgePolicy.UnavailableResult("tft-augments:libraryTraits"));
+        Assert.True(TftBridgePolicy.RequiresPlugin("tft-augments:libraryTraitDetails"));
+        Assert.Null(TftBridgePolicy.UnavailableResult("tft-augments:libraryTraitDetails"));
+        Assert.True(TftBridgePolicy.TryReadTftLibraryTraitClipId(JsonSerializer.SerializeToElement(new { clipId = "id" }), out var clipId));
+        Assert.Equal("id", clipId);
+        Assert.False(TftBridgePolicy.TryReadTftLibraryTraitClipId(JsonSerializer.SerializeToElement(new { clipId = " " }), out _));
+        Assert.False(TftBridgePolicy.TryReadTftLibraryTraitClipId(JsonSerializer.SerializeToElement(new { clipId = new string('X', 129) }), out _));
+        Assert.False(TftBridgePolicy.TryReadTftLibraryTraitClipId(JsonSerializer.SerializeToElement(new { clipId = new[] { "id" } }), out _));
         Assert.True(Try(new { clipIds = new[] { "a", "a", "b" } }, out var valid));
         Assert.Equal(new[] { "a", "b" }, valid);
         Assert.True(Try(new { clipIds = Array.Empty<string>() }, out var empty));
