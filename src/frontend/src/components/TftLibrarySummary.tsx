@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Ellipsis } from 'lucide-react';
-import { getTftTraitReference } from './tftOfficialTraitReference';
+import { getTftTraitReference, tftReferenceBasis } from './tftOfficialTraitReference';
 import { useI18n } from '../i18n';
 import type { TftBoardUnit, TftFinalTrait } from '../types/models';
 import { TftBoardGrid, TftCompactTraitIcon, TftCompactUnit, TftObservedTraitBadge } from './TftBoardVisuals';
@@ -65,6 +65,7 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
   const hidden = Math.max(0, traits.length - visibleTraits) + Math.max(0, units.length - visibleUnits);
   const activeTrait = traits.find(trait => trait.apiName === activeTraitId);
   const reference = activeTrait ? getTftTraitReference(activeTrait.apiName, language, traitSetNumber) : null;
+  const description = reference?.effects?.intro ?? reference?.description ?? t('tftTraits.descriptionUnavailable');
   const breakpoints = activeTrait && tftTraitBadgeCount(activeTrait) !== null ? reference?.breakpoints ?? [] : [];
   const open = total > 0 && (pinned || peek);
 
@@ -163,9 +164,13 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
       measure={measure} />);
 
   const title = t('library.tftSummaryTitle');
+  const hideCount = (apiName: string) => {
+    const basis = tftReferenceBasis(apiName, traitSetNumber);
+    return basis === 'unique' || basis === 'related' || basis === 'stars';
+  };
   const accessibleParts = [
     ...traits.map(trait => {
-      const count = tftTraitBadgeCount(trait);
+      const count = hideCount(trait.apiName) ? null : tftTraitBadgeCount(trait);
       return count === null ? trait.name : `${trait.name} (${count === '?' ? t('tftTraits.countUnknown') : count})`;
     }),
     ...units.map(unit => tftBoardUnitName(unit.championId, setNumber, language) +
@@ -244,14 +249,14 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
                   aria-pressed={activeTraitId === trait.apiName} aria-controls={activeTraitId === trait.apiName ? id + '-trait' : undefined}
                   onPointerEnter={event => { if (event.pointerType !== 'touch') setActiveTraitId(trait.apiName); }}
                   onFocus={() => setActiveTraitId(trait.apiName)} onClick={() => setActiveTraitId(trait.apiName)}>
-                  <TftObservedTraitBadge trait={trait} mediaServerBaseUrl={mediaServerBaseUrl} />
+                  <TftObservedTraitBadge trait={trait} mediaServerBaseUrl={mediaServerBaseUrl} hideCount={hideCount(trait.apiName)} />
                 </button>
               </li>)}
             </ul>
             {activeTrait && <div id={id + '-trait'} role="status" data-testid="tft-library-trait-description"
               className="mt-2 rounded border border-white/10 bg-white/[0.03] px-2 py-1.5 text-[11px] leading-relaxed [overflow-wrap:anywhere]">
               <p className="font-medium text-white">{activeTrait.name}</p>
-              <p className="whitespace-pre-line text-[#C7D1E1]">{reference?.effects?.intro ?? reference?.description ?? t('tftTraits.descriptionUnavailable')}</p>
+              {description && <p className="whitespace-pre-line text-[#C7D1E1]">{description}</p>}
               {reference?.effects
                 ? <TftTraitEffectTable effects={reference.effects} trait={activeTrait} recordedSet={traitSetNumber} />
                 : breakpoints.length > 0 && <p className="text-[#AFC0E6]">{t('tftTraits.referenceBreakpoints', { n: breakpoints.join(' / ') })}</p>}

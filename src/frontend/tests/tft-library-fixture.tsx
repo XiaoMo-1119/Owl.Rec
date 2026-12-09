@@ -171,6 +171,16 @@ if (params.get('details') === 'tier-effects') {
   traits[0] = { apiName: 'DA_Frontman19', name: '主唱', count: 2, activeStyle: 1, offsetSeconds: 58,
     source: params.get('evidence') === 'deduced' ? 'deduced' : 'left_bar', iconFile: 'DA_Frontman19.png' };
 }
+if (params.get('details') === 'all-effects') {
+  const samples: [string, string, number][] = [
+    ['DA_KDA19', 'K/DA', 3], ['DA_Garen19_UniqueTrait', '合成波', 1],
+    ['DA_Malzahar19_UniqueTrait', '作曲', 1], ['DA_MysticInstrument19', '神祕樂器', 1],
+    ['DA_Illbeats19', 'ILLBEATS', 3], ['DA_TrueDamage19', 'True Damage', 5],
+    ['DA_Seraphine19_RisingStarTrait', '閃耀新星', 1], ['DA_EDM19', '電子舞曲', 2],
+  ];
+  traits.splice(0, traits.length, ...samples.map(([apiName, name, count]) =>
+    ({ apiName, name, count, activeStyle: 1, offsetSeconds: 58, source: 'left_bar', iconFile: apiName + '.png' })));
+}
 if (params.get('traits') === 'unique') {
   traits.unshift(
     { apiName: 'DA_Malzahar19_UniqueTrait', name: '作曲', count: 1, activeStyle: 3, offsetSeconds: 58, source: 'left_bar' },
