@@ -348,12 +348,16 @@ export type TftPluginStatus = 'checking' | 'ready' | 'missing' | 'unknown' | 'up
 
 export type TftReviewToolUpdateState = 'idle' | 'notInstalled' | 'checking' | 'upToDate' | 'available' | 'installing'
   | 'restartRequired' | 'hostUpdateRequired' | 'hostCompatible' | 'repairRequired' | 'waitingForIdle' | 'restartTftRequired' | 'captureUnavailable'
-  | 'standardLaunchRequired' | 'unavailable' | 'error';
+  | 'standardLaunchRequired' | 'unavailable' | 'updateRejected' | 'error';
 
 export interface TftReviewToolUpdateStatus {
   state: TftReviewToolUpdateState;
   installedVersion: string | null;
   availableVersion: string | null;
+  hostVersion?: string | null;
+  compatibleHostVersion?: string | null;
+  installedSource?: 'hostPinned' | 'signed' | null;
+  independentUpdatesSupported?: boolean;
 }
 
 export type TftCompProvider = 'chokomkp' | 'tftacademy';

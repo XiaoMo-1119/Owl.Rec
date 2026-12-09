@@ -2,8 +2,14 @@ import type { TftReviewToolUpdateState, TftReviewToolUpdateStatus } from '../typ
 
 const states = new Set<TftReviewToolUpdateState>([
   'idle', 'notInstalled', 'checking', 'upToDate', 'available', 'installing',
-  'restartRequired', 'hostUpdateRequired', 'hostCompatible', 'repairRequired', 'waitingForIdle', 'restartTftRequired', 'captureUnavailable', 'standardLaunchRequired', 'unavailable', 'error',
+  'restartRequired', 'hostUpdateRequired', 'hostCompatible', 'repairRequired', 'waitingForIdle', 'restartTftRequired',
+  'captureUnavailable', 'standardLaunchRequired', 'unavailable', 'updateRejected', 'error',
 ]);
+
+const hostVersionPattern = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+const helperVersionPattern = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:beta|rc)(?:\.[1-9]\d*)?)?$/;
+const versionOf = (value: unknown, pattern: RegExp) =>
+  typeof value === 'string' && value.length <= 48 && pattern.test(value) ? value : null;
 
 export function isTftReviewToolUpdateBusy(state?: TftReviewToolUpdateState) {
   return state === 'checking' || state === 'installing';
@@ -11,13 +17,22 @@ export function isTftReviewToolUpdateBusy(state?: TftReviewToolUpdateState) {
 
 function parseUpdate(encoded: unknown): TftReviewToolUpdateStatus | null {
   if (!encoded || typeof encoded !== 'object') return null;
-  const { state, installedVersion, availableVersion } = encoded as TftReviewToolUpdateStatus;
+  const { state, installedVersion, availableVersion, hostVersion, compatibleHostVersion, installedSource,
+    independentUpdatesSupported } = encoded as TftReviewToolUpdateStatus;
   if (!states.has(state)) return null;
-  const versionOf = (value: unknown) => typeof value === 'string'
-    && /^v?[0-9][A-Za-z0-9.+-]{0,62}$/.test(value) ? value : null;
-  const available = versionOf(availableVersion);
-  if (state === 'available' && !available) return null;
-  return { state, installedVersion: versionOf(installedVersion), availableVersion: available };
+  const host = versionOf(hostVersion, hostVersionPattern);
+  const compatible = versionOf(compatibleHostVersion, hostVersionPattern);
+  const available = versionOf(availableVersion, helperVersionPattern);
+  const source = installedSource === 'signed' || installedSource === 'hostPinned' ? installedSource : null;
+  if (state === 'available' && (!available || !host || compatible !== host || independentUpdatesSupported !== true)) return null;
+  return {
+    state, installedVersion: versionOf(installedVersion, source === 'signed' ? helperVersionPattern : hostVersionPattern),
+    availableVersion: available,
+    ...(hostVersion !== undefined ? { hostVersion: host } : {}),
+    ...(compatibleHostVersion !== undefined ? { compatibleHostVersion: compatible } : {}),
+    ...(installedSource !== undefined ? { installedSource: source } : {}),
+    ...(typeof independentUpdatesSupported === 'boolean' ? { independentUpdatesSupported } : {}),
+  };
 }
 
 export function createTftReviewToolUpdates(

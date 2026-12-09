@@ -29,6 +29,7 @@
     <None Include="Config\darktide_patterns.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <EmbeddedResource Include="Plugins\tft-independent-update-protocol.txt" LogicalName="OwlRec.TftReviewTool.Protocol" />
   </ItemGroup>
 
   <ItemGroup Condition="Exists('..\..\installer\trust\tft-review-tool-update.spki')">

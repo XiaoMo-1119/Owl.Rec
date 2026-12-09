@@ -1,8 +1,16 @@
 using System.Net;
+using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using OwlRec.Core.Games;
+using OwlRec.Core.Models;
+using OwlRec.Core.Plugins;
 using OwlRec.Core.Services;
+using OwlRec.Core.Storage;
 using Xunit;
 
 namespace OwlRec.Core.Tests;
@@ -20,7 +28,7 @@ public sealed class TftReviewToolUpdaterTests
         var updater = area.Updater(http, key ? area.Key : []);
         Assert.False(updater.CanCheckAutomatically);
         Assert.Equal(expected, (await updater.CheckAsync(default)).State);
-        Assert.Equal(expected, (await updater.ApplyAsync(area.PackageGate, default)).State);
+        Assert.Equal(expected, (await area.Apply(updater)).State);
         Assert.Empty(area.Feed.Requests);
         Assert.False(Directory.Exists(area.Cache));
     }
@@ -37,21 +45,23 @@ public sealed class TftReviewToolUpdaterTests
         var states = new List<string>();
         updater.Changed += value => states.Add(value.State);
         var found = await updater.CheckAsync(default);
-        Assert.Equal(new TftReviewToolUpdateStatus("available", Fixtures.Host, Fixtures.Next), found);
+        Assert.Equal(new TftReviewToolUpdateStatus("available", Fixtures.Host, Fixtures.Next, Fixtures.Host, Fixtures.Host,
+            "hostPinned", IndependentUpdatesSupported: true), found);
         Assert.False(Directory.Exists(area.Cache));
-        var staged = await updater.ApplyAsync(area.PackageGate, default);
-        Assert.Equal(new TftReviewToolUpdateStatus("restartRequired", Fixtures.Host, Fixtures.Next), staged);
+        var staged = await area.Apply(updater);
+        Assert.Equal(found with { State = "restartRequired" }, staged);
         Assert.True(File.Exists(area.CatalogFile));
         Assert.Contains("installing", states);
-        Assert.Contains(area.Feed.Root + $"releases/{Fixtures.Next}/OwlRec.Plugin.TftAugments.dll", area.Feed.Requests);
+        Assert.Contains(area.Feed.Root + "releases/1/OwlRec.Plugin.TftAugments.dll", area.Feed.Requests);
 
         var restarted = area.Updater(http);
-        var verified = Assert.IsType<TftReviewToolUpdater.TrustedModule>(restarted.SelectStartupModule());
+        var verified = Assert.IsType<TftReviewToolUpdater.TrustedModule>(restarted.SelectStartupModule(() => true));
         Assert.Equal(Fixtures.Next, verified.Version);
         Assert.Equal(area.ModuleSha, verified.Sha256);
         Assert.Equal(area.ModuleBytes, File.ReadAllBytes(verified.DllPath));
         restarted.SetStartupModule(verified);
-        Assert.Equal(new TftReviewToolUpdateStatus("upToDate", Fixtures.Next, null), await restarted.CheckAsync(default));
+        Assert.Equal(new TftReviewToolUpdateStatus("upToDate", Fixtures.Next, null, Fixtures.Host, Fixtures.Host,
+            "signed", IndependentUpdatesSupported: true), await restarted.CheckAsync(default));
         Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(area.CatalogFile)!, "OwlRec.Plugin.TftAugments.dll")));
     }
 
@@ -63,8 +73,11 @@ public sealed class TftReviewToolUpdaterTests
     [InlineData("wrong-host", "hostUpdateRequired")]
     [InlineData("wrong-protected-module", "hostUpdateRequired")]
     [InlineData("wrong-ui", "hostUpdateRequired")]
+    [InlineData("wrong-abi", "hostUpdateRequired")]
     [InlineData("wrong-channel", "error")]
-    [InlineData("older", "upToDate")]
+    [InlineData("old-schema", "error")]
+    [InlineData("noncanonical-label", "error")]
+    [InlineData("invalid-revision", "error")]
     public async Task BadStaleOrIncompatibleUpdatesNeverStage(string issue, string expected)
     {
         using var area = new Fixtures();
@@ -74,8 +87,11 @@ public sealed class TftReviewToolUpdaterTests
             case "wrong-host": index = index with { HostVersion = "2.10.8" }; break;
             case "wrong-protected-module": index = index with { BaseModuleSha256 = new string('0', 64) }; break;
             case "wrong-ui": index = index with { UiManifestSha256 = new string('0', 64) }; break;
+            case "wrong-abi": index = index with { NativeAbi = "unknown-abi" }; break;
             case "wrong-channel": index = index with { Channel = "a-different-channel" }; break;
-            case "older": index = index with { PackageVersion = "2.10.2" }; break;
+            case "old-schema": index = index with { Schema = 1 }; break;
+            case "noncanonical-label": index = index with { PackageVersion = "1.0.0-beta.01" }; break;
+            case "invalid-revision": index = index with { Revision = 0 }; break;
             case "too-large": index = index with { Size = TftAugmentCatalog.MaxModuleSize + 1 }; break;
         }
         area.WriteFeed(index);
@@ -90,7 +106,7 @@ public sealed class TftReviewToolUpdaterTests
         var updater = area.Updater(http);
         updater.SetBaseModuleLoaded();
 
-        Assert.Equal(expected, (await updater.ApplyAsync(area.PackageGate, default)).State);
+        Assert.Equal(expected, (await area.Apply(updater)).State);
         Assert.False(Directory.Exists(area.Cache));
         var requestedDll = area.Feed.Requests.Any(path => path.EndsWith(".dll", StringComparison.Ordinal));
         Assert.Equal(issue == "module-bytes", requestedDll);
@@ -101,9 +117,11 @@ public sealed class TftReviewToolUpdaterTests
     {
         using var area = new Fixtures();
         using var http = new HttpClient(area.Feed);
-        // Default production PE check rejects non-PE data even when signed by the test fixture.
-        var realPeVerifier = new TftReviewToolUpdater(area.Catalog, area.App, http, trustedPublicKey: area.Key);
-        Assert.Equal("error", (await realPeVerifier.ApplyAsync(area.PackageGate, default)).State);
+        var module = Fixtures.MakeModule(area.Ui, differentStyle: true);
+        area.Feed.Module = module;
+        area.WriteFeed(area.Index with { Size = module.LongLength, Sha256 = Convert.ToHexString(SHA256.HashData(module)) });
+        // Real PE and valid signature, but the pinned optional UI differs.
+        Assert.Equal("error", (await area.Apply(area.Updater(http))).State);
         Assert.False(Directory.Exists(area.Cache));
     }
 
@@ -113,17 +131,171 @@ public sealed class TftReviewToolUpdaterTests
         using var area = new Fixtures();
         using var http = new HttpClient(area.Feed);
         var updater = area.Updater(http);
-        Assert.Equal("restartRequired", (await updater.ApplyAsync(area.PackageGate, default)).State);
+        Assert.Equal("restartRequired", (await area.Apply(updater)).State);
         var booted = area.Updater(http);
-        booted.SetStartupModule(booted.SelectStartupModule());
-        var later = area.Index with { PackageVersion = "2.10.8" };
+        booted.SetStartupModule(booted.SelectStartupModule(() => true));
+        var later = area.Index with { Revision = 2, PackageVersion = "1.0.0-beta.1" };
         area.WriteFeed(later);
-        Assert.Equal("restartRequired", (await booted.ApplyAsync(area.PackageGate, default)).State);
-        var next = Path.Combine(area.Cache, Fixtures.Host, "2.10.8", "OwlRec.Plugin.TftAugments.dll");
-        File.Delete(next);
+        Assert.Equal("restartRequired", (await area.Apply(booted)).State);
+        // Lose both the newest DLL and its co-located index. The independent
+        // signed acceptance record must still prevent network replay.
+        var lost = Path.Combine(area.Cache, "signed-v2", Fixtures.Host, "2");
+        File.Delete(Path.Combine(lost, "OwlRec.Plugin.TftAugments.dll"));
+        File.Delete(Path.Combine(lost, "manifest.json"));
 
-        var startup = Assert.IsType<TftReviewToolUpdater.TrustedModule>(area.Updater(http).SelectStartupModule());
+        var fallback = area.Updater(http);
+        var startup = Assert.IsType<TftReviewToolUpdater.TrustedModule>(fallback.SelectStartupModule(() => true));
         Assert.Equal(Fixtures.Next, startup.Version);
+        fallback.SetStartupModule(startup);
+        area.WriteFeed(area.Index);
+        Assert.Equal("updateRejected", (await area.Apply(fallback)).State);
+        area.WriteFeed(area.Index with { Revision = 3, PackageVersion = Fixtures.Next });
+        Assert.Equal("updateRejected", (await area.Apply(fallback)).State);
+    }
+
+    [Fact]
+    public async Task AStagedPackageWaitsForARealIdleStartupAndNeverReplacesRunningHelper()
+    {
+        using var area = new Fixtures();
+        using var http = new HttpClient(area.Feed);
+        var updater = area.Updater(http);
+        Assert.Equal("waitingForIdle", (await area.Apply(updater, () => "waitingForIdle")).State);
+        Assert.Empty(area.Feed.Requests);
+        var gateChecks = 0;
+        Assert.Equal("waitingForIdle", (await area.Apply(updater, () => ++gateChecks >= 3 ? "waitingForIdle" : null)).State);
+        Assert.False(File.Exists(Path.Combine(area.Cache, "signed-v2", Fixtures.Host, "1", "manifest.json")));
+        Assert.Equal("restartRequired", (await area.Apply(updater)).State);
+        var inGame = area.Updater(http);
+        Assert.Null(inGame.SelectStartupModule(() => false));
+        inGame.SetBaseModuleLoaded();
+        Assert.Equal("restartRequired", inGame.Status.State);
+        Assert.Equal("hostPinned", inGame.Status.InstalledSource);
+        Assert.Equal(Fixtures.Next, inGame.Status.AvailableVersion);
+        Assert.Equal(Fixtures.Next, area.Updater(http).SelectStartupModule(() => true)?.Version);
+    }
+
+    [Fact]
+    public async Task IssuerCannotChangeAnAlreadyAcceptedRevisionOrDeclareAnOlderReleaseNewer()
+    {
+        using var area = new Fixtures();
+        using var http = new HttpClient(area.Feed);
+        Assert.Equal("restartRequired", (await area.Apply(area.Updater(http))).State);
+        var running = area.Updater(http);
+        running.SetStartupModule(running.SelectStartupModule(() => true));
+        area.WriteFeed(area.Index with { PackageVersion = "1.0.0" });
+        Assert.Equal("updateRejected", (await area.Apply(running)).State);
+        area.WriteFeed(area.Index with { Revision = 2, PackageVersion = "0.9.0" });
+        Assert.Equal("updateRejected", (await area.Apply(running)).State);
+        area.WriteFeed(area.Index with { Revision = 2, PackageVersion = "1.0.0" });
+        Assert.Equal("restartRequired", (await area.Apply(running)).State);
+    }
+
+    [Fact]
+    public async Task ApplyingYieldsTheRecorderGateWhenRemovalAlreadyOwnsThePackageGate()
+    {
+        using var area = new Fixtures();
+        using var http = new HttpClient(area.Feed);
+        var updater = area.Updater(http);
+        // Removal holds the package gate first. Keep it held through the
+        // signed download and commit attempt; releasing it from a network
+        // callback would hide the opposing lock order.
+        await area.PackageGate.WaitAsync();
+        var applying = area.Apply(updater);
+        try
+        {
+            Assert.Equal("waitingForIdle", (await applying.WaitAsync(TimeSpan.FromSeconds(2))).State);
+            Assert.Contains(area.Feed.Root + "releases/1/OwlRec.Plugin.TftAugments.dll", area.Feed.Requests);
+            Assert.False(Directory.Exists(area.Cache));
+            Assert.True(await area.OperationGate.WaitAsync(TimeSpan.FromSeconds(2)));
+            area.OperationGate.Release();
+        }
+        finally
+        {
+            area.PackageGate.Release();
+            await applying.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        Assert.Equal("restartRequired", (await area.Apply(updater)).State);
+    }
+
+    [Fact]
+    public async Task SettingsEntryNeverAppliesWhileRecordingAndTheRealStartupPathIsolatedFromTheRunningHost()
+    {
+        using var area = new Fixtures();
+        using var http = new HttpClient(area.Feed);
+        var paths = new AppPaths(Path.Combine(area.App, "data"), Path.Combine(area.App, "ffmpeg"),
+            Path.GetDirectoryName(area.CatalogFile)!);
+        var baseBytes = File.ReadAllBytes(typeof(OwlRec.Plugin.TftAugments.TftAugmentPluginEntry).Assembly.Location);
+        var baseline = Convert.ToHexString(SHA256.HashData(baseBytes));
+        var packaged = Environment.GetEnvironmentVariable("OWLREC_TFT_TEST_PACKAGED_DLL");
+        var packagedUi = Environment.GetEnvironmentVariable("OWLREC_TFT_TEST_PACKAGED_DESCRIPTOR");
+        var realPackage = packaged is not null && packagedUi is not null;
+        var version = Fixtures.Host;
+        var index = area.Index with { BaseModuleSha256 = baseline };
+        if (realPackage)
+        {
+            var descriptor = File.ReadAllBytes(packagedUi!);
+            var bytes = File.ReadAllBytes(packaged!);
+            using var ui = JsonDocument.Parse(descriptor);
+            version = ui.RootElement.GetProperty("appVersion").GetString()!;
+            File.WriteAllBytes(Path.Combine(area.App, "wwwroot", "tft-ui-manifest.json"), descriptor);
+            area.Feed.Module = bytes;
+            index = index with { HostVersion = version, UiManifestSha256 = Convert.ToHexString(SHA256.HashData(descriptor)),
+                Size = bytes.LongLength, Sha256 = Convert.ToHexString(SHA256.HashData(bytes)) };
+        }
+        area.Feed.TargetHost = version;
+        area.WriteFeed(index);
+        File.WriteAllBytes(paths.TftAugmentPluginDllPath, baseBytes);
+        File.WriteAllBytes(paths.TftAugmentPluginManifestPath, JsonSerializer.SerializeToUtf8Bytes(
+            new TftPluginManifest(version, Path.GetFileName(paths.TftAugmentPluginDllPath), baseBytes.LongLength, baseline),
+            OwlJsonOptions.Default));
+        var catalog = new TftAugmentCatalog(paths.TftAugmentCatalogPath, paths.LegacyTftAugmentCatalogPath, paths.TftCacheDir,
+            distributionVersion: version, allowUserCache: true, expectedModuleSha256: baseline);
+        var phase = TftStandaloneLobbyEvidence.RefreshPhase.ActiveMatch;
+        TftStandaloneLobbyEvidence.RefreshObservation Observe(ActiveGameProcess? _) => new(phase);
+        var manualFlag = typeof(OwlRecOrchestrator).GetField("_isManualRecording", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        try
+        {
+            await using (var host = new OwlRecOrchestrator(paths, catalog, new(catalog, area.App, http, area.Key),
+                observeTftRefreshPhase: Observe))
+            {
+                host.ActivateInstalledTftPlugin();
+                Assert.True(host.TftPluginFeaturesAvailable);
+                Assert.Equal("waitingForIdle", (await host.CheckTftReviewToolUpdateAsync()).State);
+                Assert.Equal("waitingForIdle", (await host.ApplyTftReviewToolUpdateAsync()).State);
+                phase = TftStandaloneLobbyEvidence.RefreshPhase.Lobby;
+                manualFlag.SetValue(host, true);
+                Assert.Equal("waitingForIdle", (await host.ApplyTftReviewToolUpdateAsync()).State);
+                Assert.Empty(area.Feed.Requests);
+                manualFlag.SetValue(host, false);
+                Assert.Equal("available", (await host.CheckTftReviewToolUpdateAsync()).State);
+                var staged = await host.ApplyTftReviewToolUpdateAsync();
+                Assert.Equal("restartRequired", staged.State);
+                Assert.Equal(Fixtures.Next, staged.AvailableVersion);
+                Assert.Equal("hostPinned", staged.InstalledSource);
+            }
+            phase = TftStandaloneLobbyEvidence.RefreshPhase.Closed;
+            await using (var restarted = new OwlRecOrchestrator(paths, catalog, new(catalog, area.App, http, area.Key),
+                observeTftRefreshPhase: Observe))
+            {
+                await restarted.InitializeAsync();
+                var status = restarted.GetTftReviewToolUpdateStatus();
+                Assert.Equal(version, status.HostVersion);
+                Assert.True(restarted.TftPluginFeaturesAvailable);
+                // The test-only PE has data but no game entry; startup falls
+                // back. The actual built Helper activates with its own label.
+                Assert.Equal(realPackage ? "signed" : "hostPinned", status.InstalledSource);
+                Assert.Equal(realPackage ? Fixtures.Next : version, status.InstalledVersion);
+            }
+            Assert.Equal(baseBytes, File.ReadAllBytes(paths.TftAugmentPluginDllPath));
+        }
+        finally
+        {
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = paths.DatabasePath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = true
+            }.ToString());
+            SqliteConnection.ClearPool(connection);
+        }
     }
 
     [Fact]
@@ -159,7 +331,7 @@ public sealed class TftReviewToolUpdaterTests
                 await proceed.Task.WaitAsync(ct);
             }
         };
-        var applying = updater.ApplyAsync(area.PackageGate, default);
+        var applying = area.Apply(updater);
         await download.Task.WaitAsync(TimeSpan.FromSeconds(8));
         await area.PackageGate.WaitAsync();
         try
@@ -176,13 +348,15 @@ public sealed class TftReviewToolUpdaterTests
     private sealed class Fixtures : IDisposable
     {
         internal const string Host = "2.10.3";
-        internal const string Next = "2.10.7";
+        internal const string Next = "1.0.0-beta";
         private static readonly string BaseSha = new('A', 64);
         private readonly ECDsa _signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         private readonly string _root = Path.Combine(Path.GetTempPath(), $"owl-tft-review-channel-{Guid.NewGuid():N}");
         internal readonly SemaphoreSlim PackageGate = new(1, 1);
+        internal readonly SemaphoreSlim OperationGate = new(1, 1);
         internal readonly SignedFeed Feed = new();
-        internal readonly byte[] ModuleBytes = [1, 2, 3, 4];
+        internal readonly byte[] ModuleBytes;
+        internal readonly byte[] Ui;
         internal readonly TftAugmentCatalog Catalog;
         internal TftReviewToolUpdater.SignedIndex Index { get; }
         internal string App => Path.Combine(_root, "base");
@@ -196,8 +370,9 @@ public sealed class TftReviewToolUpdaterTests
             var www = Path.Combine(App, "wwwroot");
             Directory.CreateDirectory(www);
             var descriptor = Path.Combine(www, "tft-ui-manifest.json");
-            byte[] ui = [4, 3, 2, 1];
-            File.WriteAllBytes(descriptor, ui);
+            Ui = DescribeUi();
+            ModuleBytes = MakeModule(Ui);
+            File.WriteAllBytes(descriptor, Ui);
             Catalog = new(CatalogFile, userCacheDir: Path.Combine(_root, "cache"), distributionVersion: Host,
                 allowUserCache: ordinaryToken, expectedModuleSha256: BaseSha);
             if (optedIn)
@@ -205,8 +380,8 @@ public sealed class TftReviewToolUpdaterTests
                 Directory.CreateDirectory(Path.GetDirectoryName(CatalogFile)!);
                 File.WriteAllText(CatalogFile, "[]");
             }
-            Index = new(1, TftReviewToolUpdater.Channel, Next, Host, BaseSha, Convert.ToHexString(SHA256.HashData(ui)),
-                ModuleBytes.Length, ModuleSha);
+            Index = new(2, TftReviewToolUpdater.Channel, 1, Next, Host, TftReviewToolUpdater.NativeAbi, BaseSha,
+                Convert.ToHexString(SHA256.HashData(Ui)), ModuleBytes.Length, ModuleSha);
             Feed.Module = ModuleBytes;
             WriteFeed(Index);
         }
@@ -218,22 +393,74 @@ public sealed class TftReviewToolUpdaterTests
         }
 
         internal TftReviewToolUpdater Updater(HttpClient http, byte[]? publicKey = null) =>
-            new(Catalog, App, http, (_, _, _) => true, publicKey ?? Key);
+            new(Catalog, App, http, publicKey ?? Key);
+
+        internal Task<TftReviewToolUpdateStatus> Apply(TftReviewToolUpdater updater, Func<string?>? blocker = null) =>
+            updater.ApplyAsync(OperationGate, PackageGate, blocker ?? (() => null), default);
 
         public void Dispose()
         {
             _signer.Dispose();
             PackageGate.Dispose();
+            OperationGate.Dispose();
             var actual = Path.GetFullPath(_root);
             if (actual.StartsWith(Path.GetFullPath(Path.Combine(Path.GetTempPath(), "owl-tft-review-channel-")), StringComparison.OrdinalIgnoreCase) &&
                 Directory.Exists(actual) && !File.GetAttributes(actual).HasFlag(FileAttributes.ReparsePoint))
                 Directory.Delete(actual, recursive: true);
         }
+
+        private const string ScriptName = "owl-tft-ui-ABCdef12.js";
+        private const string StyleName = "owl-tft-ui-HJKxyz89.css";
+        private static readonly byte[] Script = "export {};"u8.ToArray();
+        private static readonly byte[] Style = ".test {}"u8.ToArray();
+
+        private static byte[] DescribeUi()
+        {
+            static object Entry(string file, byte[] bytes, string contentType) => new
+            {
+                path = TftOptionalUiPackage.AssetFolder + file,
+                resource = "OwlRec.TftUi.Asset." + file,
+                contentType, size = bytes.Length, sha256 = Convert.ToHexString(SHA256.HashData(bytes)),
+            };
+            return JsonSerializer.SerializeToUtf8Bytes(new { schema = 1, appVersion = Host, files = new[]
+            {
+                Entry(ScriptName, Script, "text/javascript; charset=utf-8"), Entry(StyleName, Style, "text/css; charset=utf-8")
+            } });
+        }
+
+        internal static byte[] MakeModule(byte[] descriptor, bool differentStyle = false)
+        {
+            // A valid managed PE with real embedded resources, but no methods
+            // or game code. The production validator is always exercised.
+            var metadata = new MetadataBuilder();
+            metadata.AddModule(0, metadata.GetOrAddString("OwlRec.Plugin.TftAugments.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()), default, default);
+            metadata.AddAssembly(metadata.GetOrAddString("OwlRec.Plugin.TftAugments"), new Version(2, 10, 3, 0),
+                default, default, default, AssemblyHashAlgorithm.Sha256);
+            metadata.AddTypeDefinition(TypeAttributes.NotPublic, default, metadata.GetOrAddString("<Module>"), default,
+                MetadataTokens.FieldDefinitionHandle(1), MetadataTokens.MethodDefinitionHandle(1));
+            var resources = new BlobBuilder();
+            void AddResource(string name, byte[] content)
+            {
+                resources.Align(8);
+                metadata.AddManifestResource(ManifestResourceAttributes.Public, metadata.GetOrAddString(name), default, (uint)resources.Count);
+                resources.WriteInt32(content.Length);
+                resources.WriteBytes(content);
+            }
+            AddResource(TftOptionalUiPackage.ManifestResource, descriptor);
+            AddResource("OwlRec.TftUi.Asset." + ScriptName, Script);
+            AddResource("OwlRec.TftUi.Asset." + StyleName, differentStyle ? ".bad! {}"u8.ToArray() : Style);
+            var binary = new BlobBuilder();
+            new ManagedPEBuilder(new PEHeaderBuilder(imageCharacteristics: Characteristics.ExecutableImage | Characteristics.Dll),
+                new MetadataRootBuilder(metadata), new BlobBuilder(), managedResources: resources).Serialize(binary);
+            return binary.ToArray();
+        }
     }
 
     private sealed class SignedFeed : HttpMessageHandler
     {
-        internal string Root => TftReviewToolUpdater.FeedBase + $"hosts/{Fixtures.Host}/";
+        internal string TargetHost { get; set; } = Fixtures.Host;
+        internal string Root => TftReviewToolUpdater.FeedBase + $"hosts/{TargetHost}/";
         internal readonly System.Collections.Concurrent.ConcurrentQueue<string> Requests = new();
         internal byte[] Index = [], Signature = [], Module = [];
         internal Func<string, CancellationToken, Task>? Intercept;
@@ -249,8 +476,7 @@ public sealed class TftReviewToolUpdaterTests
             {
                 "manifest.json" => Index,
                 "manifest.sig" => Signature,
-                $"releases/{Fixtures.Next}/OwlRec.Plugin.TftAugments.dll" or
-                    "releases/2.10.8/OwlRec.Plugin.TftAugments.dll" => Module,
+                "releases/1/OwlRec.Plugin.TftAugments.dll" or "releases/2/OwlRec.Plugin.TftAugments.dll" => Module,
                 _ => throw new InvalidOperationException("Unexpected route.")
             };
             return new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
