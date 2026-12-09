@@ -15,7 +15,6 @@ internal sealed partial class TftAugmentCatalog(
 {
     private const string FallbackDataDragonBuild = "16.23.1";
     private const string DefaultPluginBaseUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments-v2/";
-    private const string DefaultPluginManifestUrl = DefaultPluginBaseUrl + "manifest.json";
     private const string DefaultPluginFileName = "OwlRec.Plugin.TftAugments.dll";
 
     // The v2 UI is built against a particular base app's hashed module graph.
@@ -471,6 +470,7 @@ internal sealed partial class TftAugmentCatalog(
         try
         {
             RejectLinkedPackageFolders();
+            Interlocked.Increment(ref _completedInstallGeneration);
             RemovePackageFiles(path);
             if (legacyPath is not null && legacyPath != path) RemovePackageFiles(legacyPath);
             TryDeleteUserCachePlugin();

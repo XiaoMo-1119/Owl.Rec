@@ -16,6 +16,7 @@ public sealed class TftPluginHostUpdateTests
     private const string Old = "2.10.1";
     private const string Target = "2.10.2";
     private const string Feed = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments-v2/";
+    private const string ArchivedFeed = Feed + "hosts/" + Target + "/";
     private static readonly byte[] PluginBytes = File.ReadAllBytes(typeof(OwlRec.Plugin.TftAugments.TftAugmentPluginEntry).Assembly.Location);
     private static readonly string PinnedSha = Convert.ToHexString(SHA256.HashData(PluginBytes));
 
@@ -52,14 +53,17 @@ public sealed class TftPluginHostUpdateTests
         Assert.False(host.TftPluginFeaturesAvailable);
         Assert.True(host.TftAugmentCatalogInstalled);
         Assert.False(activated.Task.IsCompleted);
+        var settingsCheck = host.CheckTftReviewToolUpdateAsync();
+        Assert.False(settingsCheck.IsCompleted);
         releaseNetwork.SetResult();
         await activated.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("hostCompatible", (await settingsCheck).State);
 
         Assert.True(host.TftPluginFeaturesAvailable);
         Assert.NotNull(host.GetInstalledTftPluginAssembly());
         Assert.Contains($"\"{Old}\"", File.ReadAllText(area.Paths.TftAugmentPluginManifestPath));
         Assert.Equal(PluginBytes, File.ReadAllBytes(area.CachedModule));
-        Assert.Equal(new[] { Feed + "manifest.json", Feed + Path.GetFileName(area.CachedModule) }, feed.Requests);
+        Assert.Equal(new[] { ArchivedFeed + "manifest.json", Feed + "manifest.json", Feed + Path.GetFileName(area.CachedModule) }, feed.Requests);
     }
 
     [Theory]
@@ -72,7 +76,7 @@ public sealed class TftPluginHostUpdateTests
         using var feed = new ModuleFeed();
         using var http = new HttpClient(feed);
         await using var host = new OwlRecOrchestrator(area.Paths, area.Catalog(http));
-        await host.RefreshInstalledTftPluginAsync(default);
+        Assert.Equal("notInstalled", (await host.CheckTftReviewToolUpdateAsync()).State);
 
         Assert.False(host.TftPluginFeaturesAvailable);
         Assert.Empty(feed.Requests);
@@ -118,7 +122,7 @@ public sealed class TftPluginHostUpdateTests
             await host.RefreshInstalledTftPluginAsync(default);
             Assert.False(host.TftPluginFeaturesAvailable);
         }
-        Assert.Equal(attempts, broken.Requests.Count);
+        Assert.Equal(attempts + 1, broken.Requests.Count); // Old releases have no archived endpoint.
         Assert.Contains($"\"{Old}\"", File.ReadAllText(area.Paths.TftAugmentPluginManifestPath));
         Assert.Equal(PluginBytes, File.ReadAllBytes(area.Paths.TftAugmentPluginDllPath));
         Assert.False(File.Exists(area.CachedModule));
@@ -182,7 +186,7 @@ public sealed class TftPluginHostUpdateTests
         Assert.True(host.TftAugmentCatalogInstalled); // Settings can still offer removal.
         Assert.False(host.TftPluginFeaturesAvailable);
         Assert.True(File.Exists(area.CachedModule));
-        Assert.Equal(independentPin.Length == 64 ? 1 : 0, feed.Requests.Count);
+        Assert.Equal(independentPin.Length == 64 ? 2 : 0, feed.Requests.Count);
     }
 
     [Fact]
@@ -243,12 +247,70 @@ public sealed class TftPluginHostUpdateTests
         Assert.True(host.TftPluginFeaturesAvailable);
         Assert.Contains($"\"{Target}\"", File.ReadAllText(area.Paths.TftAugmentPluginManifestPath));
         Assert.Equal("[]", File.ReadAllText(area.Paths.TftAugmentCatalogPath));
-        Assert.Equal(2, feed.Requests.Count);
+        Assert.Equal(3, feed.Requests.Count);
+    }
+
+    [Fact]
+    public async Task SettingsCheckRepairsAnOptedInButDisabledHelperFromItsArchivedHostWhileLatestHasMoved()
+    {
+        using var area = new TestArea();
+        area.WritePreviousInstall();
+        new SettingsStore(area.Paths).Save(new AppSettings { TftAugmentReviewEnabled = false });
+        using var feed = new ModuleFeed(version: "2.10.3", archive: true);
+        using var http = new HttpClient(feed);
+        await using var host = new OwlRecOrchestrator(area.Paths, area.Catalog(http));
+
+        Assert.Equal("idle", host.GetTftReviewToolUpdateStatus().State);
+        Assert.False(host.TftPluginFeaturesAvailable);
+        var activated = new List<bool>();
+        host.TftPluginAvailabilityChanged += activated.Add;
+        var result = await host.CheckTftReviewToolUpdateAsync(); // Exact entry point used by the Settings bridge.
+
+        Assert.Equal("hostCompatible", result.State);
+        Assert.Equal(Target, result.InstalledVersion);
+        Assert.Null(result.AvailableVersion); // No independent signed update was advertised.
+        Assert.True(host.TftPluginFeaturesAvailable);
+        Assert.Equal(new[] { true }, activated);
+        Assert.False(host.CurrentSettings.TftAugmentReviewEnabled); // Repair never opts into TFT features.
+        Assert.Contains($"\"{Old}\"", File.ReadAllText(area.Paths.TftAugmentPluginManifestPath));
+        Assert.Equal(PluginBytes, File.ReadAllBytes(area.CachedModule));
+        Assert.Equal("hostCompatible", (await host.CheckTftReviewToolUpdateAsync()).State);
+        Assert.Equal(new[] { ArchivedFeed + "manifest.json", ArchivedFeed + Path.GetFileName(area.CachedModule) }, feed.Requests);
+    }
+
+    [Fact]
+    public async Task SettingsCheckRejectsTamperedVersionArchiveWithoutLoadingOrOverwritingAnything()
+    {
+        using var area = new TestArea();
+        area.WritePreviousInstall();
+        using var feed = new ModuleFeed(failure: "wrong-digest", archive: true);
+        using var http = new HttpClient(feed);
+        await using var host = new OwlRecOrchestrator(area.Paths, area.Catalog(http));
+        Assert.Equal("error", (await host.CheckTftReviewToolUpdateAsync()).State);
+        Assert.False(host.TftPluginFeaturesAvailable);
+        Assert.True(host.TftAugmentCatalogInstalled);
+        Assert.False(File.Exists(area.CachedModule));
+        Assert.Contains($"\"{Old}\"", File.ReadAllText(area.Paths.TftAugmentPluginManifestPath));
+        Assert.Equal(new[] { ArchivedFeed + "manifest.json" }, feed.Requests);
+    }
+
+    [Fact]
+    public async Task SettingsCheckNeverReadsUserCacheOrRequestsRepairWithElevatedToken()
+    {
+        using var area = new TestArea();
+        area.WritePreviousInstall();
+        using var feed = new ModuleFeed(archive: true);
+        using var http = new HttpClient(feed);
+        await using var host = new OwlRecOrchestrator(area.Paths, area.Catalog(http, allowUserCache: false));
+        Assert.Equal("standardLaunchRequired", (await host.CheckTftReviewToolUpdateAsync()).State);
+        Assert.True(host.TftAugmentCatalogInstalled);
+        Assert.False(host.TftPluginFeaturesAvailable);
+        Assert.Empty(feed.Requests);
     }
 
     private sealed class ModuleFeed(
         string version = Target, string? failure = null,
-        Func<string, CancellationToken, Task<HttpResponseMessage?>>? intercept = null) : HttpMessageHandler
+        Func<string, CancellationToken, Task<HttpResponseMessage?>>? intercept = null, bool archive = false) : HttpMessageHandler
     {
         private readonly System.Collections.Concurrent.ConcurrentQueue<string> _requests = new();
         internal IReadOnlyList<string> Requests => _requests.ToArray();
@@ -258,11 +320,14 @@ public sealed class TftPluginHostUpdateTests
             var uri = request.RequestUri!.AbsoluteUri;
             _requests.Enqueue(uri);
             if (intercept is not null && await intercept(uri, cancellationToken) is { } overridden) return overridden;
+            var archived = uri.StartsWith(ArchivedFeed, StringComparison.Ordinal);
+            if (archived && !archive) return new HttpResponseMessage(HttpStatusCode.NotFound);
+            var feedBase = archived ? ArchivedFeed : Feed;
             if (failure == "cdn-unavailable") return new HttpResponseMessage(HttpStatusCode.NotFound);
-            if (uri == Feed + "manifest.json")
+            if (uri == feedBase + "manifest.json")
             {
                 var name = "OwlRec.Plugin.TftAugments.dll";
-                var manifest = new TftPluginManifest(version, name,
+                var manifest = new TftPluginManifest(archived ? Target : version, name,
                     failure == "wrong-size" ? PluginBytes.LongLength - 1 : PluginBytes.LongLength,
                     failure == "wrong-digest" ? new string('0', 64) : Convert.ToHexString(SHA256.HashData(PluginBytes)),
                     "https://example.invalid/not-used.dll");
@@ -271,7 +336,7 @@ public sealed class TftPluginHostUpdateTests
                     Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(manifest, OwlJsonOptions.Default))
                 };
             }
-            Assert.Equal(Feed + "OwlRec.Plugin.TftAugments.dll", uri);
+            Assert.Equal(feedBase + "OwlRec.Plugin.TftAugments.dll", uri);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(PluginBytes) };
         }
     }

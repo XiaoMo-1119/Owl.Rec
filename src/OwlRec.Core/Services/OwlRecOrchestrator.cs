@@ -82,7 +82,8 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     private Task? _tftReviewTask;
     private CancellationTokenSource? _tftReviewCts;
     private DateTimeOffset _nextTftReviewCheckUtc;
-    private Task? _tftPluginRefreshTask;
+    private readonly object _tftPluginRefreshSync = new();
+    private Task<TftReviewToolUpdateStatus>? _tftPluginRefreshTask;
     private DateTimeOffset _nextTftPluginRefreshUtc;
     private static readonly TimeSpan TftPluginRefreshRetry = TimeSpan.FromMinutes(1);
     private DateTimeOffset _lastTrashPurgeUtc = DateTimeOffset.MinValue;
@@ -4076,8 +4077,15 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     public TftReviewToolUpdateStatus GetTftReviewToolUpdateStatus() => _tftReviewToolUpdater.Status;
 
-    public Task<TftReviewToolUpdateStatus> CheckTftReviewToolUpdateAsync() =>
-        _tftReviewToolUpdater.CheckAsync(_tickCts?.Token ?? CancellationToken.None);
+    public Task<TftReviewToolUpdateStatus> CheckTftReviewToolUpdateAsync()
+    {
+        var shutdown = _tickCts?.Token ?? CancellationToken.None;
+        if (!TftPluginFeaturesAvailable) return RefreshInstalledTftPluginAsync(shutdown);
+        // No production signer is provisioned in ordinary builds. A verified
+        // working Helper is still compatible; don't claim we queried that feed.
+        return _tftReviewToolUpdater.CanCheckAutomatically ? _tftReviewToolUpdater.CheckAsync(shutdown) :
+            Task.FromResult(_tftReviewToolUpdater.ReportHostStatus("hostCompatible"));
+    }
 
     public Task<TftReviewToolUpdateStatus> ApplyTftReviewToolUpdateAsync() =>
         _tftReviewToolUpdater.ApplyAsync(_tftPackageGate, _tickCts?.Token ?? CancellationToken.None);
@@ -4097,34 +4105,62 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
     private void StartInstalledTftPluginRefresh(CancellationToken shutdown)
     {
-        if (Volatile.Read(ref _tftPluginLifetime) is not null || _tftPluginRefreshTask is { IsCompleted: false } ||
-            _currentGame is not null || IsTftReviewPausedByActiveMatch || DateTimeOffset.UtcNow < _nextTftPluginRefreshUtc ||
-            !_tftAugmentCatalog.ShouldRefreshInstalledModule) return;
-
-        _nextTftPluginRefreshUtc = DateTimeOffset.UtcNow.Add(TftPluginRefreshRetry);
-        _tftPluginRefreshTask = Task.Run(() => RefreshInstalledTftPluginAsync(shutdown), CancellationToken.None);
+        if (TftPluginFeaturesAvailable || !TftHostRefreshIsIdle() || !_tftAugmentCatalog.ShouldRefreshInstalledModule)
+            return;
+        lock (_tftPluginRefreshSync)
+        {
+            if (_tftPluginRefreshTask is { IsCompleted: false } || DateTimeOffset.UtcNow < _nextTftPluginRefreshUtc) return;
+            _ = RefreshInstalledTftPluginAsync(shutdown);
+        }
     }
 
-    internal async Task RefreshInstalledTftPluginAsync(CancellationToken shutdown)
+    private bool TftHostRefreshIsIdle() => _currentGame is null && !IsTftReviewPausedByActiveMatch &&
+        Volatile.Read(ref _replayOrBookmarkPending) == 0;
+
+    internal Task<TftReviewToolUpdateStatus> RefreshInstalledTftPluginAsync(CancellationToken shutdown)
+    {
+        lock (_tftPluginRefreshSync)
+        {
+            if (_tftPluginRefreshTask is { IsCompleted: false } alreadyRunning) return alreadyRunning;
+            _nextTftPluginRefreshUtc = DateTimeOffset.UtcNow.Add(TftPluginRefreshRetry);
+            return _tftPluginRefreshTask = Task.Run(() => RefreshInstalledTftPluginCoreAsync(shutdown), CancellationToken.None);
+        }
+    }
+
+    private async Task<TftReviewToolUpdateStatus> RefreshInstalledTftPluginCoreAsync(CancellationToken shutdown)
     {
         try
         {
-            if (!await _tftAugmentCatalog.RefreshInstalledModuleAsync(shutdown)) return;
+            if (!TftAugmentCatalogInstalled) return _tftReviewToolUpdater.ReportHostStatus("notInstalled");
+            if (TftPluginFeaturesAvailable) return _tftReviewToolUpdater.ReportHostStatus("hostCompatible");
+            if (!TftHostRefreshIsIdle()) return _tftReviewToolUpdater.ReportHostStatus("waitingForIdle");
+            if (_tftAugmentCatalog.ShouldRefreshInstalledModule)
+            {
+                _tftReviewToolUpdater.ReportHostStatus("checking");
+                if (!await _tftAugmentCatalog.RefreshInstalledModuleAsync(shutdown))
+                    return _tftReviewToolUpdater.ReportHostStatus("error");
+            }
 
             // Downloads and disk staging never hold recording or install controls.
             // Only activate while idle, after any concurrently requested manual operation.
             await _opGate.WaitAsync(shutdown);
             try
             {
-                if (_currentGame is not null || IsTftReviewPausedByActiveMatch ||
-                    !await _tftPackageGate.WaitAsync(0, shutdown)) return;
+                if (!TftHostRefreshIsIdle() || !await _tftPackageGate.WaitAsync(0, shutdown))
+                    return _tftReviewToolUpdater.ReportHostStatus("waitingForIdle");
                 try { ActivateInstalledTftPlugin(); }
                 finally { _tftPackageGate.Release(); }
             }
             finally { _opGate.Release(); }
+            return _tftReviewToolUpdater.ReportHostStatus(TftPluginFeaturesAvailable ? "hostCompatible" :
+                !_tftAugmentCatalog.HostRefreshMayUseUserCache ? "standardLaunchRequired" : "unavailable");
         }
-        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-        catch (Exception ex) { Debug.WriteLine($"Couldn't activate refreshed TFT Helper: {ex.Message}"); }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { return _tftReviewToolUpdater.Status; }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Couldn't activate refreshed TFT Helper: {ex.Message}");
+            return _tftReviewToolUpdater.ReportHostStatus("error");
+        }
     }
 
     private void StartQueuedTftReview(CancellationToken shutdown)

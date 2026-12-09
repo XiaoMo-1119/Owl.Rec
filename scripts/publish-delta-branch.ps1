@@ -17,6 +17,7 @@ if (-not (Test-Path $manifestFile)) {
 
 [xml]$projXml = Get-Content $appProj
 $appVersion = ($projXml.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
+if ($appVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Invalid TFT host release version.' }
 if ([string]::IsNullOrWhiteSpace($CommitMessage)) {
     $CommitMessage = "chore(updates): publish delta payload for v$appVersion"
 }
@@ -58,6 +59,24 @@ try {
     }
     & git -C $tempRepo add -A
     if ($LASTEXITCODE -ne 0) { throw "Cannot stage the updates payload." }
+
+    # The base payload and latest alias replace the previous tree, but exact
+    # host archives are immutable. Restore only that directory in the index,
+    # then re-add the two verified files for this new host from disk.
+    $hostArchive = 'plugins/tft-augments-v2/hosts'
+    $newHost = "$hostArchive/$appVersion"
+    if ($remoteHead) {
+        $previousArchive = & git -C $tempRepo ls-tree --name-only HEAD -- $hostArchive
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect the previous TFT Helper host archive.' }
+        if ($previousArchive) {
+            $alreadyPublished = & git -C $tempRepo ls-tree --name-only HEAD -- $newHost
+            if ($LASTEXITCODE -ne 0 -or $alreadyPublished) { throw "TFT Helper package already exists for host $appVersion; refusing to overwrite it." }
+            & git -C $tempRepo restore --staged --source=HEAD -- $hostArchive
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot retain earlier TFT Helper packages.' }
+            & git -C $tempRepo add -- $newHost
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot stage the exact current TFT Helper package.' }
+        }
+    }
     & git -C $tempRepo commit -m $CommitMessage | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Cannot commit the updates payload." }
     $publishedCommit = (& git -C $tempRepo rev-parse HEAD).Trim();

@@ -106,6 +106,25 @@ $pin = Assert-TftModulePin (Join-Path $DistDirectory 'Owl.Rec') $dllSha
 Assert-Bytes 'TFT Helper pin: installer source vs delta' $pin.Length (Get-FileHash -LiteralPath $pin.FullName).Hash $files['tft-helper.sha256']
 Assert-TftUiEmbeddedPackage $pluginDll.FullName $tftUi
 
+$hostArchive = Join-Path $pluginDir 'hosts'
+$versionDirectory = Join-Path $hostArchive $version
+$archivedNames = @(Get-ChildItem -LiteralPath $hostArchive -Force)
+if ($archivedNames.Count -ne 1 -or !$archivedNames[0].PSIsContainer -or $archivedNames[0].Name -cne $version) {
+    throw 'Only the exact current host package may be added by this build.'
+}
+$versionFiles = @(Get-ChildItem -LiteralPath $versionDirectory -Force)
+if ($versionFiles.Count -ne 2 -or @($versionFiles | Where-Object { $_.PSIsContainer -or $_.Name -cnotin @('manifest.json', $plugin.fileName) }).Count -ne 0) {
+    throw 'Unexpected files in the versioned TFT Helper archive.'
+}
+$versioned = Get-Content -LiteralPath (Join-Path $versionDirectory 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+foreach ($key in @('version', 'compatibleHostVersion', 'uiManifestSha256', 'fileName', 'size', 'sha256')) {
+    if ($versioned.$key -cne $plugin.$key) { throw "Versioned TFT Helper manifest differs from the verified latest package ($key)." }
+}
+$expectedVersionUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments-v2/hosts/$version/$($plugin.fileName)"
+if ($versioned.downloadUrl -cne $expectedVersionUrl) { throw 'The archived TFT Helper does not target its exact host version.' }
+$versionedDll = Get-Item -LiteralPath (Join-Path $versionDirectory $plugin.fileName)
+Assert-Bytes 'Versioned TFT Helper' $versionedDll.Length (Get-FileHash -LiteralPath $versionedDll.FullName -Algorithm SHA256).Hash $plugin
+
 $legacyDir = Join-Path $deltaRoot 'plugins/tft-augments'
 $legacySpec = Get-TftLegacyPackageSpec
 $legacyManifest = Get-Content -LiteralPath (Join-Path $legacyDir 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -115,4 +134,4 @@ foreach ($key in $legacySpec.Keys) {
 $legacyDll = Get-Item -LiteralPath (Join-Path $legacyDir $legacySpec.fileName)
 Assert-Bytes 'Legacy TFT plugin' $legacyDll.Length (Get-FileHash -LiteralPath $legacyDll.FullName).Hash $legacySpec
 
-Write-Output "Verified ${Tag}: Setup source is base-only, all $($patchPaths.Count) patch files match delta, optional TFT UI resources match the base descriptor, and legacy TFT clients retain the pinned v2.9.22 DLL."
+Write-Output "Verified ${Tag}: Setup source is base-only, all $($patchPaths.Count) patch files match delta, optional TFT UI resources match the base descriptor, the versioned TFT Helper matches its host, and legacy TFT clients retain the pinned v2.9.22 DLL."

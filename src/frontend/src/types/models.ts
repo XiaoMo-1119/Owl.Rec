@@ -336,7 +336,7 @@ export interface TftLibraryTraits {
 export type TftPluginStatus = 'checking' | 'ready' | 'missing' | 'unknown' | 'updateRequired' | 'uiUnknown';
 
 export type TftReviewToolUpdateState = 'idle' | 'notInstalled' | 'checking' | 'upToDate' | 'available' | 'installing'
-  | 'restartRequired' | 'hostUpdateRequired' | 'unavailable' | 'error';
+  | 'restartRequired' | 'hostUpdateRequired' | 'hostCompatible' | 'waitingForIdle' | 'standardLaunchRequired' | 'unavailable' | 'error';
 
 export interface TftReviewToolUpdateStatus {
   state: TftReviewToolUpdateState;

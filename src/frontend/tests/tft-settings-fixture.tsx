@@ -57,6 +57,10 @@ window.chrome.webview = {
         pushUpdate();
         window.setTimeout(() => {
           updateState = applying ? 'restartRequired' : (params.get('check') ?? 'upToDate') as TftReviewToolUpdateState;
+          if (updateState === 'hostCompatible' && !uiAvailable) {
+            uiAvailable = true;
+            fromHost?.({ data: { event: 'tft-augments:statusChanged', payload: { installed, uiAvailable } } });
+          }
           pushUpdate();
           fromHost?.({ data: { id, result: updatePayload() } });
         }, 400);

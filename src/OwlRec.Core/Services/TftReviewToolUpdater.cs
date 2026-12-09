@@ -57,11 +57,15 @@ internal sealed class TftReviewToolUpdater(
             if (!catalog.IsExplicitlyInstalled) return new("notInstalled", null, null);
             if (Volatile.Read(ref _status) is { State: not "notInstalled" } current)
                 return current with { InstalledVersion = InstalledVersion };
-            return new(ReadTrust() is null ? "unavailable" : "idle", InstalledVersion, null);
+            return new("idle", InstalledVersion, null);
         }
     }
 
     internal bool CanCheckAutomatically => catalog.IsExplicitlyInstalled && ReadTrust() is not null;
+
+    // Same-build recovery is independently pinned by Owl.Rec. It works even
+    // on builds that don't ship a public key for the separate signed channel.
+    internal TftReviewToolUpdateStatus ReportHostStatus(string state) => Report(state);
 
     // Read once at host startup. Staging never changes the analyzer used by an active recorder.
     internal TrustedModule? SelectStartupModule()

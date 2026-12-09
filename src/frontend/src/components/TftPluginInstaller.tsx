@@ -38,7 +38,7 @@ function TftReviewToolUpdateRow({ status, blocked, onAction }: {
             </span>
           )}
         </div>
-        <p className={`text-[11px] leading-relaxed ${state === 'error' || state === 'hostUpdateRequired'
+        <p className={`text-[11px] leading-relaxed ${state === 'error' || state === 'hostUpdateRequired' || state === 'standardLaunchRequired'
           ? 'text-[#FFD47D]' : available ? 'text-[#82DBF7]' : 'text-[#CDCECF]'}`} role="status">
           {t(`settings.tftUpdate.status.${statusKey}`, { version: status?.availableVersion ?? '' })}
         </p>

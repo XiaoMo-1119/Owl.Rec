@@ -9,6 +9,7 @@ namespace OwlRec.Core.Games;
 internal sealed partial class TftAugmentCatalog
 {
     private const string ModuleManifestName = "plugin-manifest.json";
+    private int _completedInstallGeneration;
     internal const int MaxModuleSize = 16 * 1024 * 1024;
     internal const int MaxModuleManifestSize = 64 * 1024;
     private static readonly HttpClient ModuleHttp = new(new HttpClientHandler { AllowAutoRedirect = false })
@@ -28,8 +29,9 @@ internal sealed partial class TftAugmentCatalog
     internal bool CanLoadDistributionModule => DistributionVersion is null ||
         DistributionModuleSha256 is not null || _allowUnpinnedDebugModule;
     private bool MayUseUserCache { get; } = allowUserCache ?? !IsElevated();
+    internal bool HostRefreshMayUseUserCache => MayUseUserCache;
     private string? DistributionCachePath => DistributionVersion is { Length: <= 32 } version &&
-        Version.TryParse(version, out var parsed) && version == parsed.ToString()
+        Version.TryParse(version, out var parsed) && parsed.Build >= 0 && parsed.Revision < 0 && version == parsed.ToString()
         ? Path.Combine(CachePluginDirectory, version) : null;
 
     // The original installer writes the catalog last, after explicit install.
@@ -116,6 +118,7 @@ internal sealed partial class TftAugmentCatalog
         {
             RejectLinkedPackageFolders();
             if (HasMatchingModule()) return true;
+            var consent = Volatile.Read(ref _completedInstallGeneration);
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
             attempt.CancelAfter(TimeSpan.FromSeconds(12));
             var package = await DownloadPluginModuleAsync((_, _, _, _) => { }, attempt.Token);
@@ -125,7 +128,8 @@ internal sealed partial class TftAugmentCatalog
             await _installGate.WaitAsync(attempt.Token);
             try
             {
-                if (!ShouldRefreshInstalledModule || !CanReadUserCache()) return false;
+                if (consent != Volatile.Read(ref _completedInstallGeneration) ||
+                    !ShouldRefreshInstalledModule || !CanReadUserCache()) return false;
                 RejectLinkedPackageFolders();
                 if (HasMatchingModule()) return true;
 
@@ -150,7 +154,8 @@ internal sealed partial class TftAugmentCatalog
             }
             finally { _installGate.Release(); }
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is IOException or UnauthorizedAccessException or
+            InvalidDataException or HttpRequestException or JsonException or OperationCanceledException)
         {
             System.Diagnostics.Debug.WriteLine($"Installed TFT Helper refresh deferred: {ex.Message}");
             return false;
@@ -181,7 +186,21 @@ internal sealed partial class TftAugmentCatalog
     {
         if (!CanLoadDistributionModule)
             throw new InvalidDataException("The installed Owl.Rec build does not provide a valid TFT Helper checksum.");
-        var manifestBytes = await DownloadAsync(DefaultPluginManifestUrl, maxBytes: MaxModuleManifestSize, null, ct);
+
+        // Version-scoped bytes never race a newer host or pair a cached manifest with a
+        // different DLL. Releases predating the archive only have the latest alias.
+        if (DistributionCachePath is not null)
+        {
+            try { return await DownloadFromAsync(DefaultPluginBaseUrl + $"hosts/{DistributionVersion}/", report, ct); }
+            catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { }
+        }
+        return await DownloadFromAsync(DefaultPluginBaseUrl, report, ct);
+    }
+
+    private async Task<(byte[] Dll, byte[] Manifest)> DownloadFromAsync(string baseUrl,
+        Action<string, int, int, int> report, CancellationToken ct)
+    {
+        var manifestBytes = await DownloadAsync(baseUrl + "manifest.json", MaxModuleManifestSize, null, ct);
         var manifest = JsonSerializer.Deserialize<TftPluginManifest>(manifestBytes, OwlJsonOptions.Default)
             ?? throw new InvalidDataException("Invalid TFT plugin manifest.");
         if (!MatchesInstalledDistribution(manifest))
@@ -193,7 +212,7 @@ internal sealed partial class TftAugmentCatalog
 
         // Ignore downloadUrl in the remote manifest; only the pinned first-party
         // DLL endpoint is allowed, and its bytes must match this exact manifest.
-        var dll = await DownloadAsync(DefaultPluginBaseUrl + DefaultPluginFileName, (int)manifest.Size,
+        var dll = await DownloadAsync(baseUrl + DefaultPluginFileName, (int)manifest.Size,
             ms => report("DownloadingModule", 3 + (int)(12 * ms / manifest.Size), (int)(ms / 1024),
                 (int)Math.Max(1, manifest.Size / 1024)), ct);
         report("VerifyingModule", 16, 0, 0);

@@ -155,6 +155,14 @@ $pluginManifest = [ordered]@{
     compatibleHostVersion = $appVersion
 }
 [System.IO.File]::WriteAllText((Join-Path $pluginUpdatesDir "manifest.json"), ($pluginManifest | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
+# Keep the same protected build available even after a newer Owl.Rec version
+# takes over the legacy latest alias. Git deduplicates the identical DLL blob.
+if ($appVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Invalid TFT host release version.' }
+$versionedPluginDir = Join-Path $pluginUpdatesDir "hosts/$appVersion"
+New-Item -ItemType Directory -Force -Path $versionedPluginDir | Out-Null
+Copy-Item -LiteralPath $stagedPluginDll -Destination $versionedPluginDir
+$pluginManifest.downloadUrl = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments-v2/hosts/$appVersion/OwlRec.Plugin.TftAugments.dll"
+[System.IO.File]::WriteAllText((Join-Path $versionedPluginDir 'manifest.json'), ($pluginManifest | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
 Write-TftLegacyPackage (Join-Path $updatesPayloadRoot 'plugins/tft-augments')
 Write-Host "[Owl.Rec] 已封裝選用插件：$stagedPluginDll ($pluginLen bytes)" -ForegroundColor Cyan
 
