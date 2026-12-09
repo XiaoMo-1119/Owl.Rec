@@ -1,4 +1,4 @@
-/* Playback tools may scroll, but they must never carry the video/control strip offscreen. */
+/* Standalone/base TFT playback keeps its ordinary scroll and controls. */
 .tft-anchored-player {
   position: relative;
 }
@@ -36,24 +36,69 @@
   }
 }
 
-/* In a stacked review, the player is not part of the analysis scroll area. */
+/* The review uses one fixed media region and two sibling scrollports. Styling
+   the media sticky inside a scrollport still lets restored focus/scroll and
+   short grid tracks clip it; the containing layout itself must not scroll. */
 .tft-review-dock {
+  --tft-pane-pad: min(0.5rem, 3cqh);
+  --tft-player-gap: min(0.375rem, 3cqh);
+  --tft-tools-band: min(5rem, 22cqh);
+  --tft-review-band: min(8rem, 22cqh);
+  --tft-review-video-height: min(62dvh, 640px, max(6rem, 52cqh),
+    calc(100cqh - var(--tft-tools-band) - var(--tft-review-band) - 2 * var(--tft-pane-pad) - var(--tft-player-gap)));
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
-  --tft-review-video-height: min(62dvh, 640px, max(6rem, min(52cqh, calc(100cqh - 12rem))));
 }
 
 .tft-review-playback-pane {
-  /* Extra transport tools may scroll locally, but reserve room for analysis. */
-  max-block-size: max(9.75rem, calc(100cqh - 6rem));
+  padding: var(--tft-pane-pad) min(0.875rem, 1.6cqw);
 }
 
-@container clip-body (min-width: 58rem) {
+.tft-review-playback-content {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--tft-player-gap);
+  inline-size: min(100%, calc(var(--tft-review-video-height) * 16 / 9));
+}
+
+.tft-review-playback-content[data-video-size='compact'] {
+  max-inline-size: 44rem;
+}
+
+.tft-review-player-tools {
+  max-block-size: var(--tft-tools-band);
+}
+
+.tft-review-arrow-inline {
+  display: none;
+}
+
+@container clip-body (width >= 58rem) or ((width >= 36rem) and (height <= 11rem)) {
   .tft-review-dock {
+    --tft-review-video-height: min(62dvh, 640px,
+      calc(100cqh - var(--tft-tools-band) - 2 * var(--tft-pane-pad) - var(--tft-player-gap)));
+    grid-template-columns: minmax(0, 1.75fr) minmax(16rem, 1fr);
     grid-template-rows: minmax(0, 1fr);
-    --tft-review-video-height: min(62dvh, 640px, max(9rem, calc(100cqh - 6rem)));
   }
 
-  .tft-review-playback-pane {
+  .tft-review-playback-content {
+    block-size: 100%;
+  }
+
+  .tft-review-player-tools {
     max-block-size: none;
+  }
+
+  .tft-review-sidebar {
+    border-inline-start: 1px solid rgb(255 255 255 / 0.09);
+    background: rgb(11 14 23 / 0.45);
+  }
+
+  .tft-review-arrow-inline {
+    display: block;
+  }
+
+  .tft-review-arrow-below {
+    display: none;
   }
 }

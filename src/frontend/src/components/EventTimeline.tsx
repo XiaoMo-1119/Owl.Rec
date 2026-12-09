@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Layers, Scissors } from 'lucide-react';
 import { formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
@@ -145,6 +146,43 @@ export function EventTimeline({
   }, [compactMarkers, timelineTotal, trackWidth]);
   const activeCluster = compactMarkerGroups.find(group => group.length > 1 && group[0].event.id === activeClusterId);
   const clusterStart = activeCluster?.[0].event.id;
+  useLayoutEffect(() => {
+    const popup = clusterPopupRef.current;
+    const track = trackRef.current;
+    const trigger = activeClusterButton.current;
+    if (!clusterStart || !popup || !track || !trigger) return;
+    const position = () => {
+      const anchor = trigger.getBoundingClientRect();
+      const lane = track.getBoundingClientRect();
+      const scrollport = track.closest('.tft-review-player-tools')?.getBoundingClientRect();
+      if (scrollport && (anchor.bottom <= scrollport.top || anchor.top >= scrollport.bottom)) {
+        setActiveClusterId(null);
+        return;
+      }
+      const gap = 6;
+      const width = Math.max(1, Math.min(320, lane.width, window.innerWidth - 2 * gap));
+      const left = Math.max(gap, lane.left, Math.min(anchor.left + (anchor.width - width) / 2, lane.right - width));
+      const above = anchor.top - 2 * gap;
+      const below = window.innerHeight - anchor.bottom - 2 * gap;
+      const useAbove = above >= Math.min(132, below);
+      popup.style.width = `${width}px`;
+      popup.style.left = `${Math.min(left, window.innerWidth - width - gap)}px`;
+      popup.style.top = useAbove ? '' : `${anchor.bottom + gap}px`;
+      popup.style.bottom = useAbove ? `${window.innerHeight - anchor.top + gap}px` : '';
+      popup.style.maxHeight = `${Math.max(1, useAbove ? above : below)}px`;
+      popup.style.visibility = 'visible';
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(track);
+    window.addEventListener('resize', position);
+    window.addEventListener('scroll', position, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', position);
+      window.removeEventListener('scroll', position, true);
+    };
+  }, [clusterStart]);
   useEffect(() => {
     if (!clusterStart) {
       setActiveClusterId(null);
@@ -326,10 +364,6 @@ export function EventTimeline({
   if (compact && !trimEnabled) {
     const hasSegments = chapters.length > 1;
     const control = 'inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-[#CBD3E2] hover:bg-white/[0.08] hover:text-white focus-visible:outline focus-visible:outline-[#82DBF7] cursor-pointer';
-    const clusterWidth = Math.max(1, Math.min(320, trackWidth));
-    const clusterX = activeCluster
-      ? Math.min(trackWidth - clusterWidth, Math.max(0, toPercent(activeCluster[0].time) * trackWidth / 100 - clusterWidth / 2))
-      : 0;
     const groupTimes = (start: number, end: number) => formatDuration(start) === formatDuration(end)
       ? formatDuration(start) : `${formatDuration(start)}–${formatDuration(end)}`;
     return (
@@ -382,10 +416,9 @@ export function EventTimeline({
                   className="pointer-events-none absolute top-[20px] whitespace-nowrap font-mono-stats text-[9px] font-semibold leading-none text-[#B7C4F2]">{stage}</span>}
               </button>;
             })}
-            {activeCluster && <div ref={clusterPopupRef} id={clusterId} role="group" aria-label={t('clip.timelineEvents')}
+            {activeCluster && createPortal(<div ref={clusterPopupRef} id={clusterId} role="group" aria-label={t('clip.timelineEvents')}
               data-testid="tft-replay-event-details"
-              className="absolute bottom-full z-30 mb-1 rounded-md border border-[#42526D] bg-[#121B2A] p-2 shadow-[0_8px_20px_#0006]"
-              style={{ left: Math.max(0, clusterX), width: clusterWidth }}>
+              className="invisible fixed z-[80] overflow-y-auto overscroll-contain rounded-md border border-[#42526D] bg-[#121B2A] p-2 shadow-[0_8px_20px_#0006]">
               <div className="mb-1 flex items-center justify-between gap-1 text-[10px] text-[#BBC8DE]">
                 <span className="min-w-0 font-medium">{t('clip.timelineEvents')} ({activeCluster.length})</span>
                 <span className="shrink-0 font-mono-stats">{groupTimes(activeCluster[0].time, activeCluster[activeCluster.length - 1].time)}</span>
@@ -406,7 +439,7 @@ export function EventTimeline({
                   </button>;
                 })}
               </div>
-            </div>}
+            </div>, document.body)}
           </div>}
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 sm:px-3">

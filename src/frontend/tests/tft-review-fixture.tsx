@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import { useEffect, useState } from 'react';
 import { I18nProvider } from '../src/i18n';
 import { TftAugmentReviewStandaloneView } from '../src/components/TftAugmentTools';
 import { ClipDetailPage } from '../src/pages/ClipDetailPage';
@@ -189,6 +190,11 @@ let webViewListener: ((event: { data: unknown }) => void) | undefined;
 const fixturePush = (event: string, payload: unknown) => webViewListener?.({ data: { event, payload } });
 const fixtureProgress = (percent: number) => ({ clipId: clip.id, phase: 'AnalyzingTraits', percent, completedRounds: 3, totalRounds: 4 });
 window.addEventListener('fixture:analysisProgress', event => fixturePush('tft-augments:progress', fixtureProgress((event as CustomEvent<number>).detail)));
+window.addEventListener('fixture:analysisReady', () => {
+  review.state = 'Ready';
+  fixturePush('tft-augments:progress', { clipId: clip.id, phase: 'Done', percent: 100, completedRounds: 4, totalRounds: 4 });
+  fixturePush('tft-augments:updated', { clipId: clip.id });
+});
 window.addEventListener('fixture:boardArtUpdated', event => fixturePush('tft-augments:itemArtUpdated', (event as CustomEvent).detail));
 window.addEventListener('fixture:shopRescan', () => fixturePush('tft-augments:progress',
   { clipId: clip.id, phase: 'AnalyzingShop', completedRounds: 0, totalRounds: 2, percent: 2 }));
@@ -219,15 +225,23 @@ window.chrome.webview = {
 
 function Fixture() {
   const selectionExports = useSelectionExports();
+  const [reviewAvailable, setReviewAvailable] = useState(ready);
+  const [open, setOpen] = useState(true);
+  useEffect(() => {
+    const onAvailability = (event: Event) => setReviewAvailable((event as CustomEvent<boolean>).detail);
+    window.addEventListener('fixture:helperAvailability', onAvailability);
+    return () => window.removeEventListener('fixture:helperAvailability', onAvailability);
+  }, []);
   const nothing = () => {};
   const noopAsync = async () => {};
   return <I18nProvider language={(params.get('language') ?? 'zh-TW') as AppLanguage}>
     <div className="dpm-ambient-bg h-screen">
       {params.get('window') === 'standalone' && ready ? <TftAugmentReviewStandaloneView initialClipId={clip.id}
         mediaServerBaseUrl={window.location.origin + '/tests'} />
-      : <ClipDetailPage clip={clip} tftFeaturesAvailable={ready}
+      : !open ? <button type="button" onClick={() => setOpen(true)}>Open fixture clip</button>
+      : <ClipDetailPage clip={clip} tftFeaturesAvailable={reviewAvailable}
         selectionExports={selectionExports} recentExports={[]} mediaServerBaseUrl={window.location.origin + '/tests'}
-        onBack={nothing} onOpenClip={nothing} onClipUpdated={nothing}
+        onBack={() => setOpen(false)} onOpenClip={nothing} onClipUpdated={nothing}
         onDeleteClip={noopAsync} onDeleteClipsBatch={noopAsync} onSetFavoriteBatch={noopAsync} onNotify={nothing} />}
     </div>
   </I18nProvider>;
