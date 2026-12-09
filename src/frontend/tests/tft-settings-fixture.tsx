@@ -107,7 +107,7 @@ function Fixture() {
   const [section, setSection] = useState<'general' | 'about' | 'tft'>(params.get('section') === 'general' ? 'general' : params.get('section') === 'about' ? 'about' : 'tft');
   const fixtureStatus = { availableEncoders: [] } as unknown as RecorderStatusSnapshot;
   return <I18nProvider language={language}><div className="dpm-ambient-bg h-screen flex">
-    {params.has('sidebar') && <Sidebar appVersion="2.10.12" isLocalTestBuild={false} updateInfo={null}
+    {params.has('sidebar') && <Sidebar appVersion="2.10.13" isLocalTestBuild={false} updateInfo={null}
       activeTab={('settings-' + section) as NavTab} collapsed={params.has('collapsed')} status={fixtureStatus}
       onSelectTab={tab => { if (tab === 'settings-tft') setSection('tft'); }}
       settings={settings} usedStorageBytes={0} />}
