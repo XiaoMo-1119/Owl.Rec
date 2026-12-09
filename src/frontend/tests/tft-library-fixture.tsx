@@ -14,9 +14,9 @@ const base: ClipRecord = {
     id: 'one', eventType: 'Objective', label: 'Stage 4-1', timestampUtc: '2026-12-01T00:00:10Z', offsetSeconds: 10,
   }],
   metadata: { result: 'Win', tftFinalBoard: { setNumber: params.get('art') === 'wrongset' ? 18 : 19, units: [
-    { championId: 'DA_Nunu19', stars: 2, itemIds: ['TFT_Item_WarmogsArmor'] },
+    { championId: 'DA_Nunu19', stars: 2, itemIds: ['DA_WarmogsArmor'] },
     { championId: 'DA_Jinx19', stars: 3, itemIds: [] },
-    { championId: 'DA_Ekko19', stars: 2, itemIds: ['TFT_Item_InfinityEdge'] },
+    { championId: 'DA_Ekko19', stars: 2, itemIds: ['DA_InfinityEdge', 'DA_Bloodthirster', 'DA_HandOfJustice'] },
     { championId: 'DA_Ziggs19', stars: 1, itemIds: null },
     { championId: 'DA_Rell19', stars: 2, itemIds: [] },
   ] } },

@@ -1,6 +1,5 @@
 using System.IO;
 using System.Net.Http;
-using System.Runtime.InteropServices;
 using System.Windows;
 
 namespace OwlRec.Plugin.TftAugments;
@@ -19,6 +18,7 @@ public static class TftSmitchPlannerExtension
     private static readonly TimeSpan CatalogLifetime = TimeSpan.FromHours(6);
     private static TftPlanSearch? _savedPlan;
     private static int _savedOption;
+    private static readonly TftSmitchPlannerClipboardSession ClipboardSession = new();
     private static CancellationTokenSource? _preparation;
     private static int _request;
 
@@ -29,8 +29,16 @@ public static class TftSmitchPlannerExtension
         return [Ui["title"][lang], Ui["settingsHint"][lang]];
     }
 
-    // Null clipboard delegate means recall only. This method cannot request clipboard access on its own.
-    public static void Open(Func<string?>? readClipboard, Func<bool> canPrepare, string? language, bool toggle)
+    // Legacy ABI: live toggle cannot read even if a caller passes a clipboard delegate.
+    public static void Open(Func<string?>? readClipboard, Func<bool> canPrepare, string? language, bool toggle) =>
+        OpenCore(toggle ? null : readClipboard, canPrepare, language, toggle);
+
+    // Only the host's explicit foreground hotkey supplies this one-shot capability.
+    // Live access ends at validation/recall: this entry point cannot run preparation.
+    public static void OpenRecall(Func<string?>? readClipboard, string? language) =>
+        OpenCore(readClipboard, static () => false, language, toggle: true);
+
+    private static void OpenCore(Func<string?>? readClipboard, Func<bool> canPrepare, string? language, bool toggle)
     {
         var isRecall = toggle || readClipboard is null;
         if (toggle && _window is { IsRecall: true }) { _window.Close(); return; }
@@ -51,8 +59,6 @@ public static class TftSmitchPlannerExtension
             };
         }
 
-        // Explicit Settings is interactive; a live-match shortcut is always recall-only.
-        if (isRecall) readClipboard = null;
         void Display(string state, TftPlanSearch? plan = null)
         {
             Present(lang, state, plan);
@@ -60,33 +66,28 @@ public static class TftSmitchPlannerExtension
             else if (!isRecall) _window?.FocusForPreparation();
         }
 
-        if (readClipboard is null)
+        if (isRecall)
         {
             CancelPortraitWarm();
-            Display(_savedPlan is null ? "prepare" : "recall", _savedPlan);
+            var state = readClipboard is null ? (_savedPlan is null ? "prepare" : "recall")
+                : ClipboardSession.Recall(readClipboard, _savedPlan is not null, ValidateLocally);
+            if (state == "invalid" && _savedPlan is not null) state = "invalidRecall";
+            Display(state, state is "recall" or "invalidRecall" ? _savedPlan : null);
             return;
         }
 
-        string? code;
-        try { code = readClipboard(); }
-        catch (OperationCanceledException)
+        var (preparationState, ids) = ClipboardSession.ForPreparation(readClipboard!, ValidateLocally);
+        var allowed = canPrepare();
+        if (ids is null || !allowed)
         {
-            Display(_savedPlan is null ? "prepare" : "recall", _savedPlan);
-            return;
-        }
-        catch (COMException) { Display("clipboardBusy", null); return; }
-        catch (ExternalException) { Display("clipboardBusy", null); return; }
-
-        var decoded = TftSmitchPlannerLogic.Decode(code);
-        if (decoded.Error != TftPlanImportError.None)
-        {
-            Display(decoded.Error == TftPlanImportError.WrongSet ? "wrongSet" : "invalid", null);
+            Display(preparationState == "blocked" || !allowed ? (_savedPlan is null ? "prepare" : "recall") : preparationState,
+                _savedPlan);
             return;
         }
         Display("working", null);
         var cts = _preparation = new CancellationTokenSource();
         // Only parsed unit IDs cross the async boundary, never raw clipboard text.
-        _ = PrepareAsync(decoded.Codes, canPrepare, lang, _request, cts.Token);
+        _ = PrepareAsync(ids, canPrepare, lang, _request, cts.Token);
     }
 
     public static void Clear()
@@ -94,6 +95,7 @@ public static class TftSmitchPlannerExtension
         CancelPreparation();
         _savedPlan = null;
         _savedOption = 0;
+        ClipboardSession.Clear();
         CancelPortraitWarm();
         _window?.Close();
     }
@@ -103,6 +105,13 @@ public static class TftSmitchPlannerExtension
     public static void DismissRecall()
     {
         if (_window is { IsRecall: true } recall) recall.Close();
+    }
+
+    // The host gives only a foreground transition. Never consume game state for solver inputs.
+    public static void PausePreparation()
+    {
+        if (_preparation is not null) CancelPreparation();
+        CancelPortraitWarm();
     }
 
     private static void CancelPreparation()
@@ -117,6 +126,7 @@ public static class TftSmitchPlannerExtension
     {
         try
         {
+            if (!canPrepare()) return;
             var catalog = _catalog;
             if (catalog is null || DateTimeOffset.UtcNow - _catalogAt >= CatalogLifetime)
             {
@@ -134,6 +144,7 @@ public static class TftSmitchPlannerExtension
                     if (buffer.Length + n > 24_000_000) throw new InvalidDataException("Static catalog is too large");
                     await buffer.WriteAsync(bytes.AsMemory(0, n), timeout.Token);
                 }
+                if (!canPrepare()) return;
                 var json = System.Text.Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
                 catalog = await Task.Run(() => TftPlanCatalog.Read(json), ct);
                 _catalog = catalog;
@@ -144,13 +155,7 @@ public static class TftSmitchPlannerExtension
             if (request != _request || ct.IsCancellationRequested) return;
             if (input.Error != TftPlanImportError.None)
             {
-                Present(lang, input.Error switch
-                {
-                    TftPlanImportError.AmbiguousUnit => "ambiguous",
-                    TftPlanImportError.UnknownUnit => "unknown",
-                    TftPlanImportError.WrongSet => "wrongSet",
-                    _ => "invalid"
-                }, null);
+                Present(lang, TftSmitchPlannerClipboardSession.ErrorKey(input.Error), _savedPlan);
                 return;
             }
 
@@ -162,6 +167,7 @@ public static class TftSmitchPlannerExtension
             {
                 _savedPlan = plan;
                 _savedOption = 0;
+                ClipboardSession.Prepared(codes);
                 WarmPortraits(canPrepare);
             }
             Present(lang, plan.Options.Length > 0 ? "ready" : plan.BudgetReached ? "budget" : "none", plan);
@@ -170,9 +176,14 @@ public static class TftSmitchPlannerExtension
         catch (Exception)
         {
             // Do not leak inputs, network responses, or clipboard contents to diagnostics.
-            if (request == _request && !ct.IsCancellationRequested) Present(lang, "catalog", null);
+            if (request == _request && !ct.IsCancellationRequested) Present(lang, "catalog", _savedPlan);
         }
     }
+
+    private static TftPlanImportError ValidateLocally(int[] ids) =>
+        _catalog is { } catalog && DateTimeOffset.UtcNow - _catalogAt < CatalogLifetime
+            ? TftSmitchPlannerLogic.Resolve(ids, catalog).Error
+            : TftSmitchPlannerClipboardSession.ValidatePinnedSet19(ids);
 
     private static void Present(int lang, string state, TftPlanSearch? plan) =>
         _window?.Populate(lang, state, plan, ReferenceEquals(plan, _savedPlan) ? _savedOption : 0, key => Text(key, lang),
@@ -209,10 +220,12 @@ public static class TftSmitchPlannerExtension
     private static readonly Dictionary<string, string[]> Ui = new()
     {
         ["title"] = ["斯米奇解鎖規劃", "斯米奇解锁规划", "Smeech unlock planner"],
-        ["settingsHint"] = ["在對局前複製 S19 陣容碼，然後從設定開啟規劃器。快捷鍵只在對局中顯示已準備的方案，不讀取剪貼簿。", "在对局前复制 S19 阵容码，然后从设置打开规划器。快捷键只在对局中显示已准备的方案，不读取剪贴板。", "Copy a Set 19 team code before playing, then open the planner from Settings. In a TFT match the shortcut only shows your saved plan and never reads the clipboard."],
+        ["settingsHint"] = ["賽前可從設定開啟規劃器。對局中自行複製 S19 陣容碼，按快捷鍵開啟時只讀一次。新陣容需離開對局後從設定規劃。", "赛前可从设置打开规划器。对局中自行复制 S19 阵容码，按快捷键打开时只读一次。新阵容需离开对局后从设置规划。", "Open the planner from Settings before a match. In match, opening it with your shortcut reads the Set 19 code you copied once. Plan new codes from Settings after leaving the match."],
         ["close"] = ["關閉", "关闭", "Close"],
         ["prepare"] = ["尚未準備方案。請在對局開始前複製 S19 陣容碼，再開啟規劃器。", "尚未准备方案。请在对局开始前复制 S19 阵容码，再打开规划器。", "No prepared plan. Copy a Set 19 team code and open the planner before entering a match."],
-        ["recall"] = ["賽前方案｜不讀剪貼簿，不重新計算。", "赛前方案｜不读剪贴板，不重新计算。", "Saved pre-match plan  ·  no clipboard access or recalculation."],
+        ["recall"] = ["顯示已準備的賽前方案，不重新計算。", "显示已准备的赛前方案，不重新计算。", "Showing your saved pre-match plan. No recalculation."],
+        ["queuedClipboard"] = ["已讀取新陣容碼。離開對局後，從設定開啟規劃器計算。", "已读取新阵容码。离开对局后，从设置打开规划器计算。", "New team code read. Open the planner from Settings after leaving the match to prepare it."],
+        ["invalidRecall"] = ["剪貼簿沒有有效的陣容碼，畫面仍顯示賽前方案。", "剪贴板没有有效的阵容码，画面仍显示赛前方案。", "No valid team code found. Showing your saved pre-match plan."],
         ["clipboardBusy"] = ["暫時讀不到剪貼簿。請重新複製後再試。", "暂时无法读取剪贴板。请重新复制后再试。", "The clipboard is temporarily unavailable. Copy again and retry."],
         ["invalid"] = ["沒有讀到正確的陣容碼。請只複製遊戲的完整陣容碼。", "没有读到正确的阵容码。请只复制游戏的完整阵容码。", "No valid team code found. Copy only the entire team code from the game."],
         ["wrongSet"] = ["這個陣容碼不是 S19。", "这个阵容码不是 S19。", "This team code is not for Set 19."],

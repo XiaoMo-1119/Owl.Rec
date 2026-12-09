@@ -47,16 +47,37 @@ internal sealed record TftPlanCatalog(TftPlanUnit[] Units, TftPlanTrait[] Traits
                 c.GetProperty("slots").GetInt32(), locked, traitIds));
         }
         var codes = new Dictionary<int, TftPlanUnit[]>();
+        var providerDeclaresAlternateIds = false;
         foreach (var row in root.GetProperty("codeTable19").GetProperty("codes").EnumerateObject())
         {
             if (!int.TryParse(row.Name, NumberStyles.None, CultureInfo.InvariantCulture, out var code) || code is <= 0 or > 4095) continue;
+            if (code is 0x44a or 0x44b) providerDeclaresAlternateIds = true;
             var ids = row.Value.EnumerateArray().Select(x => x.GetString() ?? "").Distinct().ToArray();
             if (ids.Length == 0 || ids.Any(id => !units.ContainsKey(id))) continue;
             codes.Add(code, ids.Select(id => units[id]).ToArray());
         }
+        if (!providerDeclaresAlternateIds) CorrectKnownSet19LaunchCodeTable(codes);
         if (traits.Count < 9 || units.Count == 0 || codes.Count == 0) throw new InvalidDataException("Incomplete team code catalog");
         // Only offer verified pieces that can be encoded, and never offer another locked piece as a new buy.
         return new(codes.Values.SelectMany(x => x).DistinctBy(x => x.Key).ToArray(), traits.ToArray(), codes);
+    }
+
+    private static void CorrectKnownSet19LaunchCodeTable(Dictionary<int, TftPlanUnit[]> codes)
+    {
+        // Choko's 19.1 catalog currently aliases all three units under 449 and omits 44a/44b.
+        // The live export table at https://tftez.gg/api/static (Set19, 2026-12-07) distinguishes
+        // Riot identities DA_Graves19=449, DA_Nasus19=44a, DA_Mordekaiser19=44b.
+        // Match only that documented stale shape. Never override existing or differently ambiguous IDs.
+        const int gravesCode = 0x449, nasusCode = 0x44a, mordekaiserCode = 0x44b;
+        if (!codes.TryGetValue(gravesCode, out var collision) || collision.Length != 3 ||
+            codes.ContainsKey(nasusCode) || codes.ContainsKey(mordekaiserCode)) return;
+        var graves = Array.Find(collision, unit => unit is { Key: "Graves", English: "Graves" });
+        var nasus = Array.Find(collision, unit => unit is { Key: "Nasus", English: "Nasus" });
+        var mordekaiser = Array.Find(collision, unit => unit is { Key: "Mordekaiser", English: "Mordekaiser" });
+        if (graves is null || nasus is null || mordekaiser is null) return;
+        codes[gravesCode] = [graves];
+        codes.Add(nasusCode, [nasus]);
+        codes.Add(mordekaiserCode, [mordekaiser]);
     }
 
     private static string Required(JsonElement obj, string key) =>

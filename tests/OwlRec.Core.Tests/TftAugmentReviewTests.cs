@@ -630,7 +630,7 @@ public sealed class TftAugmentReviewTests
         Directory.CreateDirectory(installDir);
         try
         {
-            var catalog = new TftAugmentCatalog(Path.Combine(installDir, "catalog-19.1.json"), userCacheDir: cacheDir);
+            var catalog = new TftAugmentCatalog(Path.Combine(installDir, "catalog-19.1.json"), userCacheDir: cacheDir, allowUserCache: true);
             var oldBytes = "old-plugin-v2913"u8.ToArray();
             var oldSha = Convert.ToHexString(SHA256.HashData(oldBytes));
             File.WriteAllBytes(catalog.PluginDllPath, oldBytes);

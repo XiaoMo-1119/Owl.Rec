@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Star } from 'lucide-react';
+import { bridge } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { TftBoardUnit, TftFinalTrait } from '../types/models';
-import { cachedTftBoardPortrait, cachedTftTraitIcon, readableTftId, tftBoardUnitName } from './tftBoardAssetPaths';
+import { cachedTftBoardItemIcon, cachedTftBoardPortrait, cachedTftTraitIcon, readableTftId, tftBoardUnitName } from './tftBoardAssetPaths';
 
 function TftPortrait({ name, source, small }: {
   name: string; source?: string | null; small?: boolean;
@@ -42,8 +43,8 @@ export function TftObservedTraitBadge({ trait, mediaServerBaseUrl, measure = fal
 export function TftCompactUnit({ unit, setNumber, mediaServerBaseUrl, measure }: {
   unit: TftBoardUnit; setNumber?: number | null; mediaServerBaseUrl: string; measure?: boolean;
 }) {
-  const { t } = useI18n();
-  const name = tftBoardUnitName(unit.championId, setNumber);
+  const { t, language } = useI18n();
+  const name = tftBoardUnitName(unit.championId, setNumber, language);
   const stars = t('library.tftFinalBoardStars', { n: unit.stars });
   return <span title={`${name} · ${stars}`} className="inline-flex max-w-32 shrink-0 items-center gap-1 rounded border border-white/10 bg-white/[0.03] px-0.5 pr-1.5 text-[10px] leading-5 text-[#D7DFF1]">
     <TftPortrait name={name} source={measure ? null : cachedTftBoardPortrait(mediaServerBaseUrl, unit.championId, setNumber)} small />
@@ -60,11 +61,60 @@ type TftBoardProps = {
   mediaServerBaseUrl: string;
 };
 
-export function TftBoardGrid({ units, setNumber, mediaServerBaseUrl }: TftBoardProps) {
+function ItemGlyph({ kind }: { kind: 'item' | 'unknown' | 'none' }) {
+  return <svg aria-hidden="true" className="size-3" viewBox="0 0 16 16" fill="none"
+    stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
+    {kind === 'item' && <path d="m8 2 5.5 3v6L8 14l-5.5-3V5L8 2Zm0 6.1 5.5-3.1M8 8.1 2.5 5M8 8.1V14" />}
+    {kind === 'unknown' && <><circle cx="8" cy="8" r="5.8" /><path d="M6.5 6.1a1.5 1.5 0 1 1 2.7.9C8.6 7.7 8 7.8 8 8.9m0 1.8h.01" /></>}
+    {kind === 'none' && <path d="M5 8h6" />}
+  </svg>;
+}
+
+function TftItemIcon({ item, source, artRevision }: { item: string; source: string | null; artRevision: number }) {
+  const [attempt, setAttempt] = useState<{ source: string; revision: number; loaded: boolean } | null>(null);
+  const current = source === attempt?.source ? attempt : null;
+  const revision = current?.loaded ? current.revision : artRevision;
+  const name = readableTftId(item);
+  return <span role="img" aria-label={name} title={name}
+    className="grid size-[18px] shrink-0 place-items-center overflow-hidden rounded-[3px] border border-[#7781A6]/45 bg-[#111725] text-[#B7C4DD]">
+    {source && !(current && current.revision === revision && !current.loaded)
+      ? <img key={`${source}:${revision}`} src={source} alt="" draggable={false} loading="lazy" decoding="async" className="size-full object-contain"
+          onLoad={() => setAttempt({ source, revision, loaded: true })}
+          onError={() => setAttempt({ source, revision, loaded: false })} />
+      : <ItemGlyph kind="item" />}
+  </span>;
+}
+
+function TftBoardItems({ items, setNumber, mediaServerBaseUrl, artRevision }: {
+  items: TftBoardUnit['itemIds']; setNumber?: number | null; mediaServerBaseUrl: string; artRevision: number;
+}) {
   const { t } = useI18n();
+  if (!items?.length) {
+    const state = t(items == null ? 'library.tftFinalBoardUnknownItems' : 'library.tftFinalBoardNoItems');
+    return <span role="img" aria-label={state} title={state} className="grid h-[18px] place-items-center text-[#AAB5CB]">
+      <ItemGlyph kind={items == null ? 'unknown' : 'none'} />
+    </span>;
+  }
+
+  return <ul aria-label={t('library.tftFinalBoardItems')} className="flex min-h-[18px] w-full flex-wrap justify-center gap-0.5">
+    {items.map((item, i) => <li key={`${item}:${i}`}>
+      <TftItemIcon item={item} source={cachedTftBoardItemIcon(mediaServerBaseUrl, item, setNumber)} artRevision={artRevision} />
+    </li>)}
+  </ul>;
+}
+
+export function TftBoardGrid({ units, setNumber, mediaServerBaseUrl }: TftBoardProps) {
+  const { t, language } = useI18n();
+  const [artRevision, setArtRevision] = useState(0);
+  useEffect(() => {
+    if (setNumber !== 19 || !mediaServerBaseUrl) return;
+    // The existing Helper warms verified art once per batch, not on image requests.
+    // Missing icons can retry when notified; already-loaded images keep their DOM keys.
+    return bridge.on('tft-augments:itemArtUpdated', () => setArtRevision(revision => revision + 1));
+  }, [setNumber, mediaServerBaseUrl]);
   return <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(5rem,100%),1fr))] gap-1.5" data-testid="tft-board-grid">
     {units.map((unit, index) => {
-      const name = tftBoardUnitName(unit.championId, setNumber);
+      const name = tftBoardUnitName(unit.championId, setNumber, language);
       const stars = t('library.tftFinalBoardStars', { n: unit.stars });
       return <li key={`${unit.championId}:${index}`} className="flex min-w-0 flex-col items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.025] px-1.5 py-1.5 text-center">
         <span aria-label={stars} role="img" className="flex h-3 items-center gap-px text-[#FFD47D]" title={stars}>
@@ -72,11 +122,7 @@ export function TftBoardGrid({ units, setNumber, mediaServerBaseUrl }: TftBoardP
         </span>
         <TftPortrait name={name} source={cachedTftBoardPortrait(mediaServerBaseUrl, unit.championId, setNumber)} />
         <span className="w-full break-words text-[11px] font-semibold leading-tight text-[#E8E8E8]" title={name}>{name}</span>
-        {unit.itemIds?.length ? <ul className="w-full space-y-px" aria-label={t('library.tftFinalBoardItems')}>
-          {unit.itemIds.map((item, i) => <li key={`${item}:${i}`} className="rounded-sm bg-white/[0.05] px-0.5 text-[10px] leading-tight text-[#C6CFDF] [overflow-wrap:anywhere]">{readableTftId(item)}</li>)}
-        </ul> : <span className="w-full text-[10px] leading-tight text-[#AAB5CB] [overflow-wrap:anywhere]">
-          {t(unit.itemIds == null ? 'library.tftFinalBoardUnknownItems' : 'library.tftFinalBoardNoItems')}
-        </span>}
+        <TftBoardItems items={unit.itemIds} setNumber={setNumber} mediaServerBaseUrl={mediaServerBaseUrl} artRevision={artRevision} />
       </li>;
     })}
   </ul>;

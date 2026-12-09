@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cachedTftBoardPortrait, cachedTftTraitIcon, readableTftId, tftBoardUnitName } from '../src/components/tftBoardAssetPaths.ts';
+import { cachedTftBoardItemIcon, cachedTftBoardPortrait, cachedTftTraitIcon, readableTftId, tftBoardUnitName } from '../src/components/tftBoardAssetPaths.ts';
 
 const base = 'http://127.0.0.1:8123';
 
@@ -29,4 +29,30 @@ test('portrait and item fallback labels remain readable in the absence of an ico
   assert.equal(tftBoardUnitName('DA_19_Champion19', 19), 'Champion19');
   assert.equal(tftBoardUnitName('TFT18_MissFortune', 18), 'Miss Fortune');
   assert.equal(readableTftId('TFT_Item_InfinityEdge'), 'Infinity Edge');
+});
+
+test('saved champion names follow the app language using only exact official Set 19 IDs', () => {
+  assert.equal(tftBoardUnitName('DA_19_Ahri', 19, 'zh-TW'), '阿璃');
+  assert.equal(tftBoardUnitName('DA_19_Ahri', 19, 'zh-CN'), '阿狸');
+  assert.equal(tftBoardUnitName('DA_19_Ahri', 19, 'en'), 'Ahri');
+  assert.equal(tftBoardUnitName('DA_19_Ahri', null, 'zh-TW'), '阿璃');
+  assert.equal(tftBoardUnitName('DA_Akali_TrueDamage19', 19, 'zh-TW'), '阿卡莉');
+  assert.equal(tftBoardUnitName('DA_19_Ahri', 18, 'zh-TW'), 'Ahri');
+  assert.equal(tftBoardUnitName('TFT18_MissFortune', 18, 'zh-TW'), 'Miss Fortune');
+  assert.equal(tftBoardUnitName('DA_Ahri19', 19, 'zh-TW'), 'Ahri');
+  assert.equal(tftBoardUnitName('DA_19_Ahri', 19, 'fr'), 'Ahri');
+});
+
+test('item icons request only safe exact IDs for Set 19 via the local-only endpoint', () => {
+  assert.equal(cachedTftBoardItemIcon(`${base}/`, 'TFT_Item_InfinityEdge', 19),
+    `${base}/tft-item-icon/by-id/TFT_Item_InfinityEdge?set=19`);
+  assert.equal(cachedTftBoardItemIcon(base, 'TFT19_Exact_Identifier', 19),
+    `${base}/tft-item-icon/by-id/TFT19_Exact_Identifier?set=19`);
+  assert.equal(cachedTftBoardItemIcon(base, 'DA_ExactID', 19), `${base}/tft-item-icon/by-id/DA_ExactID?set=19`);
+  for (const id of ['', 'Infinity Edge', 'TFT_Item_A?cached=0', 'TFT_Item_..', 'TFT/123', 'TFT_' + 'A'.repeat(157)]) {
+    assert.equal(cachedTftBoardItemIcon(base, id, 19), null);
+  }
+  assert.equal(cachedTftBoardItemIcon(base, 'TFT_Item_InfinityEdge', 18), null);
+  assert.equal(cachedTftBoardItemIcon(base, 'TFT_Item_InfinityEdge'), null);
+  assert.equal(cachedTftBoardItemIcon('', 'TFT_Item_InfinityEdge', 19), null);
 });

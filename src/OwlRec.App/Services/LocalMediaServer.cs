@@ -211,14 +211,18 @@ public sealed class LocalMediaServer : IAsyncDisposable
                 return;
             }
 
-            const string boardIdPrefix = "/tft-champion-icon/by-id/", traitPrefix = "/tft-trait-icon/";
+            const string boardIdPrefix = "/tft-champion-icon/by-id/", traitPrefix = "/tft-trait-icon/",
+                itemIdPrefix = "/tft-item-icon/by-id/";
             var boardPortrait = path.StartsWith(boardIdPrefix, StringComparison.OrdinalIgnoreCase);
-            if (req.HttpMethod == "GET" && (boardPortrait ||
+            var boardItem = path.StartsWith(itemIdPrefix, StringComparison.OrdinalIgnoreCase);
+            if (req.HttpMethod == "GET" && (boardPortrait || boardItem ||
                 (path.StartsWith(traitPrefix, StringComparison.OrdinalIgnoreCase) && req.QueryString["cached"] is not null)))
             {
-                var key = Uri.UnescapeDataString(path[(boardPortrait ? boardIdPrefix.Length : traitPrefix.Length)..]);
+                var prefix = boardPortrait ? boardIdPrefix : boardItem ? itemIdPrefix : traitPrefix;
+                var key = Uri.UnescapeDataString(path[prefix.Length..]);
                 var set = req.QueryString["set"] == "19" ? 19 : (int?)null;
-                var bytes = await _orchestrator.GetCachedTftBoardArtAsync(key, boardPortrait, set, ct);
+                var bytes = boardItem ? await _orchestrator.GetCachedTftBoardItemAsync(key, set, ct) :
+                    await _orchestrator.GetCachedTftBoardArtAsync(key, boardPortrait, set, ct);
                 if (bytes == null || !_orchestrator.TftPluginFeaturesAvailable)
                 {
                     res.StatusCode = 404;

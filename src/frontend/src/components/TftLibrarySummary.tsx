@@ -30,7 +30,7 @@ function countFitting(row: HTMLElement | null, available: number) {
 }
 
 export function TftLibrarySummary({ units, traits, setNumber, mediaServerBaseUrl }: SummaryProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [visible, setVisible] = useState({ traits: 0, units: 0 });
   const [peek, setPeek] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -77,7 +77,7 @@ export function TftLibrarySummary({ units, traits, setNumber, mediaServerBaseUrl
     if (traitMeasure.current) watcher.observe(traitMeasure.current);
     if (unitMeasure.current) watcher.observe(unitMeasure.current);
     return () => watcher.disconnect();
-  }, [traits, units, setNumber, mediaServerBaseUrl]);
+  }, [traits, units, setNumber, mediaServerBaseUrl, language]);
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
@@ -149,7 +149,7 @@ export function TftLibrarySummary({ units, traits, setNumber, mediaServerBaseUrl
   const title = t('library.tftSummaryTitle');
   const accessibleParts = [
     ...traits.map(trait => trait.name + ' (' + trait.count + ')'),
-    ...units.map(unit => tftBoardUnitName(unit.championId, setNumber) +
+    ...units.map(unit => tftBoardUnitName(unit.championId, setNumber, language) +
       ' (' + t('library.tftFinalBoardStars', { n: unit.stars }) +
       (unit.itemIds?.length ? '; ' + unit.itemIds.map(readableTftId).join(', ') : '') + ')'),
   ];

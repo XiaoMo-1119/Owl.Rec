@@ -19,7 +19,7 @@ const clip: ClipRecord = {
   ] : [],
   metadata: gameId === 'tft' ? { matchDurationSeconds: 210,
     tftFinalBoard: params.get('board') === 'empty' ? undefined : { setNumber: params.get('art') === 'wrongset' ? 18 : 19, units: [
-      { championId: 'DA_19_Ahri', stars: 2, itemIds: ['TFT_Item_InfinityEdge'] },
+      { championId: 'DA_19_Ahri', stars: 2, itemIds: ['DA_JeweledGauntlet', 'DA_SpearOfShojin'] },
       { championId: 'DA_Bard19', stars: 1, itemIds: [] },
       { championId: 'DA_Galio19', stars: 3, itemIds: null },
     ] }, chapters: [

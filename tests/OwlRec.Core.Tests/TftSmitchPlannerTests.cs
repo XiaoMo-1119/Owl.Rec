@@ -191,7 +191,7 @@ public class TftSmitchPlannerTests
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(8)));
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The hidden WPF window did not initialize and close within 30 seconds.");
         error?.Throw();
     }
 

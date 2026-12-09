@@ -38,7 +38,8 @@ internal static class TftBridgePolicy
     internal static bool RequiresPluginAsset(string path) =>
         path.StartsWith("/tft-augment-icon/", StringComparison.OrdinalIgnoreCase) ||
         path.StartsWith("/tft-champion-icon/", StringComparison.OrdinalIgnoreCase) ||
-        path.StartsWith("/tft-trait-icon/", StringComparison.OrdinalIgnoreCase);
+        path.StartsWith("/tft-trait-icon/", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/tft-item-icon/", StringComparison.OrdinalIgnoreCase);
 
     internal static bool CanOpenPage(Uri uri, bool pluginAvailable)
     {

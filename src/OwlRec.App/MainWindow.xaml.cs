@@ -47,8 +47,10 @@ public partial class MainWindow : Window
     private GlobalHotkeyService? _hotkeys;
     private Type? _desktopPlannerType;
     private Action<Func<string?>?, Func<bool>, string?, bool>? _openDesktopPlanner;
+    private Action<Func<string?>?, string?>? _openDesktopPlannerRecall;
     private Action? _clearDesktopPlanner;
     private Action? _dismissDesktopPlannerRecall;
+    private Action? _pauseDesktopPlannerPreparation;
     private Func<string?, string[]>? _describeDesktopPlanner;
     private bool _desktopPlannerShortcutRegistered;
     private int _desktopPlannerPluginOperations;
@@ -342,6 +344,12 @@ public partial class MainWindow : Window
             var dismissRecall = type.GetMethod("DismissRecall", Type.EmptyTypes);
             if (dismissRecall is { IsStatic: true, ContainsGenericParameters: false } && dismissRecall.ReturnType == typeof(void))
                 _dismissDesktopPlannerRecall = dismissRecall.CreateDelegate<Action>();
+            var openRecall = type.GetMethod("OpenRecall", [typeof(Func<string>), typeof(string)]);
+            if (openRecall is { IsStatic: true, ContainsGenericParameters: false } && openRecall.ReturnType == typeof(void))
+                _openDesktopPlannerRecall = openRecall.CreateDelegate<Action<Func<string?>?, string?>>();
+            var pause = type.GetMethod("PausePreparation", Type.EmptyTypes);
+            if (pause is { IsStatic: true, ContainsGenericParameters: false } && pause.ReturnType == typeof(void))
+                _pauseDesktopPlannerPreparation = pause.CreateDelegate<Action>();
             _desktopPlannerType = type;
             _openDesktopPlanner = open;
             _clearDesktopPlanner = clear;
@@ -405,6 +413,11 @@ public partial class MainWindow : Window
 
     private void UpdateDesktopPlannerForeground(bool isTftForeground)
     {
+        if (isTftForeground)
+        {
+            try { _pauseDesktopPlannerPreparation?.Invoke(); }
+            catch (Exception) { /* An optional companion cannot disrupt foreground registration. */ }
+        }
         if (_desktopPlannerForeground.Update(isTftForeground)) DismissDesktopPlannerRecall();
     }
 
@@ -484,8 +497,10 @@ public partial class MainWindow : Window
         _clearDesktopPlanner?.Invoke();
         _clearDesktopPlanner = null;
         _dismissDesktopPlannerRecall = null;
+        _pauseDesktopPlannerPreparation = null;
         _describeDesktopPlanner = null;
         _openDesktopPlanner = null;
+        _openDesktopPlannerRecall = null;
         _desktopPlannerType = null;
     }
 
@@ -495,13 +510,42 @@ public partial class MainWindow : Window
             (!toggle && (!IsActive || !DesktopForegroundScope.IsMainProcessForeground())) || !BindDesktopPlanner()) return false;
         try
         {
-            Func<bool> canPrepare = toggle ? static () => false : CanPrepareDesktopPlan;
-            var read = DesktopCompanionPermission.CreateClipboardReader(canPrepare,
-                () => System.Windows.Clipboard.GetText(TextDataFormat.UnicodeText));
-            _openDesktopPlanner?.Invoke(read, canPrepare, _orchestrator.CurrentSettings.Language, toggle);
+            if (toggle)
+            {
+                // Dispatch only the dedicated foreground Hotkey path. Opening receives a single
+                // guarded read; the optional companion never invokes it when toggling closed.
+                var readLive = DesktopCompanionPermission.CreateClipboardReader(CanReadTftClipboard,
+                    () => ReadClipboardWhileAllowed(CanReadTftClipboard));
+                if (readLive is null) return false;
+                if (_openDesktopPlannerRecall is { } recall)
+                    recall.Invoke(readLive, _orchestrator.CurrentSettings.Language);
+                else // Older ABI remains strictly recall only.
+                    _openDesktopPlanner?.Invoke(null, static () => false, _orchestrator.CurrentSettings.Language, true);
+            }
+            else
+            {
+                bool CanReadSettingsClipboard() => IsActive && DesktopForegroundScope.IsMainProcessForeground() &&
+                    CanPrepareDesktopPlan();
+                var read = DesktopCompanionPermission.CreateClipboardReader(CanReadSettingsClipboard,
+                    () => ReadClipboardWhileAllowed(CanReadSettingsClipboard));
+                _openDesktopPlanner?.Invoke(read, CanPrepareDesktopPlan, _orchestrator.CurrentSettings.Language, false);
+            }
             return true;
         }
         catch (Exception) { return false; }
+    }
+
+    private bool CanReadTftClipboard() => Dispatcher.CheckAccess() && !_isExiting &&
+        _desktopPlannerPluginOperations == 0 && _desktopPlannerShortcutRegistered &&
+        _desktopPlannerCaptureTimer is null && _hotkeys is { ModePickerActive: false } &&
+        _orchestrator.TftPluginFeaturesAvailable && DesktopPlannerHasFocus();
+
+    private static string? ReadClipboardWhileAllowed(Func<bool> isAllowed)
+    {
+        var code = System.Windows.Clipboard.GetText(TextDataFormat.UnicodeText);
+        // Treat a focus transition during OS clipboard access as a cancelled read.
+        if (!isAllowed()) throw new OperationCanceledException();
+        return code;
     }
 
     private bool CanPrepareDesktopPlan()

@@ -430,6 +430,39 @@ public sealed class SqliteClipRepository
 
     public const int TftLibraryTraitsBatchLimit = 100;
 
+    internal async Task<string[]> GetRecentTftBoardItemIdsAsync(CancellationToken ct)
+    {
+        // Limit the upgrade backfill to recent, intact TFT clips; never load video or event data.
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT board FROM (
+                SELECT created_at_utc,
+                       CASE WHEN length(metadata_json) <= 65536 AND json_valid(metadata_json)
+                            THEN json_extract(metadata_json, '$.tftFinalBoard') END AS board
+                FROM clips WHERE game_id = 'tft' AND deleted_at_utc IS NULL
+            ) WHERE board IS NOT NULL ORDER BY created_at_utc DESC LIMIT 48;
+            """;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var ordered = new List<string>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            try
+            {
+                if (JsonSerializer.Deserialize<TftFinalBoard>(reader.GetString(0), OwlJsonOptions.Default) is not { Units: not null } board)
+                    continue;
+                foreach (var id in TftAugmentCatalog.TrustedSet19BoardItemIds(board))
+                {
+                    if (ids.Add(id)) ordered.Add(id);
+                    if (ordered.Count == 64) return ordered.ToArray();
+                }
+            }
+            catch (JsonException) { } // Skip one malformed archived clip.
+        }
+        return ordered.ToArray();
+    }
+
     public async Task<IReadOnlyDictionary<string, TftFinalTrait[]>> GetCachedTftLibraryTraitsAsync(
         IReadOnlyList<string> clipIds, CancellationToken ct = default)
     {

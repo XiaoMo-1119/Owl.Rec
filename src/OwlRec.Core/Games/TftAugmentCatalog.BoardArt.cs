@@ -82,16 +82,17 @@ internal sealed partial class TftAugmentCatalog
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    private static async Task<byte[]?> ReadArtAsync(string? directory, string name, CancellationToken ct, bool square = false)
+    private static async Task<byte[]?> ReadArtAsync(string? directory, string name, CancellationToken ct,
+        bool square = false, int maxBytes = MaxArtBytes)
     {
         ct.ThrowIfCancellationRequested();
         if (directory is null || !IsSafeArtFile(name)) return null;
         var file = Path.Combine(directory, name);
-        if (!PlainFile(file, MaxArtBytes, out _)) return null;
+        if (!PlainFile(file, maxBytes, out _)) return null;
         try
         {
             await using var s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 16384, true);
-            if (s.Length is < 33 or > MaxArtBytes) return null;
+            if (s.Length < 33 || s.Length > maxBytes) return null;
             var bytes = new byte[(int)s.Length];
             await s.ReadExactlyAsync(bytes, ct);
             if (!bytes.AsSpan(0, 8).SequenceEqual(new byte[] {137,80,78,71,13,10,26,10}) ||

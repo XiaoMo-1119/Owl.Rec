@@ -80,6 +80,10 @@ public sealed class WebBridgeService
         {
             if (_orchestrator.TftPluginFeaturesAvailable) PushEvent("tft-augments:updated", new { clipId });
         };
+        _orchestrator.TftItemArtUpdated += () =>
+        {
+            if (_orchestrator.TftPluginFeaturesAvailable) PushEvent("tft-augments:itemArtUpdated", new { });
+        };
         _orchestrator.TftAugmentReviewProgressChanged += progress =>
         {
             if (_orchestrator.TftPluginFeaturesAvailable) PushEvent("tft-augments:progress", progress);
@@ -127,7 +131,7 @@ public sealed class WebBridgeService
         }
 
         var v = asm.GetName().Version;
-        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.10.2";
+        return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.10.3";
     }
 
     public bool Attach(CoreWebView2 webView)

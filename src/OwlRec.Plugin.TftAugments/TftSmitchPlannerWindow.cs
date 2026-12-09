@@ -42,6 +42,7 @@ internal sealed class TftSmitchPlannerWindow : Window
     private static readonly Lazy<BitmapSource?> BrandMark = new(LoadBrandMark);
     private static readonly Thickness ChromeInsets = new(5, 4, 5, 6);
     private static readonly CornerRadius ChromeRadius = new(14);
+    private const double PreferredWidthDip = 530;
     private const uint KeepZAndFocus = 0x0004 | 0x0010, KeepSize = 0x0001;
 
     // WPF Styles and templates belong to the popup's dispatcher, unlike our frozen brushes.
@@ -73,7 +74,7 @@ internal sealed class TftSmitchPlannerWindow : Window
         _portraits = portraits;
         _canActivate = canActivate;
         IsRecall = isRecall;
-        Width = 530;
+        Width = PreferredWidthDip;
         Height = 132;
         Background = Brushes.Transparent;
         Foreground = Ink;
@@ -257,13 +258,25 @@ internal sealed class TftSmitchPlannerWindow : Window
         var work = info.Work;
         if (moveToMonitor)
             SetWindowPos(hwnd, IntPtr.Zero, work.Left + 14, work.Top + 14, 0, 0, KeepZAndFocus | KeepSize);
-        var scale = Math.Max(1, GetDpiForWindow(hwnd)) / 96d;
-        if (scale < 0.25) scale = 1; // unexpected API failure
-        var inset = Math.Min(14, Math.Max(0, Math.Min(work.Right - work.Left, work.Bottom - work.Top) / 8));
-        var width = Math.Max(1, Math.Min((int)Math.Ceiling(530 * scale), work.Right - work.Left - 2 * inset));
-        var workHeight = Math.Max(1, work.Bottom - work.Top - 2 * inset);
-        var height = Math.Min(workHeight, (int)Math.Ceiling(MeasurePopupHeight(width / scale, workHeight / scale) * scale));
-        SetWindowPos(hwnd, IntPtr.Zero, work.Right - width - inset, work.Top + inset, width, height, KeepZAndFocus);
+        var position = CalculatePlacement(work.Left, work.Top, work.Right, work.Bottom, GetDpiForWindow(hwnd), IsRecall);
+        var heightDip = MeasurePopupHeight(position.Width / position.Scale, position.HeightLimit / position.Scale);
+        var height = Math.Min(position.HeightLimit, (int)Math.Ceiling(heightDip * position.Scale));
+        SetWindowPos(hwnd, IntPtr.Zero, position.Left, position.Top, position.Width, height, KeepZAndFocus);
+    }
+
+    internal readonly record struct PopupPlacement(int Left, int Top, int Width, int HeightLimit, double Scale);
+
+    internal static PopupPlacement CalculatePlacement(int left, int top, int right, int bottom, uint dpi, bool isRecall)
+    {
+        var scale = dpi >= 24 ? dpi / 96d : 1;
+        var inset = Math.Min(14, Math.Max(0, Math.Min(right - left, bottom - top) / 8));
+        var width = (int)Math.Max(1, Math.Min(Math.Ceiling(PreferredWidthDip * scale), right - left - 2 * inset));
+        var heightLimit = Math.Max(1, bottom - top - 2 * inset);
+
+        // Recording notifications and the mode picker own the upper-right lane.
+        // Put the live shortcut on the opposite side before any toast appears;
+        // Settings still opens its interactive planner in the existing corner.
+        return new(isRecall ? left + inset : right - width - inset, top + inset, width, heightLimit, scale);
     }
 
     internal double MeasurePopupHeight(double windowWidth, double maxHeight)

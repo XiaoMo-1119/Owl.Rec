@@ -32,6 +32,7 @@ public sealed class TftWebBridgeBoundaryTests
     [InlineData("/tft-augment-icon/augment.png", true)]
     [InlineData("/TFT-CHAMPION-ICON/shop.png", true)]
     [InlineData("/tft-trait-icon/trait.png", true)]
+    [InlineData("/tft-item-icon/by-id/DA_InfinityEdge", true)]
     [InlineData("/media/legacy-tft-clip-1", false)]
     [InlineData("/game-icon/tft", false)]
     [InlineData("/thumb/legacy-tft-clip-1", false)]
