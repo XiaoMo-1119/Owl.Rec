@@ -185,8 +185,6 @@ function MatchRow({
     : null;
   const finalBoard = finalBoardSource?.metadata?.tftFinalBoard;
   const hasTftSummary = tftTraits.length > 0 || Boolean(finalBoard?.units?.length);
-  // The TFT time contributes height for centering, but not width for the adjacent summary.
-  const clipMetaOverflow = isTft ? 'overflow-x-clip overflow-y-visible' : 'overflow-hidden';
 
   const typeText = getClipTypeLabel(clip, t, members);
 
@@ -209,7 +207,7 @@ function MatchRow({
         isSelected ? 'ring-2 ring-[#A6B0F2] border-[#A6B0F2]/60' : 'border-white/[0.09]'
       }`}
     >
-      <div className={`match-content flex-1 min-w-0 px-3 py-2 flex items-center ${hasTftSummary ? 'gap-2.5' : 'gap-3.5'}`}>
+      <div className="match-content flex-1 min-w-0 px-3 py-2 flex items-center">
         {selectionMode && (
           <button
             type="button"
@@ -255,53 +253,36 @@ function MatchRow({
 
         <ClipPortrait clip={clip} className="match-portrait" gameIconSize={34} />
 
-        {/* Match Info */}
-        <div className={`min-w-0 ${isTft ? 'grid content-center gap-1' : 'space-y-1'} ${clipMetaOverflow} ${hasTftSummary
-          ? 'w-[clamp(6.5rem,21cqw,13rem)] shrink-0 @max-[32rem]:w-[clamp(6.75rem,31cqw,8.5rem)]'
-          : 'flex-1'}`}>
-          <div className={`flex items-center gap-2 ${isTft ? 'leading-[18px]' : ''}`}>
-            <span className="text-[13px] font-bold text-white truncate" title={displayTitle}>{displayTitle}</span>
+        {/* All games share the same three-line metadata column. */}
+        <div className="match-info grid min-w-0 content-center gap-y-0.5">
+          <div className="match-title flex min-w-0 items-center gap-1 leading-[18px]">
+            <span className="min-w-0 truncate text-[13px] font-bold text-white" title={displayTitle}>{displayTitle}</span>
             {clip.isFavorite && <Star className="w-3.5 h-3.5 text-[#FFD47D] fill-current shrink-0" />}
             {clip.fileMissing && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-px rounded bg-[#F03A38]/20 border border-[#F03A38]/45 text-[10px] font-semibold text-[#FCA5A5] shrink-0">
-                <AlertTriangle className="w-3 h-3 text-[#F03A38]" />
-                {t('clip.fileMissingBadge')}
+              <span title={t('clip.fileMissingBadge')} className="inline-flex min-w-0 items-center gap-1 rounded bg-[#F03A38]/20 border border-[#F03A38]/45 px-1 py-px text-[10px] font-semibold leading-3 text-[#FCA5A5]">
+                <AlertTriangle className="w-3 h-3 shrink-0 text-[#F03A38]" />
+                <span className="truncate">{t('clip.fileMissingBadge')}</span>
               </span>
             )}
           </div>
-          <div className="relative">
-            <div className={`flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px] ${isTft ? 'leading-4' : ''}`}>
-              <span className="match-game inline-flex min-w-0 items-center gap-1 text-[#CDCECF] font-medium">
-                <GameIcon gameId={clip.gameId} size={13} />
-                <span className="truncate">{clip.gameName}</span>
-                <span className="text-[#686B6E]">·</span>
-              </span>
-              <span className={`match-type shrink-0 px-1.5 py-px rounded bg-white/[0.06] text-[10px] font-semibold ${typeTextColor[clip.clipType]}`}>
-                {typeText}
-              </span>
-
-              {!isTft && <span className="match-time shrink-0 text-[#9B9C9E] font-mono-stats">{relTime}</span>}
-            </div>
+          <div className="match-game flex min-w-0 items-center gap-1 text-[11px] leading-4 text-[#CDCECF] font-medium">
+            <GameIcon gameId={clip.gameId} size={13} />
+            <span className="truncate" title={clip.gameName}>{clip.gameName}</span>
           </div>
-          {isTft && (
-            <time dateTime={clip.createdAtUtc} data-testid="tft-library-recorded-time"
-              className="block truncate text-[11px] leading-[14px] text-[#9B9C9E] font-mono-stats [contain:inline-size]">
+          <div className="match-recording grid min-w-0 items-center gap-1.5 text-[10px] leading-[14px]">
+            <span title={typeText} className={'match-type w-fit max-w-full truncate rounded bg-white/[0.06] px-1.5 font-semibold ' + typeTextColor[clip.clipType]}>
+              {typeText}
+            </span>
+            <time dateTime={clip.createdAtUtc} title={relTime} data-testid={isTft ? 'tft-library-recorded-time' : undefined}
+              className="match-time min-w-0 truncate text-[#9B9C9E] font-mono-stats">
               {relTime}
             </time>
-          )}
+          </div>
         </div>
 
-        {hasTftSummary && (
-          <div className="min-w-0 flex-1">
-            <Suspense fallback={null}>
-              <TftLibrarySummary units={finalBoard?.units ?? []} traits={tftTraits} traitSetNumber={traitClip?.metadata?.tftFinalBoard?.setNumber} setNumber={finalBoard?.setNumber}
-                mediaServerBaseUrl={mediaServerBaseUrl} boardClipId={finalBoardSource?.id} />
-            </Suspense>
-          </div>
-        )}
 
         {/* Character / KDA / Result */}
-        <div className={`flex flex-col items-center justify-center whitespace-nowrap shrink-0 ${hasTftSummary ? 'w-12 @max-[40rem]:w-10' : 'match-stats'}`}>
+        <div className="match-stats flex flex-col items-center justify-center whitespace-nowrap shrink-0">
           {characterLabel && (
             <span
               data-testid="library-character-label"
@@ -331,8 +312,13 @@ function MatchRow({
           )}
         </div>
 
-        {isTft ? (!showTft && <div className="match-tft-summary-slot" aria-hidden="true" />)
-          : <div className="match-events" title={eventSummary}>
+        <div className="match-details">
+          {isTft ? (hasTftSummary && (
+            <Suspense fallback={null}>
+              <TftLibrarySummary units={finalBoard?.units ?? []} traits={tftTraits} traitSetNumber={traitClip?.metadata?.tftFinalBoard?.setNumber} setNumber={finalBoard?.setNumber}
+                mediaServerBaseUrl={mediaServerBaseUrl} boardClipId={finalBoardSource?.id} />
+            </Suspense>
+          )) : <div className="match-events" title={eventSummary}>
           {groupedEvents.slice(0, 8).map(({ sample, count }, index) => {
             const visual = getEventVisual(sample.eventType, sample.label, clip.gameId);
             return (
@@ -350,10 +336,11 @@ function MatchRow({
             role="img" aria-label={eventSummary || t('clip.timelineEvents')} title={eventSummary}>
             <Ellipsis size={15} />
           </span>
-        </div>}
+          </div>}
+        </div>
 
         {/* Size + Quick Actions */}
-        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+        <div className="match-tail ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap">
           {isTrashMode && (
             <span className="match-expiry w-20 text-center truncate px-1.5 py-0.5 rounded bg-[#F03A38]/16 border border-[#F03A38]/40 text-[10px] font-mono-stats font-semibold text-[#FCA5A5]">
               {t('library.daysRemaining', { n: daysLeft })}
@@ -364,7 +351,7 @@ function MatchRow({
           </span>
 
           {!selectionMode && !isTrashMode && (
-            <div className="flex items-center gap-0.5">
+            <div className="match-actions flex items-center justify-end gap-0.5">
               <button
                 type="button"
                 title={t('clip.favorite')}
@@ -417,7 +404,7 @@ function MatchRow({
           )}
 
           {!selectionMode && isTrashMode && (
-            <div className="flex items-center gap-1">
+            <div className="match-actions flex items-center justify-end gap-1">
               <button
                 onClick={(e) => {
                   e.stopPropagation();
