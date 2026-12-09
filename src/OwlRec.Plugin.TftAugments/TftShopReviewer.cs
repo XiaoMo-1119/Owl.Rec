@@ -95,7 +95,8 @@ internal static partial class TftShopReviewer
         bool XpIsFresh = true,
         IReadOnlyList<ObservedSlot>? RecoveredDisplaySlots = null,
         double? LastMatchingVisualOffset = null,
-        double? FirstMatchingVisualOffset = null);
+        double? FirstMatchingVisualOffset = null,
+        bool StartsNewShopObservation = false);
 
     internal sealed record ShopAnalysis(IReadOnlyList<TftShopRound> Rounds, TftShopLuckAnalyzer.Result? Luck);
 
@@ -113,6 +114,7 @@ internal static partial class TftShopReviewer
         public double? LastMatchingVisualOffset { get; set; }
         public double? FirstMatchingVisualOffset { get; init; }
         public bool[]? InitialOccupancy { get; init; }
+        public bool StartsNewShopObservation { get; init; }
         public IReadOnlyList<ObservedSlot>? RecoveredDisplaySlots { get; set; }
         public HashSet<int>? RereadConflicts { get; set; }
         public ObservedSlot?[] Slots { get; } = new ObservedSlot?[5];
@@ -170,6 +172,7 @@ internal static partial class TftShopReviewer
             ct,
             collectLuck,
             ShopRereadBoundaries(clip, includeTriggers: true),
+            new ShopObservationBoundaries(clip),
             priceProbe);
         ct.ThrowIfCancellationRequested();
         await RecoverShopSlotsAsync(clip, ffmpegPath, baseline, engines, catalogs, ct);
@@ -215,6 +218,7 @@ internal static partial class TftShopReviewer
         CancellationToken ct,
         bool collectLuck,
         IReadOnlyList<double> rereadBoundaries,
+        ShopObservationBoundaries observationBoundaries,
         RerollPriceProbe? priceProbe)
     {
         var vf = $"fps={SampleRate},{ShopCropFilter}";
@@ -276,6 +280,7 @@ internal static partial class TftShopReviewer
             byte[][]? pendingSigs = null;
             bool[]? pendingOccupied = null;
             double pendingVisualOffset = 0;
+            var needShopAnchor = false;
             string? preferredLocale = null;
             var lastReportedPct = -1;
 
@@ -302,6 +307,27 @@ internal static partial class TftShopReviewer
                 {
                     lastReportedPct = pct;
                     onPercent?.Invoke(pct);
+                }
+
+                var boundary = observationBoundaries.Advance(offsetSeconds);
+                if (boundary != ShopBoundary.None)
+                {
+                    // A round can begin with the same locked shop. A highlight
+                    // cut can also repeat frames from a different game time.
+                    // End the old comparison before trying to read this window.
+                    reread?.Complete();
+                    reread = null;
+                    active = null;
+                    prevActive = null;
+                    pendingSigs = null;
+                    pendingOccupied = null;
+                    needShopAnchor = true;
+                    lastGoldXpSig = null;
+                    if (boundary.HasFlag(ShopBoundary.ClipCut))
+                    {
+                        lastHudGold = lastHudLevel = lastHudXpCur = lastHudXpMax = null;
+                        lastHudPollOffset = -10;
+                    }
                 }
 
                 if (!IsShopBarLikelyOpen(buffer))
@@ -459,6 +485,17 @@ internal static partial class TftShopReviewer
                     }
                 }
 
+                if (active is null && needShopAnchor && (pendingSigs is null || pendingOccupied is null ||
+                    !AreShopVisualsStable(pendingOccupied, pendingSigs, occupied, sigs)))
+                {
+                    // A boundary is not proof of a shop. Wait for the same two
+                    // reads used for ordinary visual changes before accepting it.
+                    pendingSigs = sigs;
+                    pendingOccupied = occupied;
+                    pendingVisualOffset = offsetSeconds;
+                    continue;
+                }
+
                 var firstMatchingVisualOffset = pendingSigs is null ? offsetSeconds : pendingVisualOffset;
                 pendingSigs = null;
                 pendingOccupied = null;
@@ -590,7 +627,8 @@ internal static partial class TftShopReviewer
                     LastMatchingVisualOffset = collectLuck ? offsetSeconds : null,
                     FirstMatchingVisualOffset = collectLuck ? firstMatchingVisualOffset : null,
                     ShopLocale = shopLocale,
-                    InitialOccupancy = occupied
+                    InitialOccupancy = occupied,
+                    StartsNewShopObservation = needShopAnchor
                 };
                 for (var s = 0; s < 5; s++)
                 {
@@ -600,6 +638,7 @@ internal static partial class TftShopReviewer
                 }
 
                 frames.Add(nextFrame);
+                needShopAnchor = false;
                 prevActive = active;
                 active = nextFrame;
                 reread?.Complete();
@@ -695,27 +734,12 @@ internal static partial class TftShopReviewer
                 f.XpIsFresh,
                 f.RecoveredDisplaySlots?.Where(slot => f.Occupied[slot.Slot - 1]).ToArray(),
                 f.LastMatchingVisualOffset,
-                f.FirstMatchingVisualOffset))
+                f.FirstMatchingVisualOffset,
+                f.StartsNewShopObservation))
             .ToList();
 
-    private static bool IsDuplicateShop(MutableShopFrame prev, ObservedSlot?[] nextSlots, bool[] nextOccupied)
-    {
-        var sameNamePos = 0;
-        var refilled = false;
-        for (var s = 0; s < 5; s++)
-        {
-            if (!prev.Occupied[s] && nextOccupied[s])
-            {
-                refilled = true;
-            }
-            if (prev.Slots[s] is { } a && nextSlots[s] is { } b &&
-                string.Equals(TftAugmentText.Normalize(a.Name), TftAugmentText.Normalize(b.Name), StringComparison.Ordinal))
-            {
-                sameNamePos++;
-            }
-        }
-        return !refilled && sameNamePos >= 2;
-    }
+    private static bool IsDuplicateShop(MutableShopFrame prev, ObservedSlot?[] nextSlots, bool[] nextOccupied) =>
+        HasSameRecognizedShop(prev.Occupied, prev.Slots, nextOccupied, nextSlots);
 
     private static (string Locale, OcrEngine Engine) PickEngine(
         (string Locale, OcrEngine Engine)[] engines,
@@ -1234,7 +1258,7 @@ internal static partial class TftShopReviewer
             var offset = frame.OffsetSeconds;
             if (!frame.IsXpOnlyUpdate)
             {
-                if (sawShop)
+                if (sawShop && !frame.StartsNewShopObservation)
                 {
                     // Match in chronological order, once per input and once per
                     // stable refresh. Don't consume a hint at the earlier gold sample.
