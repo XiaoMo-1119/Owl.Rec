@@ -35,7 +35,7 @@ public sealed class TftSmitchPlannerPositionTests
     [InlineData("bottomRight", -809, 586)]
     public void OpensInSelectedCornerUsingMeasuredHeight(string setting, int x, int y)
     {
-        var position = TftSmitchPlannerWindow.CalculateRecallPlacement(new(-1600, 40, 1600, 860), 144, setting);
+        var position = TftSmitchPlannerWindow.CalculatePopupPlacement(new(-1600, 40, 1600, 860), 144, setting);
         Assert.Equal(x, position.Left);
         Assert.Equal(y, position.TopForHeight(300));
         Assert.False(position.HideUntilClear);
@@ -50,7 +50,7 @@ public sealed class TftSmitchPlannerPositionTests
         var work = new Int32Rect(50, 20, 3000, 1480);
         var reservation = RecorderOsdGeometry.ToastReservation(work, (uint)dpi, toastScale, lanes, sameMonitor: true);
         var actual = RecorderOsdGeometry.Intersect(work, reservation);
-        var layout = TftSmitchPlannerWindow.CalculateRecallPlacement(work, (uint)dpi, "underOsd", reservation, actual);
+        var layout = TftSmitchPlannerWindow.CalculatePopupPlacement(work, (uint)dpi, "underOsd", reservation, actual);
         Assert.False(layout.HideUntilClear);
         Assert.Equal(reservation.Y + reservation.Height + (int)Math.Ceiling(dpi / 96d * 10), layout.Top);
         Assert.Equal(work.X + work.Width - 14, layout.Left + layout.Width);
@@ -66,7 +66,7 @@ public sealed class TftSmitchPlannerPositionTests
         var actual = RecorderOsdGeometry.Intersect(leftMonitor, new Int32Rect(900, 16, 520, 330));
         Assert.True(predicted.IsEmpty);
         Assert.True(actual.IsEmpty);
-        var layout = TftSmitchPlannerWindow.CalculateRecallPlacement(leftMonitor, 144, "underOsd", predicted, actual);
+        var layout = TftSmitchPlannerWindow.CalculatePopupPlacement(leftMonitor, 144, "underOsd", predicted, actual);
         Assert.Equal(54, layout.Top);
         Assert.Equal(-809, layout.Left);
     }
@@ -77,9 +77,9 @@ public sealed class TftSmitchPlannerPositionTests
         var work = new Int32Rect(0, 0, 1152, 630);
         var predicted = RecorderOsdGeometry.ToastReservation(work, 192, 300, 2, sameMonitor: true);
         var oneVisibleToast = RecorderOsdGeometry.ToastReservation(work, 192, 300, 1, sameMonitor: true);
-        var one = TftSmitchPlannerWindow.CalculateRecallPlacement(work, 192, "underOsd", predicted, oneVisibleToast);
-        var two = TftSmitchPlannerWindow.CalculateRecallPlacement(work, 192, "underOsd", predicted, predicted);
-        var clear = TftSmitchPlannerWindow.CalculateRecallPlacement(work, 192, "underOsd", predicted);
+        var one = TftSmitchPlannerWindow.CalculatePopupPlacement(work, 192, "underOsd", predicted, oneVisibleToast);
+        var two = TftSmitchPlannerWindow.CalculatePopupPlacement(work, 192, "underOsd", predicted, predicted);
+        var clear = TftSmitchPlannerWindow.CalculatePopupPlacement(work, 192, "underOsd", predicted);
         Assert.Equal(oneVisibleToast.Y + oneVisibleToast.Height + 20, one.Top);
         Assert.False(one.HideUntilClear);
         Assert.Equal(14, clear.Top);
@@ -94,7 +94,7 @@ public sealed class TftSmitchPlannerPositionTests
         var toast = new Int32Rect(-840, 60, 830, 780);
         var mode = new Int32Rect(-870, 45, 800, 160);
         var visible = RecorderOsdGeometry.Union(toast, mode);
-        var layout = TftSmitchPlannerWindow.CalculateRecallPlacement(work, 144, "underOsd", visible, visible);
+        var layout = TftSmitchPlannerWindow.CalculatePopupPlacement(work, 144, "underOsd", visible, visible);
         Assert.False(layout.HideUntilClear);
         Assert.Equal(-1586, layout.Left);
         Assert.True(layout.Left + layout.Width <= visible.X - 15);
@@ -136,7 +136,7 @@ public sealed class TftSmitchPlannerPositionTests
         var scale = dpiPercent / 100d;
         const int displayLeft = -2560;
         var right = displayLeft + workWidth;
-        var recall = TftSmitchPlannerWindow.CalculateRecallPlacement(new(displayLeft, 0, workWidth, 1040),
+        var recall = TftSmitchPlannerWindow.CalculatePopupPlacement(new(displayLeft, 0, workWidth, 1040),
             (uint)(96 * scale), "topLeft");
 
         // The normal recording toast and mode picker are 436 and 460 DIPs,

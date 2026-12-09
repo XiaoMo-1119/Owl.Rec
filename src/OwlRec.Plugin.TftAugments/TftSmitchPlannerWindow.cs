@@ -58,8 +58,8 @@ internal sealed class TftSmitchPlannerWindow : Window
     private readonly ScrollViewer _scroll;
     private readonly List<(string Key, Image Target, UIElement Placeholder)> _imageTargets = [];
     private readonly Func<bool> _canActivate;
-    private readonly string _recallPosition;
-    private readonly Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)>? _osdBounds;
+    private string? _position;
+    private Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)>? _osdBounds;
     private HwndSource? _source;
     private IntPtr _monitor;
     private TftPlanOption[] _options = [];
@@ -72,12 +72,12 @@ internal sealed class TftSmitchPlannerWindow : Window
     internal bool IsRecall { get; }
 
     internal TftSmitchPlannerWindow(TftSmitchPlannerPortraits portraits, Func<bool> canActivate, bool isRecall = true,
-        string recallPosition = "topLeft", Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)>? osdBounds = null)
+        string? position = null, Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)>? osdBounds = null)
     {
         _portraits = portraits;
         _canActivate = canActivate;
         IsRecall = isRecall;
-        _recallPosition = recallPosition;
+        _position = position;
         _osdBounds = osdBounds;
         Width = PreferredWidthDip;
         Height = 132;
@@ -239,9 +239,7 @@ internal sealed class TftSmitchPlannerWindow : Window
     internal void ShowOnActiveDisplay(bool requestFocus)
     {
         // Locate the display before Show creates our own foreground candidate.
-        var foreground = GetForegroundWindow();
-        if (foreground != IntPtr.Zero) _monitor = MonitorFromWindow(foreground, 2);
-        if (_monitor == IntPtr.Zero && GetCursorPos(out var cursor)) _monitor = MonitorFromPoint(cursor, 2);
+        FindActiveDisplay();
         Show();
         if (!FitWorkArea(moveToMonitor: true)) Opacity = 1;
         if (requestFocus) FocusForPreparation();
@@ -249,12 +247,29 @@ internal sealed class TftSmitchPlannerWindow : Window
 
     internal void FocusForPreparation()
     {
-        if (AllowActivation() && Activate()) _close.Focus();
+        if (Opacity > 0 && AllowActivation() && Activate()) _close.Focus();
+    }
+
+    internal void RepositionOnActiveDisplay(string? position,
+        Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)>? osdBounds)
+    {
+        _position = position;
+        _osdBounds = osdBounds;
+        if (!IsVisible) return;
+        FindActiveDisplay();
+        FitWorkArea(moveToMonitor: true);
+    }
+
+    private void FindActiveDisplay()
+    {
+        var foreground = GetForegroundWindow();
+        _monitor = foreground == IntPtr.Zero ? IntPtr.Zero : MonitorFromWindow(foreground, 2);
+        if (_monitor == IntPtr.Zero && GetCursorPos(out var cursor)) _monitor = MonitorFromPoint(cursor, 2);
     }
 
     internal void RefreshPlacement()
     {
-        if (_recallPosition == "underOsd") FitWorkArea();
+        if (_position == "underOsd") FitWorkArea();
     }
 
     private bool FitWorkArea(bool moveToMonitor = false)
@@ -268,13 +283,8 @@ internal sealed class TftSmitchPlannerWindow : Window
         if (moveToMonitor)
             SetWindowPos(hwnd, IntPtr.Zero, work.Left + 14, work.Top + 14, 0, 0, KeepZAndFocus | KeepSize);
         var dpi = GetDpiForWindow(hwnd);
-        var position = CalculatePlacement(work.Left, work.Top, work.Right, work.Bottom, dpi, IsRecall);
-        if (IsRecall)
-        {
-            var area = new Int32Rect(work.Left, work.Top, work.Right - work.Left, work.Bottom - work.Top);
-            var osd = _recallPosition == "underOsd" && _osdBounds is { } bounds ? bounds(_monitor, area, dpi) : default;
-            position = CalculateRecallPlacement(area, dpi, _recallPosition, osd.Reserved, osd.Visible);
-        }
+        var area = new Int32Rect(work.Left, work.Top, work.Right - work.Left, work.Bottom - work.Top);
+        var position = ResolvePlacement(_monitor, area, dpi);
         if (position.HideUntilClear)
         {
             Opacity = 0;
@@ -288,6 +298,14 @@ internal sealed class TftSmitchPlannerWindow : Window
         Opacity = 1;
         IsHitTestVisible = true;
         return true;
+    }
+
+    internal PopupPlacement ResolvePlacement(IntPtr monitor, Int32Rect work, uint dpi)
+    {
+        if (_position is null)
+            return CalculatePlacement(work.X, work.Y, work.X + work.Width, work.Y + work.Height, dpi, IsRecall);
+        var osd = _position == "underOsd" && _osdBounds is { } bounds ? bounds(monitor, work, dpi) : default;
+        return CalculatePopupPlacement(work, dpi, _position, osd.Reserved, osd.Visible);
     }
 
     internal readonly record struct PopupPlacement(int Left, int Top, int Width, int HeightLimit, double Scale)
@@ -307,7 +325,7 @@ internal sealed class TftSmitchPlannerWindow : Window
         return new(isRecall ? left + inset : right - width - inset, top + inset, width, heightLimit, scale);
     }
 
-    internal static PopupPlacement CalculateRecallPlacement(Int32Rect work, uint dpi, string position,
+    internal static PopupPlacement CalculatePopupPlacement(Int32Rect work, uint dpi, string position,
         Int32Rect reservedOsd = default, Int32Rect visibleOsd = default)
     {
         var right = work.X + work.Width;

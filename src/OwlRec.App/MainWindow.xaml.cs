@@ -49,6 +49,7 @@ public partial class MainWindow : Window
     private Action<Func<string?>?, Func<bool>, string?, bool>? _openDesktopPlanner;
     private Action<Func<string?>?, string?>? _openDesktopPlannerRecall;
     private Action<Func<string?>?, string?, string, Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>>? _openPlacedDesktopPlannerRecall;
+    private Action<Func<string?>?, Func<bool>, string?, string, Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>>? _openPlacedDesktopPlannerSettings;
     private Action? _refreshDesktopPlannerPlacement;
     private Action? _clearDesktopPlanner;
     private Action? _dismissDesktopPlannerRecall;
@@ -355,7 +356,13 @@ public partial class MainWindow : Window
             if (placedRecall is { IsStatic: true, ContainsGenericParameters: false } && placedRecall.ReturnType == typeof(void))
                 _openPlacedDesktopPlannerRecall = placedRecall
                     .CreateDelegate<Action<Func<string?>?, string?, string, Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>>>();
-            var refreshPlacement = type.GetMethod("RefreshRecallPlacement", Type.EmptyTypes);
+            var placedSettings = type.GetMethod("OpenSettingsWithPlacement",
+                [typeof(Func<string>), typeof(Func<bool>), typeof(string), typeof(string), typeof(Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>)]);
+            if (placedSettings is { IsStatic: true, ContainsGenericParameters: false } && placedSettings.ReturnType == typeof(void))
+                _openPlacedDesktopPlannerSettings = placedSettings
+                    .CreateDelegate<Action<Func<string?>?, Func<bool>, string?, string, Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>>>();
+            var refreshPlacement = type.GetMethod("RefreshPlacement", Type.EmptyTypes) ??
+                type.GetMethod("RefreshRecallPlacement", Type.EmptyTypes);
             if (refreshPlacement is { IsStatic: true, ContainsGenericParameters: false } && refreshPlacement.ReturnType == typeof(void))
                 _refreshDesktopPlannerPlacement = refreshPlacement.CreateDelegate<Action>();
             var pause = type.GetMethod("PausePreparation", Type.EmptyTypes);
@@ -513,6 +520,7 @@ public partial class MainWindow : Window
         _openDesktopPlanner = null;
         _openDesktopPlannerRecall = null;
         _openPlacedDesktopPlannerRecall = null;
+        _openPlacedDesktopPlannerSettings = null;
         _refreshDesktopPlannerPlacement = null;
         _desktopPlannerType = null;
     }
@@ -544,7 +552,11 @@ public partial class MainWindow : Window
                     CanPrepareDesktopPlan();
                 var read = DesktopCompanionPermission.CreateClipboardReader(CanReadSettingsClipboard,
                     () => ReadClipboardWhileAllowed(CanReadSettingsClipboard));
-                _openDesktopPlanner?.Invoke(read, CanPrepareDesktopPlan, _orchestrator.CurrentSettings.Language, false);
+                var settings = _orchestrator.CurrentSettings;
+                if (_openPlacedDesktopPlannerSettings is { } placedSettings)
+                    placedSettings.Invoke(read, CanPrepareDesktopPlan, settings.Language, settings.TftPlannerPosition, GetRecorderOsdBounds);
+                else // Older Helper packages keep their previous Settings behavior.
+                    _openDesktopPlanner?.Invoke(read, CanPrepareDesktopPlan, settings.Language, false);
             }
             return true;
         }

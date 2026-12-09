@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Windows;
 using OwlRec.Core.Plugins;
 using OwlRec.Plugin.TftAugments;
 using Xunit;
@@ -97,5 +98,64 @@ public sealed class TftSmitchPlannerClipboardTests
         Assert.True(thread.Join(TimeSpan.FromSeconds(20)));
         Assert.Null(error);
         Assert.Equal(0, reads);
+    }
+
+    [Theory]
+    [InlineData("underOsd", -809, 189, 1)]
+    [InlineData("topLeft", -1586, 54, 0)]
+    [InlineData("bottomLeft", -1586, 586, 0)]
+    [InlineData("bottomRight", -809, 586, 0)]
+    public void ReopeningSettingsPlannerAppliesSelectedPlacementWithoutSwitchingToRecall(
+        string setting, int expectedLeft, int expectedTop, int expectedOsdReads)
+    {
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            var field = typeof(TftSmitchPlannerExtension).GetField("_window", BindingFlags.Static | BindingFlags.NonPublic)!;
+            var popup = new TftSmitchPlannerWindow(new TftSmitchPlannerPortraits("unused", "unused"), () => true,
+                isRecall: false, position: "topLeft");
+            try
+            {
+                Assert.Null(field.GetValue(null));
+                field.SetValue(null, popup);
+                var reads = 0;
+                var checks = 0;
+                var osdReads = 0;
+                var monitor = new IntPtr(5);
+                var work = new Int32Rect(-1600, 40, 1600, 860);
+                var osd = new Int32Rect(-700, 54, 600, 120);
+                TftSmitchPlannerExtension.OpenSettingsWithPlacement(
+                    () => { reads++; return "not a team code"; },
+                    () => { checks++; return true; }, "en", setting,
+                    (display, area, dpi) =>
+                    {
+                        osdReads++;
+                        Assert.Equal(monitor, display);
+                        Assert.Equal(work, area);
+                        Assert.Equal(144u, dpi);
+                        return (osd, osd);
+                    });
+
+                Assert.Same(popup, field.GetValue(null));
+                Assert.False(popup.IsRecall);
+                Assert.False(popup.IsVisible);
+                Assert.Equal(1, reads);
+                Assert.Equal(1, checks);
+                var placed = popup.ResolvePlacement(monitor, work, 144);
+                Assert.Equal(expectedLeft, placed.Left);
+                Assert.Equal(expectedTop, placed.TopForHeight(300));
+                Assert.Equal(expectedOsdReads, osdReads);
+            }
+            catch (Exception ex) { error = ex; }
+            finally
+            {
+                field.SetValue(null, null);
+                popup.Close();
+            }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(20)));
+        Assert.Null(error);
     }
 }

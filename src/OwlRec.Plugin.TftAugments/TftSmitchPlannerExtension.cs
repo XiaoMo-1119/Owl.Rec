@@ -43,13 +43,20 @@ public static class TftSmitchPlannerExtension
         Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)> osdBounds) =>
         OpenCore(readClipboard, static () => false, language, toggle: true, position, osdBounds);
 
+    public static void OpenSettingsWithPlacement(Func<string?>? readClipboard, Func<bool> canPrepare, string? language,
+        string position, Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)> osdBounds) =>
+        OpenCore(readClipboard, canPrepare, language, toggle: false, position, osdBounds);
+
+    public static void RefreshPlacement() => _window?.RefreshPlacement();
+
+    // Compatibility with hosts that only know the original recall callback.
     public static void RefreshRecallPlacement()
     {
         if (_window is { IsRecall: true } recall) recall.RefreshPlacement();
     }
 
     private static void OpenCore(Func<string?>? readClipboard, Func<bool> canPrepare, string? language, bool toggle,
-        string position = "topLeft", Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)>? osdBounds = null)
+        string? position = null, Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)>? osdBounds = null)
     {
         var isRecall = toggle || readClipboard is null;
         if (toggle && _window is { IsRecall: true }) { _window.Close(); return; }
@@ -74,7 +81,11 @@ public static class TftSmitchPlannerExtension
         {
             Present(lang, state, plan);
             if (show) _window?.ShowOnActiveDisplay(requestFocus: !isRecall);
-            else if (!isRecall) _window?.FocusForPreparation();
+            else if (!toggle)
+            {
+                _window?.RepositionOnActiveDisplay(position, osdBounds);
+                if (!isRecall) _window?.FocusForPreparation();
+            }
         }
 
         if (isRecall)
