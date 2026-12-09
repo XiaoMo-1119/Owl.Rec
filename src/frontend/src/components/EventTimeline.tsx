@@ -359,7 +359,7 @@ export function EventTimeline({
           </span>
         </div>
 
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-[11px] font-mono-stats text-[#9B9C9E]">
+        <div className={`ml-auto flex flex-wrap items-center justify-end gap-2 text-[11px] font-mono-stats text-[#9B9C9E] ${compact ? 'min-w-0 max-w-full' : ''}`}>
           {trimEnabled && (
             <span className="whitespace-nowrap">
               {t('clip.trimRange')} {formatDuration(trimStart)} - {formatDuration(trimEnd)}
@@ -368,7 +368,7 @@ export function EventTimeline({
               </span>
             </span>
           )}
-          <div className="flex items-center gap-2 whitespace-nowrap">
+          <div className={`flex items-center gap-2 ${compact ? 'max-w-full flex-wrap justify-end' : 'whitespace-nowrap'}`}>
             {compactActions}
             {timelineControls}
             {hasMatchTimeline && !trimEnabled && (
@@ -383,7 +383,7 @@ export function EventTimeline({
             {onToggleTrim && <button
               type="button"
               onClick={onToggleTrim}
-              className={`btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
+              className={`btn-press inline-flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
                 trimEnabled
                   ? 'bg-[#FFD47D]/18 border-[#FFD47D]/55 text-[#FFD47D]'
                   : 'bg-white/[0.05] hover:bg-white/[0.09] border-white/[0.1] text-[#E8E8E8]'
@@ -398,7 +398,7 @@ export function EventTimeline({
                 type="button"
                 onClick={onSaveTrim}
                 disabled={saveTrimDisabled}
-                className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold bg-[#4AC97E]/20 hover:bg-[#4AC97E]/32 border-[#4AC97E]/65 text-[#6EE7B7] shadow-[0_0_14px_rgba(74,201,126,0.35)] cursor-pointer disabled:opacity-40"
+                className="btn-press inline-flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1 rounded border text-[11px] font-semibold bg-[#4AC97E]/20 hover:bg-[#4AC97E]/32 border-[#4AC97E]/65 text-[#6EE7B7] shadow-[0_0_14px_rgba(74,201,126,0.35)] cursor-pointer disabled:opacity-40"
               >
                 <Check className="w-3 h-3" />
                 <span>{t('clip.saveTrimBtn')}</span>

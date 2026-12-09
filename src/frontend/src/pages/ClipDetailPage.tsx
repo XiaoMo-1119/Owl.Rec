@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import './tftReviewPlayback.css';
 import {
@@ -7,6 +7,7 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  ChevronUp,
   Copy,
   Edit3,
   FolderOpen,
@@ -82,8 +83,13 @@ export function ClipDetailPage({
   const paneIds = useId();
   const [sideView, setSideView] = useState<'review' | 'export'>('review');
   const sideTabs = useRef<Partial<Record<'review' | 'export', HTMLButtonElement | null>>>({});
+  const sideLinks = useRef<Partial<Record<'review' | 'export', HTMLButtonElement | null>>>({});
   const sideOffsets = useRef({ review: 0, export: 0 });
+  const [sideRevealed, setSideRevealed] = useState(false);
+  const [sideJump, requestSideJump] = useState(0);
+  const pendingSideJump = useRef<'review' | 'export' | null>(null);
   const [videoExpanded, setVideoExpanded] = useState(true);
+  const [trimToolsHeight, setTrimToolsHeight] = useState(0);
   const mountedRef = useRef(true);
   const activeClipIdRef = useRef(clip.id);
   const retrySeqRef = useRef(0);
@@ -116,6 +122,8 @@ export function ClipDetailPage({
   const tftReviewLayout = tftFeaturesAvailable && isTftPlayback && !session;
   useLayoutEffect(() => {
     setSideView('review');
+    setSideRevealed(false);
+    pendingSideJump.current = null;
     sideOffsets.current = { review: 0, export: 0 };
     setInlineRecent(false);
     setRecentPosition(null);
@@ -128,8 +136,14 @@ export function ClipDetailPage({
     if (reviewPaneRef.current) reviewPaneRef.current.scrollTop = 0;
   }, [clip.id, tftReviewLayout]);
   useLayoutEffect(() => {
-    if (tftReviewLayout && reviewPaneRef.current) reviewPaneRef.current.scrollTop = sideOffsets.current[sideView];
-  }, [sideView, tftReviewLayout]);
+    const pane = reviewPaneRef.current;
+    if (!tftReviewLayout || !pane) return;
+    pane.scrollTop = sideOffsets.current[sideView];
+    if (pendingSideJump.current === sideView) {
+      pendingSideJump.current = null;
+      sideTabs.current[sideView]?.focus({ preventScroll: true });
+    }
+  }, [sideView, sideJump, tftReviewLayout]);
   const selectSideView = (next: 'review' | 'export', fromTimeline = false) => {
     const pane = reviewPaneRef.current;
     if (!pane) return;
@@ -140,8 +154,11 @@ export function ClipDetailPage({
     }
     if (fromTimeline) {
       sideOffsets.current[next] = 0;
-      pane.scrollTop = 0;
-      sideTabs.current[next]?.focus({ preventScroll: true });
+      pendingSideJump.current = next;
+      setSideRevealed(true);
+      // Jump only after the real panel is selected and has its new bounds,
+      // even when the requested tab was already selected.
+      requestSideJump(n => n + 1);
     }
   };
   activeClipIdRef.current = mediaClip.id;
@@ -239,6 +256,19 @@ export function ClipDetailPage({
     (!clip.fileMissing && (trimEnabled || Boolean(matchSegment) || !chapters.length || Boolean(selectedChapter))));
   const isTrimming = session ? Boolean(session.trim) : trimEnabled;
   const matchIndex = session?.matches.findIndex(match => match.startUtc === session.clock) ?? -1;
+
+  useLayoutEffect(() => {
+    if (!tftReviewLayout || !isTrimming || !timelineToolsRef.current) return;
+    const editor = timelineToolsRef.current;
+    // Measure the full editor, not its scrollport, so wrapping at native
+    // zoom or in another language reserves enough space for the handles.
+    const measure = () => setTrimToolsHeight(Math.ceil(editor.getBoundingClientRect().height));
+    if (playbackToolsRef.current) playbackToolsRef.current.scrollTop = 0;
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(editor);
+    return () => observer.disconnect();
+  }, [clip.id, isTrimming, tftReviewLayout]);
 
   const seekTo = (seconds: number) => {
     const video = videoRef.current;
@@ -633,6 +663,11 @@ export function ClipDetailPage({
     ))}
   </>;
   const recentOpen = tftReviewLayout ? inlineRecent : !!recentPosition;
+  const shortcutHints = <div className={`flex items-center gap-x-4 text-[11px] text-[#9B9C9E] ${tftReviewLayout ? 'flex-wrap gap-y-1 px-2' : ''}`}>
+    <span><kbd className="font-mono-stats text-white">Space</kbd> {t('clip.shortcutPlayPause')}</span>
+    <span><kbd className="font-mono-stats text-white">← / →</kbd> ±5s</span>
+    {isTrimming && <span><kbd className="font-mono-stats text-white">I / O</kbd> {t('clip.shortcutTrim')}</span>}
+  </div>;
 
   return (
     <div className={`h-full flex flex-col ${tftReviewLayout ? 'overflow-clip' : 'overflow-hidden'}`}>
@@ -717,7 +752,12 @@ export function ClipDetailPage({
         style={isTftPlayback ? { containerType: 'size' } : undefined}
         className={tftReviewLayout ? '@container/clip-body flex-1 min-h-0 overflow-clip' :
           `flex-1 min-h-0 flex overflow-hidden ${isTftPlayback ? '@container/clip-body' : ''}`}>
-        <div data-testid={tftReviewLayout ? 'tft-review-dock' : undefined} className={tftReviewLayout
+        <div data-testid={tftReviewLayout ? 'tft-review-dock' : undefined}
+          data-trimming={tftReviewLayout && isTrimming ? 'true' : undefined}
+          data-side-revealed={tftReviewLayout && sideRevealed ? 'true' : undefined}
+          style={tftReviewLayout && isTrimming && trimToolsHeight > 0
+            ? { '--tft-trim-tools-size': `${trimToolsHeight}px` } as CSSProperties : undefined}
+          className={tftReviewLayout
           ? 'tft-review-dock grid h-full min-h-0 overflow-clip'
           : 'contents'}>
         {/* Left Player + Timeline */}
@@ -728,6 +768,7 @@ export function ClipDetailPage({
               Leave room for the event markers and keep enough headroom on tall screens. */}
            <div className={tftReviewLayout ? 'tft-review-playback-content mx-auto min-w-0' : 'contents'}
              data-video-size={tftReviewLayout ? (videoExpanded ? 'expanded' : 'compact') : undefined}>
+          <div className={tftReviewLayout ? 'tft-review-media-slot' : 'contents'}>
           <VideoPlayer
              pinToPlaybackPane={isTftPlayback && !tftReviewLayout}
             reviewLayout={tftReviewLayout ? (videoExpanded ? 'expanded' : 'compact') : undefined}
@@ -762,8 +803,12 @@ export function ClipDetailPage({
             onMediaError={() => void handleMediaErrorVerify()}
             onRemoveMissing={() => handleDelete(mediaClip)}
           />
+          </div>
 
            <div ref={playbackToolsRef} data-testid={tftReviewLayout ? 'tft-review-player-tools' : undefined}
+             role={tftReviewLayout && isTrimming ? 'region' : undefined}
+             tabIndex={tftReviewLayout && isTrimming ? 0 : undefined}
+             aria-label={tftReviewLayout && isTrimming ? t('clip.trimBtn') : undefined}
              className={tftReviewLayout ? 'tft-review-player-tools min-h-0 overscroll-contain' : 'contents'}>
            <div ref={timelineToolsRef} className={tftReviewLayout ? 'tft-review-timeline-tools min-h-0 min-w-0' : 'contents'}>
            <div className={isTftPlayback && isTrimming ? 'isolate' : 'contents'}>
@@ -773,13 +818,15 @@ export function ClipDetailPage({
             seekDisabled={mediaClip.fileMissing}
             compactActions={tftReviewLayout && (
               <nav aria-label={t('tftAugment.title')} className="flex flex-wrap items-center gap-1">
-                <button type="button" onClick={() => selectSideView('review', true)}
+                <button type="button" ref={el => { sideLinks.current.review = el; }}
+                  aria-controls={`${paneIds}-panel-review`} onClick={() => selectSideView('review', true)}
                   className={`${tftReviewNavClass} text-[#A6B0F2]`}>
                    <ArrowDown className="tft-review-arrow-below size-3" aria-hidden="true" />
                    <ArrowRight className="tft-review-arrow-inline size-3" aria-hidden="true" />
                   {t('tftAugment.title')}
                 </button>
-                <button type="button" onClick={() => selectSideView('export', true)} className={tftReviewNavClass}>
+                <button type="button" ref={el => { sideLinks.current.export = el; }}
+                  aria-controls={`${paneIds}-panel-export`} onClick={() => selectSideView('export', true)} className={tftReviewNavClass}>
                   {t('clip.tftMoreTools')}
                 </button>
                 <button type="button" aria-pressed={!videoExpanded} onClick={() => setVideoExpanded(v => !v)}
@@ -846,13 +893,7 @@ export function ClipDetailPage({
           />
           </div>
 
-          {(!tftReviewLayout || isTrimming) && <div className="flex items-center gap-4 text-[11px] text-[#9B9C9E]">
-            <span><kbd className="font-mono-stats text-white">Space</kbd> {t('clip.shortcutPlayPause')}</span>
-            <span><kbd className="font-mono-stats text-white">← / →</kbd> ±5s</span>
-            {isTrimming && (
-              <span><kbd className="font-mono-stats text-white">I / O</kbd> {t('clip.shortcutTrim')}</span>
-            )}
-          </div>}
+          {!tftReviewLayout && shortcutHints}
           </div>
           {tftReviewLayout && <div ref={playbackDetailsRef} data-testid="tft-review-playback-details"
             className="tft-review-playback-details min-h-0 min-w-0">
@@ -879,6 +920,7 @@ export function ClipDetailPage({
                 ))}
               </ol>
             </details>}
+            {isTrimming && shortcutHints}
           </div>}
         </div>
         </div>
@@ -888,6 +930,7 @@ export function ClipDetailPage({
            ? 'tft-review-sidebar min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain'
           : 'contents'}>
         {tftReviewLayout && <>
+          <div className="review-side-top">
           <div className="review-side-nav" role="tablist" aria-label={t('clip.sideTools')}>
             {(['review', 'export'] as const).map((view, index, views) => {
               const Icon = view === 'review' ? PanelsTopLeft : Upload;
@@ -909,6 +952,15 @@ export function ClipDetailPage({
                 {view === 'export' && selectionExports.jobs.length > 0 && <span className="review-job-count">{selectionExports.jobs.length}</span>}
               </button>;
             })}
+          </div>
+          {sideRevealed && <button type="button" className="review-side-retract"
+            aria-label={t('clip.tftRetractInspector')} title={t('clip.tftRetractInspector')}
+            onClick={() => {
+              setSideRevealed(false);
+              sideLinks.current[sideView]?.focus({ preventScroll: true });
+            }}>
+            <ChevronUp size={15} aria-hidden="true" />
+          </button>}
           </div>
           <section id={`${paneIds}-panel-review`} role="tabpanel" aria-labelledby={`${paneIds}-tab-review`}
             hidden={sideView !== 'review'} tabIndex={0} data-testid="tft-review-workspace" className="review-side-page min-w-0">

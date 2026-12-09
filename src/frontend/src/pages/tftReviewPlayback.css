@@ -42,10 +42,11 @@
 .tft-review-dock {
   --tft-pane-pad: min(0.5rem, 3cqh);
   --tft-player-gap: min(0.375rem, 3cqh);
-  --tft-tools-band: min(5rem, 22cqh);
+  --tft-tools-band: min(5.75rem, 26cqh);
   --tft-review-band: min(8rem, 22cqh);
+  --tft-playback-headroom: calc(100cqh - var(--tft-review-band) - 2 * var(--tft-pane-pad) - var(--tft-player-gap));
   --tft-review-video-height: min(62dvh, 640px, max(6rem, 52cqh),
-    calc(100cqh - var(--tft-tools-band) - var(--tft-review-band) - 2 * var(--tft-pane-pad) - var(--tft-player-gap)));
+    calc(var(--tft-playback-headroom) - var(--tft-tools-band)));
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
 }
@@ -58,12 +59,20 @@
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   gap: var(--tft-player-gap);
-  inline-size: min(100%, calc(var(--tft-review-video-height) * 16 / 9));
+  inline-size: 100%;
   max-block-size: calc(100cqh - var(--tft-review-band) - 2 * var(--tft-pane-pad));
 }
 
-.tft-review-playback-content[data-video-size='compact'] {
-  max-inline-size: 44rem;
+.tft-review-media-slot {
+  justify-self: center;
+  min-inline-size: 0;
+  inline-size: min(100%, calc(var(--tft-review-video-height) * 16 / 9));
+}
+
+.tft-review-playback-content[data-video-size='compact'] .tft-review-media-slot {
+  /* Scale against the available image, not just a ceiling that ignores most
+     windows. The timeline stays the same width and never gains extra wraps. */
+  inline-size: min(82%, 44rem, calc(var(--tft-review-video-height) * 16 / 9 * 0.82));
 }
 
 .tft-review-player-tools {
@@ -87,6 +96,42 @@
   overscroll-behavior-y: contain;
   scrollbar-width: thin;
 }
+
+.tft-review-dock[data-trimming='true'] {
+  --tft-review-band: min(4rem, 14cqh);
+  --tft-editor-video-floor: clamp(1.125rem, 28cqh, 7rem);
+  --tft-review-video-height: min(62dvh, 640px, max(var(--tft-editor-video-floor),
+    calc(var(--tft-playback-headroom) - var(--tft-trim-tools-size, 8.5rem) - 5px)));
+}
+
+.tft-review-dock[data-trimming='true'] .tft-review-playback-content {
+  /* The editor, not the video aspect ratio, determines its own width. */
+  inline-size: 100%;
+}
+
+.tft-review-dock[data-trimming='true'] .tft-review-player-tools {
+  /* At small restored heights this scrollport includes the whole editor and
+     then the facts, instead of clipping a short timeline row over the facts. */
+  display: block;
+  max-block-size: none;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(155 167 203 / 0.45) transparent;
+}
+
+.tft-review-dock[data-trimming='true'] .tft-review-player-tools:focus-visible {
+  outline: 1px solid #82dbf7;
+  outline-offset: -1px;
+}
+
+.tft-review-dock[data-trimming='true'] :is(.tft-review-timeline-tools, .tft-review-playback-details) {
+  max-block-size: none;
+  overflow: visible;
+}
+
+.tft-review-dock[data-trimming='true'] .tft-review-playback-details { margin-block-start: 5px; }
 
 .tft-playback-clip-info,
 .tft-playback-chapters {
@@ -185,16 +230,23 @@
   scroll-padding-block-start: 44px;
 }
 
-.review-side-nav {
+.review-side-top {
   position: sticky;
   inset-block-start: 0;
   z-index: 5;
   display: flex;
   align-items: stretch;
-  padding-inline: var(--side-inset);
-  gap: 12px;
   border-block-end: 1px solid rgb(255 255 255 / 0.11);
   background: #101420;
+}
+
+.review-side-nav {
+  display: flex;
+  flex: 1;
+  min-inline-size: 0;
+  align-items: stretch;
+  padding-inline: var(--side-inset);
+  gap: 12px;
 }
 
 .review-side-nav button {
@@ -212,8 +264,32 @@
 .review-side-nav button[aria-selected='true'] { color: #eef0ff; border-block-end-color: #a6b0f2; }
 .review-side-nav button:hover { color: #fff; }
 .review-side-nav button:focus-visible,
+.review-side-retract:focus-visible,
 .review-side-page:focus-visible { outline: 2px solid #82dbf7; outline-offset: -2px; }
 .review-job-count { color: #82dbf7; font-variant-numeric: tabular-nums; }
+
+.tft-review-dock[data-side-revealed='true'] .review-side-nav button[aria-selected='true'] {
+  background: rgb(166 176 242 / 0.09);
+}
+.review-side-retract { display: none; }
+@container clip-body ((width < 58rem) and (height > 11rem)) or (width < 36rem) {
+  .tft-review-dock[data-side-revealed='true'] {
+    --tft-review-band: min(23rem, 43cqh);
+    grid-template-rows: minmax(0, 1fr) var(--tft-review-band);
+  }
+  .review-side-retract {
+    display: grid;
+    place-items: center;
+    align-self: center;
+    inline-size: 28px;
+    block-size: 28px;
+    margin-inline-end: var(--side-inset);
+    border-radius: 5px;
+    color: #b6c5e1;
+    cursor: pointer;
+  }
+  .review-side-retract:hover { background: rgb(255 255 255 / 0.08); }
+}
 
 .review-side-page { padding: var(--section-gap) var(--side-inset) 16px; }
 .review-side-page[hidden] { display: none; }
@@ -286,18 +362,23 @@
 }
 @container clip-body (height < 12rem) {
   /* No sticky band may cover the entire inspector in a half-restored window. */
-  .review-side-nav { position: static; }
+  .review-side-top { position: static; }
 }
 
 @container clip-body (width >= 58rem) or ((width >= 36rem) and (height <= 11rem)) {
   .tft-review-dock {
+    --tft-tools-band: min(5rem, 22cqh);
+    --tft-review-band: 0px;
     --tft-review-video-height: min(62dvh, 640px,
-      calc(100cqh - var(--tft-tools-band) - 2 * var(--tft-pane-pad) - var(--tft-player-gap)));
+      calc(var(--tft-playback-headroom) - var(--tft-tools-band)));
     grid-template-columns: minmax(0, 1.75fr) minmax(16rem, 1fr);
     grid-template-rows: minmax(0, 1fr);
   }
 
+  .tft-review-dock[data-trimming='true'] { --tft-review-band: 0px; }
+
   .tft-review-playback-content {
+    inline-size: min(100%, calc(var(--tft-review-video-height) * 16 / 9));
     block-size: 100%;
     max-block-size: none;
   }
