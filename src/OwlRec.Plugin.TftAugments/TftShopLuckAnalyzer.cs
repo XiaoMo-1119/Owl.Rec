@@ -79,8 +79,6 @@ internal static class TftShopLuckAnalyzer
             : ReadTwoStarMilestones(clip, catalog, units);
         foreach (var id in milestones.Keys) shownTargets.Add(id);
         var timeline = new List<MatchedRoll>();
-        var allHints = (clip.Metadata?.TftShopActionHints ?? []).Where(hint => double.IsFinite(hint.OffsetSeconds))
-            .OrderBy(hint => hint.OffsetSeconds).ToArray();
         var offers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var ordinaryTierSlots = new int[6];
         var consumed = new HashSet<int>();
@@ -95,6 +93,11 @@ internal static class TftShopLuckAnalyzer
              mode.Contains("HYPER", StringComparison.OrdinalIgnoreCase) ||
              mode.Contains("SPECIAL", StringComparison.OrdinalIgnoreCase) ||
              mode.Contains("REVIVAL", StringComparison.OrdinalIgnoreCase));
+
+        // Clips without a matching, usable price never pay the index construction cost.
+        var priceIndex = !unsupportedMode && milestones.Count > 0 && buttonPrices is { Count: > 0 }
+            ? new Lazy<PriceEvidenceIndex>(() => new(frames, clip.Metadata?.TftShopActionHints ?? []))
+            : null;
 
         // HUD-only changes are not shops; don't sort them into artificial draws.
         TftShopReviewer.ObservedShopFrame? previous = null;
@@ -130,8 +133,8 @@ internal static class TftShopLuckAnalyzer
                 }
                 if (!unsupportedMode && milestones.Count > 0)
                 {
-                    var price = buttonPrices?.TryGetValue(input.Offset, out var shownPrice) == true
-                        ? VerifyPrice(input, before, after, frames, allHints, visibleStageOffsets, editOffsets, shownPrice)
+                    var price = priceIndex is not null && buttonPrices!.TryGetValue(input.Offset, out var shownPrice)
+                        ? VerifyPrice(input, before, after, priceIndex, visibleStageOffsets, editOffsets, shownPrice)
                         : null;
                     timeline.Add(new(input, after.OffsetSeconds, price, sample));
                 }
@@ -171,29 +174,38 @@ internal static class TftShopLuckAnalyzer
             // The feed/log timestamp is when it was seen, not a backdated game
             // clock. Exclude the immediate boundary and any interval crossing it.
             var end = Math.Max(start, milestone.OffsetSeconds - UpgradeBoundarySeconds);
-            var available = timeline.Where(roll => roll.Button.Offset >= start + FpsWindowTolerance &&
-                roll.ConfirmedAt + FpsWindowTolerance <= end).ToArray();
-            var sampledRolls = available.Where(roll => roll.Sample.Count == SlotsPerShop).ToArray();
-            var sampleCards = sampledRolls.SelectMany(roll => roll.Sample).ToArray();
-            var paid = available.Count(roll => roll.Price == 2);
-            var free = available.Count(roll => roll.Price == 0);
+            var firstButton = start + FpsWindowTolerance;
+            var available = 0;
+            var paid = 0;
+            var free = 0;
+            var sampleCount = 0;
+            var offered = 0;
+            var referenceCounts = new int[6];
+            foreach (var roll in timeline)
+            {
+                if (!(roll.Button.Offset >= firstButton && roll.ConfirmedAt + FpsWindowTolerance <= end))
+                    continue;
+                available++;
+                if (roll.Price == 2) paid++;
+                if (roll.Price == 0) free++;
+                if (roll.Sample.Count != SlotsPerShop) continue;
+                sampleCount++;
+                foreach (var card in roll.Sample)
+                {
+                    if (string.Equals(card.ExactChampionId, target.ChampionId, StringComparison.OrdinalIgnoreCase))
+                        offered++;
+                    var tier = verifiedSet19 ? TftShopSet19Reference.OrdinaryTier(card.ExactChampionId!) : 0;
+                    if (tier > 0 && tier == card.Cost) referenceCounts[tier]++;
+                }
+            }
             var stageEvent = (clip.Events ?? []).Where(item => TftShopReviewer.IsShopStageEvent(item) &&
                     item.OffsetSeconds >= start && item.OffsetSeconds <= end && item.OffsetSeconds + StageMarkerDelaySeconds < milestone.OffsetSeconds)
                 .MaxBy(item => item.OffsetSeconds);
-            var referenceCounts = new int[6];
-            if (verifiedSet19)
-                foreach (var card in sampleCards)
-                {
-                    var tier = TftShopSet19Reference.OrdinaryTier(card.ExactChampionId!);
-                    if (tier > 0 && tier == card.Cost) referenceCounts[tier]++;
-                }
+            var attempted = LowerBound(buttons, milestone.OffsetSeconds) - LowerBound(buttons, start);
             return new(milestone.OffsetSeconds, start, stageEvent is null ? null : TftShopReviewer.ShopStageName(stageEvent),
-                available.Length, paid, free, available.Length - paid - free,
-                buttons.Count(button => button.Offset >= start && button.Offset < milestone.OffsetSeconds) - available.Length,
-                paid * 2, sampledRolls.Length, sampleCards.Length,
-                sampledRolls.Length == 0 ? null : sampleCards.Count(card =>
-                    string.Equals(card.ExactChampionId, target.ChampionId, StringComparison.OrdinalIgnoreCase)),
-                BuildEqualTierReference(target, sampledRolls.Length, referenceCounts));
+                available, paid, free, available - paid - free, attempted - available,
+                paid * 2, sampleCount, sampleCount * SlotsPerShop, sampleCount == 0 ? null : offered,
+                BuildEqualTierReference(target, sampleCount, referenceCounts));
         }
 
         EqualTierReference? BuildEqualTierReference(Target target, int sampleCount, int[] tierSlots)
@@ -256,18 +268,16 @@ internal static class TftShopLuckAnalyzer
     }
 
     private static int? VerifyPrice(ButtonEvidence input, TftShopReviewer.ObservedShopFrame before,
-        TftShopReviewer.ObservedShopFrame after, IReadOnlyList<TftShopReviewer.ObservedShopFrame> frames,
-        IReadOnlyList<TftShopActionHint> allHints, double[] stages, double[] edits, ButtonPrice price)
+        TftShopReviewer.ObservedShopFrame after, Lazy<PriceEvidenceIndex> evidence,
+        double[] stages, double[] edits, ButtonPrice price)
     {
         if (price.Gold is not (0 or 2) || !double.IsFinite(price.ObservedAtSeconds) ||
             price.ObservedAtSeconds >= input.Offset || input.Offset - price.ObservedAtSeconds > .55 ||
             before.LastMatchingVisualOffset is not double last || price.ObservedAtSeconds < before.OffsetSeconds ||
             price.ObservedAtSeconds > last + .001)
             return null;
-        // Use the last *fresh* HUD proof before the action and the changed shop's
-        // own fresh post-action HUD. We cannot impute a missing balance/XP value.
-        var hudBefore = frames.LastOrDefault(frame => frame.OffsetSeconds >= before.OffsetSeconds &&
-            frame.OffsetSeconds < input.Offset && frame.GoldIsFresh && frame.Gold.HasValue);
+        // Use the changed shop's own fresh post-action HUD; no missing
+        // balance/XP is imputed. An exact button frame can prove the prior HUD.
         if (!after.GoldIsFresh || after.Gold is not int afterGold || !after.XpIsFresh) return null;
         double from;
         if (price is { GoldBalance: int preGold, Level: int preLevel, XpCur: int preXp, XpMax: int preMax })
@@ -278,6 +288,7 @@ internal static class TftShopLuckAnalyzer
         }
         else
         {
+            var hudBefore = evidence.Value.LastFreshHud(before.OffsetSeconds, input.Offset);
             if (hudBefore is null || input.Offset - hudBefore.OffsetSeconds > .75 ||
                 hudBefore.Gold!.Value - afterGold != price.Gold || !hudBefore.XpIsFresh ||
                 hudBefore.Level is not int level || after.Level != level || hudBefore.XpCur is not int xp ||
@@ -290,11 +301,90 @@ internal static class TftShopLuckAnalyzer
         // Overlapping hints, purchases, phase/cut boundaries all make price unknown.
         if (HasBoundary(stages, from, until + StageMarkerDelaySeconds) ||
             HasBoundary(edits, from, until + FpsWindowTolerance) ||
-            allHints.Count(hint => hint.OffsetSeconds >= from && hint.OffsetSeconds <= until + FpsWindowTolerance) != 1 ||
-            frames.SelectMany(frame => frame.Slots).Any(slot => slot.Purchased &&
-                (slot.PurchasedAt is double bought ? bought >= from && bought <= until : true)))
+            !evidence.Value.HasExactlyOneHint(from, until + FpsWindowTolerance) ||
+            evidence.Value.HasPurchase(from, until))
             return null;
         return price.Gold;
+    }
+
+    // Built once, on demand, so price checks query only the small relevant
+    // intervals instead of rescanning every hint and every slot for each D.
+    internal sealed class PriceEvidenceIndex
+    {
+        private readonly double[] _hints;
+        private readonly double[] _purchases;
+        private readonly bool _hasUnlocatedPurchase;
+        private readonly TftShopReviewer.ObservedShopFrame[] _freshHud;
+        private readonly double[]? _orderedHudOffsets;
+
+        internal PriceEvidenceIndex(IReadOnlyList<TftShopReviewer.ObservedShopFrame> frames,
+            IReadOnlyList<TftShopActionHint> hints)
+        {
+            _hints = hints.Select(hint => hint.OffsetSeconds).Where(double.IsFinite).Order().ToArray();
+            var purchases = new List<double>();
+            var freshHud = new List<TftShopReviewer.ObservedShopFrame>();
+            var ordered = true;
+            foreach (var frame in frames)
+            {
+                if (frame.GoldIsFresh && frame.Gold.HasValue && !double.IsNaN(frame.OffsetSeconds))
+                {
+                    if (freshHud.Count > 0 && freshHud[^1].OffsetSeconds > frame.OffsetSeconds) ordered = false;
+                    freshHud.Add(frame);
+                }
+                foreach (var slot in frame.Slots)
+                {
+                    if (!slot.Purchased) continue;
+                    if (slot.PurchasedAt is not double time) _hasUnlocatedPurchase = true;
+                    else if (!double.IsNaN(time)) purchases.Add(time);
+                }
+            }
+            purchases.Sort();
+            _purchases = purchases.ToArray();
+            _freshHud = freshHud.ToArray();
+            _orderedHudOffsets = ordered ? _freshHud.Select(frame => frame.OffsetSeconds).ToArray() : null;
+        }
+
+        internal TftShopReviewer.ObservedShopFrame? LastFreshHud(double start, double end)
+        {
+            if (!(start < end)) return null;
+            // The old scan chose last in input order, not maximum time. Keep
+            // that behavior for out-of-order feeds and for timestamps that tie.
+            if (_orderedHudOffsets is not { } offsets)
+                return _freshHud.LastOrDefault(frame => frame.OffsetSeconds >= start && frame.OffsetSeconds < end);
+            var last = LowerBound(offsets, end) - 1;
+            return last >= 0 && offsets[last] >= start ? _freshHud[last] : null;
+        }
+
+        internal bool HasExactlyOneHint(double start, double end)
+        {
+            if (!(start <= end)) return false;
+            var first = LowerBound(_hints, start);
+            return first < _hints.Length && _hints[first] <= end &&
+                (first + 1 >= _hints.Length || _hints[first + 1] > end);
+        }
+
+        internal bool HasPurchase(double start, double end)
+        {
+            // Missing purchase timestamps previously blocked every interval;
+            // a present-but-NaN timestamp never matched a real interval.
+            if (_hasUnlocatedPurchase) return true;
+            if (!(start <= end)) return false;
+            var first = LowerBound(_purchases, start);
+            return first < _purchases.Length && _purchases[first] <= end;
+        }
+
+        private static int LowerBound(double[] offsets, double value)
+        {
+            var left = 0;
+            var right = offsets.Length;
+            while (left < right)
+            {
+                var center = left + (right - left) / 2;
+                if (offsets[center] < value) left = center + 1;
+                else right = center;
+            }
+            return left;
+        }
     }
 
     private static ButtonEvidence? TryMatchButton(TftShopReviewer.ObservedShopFrame before,
