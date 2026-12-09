@@ -22,7 +22,7 @@ export function TftPortrait({ name, source, small, championId }: {
         && ids.includes(championId)) setUpgradedSource(source);
     });
   }, [source, championId, revision]);
-  return <span aria-hidden="true" className={`grid shrink-0 place-items-center overflow-hidden rounded border border-[#7781A6]/45 bg-[#101624] font-semibold text-[#D7DFF1] ${small ? 'size-[19px] text-[9px]' : 'size-10 text-sm'}`}>
+  return <span aria-hidden="true" className={`grid shrink-0 place-items-center overflow-hidden rounded border border-[#7781A6]/45 bg-[#101624] font-semibold text-[#D7DFF1] ${small ? 'size-[var(--tft-portrait-size,19px)] text-[9px]' : 'size-10 text-sm'}`}>
     {source && !(current && current.revision === revision && !loaded)
       ? <img key={`${source}:${revision}`} src={revision ? `${source}&warm=${revision}` : source} alt=""
           draggable={false} loading="lazy" decoding="async" className="h-full w-full object-contain"
@@ -50,8 +50,8 @@ export function TftCompactTraitIcon({ trait, mediaServerBaseUrl }: {
   return <span aria-hidden="true" className={`grid size-full place-items-center rounded border ${traitTier(trait.activeStyle)}`}>
     {source && source !== failedSource
       ? <img src={source} alt="" draggable={false} loading="lazy" decoding="async"
-          className="size-3.5 object-contain" onError={() => setFailedSource(source)} />
-      : <Layers3 className="size-3.5 opacity-80" />}
+          className="size-[60%] object-contain" onError={() => setFailedSource(source)} />
+      : <Layers3 className="size-[60%] opacity-80" />}
   </span>;
 }
 

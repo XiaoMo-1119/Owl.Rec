@@ -197,13 +197,18 @@ function MatchRow({
       : diffMin < 1440
       ? t('library.hoursAgo', { n: Math.floor(diffMin / 60) })
       : t('library.daysAgo', { n: Math.floor(diffMin / 1440) });
+  const resultBadge = result && (
+    <span className={`shrink-0 whitespace-nowrap rounded px-1.5 py-px text-[10px] leading-3 font-bold uppercase ${showTft ? '' : 'mt-0.5 tracking-wider'} ${
+      isWin ? 'bg-[#82DBF7]/15 text-[#82DBF7]' : 'bg-[#F03A38]/15 text-[#F03A38]'
+    }`}>{resultText}</span>
+  );
 
   const row = (
     <div
       onClick={() => (selectionMode ? onToggleSelect() : onOpenClip(clip))}
       data-clip-type={clip.clipType}
       data-result={result}
-      className={`clip-card match-row neon-edge-left group h-[80px] rounded-md border flex items-stretch cursor-pointer ${
+      className={`clip-card match-row ${showTft ? 'match-row--tft' : ''} neon-edge-left group h-[80px] rounded-md border flex items-stretch cursor-pointer ${
         isSelected ? 'ring-2 ring-[#A6B0F2] border-[#A6B0F2]/60' : 'border-white/[0.09]'
       }`}
     >
@@ -267,7 +272,8 @@ function MatchRow({
           </div>
           <div className="match-game flex min-w-0 items-center gap-1 text-[11px] leading-4 text-[#CDCECF] font-medium">
             <GameIcon gameId={clip.gameId} size={13} />
-            <span className="truncate" title={clip.gameName}>{clip.gameName}</span>
+            <span className="min-w-0 truncate" title={clip.gameName}>{clip.gameName}</span>
+            {showTft && resultBadge}
           </div>
           <div className="match-recording flex min-w-0 items-center gap-1.5 text-[10px] leading-[14px]">
             <span title={typeText} className={'match-type min-w-0 truncate rounded bg-white/[0.06] px-1.5 font-semibold ' + typeTextColor[clip.clipType]}>
@@ -283,7 +289,7 @@ function MatchRow({
 
 
         {/* Character / KDA / Result */}
-        <div className="match-stats flex flex-col items-center justify-center whitespace-nowrap shrink-0">
+        {!showTft && <div className="match-stats flex flex-col items-center justify-center whitespace-nowrap shrink-0">
           {characterLabel && (
             <span
               data-testid="library-character-label"
@@ -302,16 +308,8 @@ function MatchRow({
               {clip.metadata?.assists ?? '–'}
             </span>
           )}
-          {result && (
-            <span
-              className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-px rounded mt-0.5 ${
-                isWin ? 'bg-[#82DBF7]/15 text-[#82DBF7]' : 'bg-[#F03A38]/15 text-[#F03A38]'
-              }`}
-            >
-              {resultText}
-            </span>
-          )}
-        </div>
+          {resultBadge}
+        </div>}
 
         <div className={showTft ? 'match-details match-details--fluid' : 'match-details'}>
           {isTft ? (hasTftSummary && (
@@ -766,9 +764,9 @@ export function LibraryPage({
   };
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
+    <div className={`library-page h-full flex flex-col overflow-hidden ${tftSummariesEnabled && tftClipIds.length ? 'library-page--tft' : ''}`}>
       {/* Top Game Filter & Controls Bar */}
-      <div className="relative z-30 shrink-0 px-6 pt-4 pb-3 border-b border-white/[0.09] space-y-3 bg-[#0B0E17]/52 backdrop-blur-xl">
+      <div className="library-pane library-toolbar relative z-30 shrink-0 overflow-y-auto pt-4 pb-3 border-b border-white/[0.09] space-y-3 bg-[#0B0E17]/52 backdrop-blur-xl">
         {!status.ffmpegReady && (
           <div className="dpm-glass rounded-md p-3 flex items-center justify-between gap-4 border-l-2 border-l-[#FFD47D]">
             <div>
@@ -794,9 +792,9 @@ export function LibraryPage({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Left: "All Games" + Single Game Dropdown + Search Bar */}
-          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+        <div className="library-controls">
+          {/* Game scope stays together; search and the selection action share the right side. */}
+          <div className="library-game-scope flex min-w-0 items-center gap-2">
             <button
               onClick={() => {
                 onSelectGame('all');
@@ -813,9 +811,10 @@ export function LibraryPage({
             </button>
 
             {availableGames.length > 0 && activeDropdownGame && (
-              <div className="relative shrink-0">
+              <div className="relative min-w-0">
                 <button
                   ref={dropdownBtnRef}
+                  aria-expanded={dropdownOpen}
                   onClick={() => {
                     if (!dropdownOpen && dropdownBtnRef.current) {
                       const rect = dropdownBtnRef.current.getBoundingClientRect();
@@ -824,20 +823,20 @@ export function LibraryPage({
                     }
                     setDropdownOpen((o) => !o);
                   }}
-                  className={`btn-press flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-semibold border cursor-pointer ${
+                  className={`btn-press flex max-w-full items-center gap-2 px-3 py-1.5 rounded-md text-xs font-semibold border cursor-pointer ${
                     selectedGame !== 'all'
                       ? 'bg-[#A6B0F2]/18 border-[#A6B0F2]/60 text-white'
                       : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-[#CDCECF]'
                   }`}
                 >
-                  <GameIcon gameId={activeDropdownGame.id} size={15} />
-                  <span>{activeDropdownGame.label}</span>
+                  <GameIcon gameId={activeDropdownGame.id} size={15} className="shrink-0" />
+                  <span className="min-w-0 truncate" title={activeDropdownGame.label}>{activeDropdownGame.label}</span>
                   {activeDropdownGame.count > 0 && (
-                    <span className="font-mono-stats text-[10px] px-1.5 py-px rounded bg-black/40 text-[#82DBF7]">
+                    <span className="shrink-0 font-mono-stats text-[10px] px-1.5 py-px rounded bg-black/40 text-[#82DBF7]">
                       {activeDropdownGame.count}
                     </span>
                   )}
-                  <ChevronDown className={`w-3.5 h-3.5 text-[#9B9C9E] transition-transform duration-150 ${dropdownOpen ? 'rotate-180' : ''}`} />
+                  <ChevronDown className={`w-3.5 h-3.5 shrink-0 text-[#9B9C9E] transition-transform duration-150 ${dropdownOpen ? 'rotate-180' : ''}`} />
                 </button>
 
                 {dropdownOpen &&
@@ -913,40 +912,38 @@ export function LibraryPage({
                   )}
               </div>
             )}
-
-            {/* Main Search Input placed beside the game selector */}
-            <div className="relative flex-1 max-w-sm min-w-[200px]">
-              <Search className="w-3.5 h-3.5 text-[#686B6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-                placeholder={t('title.searchPlaceholder')}
-                className="w-full h-8 pl-8 pr-16 rounded-md bg-white/[0.05] hover:bg-white/[0.08] focus:bg-white/[0.1] backdrop-blur-md border border-white/[0.1] focus:border-[#A6B0F2]/60 focus:outline-none text-xs text-white placeholder:text-[#9B9C9E] transition-colors"
-              />
-              {searchQuery ? (
-                <button
-                  type="button"
-                  onClick={() => onSearchChange('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#9B9C9E] hover:text-white cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              ) : (
-                <kbd className="font-mono-stats text-[10px] text-[#9B9C9E] bg-[#0D0F10] border border-white/[0.08] rounded px-1.5 py-0.5 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
-                  Ctrl+K
-                </kbd>
-              )}
-            </div>
           </div>
-
+          <div className="library-search relative min-w-0">
+            <Search className="w-3.5 h-3.5 text-[#686B6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder={t('title.searchPlaceholder')}
+              aria-label={t('title.searchPlaceholder')}
+              className="w-full h-8 pl-8 pr-16 rounded-md bg-white/[0.05] hover:bg-white/[0.08] focus:bg-white/[0.1] backdrop-blur-md border border-white/[0.1] focus:border-[#A6B0F2]/60 focus:outline-none text-xs text-white placeholder:text-[#9B9C9E] transition-colors"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[#9B9C9E] hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <kbd className="font-mono-stats text-[10px] text-[#9B9C9E] bg-[#0D0F10] border border-white/[0.08] rounded px-1.5 py-0.5 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
+                Ctrl+K
+              </kbd>
+            )}
+          </div>
           {/* Selection Mode */}
-          <div className="flex items-center gap-2">
+          <div className="library-select justify-self-end">
             {clips.length > 0 && (
               <button
                 onClick={() => (selectionMode ? exitSelectionMode() : setSelectionMode(true))}
-                className={`btn-press flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold border cursor-pointer ${
+                className={`btn-press flex h-8 items-center gap-1.5 px-2.5 rounded-md whitespace-nowrap text-xs font-semibold border cursor-pointer ${
                   selectionMode
                     ? 'bg-[#A6B0F2]/15 border-[#A6B0F2]/50 text-[#A6B0F2]'
                     : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-[#E8E8E8]'
@@ -961,7 +958,7 @@ export function LibraryPage({
 
         {/* Type Tabs + Count */}
         <div className="flex items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="library-type-tabs flex flex-wrap items-center gap-1">
             {typeTabs.map((tab) => {
               const active = selectedType === tab.id;
               if (tab.id === 'TRASH') {
@@ -1117,7 +1114,7 @@ export function LibraryPage({
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 overflow-y-auto px-6 py-5">
+      <div className="library-pane flex-1 overflow-y-auto py-5">
         {clips.length === 0 ? (
           <div key={`${selectedType}-${selectedGame}-empty`} className="tab-fade h-full flex flex-col items-center justify-center text-center max-w-sm mx-auto space-y-2.5">
             <div className="w-12 h-12 rounded-lg dpm-glass flex items-center justify-center text-[#686B6E]">
@@ -1131,8 +1128,7 @@ export function LibraryPage({
             </p>
           </div>
         ) : (
-          <div key={`${selectedType}-${selectedGame}`}
-            className={`tab-fade mx-auto space-y-6 ${tftSummariesEnabled && tftClipIds.length ? 'max-w-[96rem]' : 'max-w-6xl'}`}>
+          <div key={`${selectedType}-${selectedGame}`} className="library-frame tab-fade space-y-6">
             {sessionGroups.map((group) => (
               <section key={group.key} className="space-y-2.5">
                 <div className="flex items-center justify-between gap-3 px-0.5 pb-1.5 border-b border-white/[0.07]">
