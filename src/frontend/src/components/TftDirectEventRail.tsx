@@ -133,6 +133,31 @@ export function TftDirectEventRail({ markers, width, duration, currentTime, disa
   }, [anchor, cancelClose]);
 
   const centers = useMemo(() => packTftEventCenters(markers.map(({ time }) => time), width, duration), [markers, width, duration]);
+  const scrollLayout = centers === null;
+  useEffect(() => {
+    const buttons = rail.current;
+    if (!scrollLayout || !buttons) return;
+    const onWheel = (event: WheelEvent) => {
+      // Keep native horizontal/diagonal trackpad scrolling and modified
+      // gestures (including Ctrl/pinch zoom and Shift+wheel) untouched.
+      if (!event.cancelable || event.defaultPrevented || event.ctrlKey || event.metaKey ||
+          event.shiftKey || event.altKey) return;
+      const mode = event.deltaMode;
+      if (event.deltaX !== 0 || !Number.isFinite(event.deltaY) || event.deltaY === 0) return;
+      const max = buttons.scrollWidth - buttons.clientWidth;
+      if (max <= 0) return;
+      const step = mode === WheelEvent.DOM_DELTA_LINE ? 16 : mode === WheelEvent.DOM_DELTA_PAGE ? buttons.clientWidth : 1;
+      const left = buttons.scrollLeft;
+      const next = Math.max(0, Math.min(max, left + event.deltaY * step));
+      if (next === left) return;
+      buttons.scrollLeft = next;
+      if (buttons.scrollLeft !== left) event.preventDefault();
+    };
+    // React's delegated wheel listener is passive. Only the overflowing
+    // icon group needs a cancellable listener, and only a moved rail consumes it.
+    buttons.addEventListener('wheel', onWheel, { passive: false });
+    return () => buttons.removeEventListener('wheel', onWheel);
+  }, [scrollLayout]);
   const pct = (seconds: number) => `${Math.min(100, Math.max(0, seconds / duration * 100))}%`;
   const items = useMemo(() => markers.map(marker => {
     const { event, time } = marker;
@@ -159,7 +184,7 @@ export function TftDirectEventRail({ markers, width, duration, currentTime, disa
   if (!markers.length) return null;
   const activeIndex = !disabled && anchor ? items.findIndex(({ marker }) => marker.event.id === anchor.id) : -1;
   const active = items[activeIndex];
-  return <div className="tft-event-rail" data-testid="tft-replay-event-lane" data-layout={centers ? 'positioned' : 'scroll'}
+  return <div className="tft-event-rail" data-testid="tft-replay-event-lane" data-layout={scrollLayout ? 'scroll' : 'positioned'}
     style={{ '--tft-event-hit': `${tftEventHitSize}px`, '--tft-event-gap': `${tftEventGap}px` } as CSSProperties}>
     <div aria-hidden="true" className="tft-event-rail__overview">
       {markers.map(({ event, time }) => <i key={event.id} style={{ left: pct(time) }} />)}
