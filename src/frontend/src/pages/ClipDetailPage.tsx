@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import './tftReviewPlayback.css';
 import {
   ArrowDown,
   ArrowLeft,
@@ -71,6 +72,7 @@ export function ClipDetailPage({
 }: ClipDetailPageProps) {
   const { t, language } = useI18n();
   const videoRef = useRef<HTMLVideoElement>(null);
+  const reviewPaneRef = useRef<HTMLDivElement>(null);
   const reviewSectionRef = useRef<HTMLElement>(null);
   const clipInspectorRef = useRef<HTMLElement>(null);
   const [videoExpanded, setVideoExpanded] = useState(true);
@@ -98,9 +100,12 @@ export function ClipDetailPage({
   const session = useGameSessionPlayback(sessionClips, videoRef, mediaServerBaseUrl, retryTick);
   const mediaClip = session?.clip ?? clip;
   const tftReviewLayout = tftFeaturesAvailable && clip.gameId === 'tft' && !session;
-  const jumpTo = (target: HTMLElement | null) => {
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: 'start' });
+  const jumpToReviewSection = (target: HTMLElement | null) => {
+    const pane = reviewPaneRef.current;
+    if (!target || !pane?.contains(target)) return;
+    const margin = Number.parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+    pane.scrollTop += target.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientTop - margin;
+    target.focus({ preventScroll: true });
   };
   activeClipIdRef.current = mediaClip.id;
   const favorited = sessionClips ? sessionClips.every(item => item.isFavorite) : clip.isFavorite;
@@ -568,17 +573,17 @@ export function ClipDetailPage({
         style={tftReviewLayout ? { containerType: 'size' } : undefined}
         className={tftReviewLayout ? '@container/clip-body flex-1 min-h-0 overflow-hidden' : 'flex-1 min-h-0 flex overflow-hidden'}>
         <div data-testid={tftReviewLayout ? 'tft-review-dock' : undefined} className={tftReviewLayout
-          ? 'grid h-full min-h-0 grid-cols-1 content-start overflow-x-hidden overflow-y-auto @[58rem]/clip-body:grid-cols-[minmax(0,1.75fr)_minmax(21rem,1fr)] @[58rem]/clip-body:grid-rows-[minmax(0,1fr)] @[58rem]/clip-body:overflow-hidden'
+          ? 'tft-review-dock grid h-full min-h-0 grid-cols-1 overflow-hidden @[58rem]/clip-body:grid-cols-[minmax(0,1.75fr)_minmax(21rem,1fr)]'
           : 'contents'}>
         {/* Left Player + Timeline */}
         <div data-testid={tftReviewLayout ? 'tft-review-playback-pane' : undefined} className={tftReviewLayout
-          ? 'min-w-0 px-2.5 py-2 sm:px-3.5 @[58rem]/clip-body:min-h-0 @[58rem]/clip-body:overflow-y-auto @[58rem]/clip-body:overscroll-contain'
+          ? 'tft-review-playback-pane min-h-0 min-w-0 overflow-y-auto overscroll-contain px-2.5 py-2 sm:px-3.5'
           : 'flex-1 min-w-0 p-5 flex flex-col gap-3.5 overflow-y-auto'}>
           {/* Size the 16:9 player against the actual body, not the app's title/tool bars.
               Leave room for the event markers and keep enough headroom on tall screens. */}
           <div className={tftReviewLayout ? 'mx-auto flex min-w-0 flex-col gap-1.5' : 'contents'}
             style={tftReviewLayout ? {
-              maxWidth: `min(100%, ${videoExpanded ? '' : '44rem, '}calc(min(62dvh, 640px, max(9rem, 100cqh - 6rem)) * 16 / 9))`,
+              maxWidth: `min(100%, ${videoExpanded ? '' : '44rem, '}calc(var(--tft-review-video-height) * 16 / 9))`,
             } : undefined}>
           <VideoPlayer
             reviewLayout={tftReviewLayout ? (videoExpanded ? 'expanded' : 'compact') : undefined}
@@ -619,13 +624,13 @@ export function ClipDetailPage({
             seekDisabled={mediaClip.fileMissing}
             compactActions={tftReviewLayout && (
               <nav aria-label={t('tftAugment.title')} className="flex flex-wrap items-center gap-1">
-                <button type="button" onClick={() => jumpTo(reviewSectionRef.current)}
+                <button type="button" onClick={() => jumpToReviewSection(reviewSectionRef.current)}
                   className={`${tftReviewNavClass} text-[#A6B0F2]`}>
                   <ArrowDown className="size-3 @[58rem]/clip-body:hidden" aria-hidden="true" />
                   <ArrowRight className="hidden size-3 @[58rem]/clip-body:block" aria-hidden="true" />
                   {t('tftAugment.title')}
                 </button>
-                <button type="button" onClick={() => jumpTo(clipInspectorRef.current)} className={tftReviewNavClass}>
+                <button type="button" onClick={() => jumpToReviewSection(clipInspectorRef.current)} className={tftReviewNavClass}>
                   {t('clip.tftMoreTools')}
                 </button>
                 <button type="button" aria-pressed={!videoExpanded} onClick={() => setVideoExpanded(v => !v)}
@@ -690,8 +695,8 @@ export function ClipDetailPage({
         </div>
         </div>
 
-        <div data-testid={tftReviewLayout ? 'tft-review-sidebar' : undefined} className={tftReviewLayout
-          ? 'min-w-0 @[58rem]/clip-body:min-h-0 @[58rem]/clip-body:overflow-x-hidden @[58rem]/clip-body:overflow-y-auto @[58rem]/clip-body:overscroll-contain @[58rem]/clip-body:border-l @[58rem]/clip-body:border-white/[0.09] @[58rem]/clip-body:bg-[#0B0E17]/45'
+        <div ref={reviewPaneRef} data-testid={tftReviewLayout ? 'tft-review-sidebar' : undefined} className={tftReviewLayout
+          ? 'min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain @[58rem]/clip-body:border-l @[58rem]/clip-body:border-white/[0.09] @[58rem]/clip-body:bg-[#0B0E17]/45'
           : 'contents'}>
         {tftReviewLayout && (
           <section ref={reviewSectionRef} tabIndex={-1} aria-label={t('tftAugment.title')}

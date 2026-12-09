@@ -63,7 +63,7 @@ if (gameId === 'tft' && params.get('timeline') === 'physicalGap') {
 }
 const augment = { name: '測試增幅：前線支援', offsetSeconds: 12, category: 'combat' };
 const review: TftAugmentReview = {
-  state: 'Ready',
+  state: params.get('progress') === 'busy' ? 'Queued' : 'Ready',
   rounds: [{ stage: '2-1', offsetSeconds: 10, selected: augment, slots: [{ slot: 1, initial: augment, replacements: [] }] }],
   finalTraits: [
     { apiName: 'fixture-disco', name: '迪斯可', activeStyle: 3, count: 1, offsetSeconds: 15, source: 'left_bar', description: '這是羈絆效果說明的介面測試資料。', breakpoints: [1] },
@@ -162,6 +162,8 @@ if (luckFixture) {
 }
 let webViewListener: ((event: { data: unknown }) => void) | undefined;
 const fixturePush = (event: string, payload: unknown) => webViewListener?.({ data: { event, payload } });
+const fixtureProgress = (percent: number) => ({ clipId: clip.id, phase: 'AnalyzingTraits', percent, completedRounds: 3, totalRounds: 4 });
+window.addEventListener('fixture:analysisProgress', event => fixturePush('tft-augments:progress', fixtureProgress((event as CustomEvent<number>).detail)));
 window.addEventListener('fixture:boardArtUpdated', event => fixturePush('tft-augments:itemArtUpdated', (event as CustomEvent).detail));
 window.addEventListener('fixture:shopRescan', () => fixturePush('tft-augments:progress',
   { clipId: clip.id, phase: 'AnalyzingShop', completedRounds: 0, totalRounds: 2, percent: 2 }));
@@ -183,7 +185,9 @@ window.chrome.webview = {
       document.documentElement.dataset.reviewLoads = String(Number(document.documentElement.dataset.reviewLoads ?? 0) + 1);
     }
     if (method === 'tft-augments:seek') document.documentElement.dataset.reviewSeek = JSON.stringify(args);
-    const result = method === 'tft-augments:review' && params.get('review') !== 'missing' ? review : method === 'clips:get' ? clip : null;
+    const result = method === 'tft-augments:review' && params.get('review') !== 'missing' ? review
+      : method === 'tft-augments:progress' && params.get('progress') === 'busy' ? fixtureProgress(93)
+      : method === 'clips:get' ? clip : null;
     queueMicrotask(() => webViewListener?.({ data: { id, result } }));
   },
 };

@@ -1,0 +1,21 @@
+/* In a stacked review, the player is not part of the analysis scroll area. */
+.tft-review-dock {
+  grid-template-rows: auto minmax(0, 1fr);
+  --tft-review-video-height: min(62dvh, 640px, max(6rem, min(52cqh, calc(100cqh - 12rem))));
+}
+
+.tft-review-playback-pane {
+  /* Extra transport tools may scroll locally, but reserve room for analysis. */
+  max-block-size: max(8.5rem, calc(100cqh - 6rem));
+}
+
+@container clip-body (min-width: 58rem) {
+  .tft-review-dock {
+    grid-template-rows: minmax(0, 1fr);
+    --tft-review-video-height: min(62dvh, 640px, max(9rem, calc(100cqh - 6rem)));
+  }
+
+  .tft-review-playback-pane {
+    max-block-size: none;
+  }
+}
