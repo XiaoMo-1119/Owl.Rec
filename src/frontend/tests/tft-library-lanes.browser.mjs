@@ -144,7 +144,7 @@ try {
     }
   }
   await cdp('Emulation.setDeviceMetricsOverride',{width:1422,height:710,deviceScaleFactor:1,mobile:false});
-  await eventually(() => evaluate(() => document.querySelector('[data-testid=tft-visible-traits]').childElementCount === 8), 'all icon-only traits at desktop');
+  await eventually(() => evaluate(() => document.querySelector('[data-testid=tft-visible-traits]')?.childElementCount === 8), 'all icon-only traits at desktop');
   await eventually(() => evaluate(() => !!document.querySelector('[aria-label^="不世之才"] svg')), 'neutral fallback for absent asset');
   assert.equal(await tooltipText(), undefined, 'no tooltip before inspection');
   await moveToFirstTrait();
