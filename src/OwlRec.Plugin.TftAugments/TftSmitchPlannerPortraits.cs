@@ -67,7 +67,7 @@ internal sealed class TftSmitchPlannerPortraits
     {
         // Live opens only read existing, exact local assets for the authoritative plans.
         // They cannot warm network content or expose a roster/clipboard to a URL.
-        var options = plan.Options;
+        var options = plan.DisplayOptions;
         var units = options.SelectMany(o => o.Units.Concat(o.Added).Concat(o.Removed))
             .Select(u => GetFileForUnit(u.Key)).OfType<string>().Select(file => new Art(file));
         var traits = options.SelectMany(o => o.Traits.Concat(o.TraitChanges.Select(c => c.Trait)))

@@ -26,6 +26,8 @@ internal enum TftPlanOutcome { AlreadyQualifies, Solved, NoSolution, Incomplete,
 internal sealed record TftPlanSearch(TftPlanOption[] Options, bool BudgetReached, bool RemovedTarget)
 {
     internal bool Unsupported { get; init; }
+    internal TftPlanOption[] VerifiedSlotAlternatives { get; init; } = [];
+    internal TftPlanOption[] DisplayOptions => VerifiedSlotAlternatives.Length == 0 ? Options : [..Options, ..VerifiedSlotAlternatives];
     internal TftPlanOutcome Outcome => Unsupported ? TftPlanOutcome.Unsupported :
         BudgetReached ? TftPlanOutcome.Incomplete :
         Options.Length == 0 ? TftPlanOutcome.NoSolution :

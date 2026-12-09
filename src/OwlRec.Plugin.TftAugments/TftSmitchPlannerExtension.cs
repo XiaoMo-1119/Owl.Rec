@@ -372,6 +372,7 @@ public static class TftSmitchPlannerExtension
         ["art"] = ["圖標：Riot Data Dragon", "图标：Riot Data Dragon", "Artwork: Riot Data Dragon"],
         ["editCount"] = ["調整 {0} 張", "调整 {0} 张", "{0} changes"],
         ["pickOne"] = ["擇一上場", "择一上场", "Field one"],
+        ["unitPrice"] = ["{0} 費", "{0} 费", "{0} gold"],
         ["pickOneHelp"] = ["選一名棋子即可；下方顯示所選棋子的羈絆變化。", "选择一名棋子即可；下方显示所选棋子的羁绊变化。", "Choose one champion. The changes below follow the selected champion."],
         ["traitResult"] = ["羈絆變化", "羁绊变化", "Trait changes"],
         ["battleConditionShort"] = ["9 級 · 戰鬥後解鎖", "9 级 · 战斗后解锁", "Level 9 · Unlocks after combat"],
