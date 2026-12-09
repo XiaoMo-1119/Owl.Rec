@@ -38,6 +38,14 @@ if (gameId === 'tft' && params.get('timeline') === 'dense') {
     });
   }
 }
+if (gameId === 'tft' && params.get('timeline') === 'polished') {
+  // Fictional replay with a busy opening, an isolated stage marker and a bookmark.
+  clip.events.push(
+    { id: 'fixture-start', eventType: 'MissionStart', label: 'Match start', offsetSeconds: .2, gameTimeSeconds: 60.2, timestampUtc: '2026-12-01T00:01:00Z' },
+    { id: 'fixture-augment', eventType: 'Objective', label: 'Augment (Stage 2-1)', offsetSeconds: 3, gameTimeSeconds: 63, timestampUtc: '2026-12-01T00:01:03Z' },
+    { id: 'fixture-bookmark', eventType: 'Bookmark', label: 'Bookmark', offsetSeconds: 16.5, gameTimeSeconds: 156.5, timestampUtc: '2026-12-01T00:02:36Z' },
+  );
+}
 const augment = { name: '測試增幅：前線支援', offsetSeconds: 12, category: 'combat' };
 const review: TftAugmentReview = {
   state: 'Ready',
