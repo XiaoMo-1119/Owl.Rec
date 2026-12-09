@@ -87,13 +87,14 @@ try {
     const rect = el => el?.getBoundingClientRect(), r=rect(row), tail=rect(q('.match-tail'));
     const lane = selector => {
       const el = q(selector), chip = rect(el?.firstElementChild);
-      return chip && { x:chip.x, y:chip.y-r.y, count:el.childElementCount,
+      return chip && { x:chip.x, y:chip.y-r.y, center:chip.y + chip.height / 2 - r.y, count:el.childElementCount,
         end:rect(el.lastElementChild).right, iconX:rect(el.firstElementChild.querySelector('img'))?.x };
     };
     const details = summary?.querySelector('button[aria-expanded]');
-    return { width:r.width, x:r.x, tail:tail.x, tailEnd:tail.right, right:r.right, meta:rect(q('.match-info')).x,
+    const d = rect(details);
+    return { width:r.width, height:r.height, x:r.x, tail:tail.x, tailEnd:tail.right, right:r.right, meta:rect(q('.match-info')).x,
       result:rect(q('.match-stats')).x, summary:rect(summary)?.x, summaryEnd:rect(summary)?.right,
-      button:rect(details)?.x, label:details?.textContent.trim(),
+      button:d?.x, buttonCenter:d && d.y + d.height / 2 - r.y, label:details?.textContent.trim(),
       traits:lane('[data-testid=tft-visible-traits]'), units:lane('[data-testid=tft-visible-units]'),
       totalTraits:summary?.querySelector('.invisible > div:first-child')?.childElementCount,
       totalUnits:summary?.querySelector('.invisible > div:last-child')?.childElementCount };
@@ -124,16 +125,27 @@ try {
       assert.ok(r.tailEnd <= r.right+1.1, width + ': actions off card');
       if (r.summary == null) continue;
       near(r.summary, mixed.summary, 'common evidence column');
+      near(r.button, mixed.button, 'common overflow column');
+      near(r.buttonCenter, r.height / 2, 'overflow centered in card');
       assert.ok(r.tail-r.summaryEnd >= 0 && r.tail-r.summaryEnd <= 16, width + ': unused gutter '+(r.tail-r.summaryEnd));
-      for (const lane of [r.traits,r.units]) if(lane) assert.ok(lane.end <= r.button+1, width + ': clipped chip');
+      const lanes = [r.traits,r.units].filter(Boolean);
+      for (const lane of lanes) assert.ok(lane.end <= r.button+1, width + ': clipped chip');
+      if (lanes.length > 0) near(lanes.reduce((sum, lane) => sum + lane.center, 0) / lanes.length, r.buttonCenter,
+        lanes.length === 1 ? 'single visible rail centered' : 'two rails grouped around center');
       const hidden = r.totalTraits+r.totalUnits-(r.traits?.count||0)-(r.units?.count||0);
       assert.equal(r.label, hidden ? '+'+hidden : '', width + ': overflow count');
     }
-    if (mixed.traits && traitOnly.traits) { near(mixed.traits.x,traitOnly.traits.x,'trait origin'); near(mixed.traits.y,traitOnly.traits.y,'trait height'); }
-    if (mixed.units && boardOnly.units) { near(mixed.units.x,boardOnly.units.x,'portrait origin'); near(mixed.units.y,boardOnly.units.y,'portrait height'); }
-    if (mixed.traits && mixed.units) near(mixed.traits.x,mixed.units.x,'both rails have same leading edge');
+    if (mixed.traits && traitOnly.traits) near(mixed.traits.x,traitOnly.traits.x,'trait origin');
+    if (mixed.units && boardOnly.units) near(mixed.units.x,boardOnly.units.x,'portrait origin');
+    if (mixed.traits && mixed.units) {
+      near(mixed.traits.x,mixed.units.x,'both rails have same leading edge');
+      near(mixed.units.center - mixed.traits.center, 28, 'traits stay above portraits with the original gap');
+    }
+    if (traitOnly.traits && boardOnly.units) near(traitOnly.traits.center, boardOnly.units.center, 'single rails have same vertical position');
     if (width >= 1115) { assert.ok(mixed.traits.count >= (width >= 1422 ? 6 : 4),'unchoked traits at ' + width); assert.equal(mixed.units.count,9); }
-    console.log(JSON.stringify({width,scale,card:mixed.width,traits:mixed.traits?.count??0,units:mixed.units?.count??0,gutter:mixed.tail-mixed.summaryEnd}));
+    console.log(JSON.stringify({width,scale,card:mixed.width,traits:mixed.traits?.count??0,units:mixed.units?.count??0,
+      centers:{mixed:[mixed.traits?.center,mixed.units?.center],traits:traitOnly.traits?.center,units:boardOnly.units?.center,overflow:mixed.buttonCenter},
+      gutter:mixed.tail-mixed.summaryEnd}));
     assert.ok(await evaluate(() => [...document.querySelectorAll('[data-testid=tft-visible-traits] button')].every(b =>
       !b.innerText.trim() && !b.closest('[aria-hidden=true]') && !b.disabled &&
       Math.abs(b.offsetWidth - 24) < 1 && !!b.getAttribute('aria-label') && !!b.querySelector('img,svg'))), 'icons without visible labels, with accessible names');

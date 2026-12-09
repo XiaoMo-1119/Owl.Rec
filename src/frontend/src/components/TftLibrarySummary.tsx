@@ -181,10 +181,10 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
         </div>
         <div ref={unitMeasure} className="flex w-max gap-1">{unitPills(units, true)}</div>
       </div>
-      {/* The same two rails for every populated card: a missing trait or board
-          must not move the other rail to the middle of the card. */}
-      <div className="grid min-w-0 grid-rows-[1.5rem_1.5rem] gap-1 overflow-hidden">
-        {visibleTraits > 0 && <div data-testid="tft-visible-traits" className="row-start-1 flex min-w-0 items-center gap-1">
+      {/* Center the rails that actually fit, without reserving a blank row.
+          Both keep the same leading edge and traits precede portraits. */}
+      <div className="flex min-w-0 flex-col gap-1 overflow-hidden">
+        {visibleTraits > 0 && <div data-testid="tft-visible-traits" className="flex h-6 min-w-0 items-center gap-1">
           {traits.slice(0, visibleTraits).map(trait => <TftTraitInfoBadge key={trait.apiName} trait={trait}
             recordedSet={traitSetNumber} intent="inspect" open={compactTraitId === trait.apiName}
             onOpen={() => { setPeek(false); setCompactTraitId(trait.apiName); }}
@@ -193,7 +193,7 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
             <TftCompactTraitIcon trait={trait} mediaServerBaseUrl={mediaServerBaseUrl} />
           </TftTraitInfoBadge>)}
         </div>}
-        {visibleUnits > 0 && <div aria-hidden="true" data-testid="tft-visible-units" className="row-start-2 flex min-w-0 items-center gap-1">
+        {visibleUnits > 0 && <div aria-hidden="true" data-testid="tft-visible-units" className="flex h-6 min-w-0 items-center gap-1">
           {unitPills(units.slice(0, visibleUnits))}
         </div>}
       </div>
