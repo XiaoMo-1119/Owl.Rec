@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Threading;
 
 namespace OwlRec.Plugin.TftAugments;
 
@@ -216,15 +217,19 @@ public static class TftSmitchPlannerExtension
         }
     }
 
-    // Optional host startup notification: parse rules embedded inside the verified plugin DLL.
-    // No published guides and no clipboard access.
+    // Optional idle host notification: preload embedded rules and fixed public set artwork.
+    // No published guides, live reads or clipboard access.
     public static void WarmStaticCatalog(Func<bool> canPrepare)
+    {
+        if (!canPrepare() || TftSmitchPlannerBundledRules.At(DateTimeOffset.UtcNow) is null) return;
+        WarmPortraits(Dispatcher.CurrentDispatcher, canPrepare);
+    }
+
+    // Keep the original legacy ABI read-only; newer hosts give idle permission explicitly.
+    public static void WarmPublicLineups(Func<bool> canPrepare)
     {
         if (canPrepare()) _ = TftSmitchPlannerBundledRules.At(DateTimeOffset.UtcNow);
     }
-
-    // ABI for hosts that still use this method name; it also loads only embedded rules.
-    public static void WarmPublicLineups(Func<bool> canPrepare) => WarmStaticCatalog(canPrepare);
 
     private static async Task PrepareAsync(int[] codes, Func<bool> canPrepare, int lang, int request, CancellationToken ct)
     {
@@ -255,7 +260,7 @@ public static class TftSmitchPlannerExtension
                 _savedPlan = plan;
                 _savedOption = 0;
                 ClipboardSession.Prepared(codes);
-                WarmPortraits(canPrepare);
+                WarmPortraits(Dispatcher.CurrentDispatcher, canPrepare);
             }
             Present(lang, ResultState(plan, live: false), plan);
         }
@@ -295,16 +300,18 @@ public static class TftSmitchPlannerExtension
 
     internal static string Text(string key, int lang) => Ui[key][lang];
 
-    private static void WarmPortraits(Func<bool> canPrepare)
+    private static void WarmPortraits(Dispatcher dispatcher, Func<bool> canPrepare)
     {
-        if (_window is not { } view || _portraitWarm is { IsCompleted: false }) return;
-        var dispatcher = view.Dispatcher;
+        if (_portraitWarm is { IsCompleted: false }) return;
         var cts = _portraitCancellation = new CancellationTokenSource();
         _portraitWarm = Task.Run(async () =>
         {
             try
             {
-                await Portraits.WarmAsync(canPrepare, () => dispatcher.BeginInvoke(new Action(() => _window?.RefreshPortraits())),
+                // Host foreground/recorder guards are Dispatcher-affine. Check every
+                // batch on that dispatcher, never from this background thread.
+                await Portraits.WarmAsync(token => dispatcher.InvokeAsync(canPrepare, DispatcherPriority.Background, token).Task,
+                    () => dispatcher.BeginInvoke(new Action(() => _window?.RefreshPortraits())),
                     cts.Token).ConfigureAwait(false);
             }
             catch (Exception) { /* Optional art must never interrupt the saved plan. */ }
@@ -325,7 +332,7 @@ public static class TftSmitchPlannerExtension
     {
         ["title"] = ["斯米奇解鎖規劃", "斯米奇解锁规划", "Smeech unlock planner"],
         ["settingsHint"] = ["在 S19 陣容規劃器手動排好棋子並複製代碼，對局中按快捷鍵就能離線計算。內建 19.1 規則到 {0:M/d HH:mm}（UTC+8），之後請更新 TFT 輔助。", "在 S19 阵容规划器中手动排好棋子并复制代码，对局中按快捷键即可离线计算。内置 19.1 规则至 {0:M/d HH:mm}（UTC+8），之后请更新 TFT Helper。", "Manually build and copy a Set 19 Team Planner code, then use the shortcut in TFT to calculate offline. Bundled 19.1 rules expire {0:MMM d, HH:mm} UTC. Update TFT Helper after that."],
-        ["workingLocal"] = ["正在本機計算你複製的陣容…", "正在本机计算你复制的阵容…", "Calculating your copied lineup locally…"],
+        ["workingLocal"] = ["本機計算中…", "本机计算中…", "Calculating offline…"],
         ["readyLocal"] = ["已算出換牌最少的解鎖方案。", "已算出换牌最少的解锁方案。", "Fewest changes found for this lineup."],
         ["liveCatalogMissing"] = ["找不到內建的 S19 19.1 規則。請檢查 TFT 輔助是否已更新。", "找不到内置的 S19 19.1 规则。请检查 TFT Helper 是否已更新。", "The bundled Set 19 / 19.1 rules are unavailable. Check for a TFT Helper update."],
         ["rulesExpired"] = ["內建規則只適用於 19.1，已到期。請更新 TFT 輔助，再用快捷鍵計算。", "内置规则只适用于 19.1，已到期。请更新 TFT Helper，再用快捷键计算。", "The bundled 19.1 rules have expired. Update TFT Helper to calculate again."],
@@ -344,9 +351,9 @@ public static class TftSmitchPlannerExtension
         ["catalog"] = ["無法完成本機計算。請再試一次。", "无法完成本机计算。请再试一次。", "Could not finish the local calculation. Try again."],
         ["ready"] = ["已算出換牌最少的解鎖方案。", "已算出换牌最少的解锁方案。", "Fewest changes found for this lineup."],
         ["already"] = ["這套陣容已達解鎖條件，不用換牌。", "这套阵容已达解锁条件，不用换牌。", "This lineup already meets the unlock conditions. No changes needed."],
-        ["none"] = ["在下列條件下，換 0～4 張牌無解。", "在下列条件下，换 0～4 张牌无解。", "No solution within 0–4 champion changes under the conditions below."],
+        ["none"] = ["換 0～4 張無解", "换 0～4 张无解", "No solution in 0–4 changes"],
         ["invalidFacts"] = ["棋子或羈絆資料不受支援，無法驗證這套陣容。", "棋子或羁绊数据不受支持，无法验证这套阵容。", "This lineup cannot be verified with the supported champion and trait data."],
-        ["budget"] = ["搜尋未完成，還不能判定有沒有解。", "搜索未完成，还不能判定有没有解。", "Search incomplete. A no-solution result has not been verified."],
+        ["budget"] = ["搜尋未完成，無法確認有沒有解", "搜索未完成，无法确认有没有解", "Search incomplete; result not verified"],
         ["partial"] = ["已找到方案，但未完整搜尋所有同等更動，不能保證最便宜。", "已找到方案，但未完整搜索同等更动，不能保证最便宜。", "A verified option was found, but the search could not confirm it is the cheapest."],
         ["omit"] = ["解鎖前不能上斯米奇，所以會把他算作這次要換下的一張牌。", "解锁前不能上斯米奇，因此会把他算作这次要换下的一张牌。", "Smeech cannot be fielded before unlocking, so removing him counts toward the edit limit."],
         ["assumptions"] = ["S19 19.1｜9 級上陣同時啟動 9 個非獨有羈絆，戰鬥結束後解鎖。每位棋子按一星計，不假設轉職或合作選項；保留輸入的限定棋子，需已解鎖。", "S19 19.1｜9 级上阵同时激活 9 个非独有羁绊，战斗结束后解锁。每位棋子按一星计，不假设转职或合作选项；保留输入的限定棋子，需已解锁。", "Set 19 patch 19.1: field 9 active non-unique traits in combat at level 9; unlocks after combat. Assumes one star per champion, no emblems or collaboration choices; locked champions in the code must already be unlocked."],
@@ -355,20 +362,28 @@ public static class TftSmitchPlannerExtension
         ["units"] = ["棋盤", "棋盘", "Board"],
         ["traits"] = ["啟動羈絆", "激活羁绊", "Active traits"],
         ["goal"] = ["羈絆 {0} 個／目標 {1} 個", "羁绊 {0} 个／目标 {1} 个", "{0} traits  /  {1} required"],
+        ["compactGoal"] = ["{0}/{1} 羈絆", "{0}/{1} 羁绊", "{0}/{1} traits"],
         ["condition"] = ["9 級上陣，達標後打完一場戰鬥才解鎖。", "9 级上阵，达标后打完一场战斗才解锁。", "Field at level 9 and finish a combat round to unlock."],
         ["field"] = ["上場", "上场", "Field"],
+        ["fixedIncoming"] = ["固定上場", "固定上场", "Always field"],
         ["bench"] = ["下場", "下场", "Bench"],
         ["fieldNone"] = ["不用上新棋子", "不用上新棋子", "No new units"],
         ["benchNone"] = ["不用換下棋子", "不用换下棋子", "No units to bench"],
-        ["details"] = ["查看完整棋盤與條件", "查看完整棋盘与条件", "Show board and conditions"],
-        ["hideDetails"] = ["收起完整棋盤與條件", "收起完整棋盘与条件", "Hide board and conditions"],
-        ["art"] = ["頭像：Riot Data Dragon", "头像：Riot Data Dragon", "Portraits: Riot Data Dragon"],
+        ["details"] = ["棋盤與條件", "棋盘与条件", "Board and conditions"],
+        ["hideDetails"] = ["收起棋盤與條件", "收起棋盘与条件", "Hide board and conditions"],
+        ["art"] = ["圖標：Riot Data Dragon", "图标：Riot Data Dragon", "Artwork: Riot Data Dragon"],
         ["editCount"] = ["調整 {0} 張", "调整 {0} 张", "{0} changes"],
-        ["equivalentIncoming"] = ["可換成這些棋子，啟用的羈絆與人數相同", "可换成这些棋子，激活的羁绊与人数相同", "Equivalent choices: same active traits and member counts"],
-        ["equivalentReplace"] = ["{0} 可改用 {1}", "{0} 可改用 {1}", "{0} can be replaced by {1}"],
-        ["equivalentOption"] = ["{0}（方案 {1}）", "{0}（方案 {1}）", "{0} (option {1})"],
+        ["pickOne"] = ["擇一上場", "择一上场", "Field one"],
+        ["unitPrice"] = ["{0} 費", "{0} 费", "{0} gold"],
+        ["pickOneHelp"] = ["選一名棋子即可；下方顯示所選棋子的羈絆變化。", "选择一名棋子即可；下方显示所选棋子的羁绊变化。", "Choose one champion. The changes below follow the selected champion."],
+        ["traitResult"] = ["羈絆變化", "羁绊变化", "Trait changes"],
+        ["battleConditionShort"] = ["9 級 · 戰鬥後解鎖", "9 级 · 战斗后解锁", "Level 9 · Unlocks after combat"],
+        ["showConditions"] = ["查看條件", "查看条件", "Show conditions"],
+        ["hideConditions"] = ["收起條件", "收起条件", "Hide conditions"],
+        ["openTrait"] = ["開 {0}", "开 {0}", "Activate {0}"],
+        ["benchChampion"] = ["下 {0}", "下 {0}", "Bench {0}"],
         ["retainedTraits"] = ["兩套陣容都啟用的羈絆", "两套阵容都激活的羁绊", "Active in both lineups"],
-        ["sharedSwapTraits"] = ["上下場棋子的共通羈絆", "上下场棋子的共同羁绊", "Traits shared by incoming and outgoing units"],
+        ["sharedSwapTraits"] = ["換牌共通", "换牌共同", "Shared by swaps"],
         ["sharedSwapNote"] = ["共通不代表已達啟用門檻。", "共同不代表已达激活门槛。", "Shared membership does not necessarily activate a trait."],
         ["retainedHint"] = ["數字是陣容碼與結果的羈絆人數，不是羈絆階級。", "数字是阵容代码与结果的羁绊人数，不是羁绊级别。", "Counts are planned unit counts, not trait tiers."],
         ["newTraits"] = ["新啟用", "新激活", "Newly active"],
