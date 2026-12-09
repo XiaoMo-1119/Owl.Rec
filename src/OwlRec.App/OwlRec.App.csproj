@@ -8,9 +8,9 @@
     <SatelliteResourceLanguages>zh-Hant;zh-Hans</SatelliteResourceLanguages>
     <AssemblyName>OwlRec</AssemblyName>
     <RootNamespace>OwlRec.App</RootNamespace>
-    <Version>2.10.13</Version>
-    <AssemblyVersion>2.10.13.0</AssemblyVersion>
-    <FileVersion>2.10.13.0</FileVersion>
+    <Version>2.10.14</Version>
+    <AssemblyVersion>2.10.14.0</AssemblyVersion>
+    <FileVersion>2.10.14.0</FileVersion>
     <Product>Owl.Rec</Product>
     <Company>XiaoMo</Company>
     <ApplicationIcon>Assets\owlrec.ico</ApplicationIcon>
