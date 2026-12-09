@@ -162,6 +162,7 @@ public sealed class ClipMetadata
     public List<TftAugmentClickHint>? TftClickHints { get; set; }
     public List<TftShopActionHint>? TftShopActionHints { get; set; }
     public string? TftAutoCompTitle { get; set; }
+    public bool TftTitleManuallyEdited { get; set; }
     public TftFinalBoard? TftFinalBoard { get; set; }
     public double? ShareTargetMb { get; set; }
     public bool HasRebasedChapters { get; set; }
@@ -474,6 +475,7 @@ public sealed class AppSettings
     public string Language { get; set; } = DetectDefaultLanguage();
     public string TftCompSource { get; set; } = "chokomkp";
     public string TftDesktopPlannerShortcut { get; set; } = DesktopPlannerShortcut.Default;
+    public string TftPlannerPosition { get; set; } = "underOsd";
     public bool TftAugmentReviewEnabled { get; set; }
     public bool TftPluginPromptDismissed { get; set; }
     public string TftRerollHotkey { get; set; } = "D";
@@ -551,6 +553,13 @@ public sealed class AppSettings
         Audio.MicrophoneVolume = Math.Clamp(Audio.MicrophoneVolume, 0.0, 2.0);
         Hotkeys ??= new HotkeySettings();
         TftDesktopPlannerShortcut = DesktopPlannerShortcut.Normalize(TftDesktopPlannerShortcut);
+        TftPlannerPosition = TftPlannerPosition switch
+        {
+            "topLeft" => "topLeft",
+            "bottomRight" => "bottomRight",
+            "bottomLeft" => "bottomLeft",
+            _ => "underOsd"
+        };
         GameProfiles ??= [];
 
         if (SettingsSchemaVersion < 2)

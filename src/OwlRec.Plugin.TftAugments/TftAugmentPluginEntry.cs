@@ -1,3 +1,4 @@
+using System.Text.Json;
 using OwlRec.Core.Games;
 using OwlRec.Core.Models;
 using OwlRec.Core.Plugins;
@@ -20,11 +21,25 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
     // still run the plugin and receive OCR-visible traits, with no new ABI reference.
     private static readonly System.Reflection.PropertyInfo? TraitOverflowProperty =
         typeof(TftAugmentReview).GetProperty("TraitOverflowCount");
+    private static readonly System.Reflection.PropertyInfo? ShopLuckProperty =
+        typeof(TftAugmentReview).GetProperty("ShopLuck");
+    private static readonly JsonSerializerOptions ShopLuckJson = new(JsonSerializerDefaults.Web);
 
     private static TftAugmentReview WithTraitOverflow(TftAugmentReview review, int? hiddenCount)
     {
         if (hiddenCount is >= 1 and <= 15 && TraitOverflowProperty?.PropertyType == typeof(int?))
             TraitOverflowProperty.SetValue(review, hiddenCount);
+        return review;
+    }
+
+    internal static TftAugmentReview WithShopLuck(TftAugmentReview review, TftShopLuckAnalyzer.Result? luck)
+    {
+        if (luck is not null && ShopLuckProperty is { CanWrite: true } property)
+        {
+            // Keep the independently loaded analyzer usable on older host DLLs.
+            var evidence = JsonSerializer.SerializeToElement(luck, ShopLuckJson);
+            property.SetValue(review, evidence.Deserialize(property.PropertyType, ShopLuckJson));
+        }
         return review;
     }
 
@@ -58,7 +73,7 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
         Action<TftAugmentReviewProgress>? onProgress = null) =>
         AnalyzeAsync(clip, ffmpegPath, cards, champions, traits, iconsDirectory, TftReviewScope.All, null, ct, onProgress);
 
-    public async Task<TftAugmentReview> AnalyzeAsync(
+    public Task<TftAugmentReview> AnalyzeAsync(
         ClipRecord clip,
         string ffmpegPath,
         IReadOnlyList<TftAugmentCardInfo> cards,
@@ -68,7 +83,26 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
         TftReviewScope scope,
         Action<TftAugmentReview>? onPartialResult,
         CancellationToken ct,
-        Action<TftAugmentReviewProgress>? onProgress = null)
+        Action<TftAugmentReviewProgress>? onProgress = null) =>
+        AnalyzeCoreAsync(clip, ffmpegPath, cards, champions, traits, iconsDirectory, scope,
+            onPartialResult, null, ct, onProgress);
+
+    // Optional host entry point; the original analyzer ABI and single-pass path stay intact.
+    public Task<TftAugmentReview> AnalyzeWithTraitCheckpointAsync(
+        ClipRecord clip, string ffmpegPath, IReadOnlyList<TftAugmentCardInfo> cards,
+        IReadOnlyList<TftChampionInfo> champions, IReadOnlyList<TftTraitCatalogItem> traits,
+        string? iconsDirectory, TftReviewScope scope, Action<TftAugmentReview>? onPartialResult,
+        Func<TftAugmentReview, CancellationToken, Task> onTraitsComplete, CancellationToken ct,
+        Action<TftAugmentReviewProgress>? onProgress) =>
+        AnalyzeCoreAsync(clip, ffmpegPath, cards, champions, traits, iconsDirectory, scope,
+            onPartialResult, onTraitsComplete, ct, onProgress);
+
+    private async Task<TftAugmentReview> AnalyzeCoreAsync(
+        ClipRecord clip, string ffmpegPath, IReadOnlyList<TftAugmentCardInfo> cards,
+        IReadOnlyList<TftChampionInfo> champions, IReadOnlyList<TftTraitCatalogItem> traits,
+        string? iconsDirectory, TftReviewScope scope, Action<TftAugmentReview>? onPartialResult,
+        Func<TftAugmentReview, CancellationToken, Task>? onTraitsComplete, CancellationToken ct,
+        Action<TftAugmentReviewProgress>? onProgress)
     {
         scope ??= TftReviewScope.All;
 
@@ -96,10 +130,6 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
                 var (leftBarObs, overflowCount) = await TftTraitsReviewer.ScanFinalLeftBarAsync(clip, ffmpegPath, traits, ct);
                 finalTraits = TftTraitsReviewer.CombineFinalTraits(leftBarObs, traits);
                 traitOverflow = overflowCount;
-                if (runAugments || runShop)
-                {
-                    onPartialResult?.Invoke(WithTraitOverflow(new TftAugmentReview("Queued", [], null, finalTraits), traitOverflow));
-                }
             }
             catch (OperationCanceledException)
             {
@@ -112,6 +142,14 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
                 traitOverflow = null;
             }
             cursor += traitsSpan;
+        }
+
+        if (runTraits)
+        {
+            var checkpoint = WithTraitOverflow(new TftAugmentReview("Queued", [], null, finalTraits), traitOverflow);
+            if (runAugments || runShop) onPartialResult?.Invoke(checkpoint);
+            if (onTraitsComplete is not null) await onTraitsComplete(checkpoint, ct);
+            ct.ThrowIfCancellationRequested();
         }
 
         // Pass 2: Augment rounds
@@ -145,13 +183,14 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
 
         // Pass 3: Per-round Shop / Roll-Down / Buy XP
         IReadOnlyList<TftShopRound>? shopRounds = null;
+        TftShopLuckAnalyzer.Result? shopLuck = null;
         if (runShop)
         {
             var shopBase = cursor;
             onProgress?.Invoke(new TftAugmentReviewProgress(clip.Id, "AnalyzingShop", Math.Clamp(shopBase, 2, 98), null, 0, 0));
             try
             {
-                shopRounds = await TftShopReviewer.AnalyzeAsync(
+                var analysis = await TftShopReviewer.AnalyzeAsync(
                     clip,
                     ffmpegPath,
                     champions,
@@ -160,7 +199,10 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
                     {
                         var scaledPct = shopBase + (int)Math.Clamp(Math.Round(pct * (shopSpan / 100.0)), 0, shopSpan);
                         onProgress?.Invoke(new TftAugmentReviewProgress(clip.Id, "AnalyzingShop", Math.Clamp(scaledPct, 2, 98), null, 0, 0));
-                    });
+                    },
+                    collectLuck: ShopLuckProperty is { CanWrite: true });
+                shopRounds = analysis.Rounds;
+                shopLuck = analysis.Luck;
             }
             catch (OperationCanceledException)
             {
@@ -180,10 +222,10 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
             ? "OcrUnavailable"
             : "Ready";
 
-        return WithTraitOverflow(new TftAugmentReview(
+        return WithShopLuck(WithTraitOverflow(new TftAugmentReview(
             finalState,
             augmentReview.Rounds,
             runShop ? shopRounds : null,
-            runTraits ? finalTraits : null), traitOverflow);
+            runTraits ? finalTraits : null), traitOverflow), shopLuck);
     }
 }

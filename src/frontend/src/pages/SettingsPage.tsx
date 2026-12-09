@@ -1424,6 +1424,8 @@ export function SettingsPage({
               <TftDesktopCompanionSettings
                 shortcut={settings.tftDesktopPlannerShortcut ?? 'F10'}
                 onShortcut={(tftDesktopPlannerShortcut) => onSaveSettings((prev) => ({ ...prev, tftDesktopPlannerShortcut }))}
+                position={settings.tftPlannerPosition ?? 'underOsd'}
+                onPosition={(tftPlannerPosition) => onSaveSettings((prev) => ({ ...prev, tftPlannerPosition }))}
               />
               <TftAssistanceCredits />
             </Suspense>

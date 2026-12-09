@@ -59,11 +59,13 @@ const asyncNoop = async () => {};
 function Fixture() {
   const { status, refresh } = useTftPluginStatus();
   const [settings, setSettings] = useState(() => ({ tftAugmentReviewEnabled: true, tftCompSource: 'both', resolution: 'P1080', fps: 60,
-    tftDesktopPlannerShortcut: sessionStorage.getItem('fixture-planner-shortcut') ?? 'F10' }) as AppSettings);
+    tftDesktopPlannerShortcut: sessionStorage.getItem('fixture-planner-shortcut') ?? 'F10',
+    tftPlannerPosition: sessionStorage.getItem('fixture-planner-position') ?? undefined }) as AppSettings);
   const save = async (next: AppSettings | ((current: AppSettings) => AppSettings)) => {
     const updated = typeof next === 'function' ? next(settings) : next;
     setSettings(updated);
     sessionStorage.setItem('fixture-planner-shortcut', updated.tftDesktopPlannerShortcut ?? 'F10');
+    sessionStorage.setItem('fixture-planner-position', updated.tftPlannerPosition ?? 'underOsd');
   };
   return <I18nProvider language={language}><div className="dpm-ambient-bg h-screen">
     <SettingsPage section={params.get('section') === 'about' ? 'about' : 'tft'} tftPluginStatus={status}

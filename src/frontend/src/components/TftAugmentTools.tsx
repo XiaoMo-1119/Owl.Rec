@@ -36,9 +36,11 @@ import type {
   TftFinalTrait,
   TftReviewScope,
   TftShopCard,
+  TftShopLuck,
   TftShopRound,
 } from '../types/models';
 import { TftBoardGrid } from './TftBoardVisuals';
+import { TftShopLuckPanel } from './TftShopLuckPanel';
 import { cachedTftTraitIcon } from './tftBoardAssetPaths';
 
 function normalizeCapturedTftKey(event: KeyboardEvent): string | null {
@@ -1074,12 +1076,14 @@ function formatLevelTransition(round: TftShopRound): { text: string; leveledUp: 
 
 function TftShopReviewView({
   shopRounds,
+  shopLuck,
   mediaServerBaseUrl,
   onSeek,
   canSeek,
   compact = false,
 }: {
   shopRounds: TftShopRound[];
+  shopLuck?: TftShopLuck | null;
   mediaServerBaseUrl: string;
   onSeek: (seconds: number) => void;
   canSeek: boolean;
@@ -1089,8 +1093,11 @@ function TftShopReviewView({
 
   if (shopRounds.length === 0) {
     return (
-      <div className={compact ? 'text-[11px] text-[#9B9C9E]' : 'dpm-glass rounded-lg border border-white/[0.09] p-6 text-center text-xs text-[#9B9C9E]'}>
-        {t('tftShop.empty')}
+      <div className="space-y-2">
+        {shopLuck && <TftShopLuckPanel luck={shopLuck} compact={compact} />}
+        <div className={compact ? 'text-[11px] text-[#9B9C9E]' : 'dpm-glass rounded-lg border border-white/[0.09] p-6 text-center text-xs text-[#9B9C9E]'}>
+          {t('tftShop.empty')}
+        </div>
       </div>
     );
   }
@@ -1132,6 +1139,8 @@ function TftShopReviewView({
           <div className="font-mono-stats text-xs font-bold text-emerald-200">{totalStarHits}</div>
         </div>
       </div>
+
+      {shopLuck && <TftShopLuckPanel luck={shopLuck} compact={compact} />}
 
       {/* Key Roll-Down Highlights */}
       {rollDownRounds.length > 0 && (
@@ -1570,7 +1579,9 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
 
       {activeTab === 'shop' && (!isAnalyzing || shopRounds.length > 0) ? (
         <TftShopReviewView
+          key={clipId}
           shopRounds={shopRounds}
+          shopLuck={review.shopLuck}
           mediaServerBaseUrl={mediaServerBaseUrl}
           onSeek={onSeek}
           canSeek={canSeek}
@@ -1936,7 +1947,9 @@ export function TftAugmentReviewStandaloneView({
 
         {activeTab === 'shop' && (!isAnalyzing || shopRounds.length > 0) ? (
           <TftShopReviewView
+            key={clipId}
             shopRounds={shopRounds}
+            shopLuck={review?.shopLuck}
             mediaServerBaseUrl={mediaServerBaseUrl}
             onSeek={seekClip}
             canSeek

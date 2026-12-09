@@ -12,6 +12,7 @@ namespace OwlRec.Core.Games;
 internal static class TftTraitsReviewer
 {
     private const int SampleRate = 1;
+    private const int FinalSampleLimit = 13;
     // Left-side trait text at 1920x1080, starting past the hex icons (x=76..301).
     // Skipping the hex icon strip + splitting into 2 horizontal tiles with 3x upscale & dark padding
     // prevents Windows zh-Hant OCR from switching to vertical column reading mode.
@@ -101,10 +102,17 @@ internal static class TftTraitsReviewer
         IReadOnlyList<TftTraitCatalogItem> traits,
         CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (endSeconds <= startSeconds + 1.0) return ([], null);
 
+        var sampleFrames = FinalSampleFrameIndexes(startSeconds, endSeconds);
+        if (sampleFrames.Count == 0) return ([], null);
+        // fps establishes the exact old frame grid. Select before the expensive
+        // resize/crop and keep the output sparse, so the pipe carries only the
+        // frames OCR previously consumed. Do not change their evidence times.
+        var selection = string.Join("+", sampleFrames.Select(i => $"eq(n,{i.ToString(CultureInfo.InvariantCulture)})"));
         var vf =
-            $"fps={SampleRate},scale=w='trunc(iw*1080/ih/2)*2':h=1080:flags=lanczos," +
+            $"fps={SampleRate},select='{selection}',scale=w='trunc(iw*1080/ih/2)*2':h=1080:flags=lanczos," +
             "crop=w='min(iw,1920)':h=1080:x='(iw-ow)/2':y=0," +
             "pad=w=1920:h=1080:x='(ow-iw)/2':y=0," +
             $"crop={SidebarWidth}:{CropHeight}:0:{CropY},format=gray";
@@ -113,7 +121,7 @@ internal static class TftTraitsReviewer
             "-nostdin",
             "-hide_banner",
             "-loglevel", "error",
-            "-threads", "1",
+            "-threads", TftPostgameDecodePolicy.InputThreads,
             "-ss", startSeconds.ToString("0.###", CultureInfo.InvariantCulture),
             "-i", $"\"{filePath}\"",
             "-t", (endSeconds - startSeconds).ToString("0.###", CultureInfo.InvariantCulture),
@@ -122,6 +130,8 @@ internal static class TftTraitsReviewer
             "-vf", $"\"{vf}\"",
             "-an", "-sn",
             "-threads", "1",
+            "-fps_mode", "passthrough",
+            "-frames:v", sampleFrames.Count.ToString(CultureInfo.InvariantCulture),
             "-f", "rawvideo",
             "-pix_fmt", "gray",
             "pipe:1");
@@ -150,22 +160,14 @@ internal static class TftTraitsReviewer
             var stdout = process.StandardOutput.BaseStream;
             var fullSidebar = new byte[SidebarWidth * CropHeight];
             var buffer = new byte[FrameBytes];
-            var frameIndex = 0;
-            var ocrRuns = 0;
 
-            while (!ct.IsCancellationRequested)
+            foreach (var frameIndex in sampleFrames)
             {
+                ct.ThrowIfCancellationRequested();
                 var read = await ReadExactAsync(stdout, fullSidebar, ct);
                 if (!read) break;
 
                 var offset = startSeconds + frameIndex / (double)SampleRate;
-                frameIndex++;
-
-                // Spend most reads near the match ending so a faint number can be
-                // corroborated without borrowing a count from much earlier rounds.
-                var cadence = offset >= endSeconds - 24 ? 3 : 12;
-                if (frameIndex % cadence != 1) continue;
-                if (++ocrRuns > 13) break;
                 for (var y = 0; y < CropHeight; y++)
                     Buffer.BlockCopy(fullSidebar, y * SidebarWidth + CropX, buffer, y * CropWidth, CropWidth);
 
@@ -224,6 +226,23 @@ internal static class TftTraitsReviewer
             }
             catch { }
         }
+    }
+
+    internal static IReadOnlyList<int> FinalSampleFrameIndexes(double startSeconds, double endSeconds)
+    {
+        var frames = new List<int>(FinalSampleLimit);
+        if (!double.IsFinite(startSeconds) || !double.IsFinite(endSeconds) ||
+            startSeconds < 0 || endSeconds <= startSeconds + 1.0) return frames;
+        var span = (endSeconds - startSeconds) * SampleRate;
+        for (var frameIndex = 0; frameIndex < span && frames.Count < FinalSampleLimit; frameIndex++)
+        {
+            var offset = startSeconds + frameIndex / (double)SampleRate;
+            // Preserve the old 1-based cadence and end bias: widen temporal
+            // corroboration without borrowing counts from earlier rounds.
+            var cadence = offset >= endSeconds - 24 ? 3 : 12;
+            if ((frameIndex + 1) % cadence == 1) frames.Add(frameIndex);
+        }
+        return frames;
     }
 
     private static async Task<List<TftTraitOverflowReader.Marker>> ScanIconLaneOverflowAsync(byte[] sidebar,

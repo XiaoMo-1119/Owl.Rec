@@ -2,14 +2,24 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Keyboard, Puzzle } from 'lucide-react';
 import { api, bridge } from '../api/bridge';
 import { useI18n } from '../i18n';
+import type { TftPlannerPosition } from '../types/models';
 import { capturePlannerShortcut } from './tftDesktopPlannerShortcut';
 
 type Capture = { ready: boolean; timer: number; candidate?: { code: string; shortcut: string } };
 type ShortcutIssue = 'invalid' | 'conflict' | 'unavailable' | 'saveFailed';
 
-export function TftDesktopCompanionSettings({ shortcut, onShortcut }: {
+const plannerPositions = [
+  { value: 'topLeft', corner: 'left-0.5 top-0.5' },
+  { value: 'underOsd', corner: 'right-0.5 top-[5px]' },
+  { value: 'bottomLeft', corner: 'bottom-0.5 left-0.5' },
+  { value: 'bottomRight', corner: 'bottom-0.5 right-0.5' },
+] as const;
+
+export function TftDesktopCompanionSettings({ shortcut, onShortcut, position, onPosition }: {
   shortcut: string;
   onShortcut: (shortcut: string) => Promise<void>;
+  position: TftPlannerPosition;
+  onPosition: (position: TftPlannerPosition) => Promise<void>;
 }) {
   const { t } = useI18n();
   const [state, setState] = useState<{ label: string; hint: string; shortcutConflict: boolean } | null>(null);
@@ -19,6 +29,8 @@ export function TftDesktopCompanionSettings({ shortcut, onShortcut }: {
   const [issue, setIssue] = useState<ShortcutIssue | null>(null);
   const capture = useRef<Capture | null>(null);
   const hintId = useId();
+  const positionId = useId();
+  const selectedPosition = plannerPositions.some(option => option.value === position) ? position : 'underOsd';
 
   const stop = () => {
     const session = capture.current;
@@ -149,6 +161,29 @@ export function TftDesktopCompanionSettings({ shortcut, onShortcut }: {
         <p id={hintId} className="text-[11px] leading-relaxed text-[#CDCECF]">{t(listening ? 'settings.tft.companionCaptureHint' : 'settings.tft.companionKeyHint')}</p>
         {issue && <p role="status" className="text-[11px] leading-relaxed text-[#FFD47D]">{t(`settings.tft.companion.${issue}`)}</p>}
       </div>
+      <fieldset aria-describedby={positionId + '-hint'} data-testid="tft-planner-position"
+        className="min-w-0 rounded-md border border-white/[0.08] bg-white/[0.02] px-3 pt-1.5 pb-2.5">
+        <legend className="px-1 text-[11px] font-semibold text-[#E8E8E8]">{t('settings.tft.companionPosition')}</legend>
+        <div className="grid max-w-[27rem] grid-cols-2 gap-1.5">
+          {plannerPositions.map(option => (
+            <label key={option.value} className="relative min-w-0 cursor-pointer">
+              <input type="radio" className="peer sr-only" name={positionId} value={option.value}
+                checked={selectedPosition === option.value}
+                onChange={() => { void onPosition(option.value).catch(() => {}); }} />
+              <span className="flex h-full min-w-0 items-center gap-2 rounded-md border border-white/[0.12] bg-[#101420] px-2 py-1.5 text-[11px] leading-tight text-[#CDCECF] hover:border-[#A6B0F2]/60 peer-checked:border-[#82DBF7]/60 peer-checked:bg-[#82DBF7]/[0.13] peer-checked:text-white peer-focus-visible:outline peer-focus-visible:outline-[#82DBF7]">
+                <span aria-hidden="true" className="relative h-4 w-5 shrink-0 rounded-sm border border-current text-[#82DBF7]">
+                  {option.value === 'underOsd' && <span className="absolute right-0.5 top-0.5 h-px w-2 rounded bg-current opacity-65" />}
+                  <span className={`absolute h-1 w-2 rounded-[1px] bg-current ${option.corner}`} />
+                </span>
+                <span>{t(`settings.tft.companionPosition.${option.value}`)}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <p id={positionId + '-hint'} className="mt-1.5 text-[11px] leading-relaxed text-[#CDCECF]">
+          {t('settings.tft.companionPositionHint')}
+        </p>
+      </fieldset>
       {shortcut && state.shortcutConflict && !listening && (
         <p role="status" className="text-[11px] text-[#FFD47D]">{t('settings.tft.companionConflict')}</p>
       )}

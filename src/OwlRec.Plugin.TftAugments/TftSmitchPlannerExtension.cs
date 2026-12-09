@@ -38,7 +38,18 @@ public static class TftSmitchPlannerExtension
     public static void OpenRecall(Func<string?>? readClipboard, string? language) =>
         OpenCore(readClipboard, static () => false, language, toggle: true);
 
-    private static void OpenCore(Func<string?>? readClipboard, Func<bool> canPrepare, string? language, bool toggle)
+    // Optional newer host ABI. Only rectangle geometry crosses the module boundary.
+    public static void OpenRecallWithPlacement(Func<string?>? readClipboard, string? language, string position,
+        Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)> osdBounds) =>
+        OpenCore(readClipboard, static () => false, language, toggle: true, position, osdBounds);
+
+    public static void RefreshRecallPlacement()
+    {
+        if (_window is { IsRecall: true } recall) recall.RefreshPlacement();
+    }
+
+    private static void OpenCore(Func<string?>? readClipboard, Func<bool> canPrepare, string? language, bool toggle,
+        string position = "topLeft", Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)>? osdBounds = null)
     {
         var isRecall = toggle || readClipboard is null;
         if (toggle && _window is { IsRecall: true }) { _window.Close(); return; }
@@ -51,7 +62,7 @@ public static class TftSmitchPlannerExtension
         var show = _window is null;
         if (show)
         {
-            _window = new TftSmitchPlannerWindow(Portraits, canPrepare, isRecall);
+            _window = new TftSmitchPlannerWindow(Portraits, canPrepare, isRecall, position, osdBounds);
             _window.Closed += (_, _) =>
             {
                 _window = null;

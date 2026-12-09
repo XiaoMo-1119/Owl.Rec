@@ -3905,12 +3905,13 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
         var rounds = scope.IncludeAugments ? incoming.Rounds : existing.Rounds;
         var shopRounds = scope.IncludeShop ? incoming.ShopRounds : existing.ShopRounds;
+        var shopLuck = scope.IncludeShop ? incoming.ShopLuck : existing.ShopLuck;
         var finalTraits = scope.IncludeTraits ? incoming.FinalTraits : existing.FinalTraits;
         var traitOverflow = scope.IncludeTraits ? incoming.TraitOverflowCount : existing.TraitOverflowCount;
         var detectedComp = scope.IncludeTraits
             ? incoming.DetectedComp
             : (incoming.DetectedComp ?? existing.DetectedComp);
-        return incoming with { Rounds = rounds, ShopRounds = shopRounds, FinalTraits = finalTraits,
+        return incoming with { Rounds = rounds, ShopRounds = shopRounds, ShopLuck = shopLuck, FinalTraits = finalTraits,
             TraitOverflowCount = traitOverflow, DetectedComp = detectedComp };
     }
 
@@ -4085,52 +4086,92 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
                     var traits = await _tftAugmentCatalog.LoadTraitsAsync(ct);
                     _tftTraitPresentationCache = traits;
                     var composition = plugin.Composition;
-                    var catalogs = composition is null ? [] : await LoadTftCompCatalogsAsync(_settings.TftCompSource, champions, ct);
+                    var sourceSelection = _settings.TftCompSource;
+                    Task<TftCompCatalogResult[]>? catalogTask = null;
+                    TftCompCatalogResult[] catalogs = [];
+                    Task<TftCompCatalogResult[]> GetCatalogsAsync() => composition is null
+                        ? Task.FromResult(Array.Empty<TftCompCatalogResult>())
+                        : catalogTask ??= LoadCatalogsSafelyAsync();
+                    async Task<TftCompCatalogResult[]> LoadCatalogsSafelyAsync()
+                    {
+                        try { return await LoadTftCompCatalogsAsync(sourceSelection, champions, ct); }
+                        catch (Exception ex) when (!ct.IsCancellationRequested)
+                        {
+                            Debug.WriteLine($"TFT comp catalogs unavailable: {ex.Message}");
+                            return [];
+                        }
+                    }
                     _tftCatalogLookupCache = null;
                     _tftChampionImageLookupCache = null;
                     var cardInfos = cards
                         .Select(c => new TftAugmentCardInfo(c.Id, c.Name, c.Description, c.Locale, c.ImageFile, c.Category))
                         .ToArray();
 
-                    var (scope, existingReview) = _pendingTftReviewScopes.TryGetValue(id, out var pending)
-                        ? pending
-                        : (TftReviewScope.All, null);
+                    var explicitlyReanalyzed = _pendingTftReviewScopes.TryGetValue(id, out var pending);
+                    var (scope, existingReview) = explicitlyReanalyzed ? pending : (TftReviewScope.All, null);
+                    var finalBoard = clip.Metadata?.TftFinalBoard;
+                    var anchor = HostTraitEvidence.FinalBoardAnchor(clip);
 
-                    result = await analyzer.AnalyzeAsync(
-                        clip,
-                        ffmpeg,
-                        cardInfos,
-                        champions,
-                        traits,
-                        _tftAugmentCatalog.IconsDirectoryPath,
-                        scope,
-                        partial =>
+                    void PublishPartial(TftAugmentReview partial)
+                    {
+                        if (ct.IsCancellationRequested) return;
+                        var partialScope = new TftReviewScope(
+                            IncludeAugments: scope.IncludeAugments && partial.Rounds.Count > 0,
+                            IncludeShop: scope.IncludeShop && partial.ShopRounds is not null,
+                            IncludeTraits: scope.IncludeTraits && partial.FinalTraits is not null);
+                        var merged = MergeTftReviewWithScope(existingReview, partial with { State = "Queued" }, partialScope) with { DetectedComp = null };
+                        merged = composition is null || catalogs.Length == 0 ? HostTraitEvidence.RemoveLegacyEstimates(merged)
+                            : TftCompSources.WithCatalogRefresh(composition.Analyze(merged, catalogs, traits, champions, anchor, finalBoard), catalogs);
+                        _inProgressTftReviews[id] = merged;
+                        PrewarmTftReview(merged);
+                        TftAugmentReviewUpdated?.Invoke(id);
+                    }
+
+                    void PublishProgress(TftAugmentReviewProgress progress)
+                    {
+                        _tftReviewProgress[id] = progress;
+                        TftAugmentReviewProgressChanged?.Invoke(progress);
+                    }
+
+                    var earlyAttempted = false;
+                    async Task ApplyEarlyTitleAsync(TftAugmentReview checkpoint, CancellationToken phaseToken)
+                    {
+                        if (earlyAttempted || explicitlyReanalyzed || composition is null ||
+                            finalBoard?.Units is not { Count: >= 2 } || _pendingTftReviewScopes.ContainsKey(id) ||
+                            IsTftReviewPausedByActiveMatch) return;
+                        var observed = TftPostgameTitlePhase.MeasuredTraits(checkpoint.FinalTraits);
+                        if (observed.Length == 0) return;
+                        earlyAttempted = true;
+                        try
                         {
-                            if (ct.IsCancellationRequested) return;
-                            var finalBoard = clip.Metadata?.TftFinalBoard;
-                            var partialScope = new TftReviewScope(
-                                IncludeAugments: scope.IncludeAugments && partial.Rounds.Count > 0,
-                                IncludeShop: scope.IncludeShop && partial.ShopRounds is not null,
-                                IncludeTraits: scope.IncludeTraits && partial.FinalTraits is not null);
-                            var mergedPartial = MergeTftReviewWithScope(existingReview, partial with { State = "Queued" }, partialScope) with { DetectedComp = null };
-                            mergedPartial = composition is null ? HostTraitEvidence.RemoveLegacyEstimates(mergedPartial)
-                                : TftCompSources.WithCatalogRefresh(composition.Analyze(mergedPartial, catalogs, traits, champions, HostTraitEvidence.FinalBoardAnchor(clip), finalBoard), catalogs);
-                            _inProgressTftReviews[id] = mergedPartial;
-                            PrewarmTftReview(mergedPartial);
-                            TftAugmentReviewUpdated?.Invoke(id);
-                        },
-                        ct,
-                        progress =>
+                            phaseToken.ThrowIfCancellationRequested();
+                            catalogs = await GetCatalogsAsync();
+                            phaseToken.ThrowIfCancellationRequested();
+                            var comp = composition.MatchForAutoTitle(observed, catalogs, traits, champions, finalBoard);
+                            if (!_pendingTftReviewScopes.ContainsKey(id) && !IsTftReviewPausedByActiveMatch)
+                                await TryApplyTftAutoCompTitleAsync(clip, composition, comp, observed, phaseToken);
+                            PublishPartial(checkpoint);
+                        }
+                        catch (Exception ex) when (!phaseToken.IsCancellationRequested)
                         {
-                            _tftReviewProgress[id] = progress;
-                            TftAugmentReviewProgressChanged?.Invoke(progress);
-                        });
+                            Debug.WriteLine($"Early TFT title was skipped: {ex.Message}");
+                        }
+                    }
+
+                    var checkpointAnalyzer = TftPostgameTitlePhase.Bind(analyzer);
+                    result = checkpointAnalyzer is not null
+                        ? await checkpointAnalyzer(clip, ffmpeg, cardInfos, champions, traits, _tftAugmentCatalog.IconsDirectoryPath,
+                            scope, PublishPartial, ApplyEarlyTitleAsync, ct, PublishProgress)
+                        : await analyzer.AnalyzeAsync(clip, ffmpeg, cardInfos, champions, traits, _tftAugmentCatalog.IconsDirectoryPath,
+                            scope, PublishPartial, ct, PublishProgress);
 
                     result = MergeTftReviewWithScope(existingReview, result, scope);
 
+                    catalogs = await GetCatalogsAsync();
+
                     result = composition is null ? HostTraitEvidence.RemoveLegacyEstimates(result)
                         : TftCompSources.WithCatalogRefresh(composition.Analyze(result, catalogs, traits, champions,
-                            HostTraitEvidence.FinalBoardAnchor(clip), clip.Metadata?.TftFinalBoard), catalogs);
+                            anchor, finalBoard), catalogs);
                 }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -4141,7 +4182,6 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
             }
             ct.ThrowIfCancellationRequested();
             await _clipRepo.SaveTftAugmentReviewAsync(id, result, ct);
-            await TryApplyTftAutoCompTitleAsync(clip, result.DetectedComp, result.FinalTraits, ct);
             _pendingTftReviewScopes.TryRemove(id, out _);
             _inProgressTftReviews.TryRemove(id, out _);
             PrewarmTftReview(result, result.State == "Ready" ? clip.Metadata?.TftFinalBoard : null);
@@ -4165,26 +4205,27 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
-    private async Task TryApplyTftAutoCompTitleAsync(ClipRecord clip, TftDetectedComp? comp, IReadOnlyList<TftFinalTrait>? evidence, CancellationToken ct)
+    private async Task TryApplyTftAutoCompTitleAsync(ClipRecord clip, ITftPluginCompAnalysis composition,
+        TftDetectedComp? comp, IReadOnlyList<TftFinalTrait> evidence, CancellationToken ct)
     {
         try
         {
             if (comp is null) return;
             var freshClip = await _clipRepo.GetClipByIdAsync(clip.Id, ct);
-            if (freshClip is null || freshClip.DeletedAtUtc.HasValue) return;
+            if (freshClip is null || freshClip.DeletedAtUtc.HasValue || freshClip.Metadata?.TftTitleManuallyEdited == true) return;
 
-            var autoTitle = GetTftPluginLifetime()?.Composition?.TryBuildAutoTitle(freshClip, comp, evidence);
+            var autoTitle = composition.TryBuildAutoTitle(freshClip, comp, evidence);
             if (string.IsNullOrWhiteSpace(autoTitle)) return;
 
-            var meta = freshClip.Metadata ?? new ClipMetadata();
             if (string.Equals(freshClip.Title, autoTitle, StringComparison.Ordinal) &&
-                string.Equals(meta.TftAutoCompTitle, autoTitle, StringComparison.Ordinal))
+                string.Equals(freshClip.Metadata?.TftAutoCompTitle, autoTitle, StringComparison.Ordinal))
             {
                 return;
             }
 
-            meta.TftAutoCompTitle = autoTitle;
-            await _clipRepo.UpdateClipTitleAndMetadataAsync(freshClip.Id, autoTitle, meta, ct);
+            if (IsTftReviewPausedByActiveMatch || _pendingTftReviewScopes.ContainsKey(clip.Id) ||
+                !await _clipRepo.TryUpdateTftAutoTitleAsync(freshClip.Id, freshClip.Title,
+                    freshClip.Metadata?.TftAutoCompTitle, autoTitle, ct)) return;
             var updated = await _clipRepo.GetClipByIdAsync(freshClip.Id, ct);
             if (updated is not null)
             {

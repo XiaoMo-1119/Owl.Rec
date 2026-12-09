@@ -12,8 +12,6 @@ namespace OwlRec.App.Overlay;
 
 public partial class ToastWindow : Window
 {
-    private const double BaseWidth = 436.0;
-    private const double BaseHeight = 104.0;
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_TRANSPARENT = 0x00000020;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
@@ -64,8 +62,8 @@ public partial class ToastWindow : Window
         _currentScale = scale;
         RootScaleGrid.LayoutTransform = System.Windows.Media.Transform.Identity;
 
-        Width = Math.Round(BaseWidth * scale);
-        Height = Math.Round(BaseHeight * scale);
+        Width = Math.Round(RecorderOsdGeometry.ToastWidth * scale);
+        Height = Math.Round(RecorderOsdGeometry.ToastHeight * scale);
 
         OuterMarginGrid.Margin = new Thickness(Math.Round(14.0 * scale));
         var cardRadius = Math.Max(5.0, Math.Round(14.0 * scale));
@@ -142,13 +140,7 @@ public partial class ToastWindow : Window
             new MediaPoint(0.7, 0.5));
 
         var workArea = SystemParameters.WorkArea;
-        var clampedPct = Math.Clamp((int)(Math.Round(scalePercent / 25.0) * 25), 50, 300);
-        var requestedScale = clampedPct / 100.0;
-        var maxScaleX = Math.Max(0.5, (workArea.Width - 24) / BaseWidth);
-        var maxScaleY = Math.Max(0.5, (workArea.Height - 24) / BaseHeight);
-        var scale = Math.Min(requestedScale, Math.Min(maxScaleX, maxScaleY));
-
-        ApplyNativeScale(scale);
+        ApplyNativeScale(RecorderOsdGeometry.ResolveToastScale(workArea.Width, workArea.Height, scalePercent));
 
         SetVerticalOffset(topOffset);
 

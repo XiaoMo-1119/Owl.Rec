@@ -48,6 +48,8 @@ public partial class MainWindow : Window
     private Type? _desktopPlannerType;
     private Action<Func<string?>?, Func<bool>, string?, bool>? _openDesktopPlanner;
     private Action<Func<string?>?, string?>? _openDesktopPlannerRecall;
+    private Action<Func<string?>?, string?, string, Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>>? _openPlacedDesktopPlannerRecall;
+    private Action? _refreshDesktopPlannerPlacement;
     private Action? _clearDesktopPlanner;
     private Action? _dismissDesktopPlannerRecall;
     private Action? _pauseDesktopPlannerPreparation;
@@ -99,6 +101,7 @@ public partial class MainWindow : Window
         _automaticToastWindow = new ToastWindow();
         _modePickerWindow = new ModePickerWindow();
         _toastWindow.IsVisibleChanged += (_, _) => PositionToastWindows();
+        _automaticToastWindow.IsVisibleChanged += (_, _) => PositionToastWindows();
         _modePickerWindow.IsVisibleChanged += (_, _) => PositionToastWindows();
         _modePickerWindow.SizeChanged += (_, _) => PositionToastWindows();
         _modePickerWindow.OptionClicked += _ =>
@@ -347,6 +350,14 @@ public partial class MainWindow : Window
             var openRecall = type.GetMethod("OpenRecall", [typeof(Func<string>), typeof(string)]);
             if (openRecall is { IsStatic: true, ContainsGenericParameters: false } && openRecall.ReturnType == typeof(void))
                 _openDesktopPlannerRecall = openRecall.CreateDelegate<Action<Func<string?>?, string?>>();
+            var placedRecall = type.GetMethod("OpenRecallWithPlacement",
+                [typeof(Func<string>), typeof(string), typeof(string), typeof(Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>)]);
+            if (placedRecall is { IsStatic: true, ContainsGenericParameters: false } && placedRecall.ReturnType == typeof(void))
+                _openPlacedDesktopPlannerRecall = placedRecall
+                    .CreateDelegate<Action<Func<string?>?, string?, string, Func<IntPtr, Int32Rect, uint, (Int32Rect, Int32Rect)>>>();
+            var refreshPlacement = type.GetMethod("RefreshRecallPlacement", Type.EmptyTypes);
+            if (refreshPlacement is { IsStatic: true, ContainsGenericParameters: false } && refreshPlacement.ReturnType == typeof(void))
+                _refreshDesktopPlannerPlacement = refreshPlacement.CreateDelegate<Action>();
             var pause = type.GetMethod("PausePreparation", Type.EmptyTypes);
             if (pause is { IsStatic: true, ContainsGenericParameters: false } && pause.ReturnType == typeof(void))
                 _pauseDesktopPlannerPreparation = pause.CreateDelegate<Action>();
@@ -501,6 +512,8 @@ public partial class MainWindow : Window
         _describeDesktopPlanner = null;
         _openDesktopPlanner = null;
         _openDesktopPlannerRecall = null;
+        _openPlacedDesktopPlannerRecall = null;
+        _refreshDesktopPlannerPlacement = null;
         _desktopPlannerType = null;
     }
 
@@ -517,10 +530,13 @@ public partial class MainWindow : Window
                 var readLive = DesktopCompanionPermission.CreateClipboardReader(CanReadTftClipboard,
                     () => ReadClipboardWhileAllowed(CanReadTftClipboard));
                 if (readLive is null) return false;
-                if (_openDesktopPlannerRecall is { } recall)
-                    recall.Invoke(readLive, _orchestrator.CurrentSettings.Language);
+                var settings = _orchestrator.CurrentSettings;
+                if (_openPlacedDesktopPlannerRecall is { } placedRecall)
+                    placedRecall.Invoke(readLive, settings.Language, settings.TftPlannerPosition, GetRecorderOsdBounds);
+                else if (_openDesktopPlannerRecall is { } recall)
+                    recall.Invoke(readLive, settings.Language);
                 else // Older ABI remains strictly recall only.
-                    _openDesktopPlanner?.Invoke(null, static () => false, _orchestrator.CurrentSettings.Language, true);
+                    _openDesktopPlanner?.Invoke(null, static () => false, settings.Language, true);
             }
             else
             {
@@ -1184,6 +1200,33 @@ public partial class MainWindow : Window
     {
         if (_toastWindow.IsVisible) _toastWindow.SetVerticalOffset(GetToastOffset(_toastWindow));
         if (_automaticToastWindow.IsVisible) _automaticToastWindow.SetVerticalOffset(GetToastOffset(_automaticToastWindow));
+        try { _refreshDesktopPlannerPlacement?.Invoke(); }
+        catch (Exception) { /* An optional companion must not disrupt the recorder OSD. */ }
+    }
+
+    private (Int32Rect Reserved, Int32Rect Visible) GetRecorderOsdBounds(IntPtr monitor, Int32Rect work, uint dpi)
+    {
+        var visible = RecorderOsdGeometry.Union(GetVisibleBounds(_toastWindow), GetVisibleBounds(_automaticToastWindow));
+        visible = RecorderOsdGeometry.Union(visible, GetVisibleBounds(_modePickerWindow));
+
+        // The recorder OSD uses SystemParameters.WorkArea (the primary monitor).
+        // Do not reserve a phantom lane for the same OSD on TFT's secondary monitor.
+        var primary = MonitorFromPoint(default, MONITOR_DEFAULTTONEAREST);
+        var settings = _orchestrator.CurrentSettings;
+        var lanes = (settings.EnableManualToastOverlay ? 1 : 0) +
+            (settings.EnableAutoEventToast || settings.EnableDetectionToast ? 1 : 0);
+        var reserved = RecorderOsdGeometry.ToastReservation(work, dpi, settings.NotificationScalePercent, lanes, monitor == primary);
+        return (RecorderOsdGeometry.Union(reserved, visible), visible);
+
+        Int32Rect GetVisibleBounds(Window window)
+        {
+            if (!window.IsVisible) return default;
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var bounds) ||
+                bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top) return default;
+            return RecorderOsdGeometry.Intersect(work,
+                new Int32Rect(bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top));
+        }
     }
 
     private void OnModePromptRequested(GameModePromptEvent prompt)
@@ -1424,6 +1467,9 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(POINT point, uint flags);
 
     [DllImport("user32.dll")]
     private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);

@@ -64,8 +64,10 @@ public sealed class TftSmitchPlannerClipboardTests
         Assert.Equal(new[] { id }, state.ForPreparation(() => "", Validate).Ids);
     }
 
-    [Fact]
-    public void ToggleCloseDoesNotInvokeClipboardDelegate()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ToggleCloseDoesNotInvokeClipboardDelegate(bool placedRecall)
     {
         Exception? error = null;
         var reads = 0;
@@ -79,7 +81,11 @@ public sealed class TftSmitchPlannerClipboardTests
             {
                 Assert.Null(field.GetValue(null));
                 field.SetValue(null, popup);
-                TftSmitchPlannerExtension.OpenRecall(() => { reads++; return Code(0x400); }, null);
+                string? Read() { reads++; return Code(0x400); }
+                if (placedRecall)
+                    TftSmitchPlannerExtension.OpenRecallWithPlacement(Read, null, "underOsd",
+                        static (_, _, _) => throw new InvalidOperationException("Closing must not query the OSD"));
+                else TftSmitchPlannerExtension.OpenRecall(Read, null);
                 Assert.True(closed);
                 Assert.False(popup.IsVisible);
             }

@@ -84,7 +84,8 @@ internal static partial class TftShopReviewer
         @"^(二星升級|三星升級)(?:\s*[·•:\-：]\s*(.+))?$",
         RegexOptions.CultureInvariant);
 
-    internal sealed record ObservedSlot(int Slot, string Name, int Cost, bool Purchased, string? ImageFile = null, double? PurchasedAt = null);
+    internal sealed record ObservedSlot(int Slot, string Name, int Cost, bool Purchased, string? ImageFile = null,
+        double? PurchasedAt = null, string? ExactChampionId = null);
 
     internal sealed record ObservedShopFrame(
         double OffsetSeconds,
@@ -96,7 +97,11 @@ internal static partial class TftShopReviewer
         bool IsXpOnlyUpdate = false,
         bool GoldIsFresh = true,
         bool XpIsFresh = true,
-        IReadOnlyList<ObservedSlot>? RecoveredDisplaySlots = null);
+        IReadOnlyList<ObservedSlot>? RecoveredDisplaySlots = null,
+        double? LastMatchingVisualOffset = null,
+        double? FirstMatchingVisualOffset = null);
+
+    internal sealed record ShopAnalysis(IReadOnlyList<TftShopRound> Rounds, TftShopLuckAnalyzer.Result? Luck);
 
     private sealed class MutableShopFrame
     {
@@ -109,6 +114,8 @@ internal static partial class TftShopReviewer
         public bool GoldIsFresh { get; set; }
         public bool XpIsFresh { get; set; }
         public string? ShopLocale { get; init; }
+        public double? LastMatchingVisualOffset { get; set; }
+        public double? FirstMatchingVisualOffset { get; init; }
         public bool[]? InitialOccupancy { get; init; }
         public IReadOnlyList<ObservedSlot>? RecoveredDisplaySlots { get; set; }
         public ObservedSlot?[] Slots { get; } = new ObservedSlot?[5];
@@ -116,20 +123,25 @@ internal static partial class TftShopReviewer
         public byte[][] Signatures { get; } = new byte[5][];
     }
 
-    internal static async Task<IReadOnlyList<TftShopRound>> AnalyzeAsync(
+    internal static async Task<ShopAnalysis> AnalyzeAsync(
         ClipRecord clip,
         string ffmpegPath,
         IReadOnlyList<TftChampionInfo> champions,
         CancellationToken ct,
-        Action<int>? onPercent = null)
+        Action<int>? onPercent = null,
+        bool collectLuck = false)
     {
-        IReadOnlyList<TftShopRound> WithoutOcr() => BuildShopRounds(
-            [], clip.Events ?? [], BuildCostLookup(champions), BuildImageLookup(champions), clip.Metadata?.TftShopActionHints);
+        ShopAnalysis BuildAnalysis(IReadOnlyList<ObservedShopFrame> observed)
+        {
+            var rounds = BuildShopRounds(observed, clip.Events ?? [], BuildCostLookup(champions),
+                BuildImageLookup(champions), clip.Metadata?.TftShopActionHints);
+            return new(rounds, collectLuck ? TftShopLuckAnalyzer.Analyze(clip, observed, champions) : null);
+        }
 
         if (string.IsNullOrWhiteSpace(clip.FilePath) || !File.Exists(clip.FilePath) || champions.Count == 0 ||
             string.IsNullOrWhiteSpace(ffmpegPath) || !File.Exists(ffmpegPath))
         {
-            return WithoutOcr();
+            return BuildAnalysis([]);
         }
 
         var engines = OcrEngine.AvailableRecognizerLanguages
@@ -143,7 +155,7 @@ internal static partial class TftShopReviewer
 
         if (engines.Length == 0)
         {
-            return WithoutOcr();
+            return BuildAnalysis([]);
         }
 
         var championsByLocale = champions
@@ -158,13 +170,12 @@ internal static partial class TftShopReviewer
             championsByLocale,
             champions,
             onPercent,
-            ct);
+            ct,
+            collectLuck);
         ct.ThrowIfCancellationRequested();
         await RecoverShopSlotsAsync(clip, ffmpegPath, baseline, engines, championsByLocale, ct);
 
-        var costLookup = BuildCostLookup(champions);
-        var imageLookup = BuildImageLookup(champions);
-        return BuildShopRounds(FinalizeFrames(baseline), clip.Events ?? [], costLookup, imageLookup, clip.Metadata?.TftShopActionHints);
+        return BuildAnalysis(FinalizeFrames(baseline));
     }
 
     private static Dictionary<string, int> BuildCostLookup(IReadOnlyList<TftChampionInfo> champions)
@@ -203,7 +214,8 @@ internal static partial class TftShopReviewer
         Dictionary<string, TftChampionInfo[]> championsByLocale,
         IReadOnlyList<TftChampionInfo> allChampions,
         Action<int>? onPercent,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool collectLuck)
     {
         var vf = $"fps={SampleRate},{ShopCropFilter}";
 
@@ -211,7 +223,7 @@ internal static partial class TftShopReviewer
             "-nostdin",
             "-hide_banner",
             "-loglevel", "error",
-            "-threads", "1",
+            "-threads", TftPostgameDecodePolicy.InputThreads,
             "-i", $"\"{filePath}\"",
             "-map", "0:v:0",
             "-filter_threads", "1",
@@ -261,6 +273,7 @@ internal static partial class TftShopReviewer
             byte[]? lastGoldXpSig = null;
             byte[][]? pendingSigs = null;
             bool[]? pendingOccupied = null;
+            double pendingVisualOffset = 0;
             string? preferredLocale = null;
             var lastReportedPct = -1;
 
@@ -341,6 +354,7 @@ internal static partial class TftShopReviewer
                     // Case A: Same shop, 1+ slots were purchased (became empty dark slots)
                     if (emptiedSlots > 0 && refilledSlots == 0 && changedOccupied == 0)
                     {
+                        if (collectLuck) active.LastMatchingVisualOffset = offsetSeconds;
                         pendingSigs = null;
                         pendingOccupied = null;
                         for (var s = 0; s < 5; s++)
@@ -361,6 +375,9 @@ internal static partial class TftShopReviewer
                     // Case B: Shop cards unchanged — check if Gold / Level / XP changed (e.g. Buy XP!)
                     if (refilledSlots == 0 && changedOccupied < 2)
                     {
+                        if (collectLuck && changedOccupied == 0 &&
+                            AreShopVisualsStable(active.Occupied, active.Signatures, occupied, sigs))
+                            active.LastMatchingVisualOffset = offsetSeconds;
                         pendingSigs = null;
                         pendingOccupied = null;
 
@@ -416,10 +433,12 @@ internal static partial class TftShopReviewer
                     {
                         pendingSigs = sigs;
                         pendingOccupied = occupied;
+                        pendingVisualOffset = offsetSeconds;
                         continue;
                     }
                 }
 
+                var firstMatchingVisualOffset = pendingSigs is null ? offsetSeconds : pendingVisualOffset;
                 pendingSigs = null;
                 pendingOccupied = null;
 
@@ -453,12 +472,14 @@ internal static partial class TftShopReviewer
                         var (champ, parsedCost) = MatchChampion(text, catalog);
                         if (champ is not null)
                         {
+                            var exact = collectLuck ? MatchRecoveryChampion(text, catalog) : null;
                             attemptSlots[s] = new ObservedSlot(
                                 s + 1,
                                 champ.Name,
                                 champ.Cost > 0 ? champ.Cost : parsedCost,
                                 false,
-                                champ.ImageFile);
+                                champ.ImageFile,
+                                ExactChampionId: string.Equals(exact?.Id, champ.Id, StringComparison.OrdinalIgnoreCase) ? champ.Id : null);
                             attemptMatched++;
                         }
                     }
@@ -546,6 +567,8 @@ internal static partial class TftShopReviewer
                     IsXpOnlyUpdate = false,
                     GoldIsFresh = gold.HasValue,
                     XpIsFresh = xp.HasValue,
+                    LastMatchingVisualOffset = collectLuck ? offsetSeconds : null,
+                    FirstMatchingVisualOffset = collectLuck ? firstMatchingVisualOffset : null,
                     ShopLocale = shopLocale,
                     InitialOccupancy = occupied
                 };
@@ -637,7 +660,9 @@ internal static partial class TftShopReviewer
                 f.IsXpOnlyUpdate,
                 f.GoldIsFresh,
                 f.XpIsFresh,
-                f.RecoveredDisplaySlots))
+                f.RecoveredDisplaySlots,
+                f.LastMatchingVisualOffset,
+                f.FirstMatchingVisualOffset))
             .ToList();
 
     private static bool IsDuplicateShop(MutableShopFrame prev, ObservedSlot?[] nextSlots, bool[] nextOccupied)

@@ -39,10 +39,12 @@ internal static class TftCompMatcher
         IReadOnlyList<TftCompCatalogEntry> comps,
         IReadOnlyList<TftTraitCatalogItem> traits,
         IReadOnlyList<TftChampionInfo> champions,
-        TftFinalBoard? finalBoard = null)
+        TftFinalBoard? finalBoard = null,
+        bool requireConfidentTitle = false)
     {
         var hasFinalBoard = finalBoard?.Units is { Count: > 0 };
         var boardSet = hasFinalBoard ? TftCompBoardEvidence.SetNumber(finalBoard!) : null;
+        if (requireConfidentTitle && boardSet is null) return null;
         var aliases = BuildTraitAliasMap(traits);
         var championAliases = TftCompBoardEvidence.BuildAliases(champions);
         var played = TftCompBoardEvidence.UnitSet(hasFinalBoard ? finalBoard!.Units.Select(u => u.ChampionId) : [], championAliases);
@@ -79,6 +81,7 @@ internal static class TftCompMatcher
 
         TftCompCatalogEntry? bestComp = null;
         var bestScore = 0.0;
+        var alternatives = requireConfidentTitle ? new List<(string Id, double Score)>() : null;
 
         if (hasFinalBoard && played.Count >= 2 && comps.Count > 0)
         {
@@ -152,8 +155,14 @@ internal static class TftCompMatcher
                     bestScore = compBestBoardScore;
                     bestComp = comp;
                 }
+                alternatives?.Add((comp.Id, compBestBoardScore));
             }
         }
+
+        // Provider suggestions can still be shown at ordinary thresholds. An
+        // automatic file title needs stronger evidence and a distinct winner.
+        if (requireConfidentTitle && (bestComp is null || observedVector.Count == 0 || bestScore < 0.75 ||
+            alternatives!.Any(other => other.Id != bestComp.Id && bestScore - other.Score < 0.05))) return null;
 
         if (bestComp is not null && bestScore >= 0.52)
         {

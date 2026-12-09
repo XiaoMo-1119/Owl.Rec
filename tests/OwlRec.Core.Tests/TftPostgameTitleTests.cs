@@ -1,0 +1,138 @@
+using System.Collections.Concurrent;
+using Microsoft.Data.Sqlite;
+using OwlRec.Core.Games;
+using OwlRec.Core.Models;
+using OwlRec.Core.Plugins;
+using OwlRec.Core.Storage;
+using OwlRec.Plugin.TftAugments;
+using Xunit;
+
+namespace OwlRec.Core.Tests;
+
+public sealed class TftPostgameTitleTests : IDisposable
+{
+    private const string DefaultTitle = "聯盟戰棋 · 第 1 名 · 前四勝出";
+    private readonly string _root = Path.Combine(Path.GetTempPath(), $"owl-tft-title-{Guid.NewGuid():N}");
+    private static readonly TftFinalBoard Board = new([new("DA_Jax19", 2, []), new("DA_Bard19", 2, [])], 19);
+    private static readonly TftFinalTrait Measured = new("Jazz", "Jazz", 2, 2, 3, 12, "left_bar");
+    private static readonly TftTraitCatalogItem[] Traits = [new("Jazz", "Jazz", "en_US")];
+    private static readonly TftChampionInfo[] Champions = [
+        new("DA_Jax19", "Jax", 2, "en_US"), new("DA_Bard19", "Bard", 3, "en_US")
+    ];
+
+    [Fact]
+    public async Task ActualNewAnalyzerAwaitsTraitCheckpointBeforeShopAndOnlyPublishesOneCheckpoint()
+    {
+        var invoke = TftPostgameTitlePhase.Bind(new TftAugmentPluginEntry());
+        Assert.NotNull(invoke);
+        var progress = new ConcurrentQueue<string>();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishTitle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var checkpoints = 0;
+        var fixture = new ClipRecord { Id = "synthetic", GameId = "tft", Title = DefaultTitle, FilePath = Path.Combine(_root, "does-not-exist.mp4") };
+        var repo = new SqliteClipRepository(Path.Combine(_root, "clips.db"));
+        await repo.InsertClipAsync(fixture);
+        var analysis = invoke(fixture, "not-used", [], Champions, Traits, null, new(false, true, true),
+            _ => progress.Enqueue("TraitsPreview"), async (checkpoint, token) =>
+            {
+                Interlocked.Increment(ref checkpoints);
+                Assert.Equal("Queued", checkpoint.State);
+                Assert.Null(checkpoint.ShopRounds);
+                progress.Enqueue("TitleCheckpoint");
+                entered.TrySetResult();
+                await finishTitle.Task.WaitAsync(token);
+                Assert.True(await repo.TryUpdateTftAutoTitleAsync(fixture.Id, DefaultTitle, null, "示範陣容 · 第 1 名", token));
+                progress.Enqueue("TitleCommitted");
+            }, CancellationToken.None, tick => progress.Enqueue(tick.Phase));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(analysis.IsCompleted);
+            Assert.Equal(["AnalyzingTraits", "TraitsPreview", "TitleCheckpoint"], progress.ToArray());
+        }
+        finally { finishTitle.TrySetResult(); }
+        Assert.Equal("Ready", (await analysis.WaitAsync(TimeSpan.FromSeconds(5))).State);
+        Assert.Equal(1, checkpoints);
+        Assert.Equal(["AnalyzingTraits", "TraitsPreview", "TitleCheckpoint", "TitleCommitted", "AnalyzingShop", "Done"], progress.ToArray());
+        Assert.Equal("示範陣容 · 第 1 名", (await repo.GetClipByIdAsync(fixture.Id))?.Title);
+        Assert.Null(TftPostgameTitlePhase.Bind(new LegacyAnalyzer()));
+    }
+
+    [Fact]
+    public async Task CancellationDuringTraitCheckpointNeverStartsTheShopPass()
+    {
+        var invoke = TftPostgameTitlePhase.Bind(new TftAugmentPluginEntry())!;
+        using var cts = new CancellationTokenSource();
+        var progress = new ConcurrentQueue<string>();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fixture = new ClipRecord { Id = "paused", GameId = "tft", FilePath = Path.Combine(_root, "does-not-exist.mp4") };
+        var analysis = invoke(fixture, "not-used", [], Champions, Traits, null, new(false, true, true),
+            null, async (_, token) =>
+            {
+                entered.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }, cts.Token, tick => progress.Enqueue(tick.Phase));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await analysis.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(["AnalyzingTraits"], progress.ToArray());
+    }
+
+    [Fact]
+    public void AutoTitleRequiresMeasuredTraitsAndAConfidentUniqueSameSetGuide()
+    {
+        var measured = TftPostgameTitlePhase.MeasuredTraits([Measured, Measured with { Source = "deduced" },
+            Measured with { Count = 0 }, Measured with { Source = "both" }]);
+        Assert.Equal(Measured, Assert.Single(measured));
+        var analysis = new TftPluginCompAnalysis();
+        var comp = Comp("official", TftCompSources.Choko, "A");
+        var cached = new TftCompCatalogResult(TftCompSources.Choko, "cached", [comp]);
+        Assert.Equal("official", analysis.MatchForAutoTitle(measured, [cached], Traits, Champions, Board)?.Name);
+        Assert.Null(analysis.MatchForAutoTitle([], [cached], Traits, Champions, Board));
+        Assert.Null(analysis.MatchForAutoTitle(measured, [cached with { Status = "stale" }], Traits, Champions, Board));
+        Assert.Null(analysis.MatchForAutoTitle(measured, [cached], Traits, Champions, Board with { SetNumber = 18 }));
+        var ambiguous = cached with { Entries = [comp, Comp("runner-up", TftCompSources.Choko, "S")] };
+        Assert.Null(analysis.MatchForAutoTitle(measured, [ambiguous], Traits, Champions, Board));
+        Assert.NotNull(analysis.Analyze(new("Ready", [], FinalTraits: measured), [ambiguous], Traits, Champions, 12, Board).DetectedComp);
+
+        static TftCompCatalogEntry Comp(string id, string source, string tier) => new(id, id, tier, 19,
+            ["DA_Jax19"], [new() { ["Jazz"] = 2 }], [["DA_Jax19", "DA_Bard19"]], false, null, source);
+    }
+
+    [Fact]
+    public async Task AutoTitleCasDoesNotOverwriteManualTitlesEvenWhenTextIsTheDefaultOrClipWasDeleted()
+    {
+        var repo = new SqliteClipRepository(Path.Combine(_root, "clips.db"));
+        var auto = new ClipRecord { Id = "auto", GameId = "tft", Title = DefaultTitle, Metadata = new() { TftFinalBoard = Board } };
+        var sameText = new ClipRecord { Id = "same-text", GameId = "tft", Title = DefaultTitle };
+        var manual = new ClipRecord { Id = "manual", GameId = "tft", Title = DefaultTitle };
+        var deleted = new ClipRecord { Id = "deleted", GameId = "tft", Title = DefaultTitle };
+        foreach (var item in new[] { auto, sameText, manual, deleted }) await repo.InsertClipAsync(item);
+        await repo.UpdateClipTitleAsync(manual.Id, "手動標題");
+        await repo.UpdateClipTitleAsync(sameText.Id, DefaultTitle);
+        Assert.True(await repo.SoftDeleteClipAsync(deleted.Id, DateTimeOffset.UtcNow));
+        await repo.UpdateClipMetadataAsync(auto.Id, new ClipMetadata { TftFinalBoard = Board, MissionName = "other metadata survived" });
+        Assert.False(await repo.TryUpdateTftAutoTitleAsync(manual.Id, DefaultTitle, null, "不可蓋掉"));
+        Assert.False(await repo.TryUpdateTftAutoTitleAsync(sameText.Id, DefaultTitle, null, "不可蓋掉"));
+        Assert.False(await repo.TryUpdateTftAutoTitleAsync(deleted.Id, DefaultTitle, null, "不可復活"));
+        Assert.True(await repo.TryUpdateTftAutoTitleAsync(auto.Id, DefaultTitle, null, "爵士樂 · 第 1 名"));
+        Assert.False(await repo.TryUpdateTftAutoTitleAsync(auto.Id, DefaultTitle, null, "不可使用舊標題快照"));
+        var saved = (await repo.GetClipByIdAsync(auto.Id))!;
+        Assert.Equal("爵士樂 · 第 1 名", saved.Title);
+        Assert.Equal(saved.Title, saved.Metadata?.TftAutoCompTitle);
+        Assert.Equal("other metadata survived", saved.Metadata?.MissionName);
+        Assert.Equal(Board.Units.Select(u => u.ChampionId), saved.Metadata?.TftFinalBoard?.Units.Select(u => u.ChampionId));
+    }
+
+    private sealed class LegacyAnalyzer : ITftAugmentAnalyzer
+    {
+        public Task<TftAugmentReview> AnalyzeAsync(ClipRecord clip, string ffmpegPath, IReadOnlyList<TftAugmentCardInfo> cards,
+            string? iconsDirectory, CancellationToken ct, Action<TftAugmentReviewProgress>? progress = null) => Task.FromResult(new TftAugmentReview("Ready", []));
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+    }
+}

@@ -140,10 +140,13 @@ export interface AudioSettings {
   trackMode: AudioTrackMode;
 }
 
+export type TftPlannerPosition = 'underOsd' | 'topLeft' | 'bottomLeft' | 'bottomRight';
+
 export interface AppSettings {
   tftAugmentReviewEnabled?: boolean;
   tftCompSource?: TftCompSource;
   tftDesktopPlannerShortcut?: string;
+  tftPlannerPosition?: TftPlannerPosition;
   tftPluginPromptDismissed?: boolean;
   tftRerollHotkey?: string;
   tftBuyXpHotkey?: string;
@@ -263,6 +266,32 @@ export interface TftShopRound {
   xpGoldSpent?: number;
 }
 
+export interface TftShopLuckTarget {
+  championId: string;
+  name: string;
+  names?: Readonly<Record<string, string>> | null;
+  cost: number;
+  offeredCopies: number | null;
+  acquiredCopies: number | null;
+  expectedCopies: number | null;
+  equalTierReference?: {
+    expectedCopies: number;
+    sameTierSlots: number;
+    ordinaryChampionCount: number;
+    catalogVersion: string;
+  } | null;
+}
+
+export interface TftShopLuck {
+  confirmedRerolls: number;
+  confirmedFreeRerolls?: number | null;
+  sampledRerolls: number;
+  sampledSlots: number;
+  baselineStatus: string;
+  baselinePatch?: string | null;
+  targets: readonly TftShopLuckTarget[];
+}
+
 export interface TftFinalTrait {
   apiName: string;
   name: string;
@@ -314,6 +343,7 @@ export interface TftAugmentReview {
     selected: TftAugmentChoice | null;
   }[];
   shopRounds?: TftShopRound[] | null;
+  shopLuck?: TftShopLuck | null;
   finalTraits?: TftFinalTrait[] | null;
   detectedComp?: TftDetectedComp | null;
   compCatalogProvider?: 'chokomkp' | 'tftacademy' | null;

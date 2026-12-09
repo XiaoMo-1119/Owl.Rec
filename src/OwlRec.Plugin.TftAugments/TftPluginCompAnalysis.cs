@@ -18,6 +18,23 @@ internal sealed class TftPluginCompAnalysis : ITftPluginCompAnalysis
     public string? TryBuildAutoTitle(ClipRecord clip, TftDetectedComp? comp, IReadOnlyList<TftFinalTrait>? evidence) =>
         TftCompMatcher.TryBuildAutoCompTitle(clip, comp, evidence);
 
+    public TftDetectedComp? MatchForAutoTitle(IReadOnlyList<TftFinalTrait> observed, IReadOnlyList<TftCompCatalogResult> catalogs,
+        IReadOnlyList<TftTraitCatalogItem> traits, IReadOnlyList<TftChampionInfo> champions, TftFinalBoard finalBoard)
+    {
+        var proposals = catalogs.Select(catalog => new TftCompProviderReview(catalog.Provider, catalog.Status,
+            TftCompMatcher.MatchBestComp(observed, null, null, catalog.Entries, traits, champions, finalBoard)))
+            .Where(p => p.Match?.Source == p.Provider && p.Match is not null).ToArray();
+        if (HasCoreDisagreement(proposals, catalogs, champions, finalBoard) ||
+            proposals.MaxBy(proposal => proposal.Match!.Confidence) is not { Status: "live" or "cached" } chosen)
+            return null;
+        var selectedCatalog = catalogs.First(c => c.Provider == chosen.Provider);
+        // Don't title with another provider when the guide shown as the primary
+        // result is itself uncertain. Use the same tie-breaking order as display.
+        var strict = TftCompMatcher.MatchBestComp(observed, null, null, selectedCatalog.Entries,
+            traits, champions, finalBoard, requireConfidentTitle: true);
+        return strict?.CompId == chosen.Match?.CompId ? strict : null;
+    }
+
     internal static TftAugmentReview MatchReview(
         TftAugmentReview review,
         IReadOnlyList<TftCompCatalogResult> catalogs,

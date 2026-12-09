@@ -23,6 +23,7 @@
     <Using Include="System.IO" />
     <Using Include="System.Net.Http" />
     <Compile Include="..\..\src\OwlRec.App\Services\DesktopForegroundScope.cs" Link="App\DesktopForegroundScope.cs" />
+    <Compile Include="..\..\src\OwlRec.App\Overlay\RecorderOsdGeometry.cs" Link="App\RecorderOsdGeometry.cs" />
     <Compile Include="..\..\src\OwlRec.App\Services\GlobalHotkeyService.cs" Link="App\GlobalHotkeyService.cs" />
     <Compile Include="..\..\src\OwlRec.App\Services\TftBridgePolicy.cs" Link="App\TftBridgePolicy.cs" />
     <Compile Include="..\..\src\OwlRec.App\Services\TftOptionalUiRequestPolicy.cs" Link="App\TftOptionalUiRequestPolicy.cs" />

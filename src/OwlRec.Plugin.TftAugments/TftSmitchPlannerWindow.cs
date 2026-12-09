@@ -58,6 +58,8 @@ internal sealed class TftSmitchPlannerWindow : Window
     private readonly ScrollViewer _scroll;
     private readonly List<(string Key, Image Target, UIElement Placeholder)> _imageTargets = [];
     private readonly Func<bool> _canActivate;
+    private readonly string _recallPosition;
+    private readonly Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)>? _osdBounds;
     private HwndSource? _source;
     private IntPtr _monitor;
     private TftPlanOption[] _options = [];
@@ -69,11 +71,14 @@ internal sealed class TftSmitchPlannerWindow : Window
 
     internal bool IsRecall { get; }
 
-    internal TftSmitchPlannerWindow(TftSmitchPlannerPortraits portraits, Func<bool> canActivate, bool isRecall = true)
+    internal TftSmitchPlannerWindow(TftSmitchPlannerPortraits portraits, Func<bool> canActivate, bool isRecall = true,
+        string recallPosition = "topLeft", Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)>? osdBounds = null)
     {
         _portraits = portraits;
         _canActivate = canActivate;
         IsRecall = isRecall;
+        _recallPosition = recallPosition;
+        _osdBounds = osdBounds;
         Width = PreferredWidthDip;
         Height = 132;
         Background = Brushes.Transparent;
@@ -238,8 +243,7 @@ internal sealed class TftSmitchPlannerWindow : Window
         if (foreground != IntPtr.Zero) _monitor = MonitorFromWindow(foreground, 2);
         if (_monitor == IntPtr.Zero && GetCursorPos(out var cursor)) _monitor = MonitorFromPoint(cursor, 2);
         Show();
-        try { FitWorkArea(moveToMonitor: true); }
-        finally { Opacity = 1; }
+        if (!FitWorkArea(moveToMonitor: true)) Opacity = 1;
         if (requestFocus) FocusForPreparation();
     }
 
@@ -248,23 +252,50 @@ internal sealed class TftSmitchPlannerWindow : Window
         if (AllowActivation() && Activate()) _close.Focus();
     }
 
-    private void FitWorkArea(bool moveToMonitor = false)
+    internal void RefreshPlacement()
+    {
+        if (_recallPosition == "underOsd") FitWorkArea();
+    }
+
+    private bool FitWorkArea(bool moveToMonitor = false)
     {
         var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd == IntPtr.Zero || !IsVisible) return;
+        if (hwnd == IntPtr.Zero || !IsVisible) return false;
         if (!moveToMonitor || _monitor == IntPtr.Zero) _monitor = MonitorFromWindow(hwnd, 2);
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (_monitor == IntPtr.Zero || !GetMonitorInfo(_monitor, ref info)) return;
+        if (_monitor == IntPtr.Zero || !GetMonitorInfo(_monitor, ref info)) return false;
         var work = info.Work;
         if (moveToMonitor)
             SetWindowPos(hwnd, IntPtr.Zero, work.Left + 14, work.Top + 14, 0, 0, KeepZAndFocus | KeepSize);
-        var position = CalculatePlacement(work.Left, work.Top, work.Right, work.Bottom, GetDpiForWindow(hwnd), IsRecall);
+        var dpi = GetDpiForWindow(hwnd);
+        var position = CalculatePlacement(work.Left, work.Top, work.Right, work.Bottom, dpi, IsRecall);
+        if (IsRecall)
+        {
+            var area = new Int32Rect(work.Left, work.Top, work.Right - work.Left, work.Bottom - work.Top);
+            var osd = _recallPosition == "underOsd" && _osdBounds is { } bounds ? bounds(_monitor, area, dpi) : default;
+            position = CalculateRecallPlacement(area, dpi, _recallPosition, osd.Reserved, osd.Visible);
+        }
+        if (position.HideUntilClear)
+        {
+            Opacity = 0;
+            IsHitTestVisible = false;
+            return true;
+        }
+
         var heightDip = MeasurePopupHeight(position.Width / position.Scale, position.HeightLimit / position.Scale);
         var height = Math.Min(position.HeightLimit, (int)Math.Ceiling(heightDip * position.Scale));
-        SetWindowPos(hwnd, IntPtr.Zero, position.Left, position.Top, position.Width, height, KeepZAndFocus);
+        SetWindowPos(hwnd, IntPtr.Zero, position.Left, position.TopForHeight(height), position.Width, height, KeepZAndFocus);
+        Opacity = 1;
+        IsHitTestVisible = true;
+        return true;
     }
 
-    internal readonly record struct PopupPlacement(int Left, int Top, int Width, int HeightLimit, double Scale);
+    internal readonly record struct PopupPlacement(int Left, int Top, int Width, int HeightLimit, double Scale)
+    {
+        internal bool FromBottom { get; init; }
+        internal bool HideUntilClear { get; init; }
+        internal int TopForHeight(int height) => FromBottom ? Top + HeightLimit - height : Top;
+    }
 
     internal static PopupPlacement CalculatePlacement(int left, int top, int right, int bottom, uint dpi, bool isRecall)
     {
@@ -272,11 +303,46 @@ internal sealed class TftSmitchPlannerWindow : Window
         var inset = Math.Min(14, Math.Max(0, Math.Min(right - left, bottom - top) / 8));
         var width = (int)Math.Max(1, Math.Min(Math.Ceiling(PreferredWidthDip * scale), right - left - 2 * inset));
         var heightLimit = Math.Max(1, bottom - top - 2 * inset);
-
-        // Recording notifications and the mode picker own the upper-right lane.
-        // Put the live shortcut on the opposite side before any toast appears;
-        // Settings still opens its interactive planner in the existing corner.
+        // The original Settings appearance and older host's shortcut anchor do not change.
         return new(isRecall ? left + inset : right - width - inset, top + inset, width, heightLimit, scale);
+    }
+
+    internal static PopupPlacement CalculateRecallPlacement(Int32Rect work, uint dpi, string position,
+        Int32Rect reservedOsd = default, Int32Rect visibleOsd = default)
+    {
+        var right = work.X + work.Width;
+        var bottom = work.Y + work.Height;
+        var rightAligned = CalculatePlacement(work.X, work.Y, right, bottom, dpi, isRecall: false);
+        var leftAligned = CalculatePlacement(work.X, work.Y, right, bottom, dpi, isRecall: true);
+        if (position == "topLeft") return leftAligned;
+        if (position == "bottomLeft") return leftAligned with { FromBottom = true };
+        if (position == "bottomRight") return rightAligned with { FromBottom = true };
+
+        // Prefer a stable configured OSD lane. If the planned stack leaves too little
+        // room on a small/high-DPI screen, use only the OSD that is actually visible.
+        return ClearLane(reservedOsd, 155, 290) ??
+               ClearLane(visibleOsd, 155, 290) ??
+               ClearLane(visibleOsd, 84, 205) ??
+               (rightAligned with { HideUntilClear = true });
+
+        PopupPlacement? ClearLane(Int32Rect osd, double minHeightDip, double minWidthDip)
+        {
+            var osdBottom = osd.Y + osd.Height;
+            var osdRight = osd.X + osd.Width;
+            if (osd.IsEmpty || osdRight <= work.X || osd.X >= right || osdBottom <= work.Y || osd.Y >= bottom)
+                return rightAligned;
+
+            var gap = (int)Math.Ceiling(10 * rightAligned.Scale);
+            var safeBottom = rightAligned.Top + rightAligned.HeightLimit;
+            var below = Math.Max(rightAligned.Top, osdBottom + gap);
+            if (safeBottom - below >= minHeightDip * rightAligned.Scale)
+                return rightAligned with { Top = below, HeightLimit = safeBottom - below };
+
+            var leftWidth = Math.Min(leftAligned.Width, osd.X - gap - leftAligned.Left);
+            if (leftWidth >= minWidthDip * rightAligned.Scale)
+                return leftAligned with { Width = leftWidth };
+            return null;
+        }
     }
 
     internal double MeasurePopupHeight(double windowWidth, double maxHeight)

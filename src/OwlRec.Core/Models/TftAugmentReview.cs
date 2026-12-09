@@ -184,6 +184,17 @@ public sealed record TftCompProviderReview(string Provider, string Status, TftDe
     public DateTimeOffset? VerifiedAtUtc { get; init; }
 }
 
+public sealed record TftShopEqualTierReference(
+    double ExpectedCopies, int SameTierSlots, int OrdinaryChampionCount, string CatalogVersion);
+
+public sealed record TftShopLuckTarget(
+    string ChampionId, string Name, IReadOnlyDictionary<string, string> Names, int Cost,
+    int? OfferedCopies, int? AcquiredCopies, double? ExpectedCopies, TftShopEqualTierReference? EqualTierReference = null);
+
+public sealed record TftShopLuckReview(
+    int ConfirmedRerolls, int? ConfirmedFreeRerolls, int SampledRerolls, int SampledSlots,
+    string BaselineStatus, string? BaselinePatch, IReadOnlyList<TftShopLuckTarget> Targets);
+
 public sealed record TftAugmentReview
 {
     [JsonConstructor]
@@ -218,6 +229,8 @@ public sealed record TftAugmentReview
     public string State { get; init; }
     public IReadOnlyList<TftAugmentRound> Rounds { get; init; }
     public IReadOnlyList<TftShopRound>? ShopRounds { get; init; }
+    // Absent in older recordings/analyzer builds; no change to the optional plugin ABI.
+    public TftShopLuckReview? ShopLuck { get; init; }
     public IReadOnlyList<TftFinalTrait>? FinalTraits { get; init; }
     // Only positive from a spatially and temporally corroborated sidebar fold indicator.
     // Older plugin DLLs and previous saved reviews leave it null.

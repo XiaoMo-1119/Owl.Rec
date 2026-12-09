@@ -76,7 +76,9 @@ export function EventTimeline({
   const [instantTooltip, setInstantTooltip] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [focusEventId, setFocusEventId] = useState<string | null>(null);
   const detailsId = useId();
+  const eventButtonsRef = useRef(new Map<string, HTMLButtonElement>());
   const closeTimerRef = useRef<number | null>(null);
   const scrubCleanupRef = useRef<(() => void) | null>(null);
   const trimDragCleanupRef = useRef<(() => void) | null>(null);
@@ -88,6 +90,13 @@ export function EventTimeline({
       if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
     };
   }, [compact, trimEnabled]);
+
+  useEffect(() => {
+    if (detailsOpen && focusEventId !== null) {
+      eventButtonsRef.current.get(focusEventId)?.focus();
+      setFocusEventId(null);
+    }
+  }, [detailsOpen, focusEventId]);
 
   useEffect(() => {
     const track = trackRef.current;
@@ -120,6 +129,21 @@ export function EventTimeline({
     }
     return [...positioned.filter(({ event }) => event.eventType !== 'Multikill'), ...groups];
   }, [events, eventPosition, hasMultikillLane, timelineTotal, trackWidth]);
+
+  const compactMarkers = useMemo(() => compact && !trimEnabled
+    ? [...markers].sort((a, b) => a.time - b.time) : [], [compact, trimEnabled, markers]);
+  // Group only overlapping compact hit targets. The collapsed lane anchors a
+  // group at its first real time; the list still exposes every original seek.
+  const compactMarkerGroups = useMemo(() => {
+    const groups: (typeof markers)[] = [];
+    const spacing = 26 * timelineTotal / Math.max(1, trackWidth);
+    for (const marker of compactMarkers) {
+      const previous = groups.at(-1);
+      if (previous && marker.time - previous[0].time < spacing) previous.push(marker);
+      else groups.push([marker]);
+    }
+    return groups;
+  }, [compactMarkers, timelineTotal, trackWidth]);
 
   const seekTimeline = (seconds: number) => {
     if (!matchTimeline) {
@@ -298,77 +322,109 @@ export function EventTimeline({
             {onToggleTrim && <button type="button" onClick={onToggleTrim} className={control}>
               <Scissors aria-hidden="true" className="size-3.5" />{t('clip.trimBtn')}
             </button>}
-            {hasDetails && <button type="button" className={control} aria-expanded={detailsOpen} aria-controls={detailsId}
+          </div>
+          {compactActions}
+        </div>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2">
+          <div ref={trackRef} data-testid="tft-replay-progress-lane"
+            className="relative col-start-1 row-start-1 mx-1.5 h-6 rounded focus-within:outline focus-within:outline-[#82DBF7]/80">
+            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-white/10">
+              {matchTimeline && matchTimeline.segments.map(segment => (
+                <span key={segment.id}
+                  className={`absolute inset-y-0 rounded-full ${activeSegment?.id === segment.id ? 'bg-[#A6B0F2]/65' : 'bg-white/28'}`}
+                  style={{ left: `${toPercent(segment.gameStart)}%`, width: `${toPercent(segment.gameEnd) - toPercent(segment.gameStart)}%` }} />
+              ))}
+              {!matchTimeline && <span className="absolute inset-y-0 left-0 rounded-full bg-[#A6B0F2]/70" style={{ width: `${toPercent(clock)}%` }} />}
+              <span className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#E0E8FF]"
+                style={{ left: `${toPercent(clock)}%` }} />
+            </div>
+            <input type="range" min={0} max={timelineTotal} step="any" value={clock}
+              aria-label={t(matchTimeline ? 'clip.matchTimeline' : 'clip.videoTimeline')}
+              aria-valuetext={formatDuration(clock)}
+              onKeyDown={event => {
+                const step = event.shiftKey ? 10 : 5;
+                const direction = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1
+                  : event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : 0;
+                if (direction === 0) return;
+                event.preventDefault();
+                event.stopPropagation();
+                seekTimeline(Math.min(timelineTotal, Math.max(0, clock + direction * step)));
+              }}
+              onChange={event => seekTimeline(event.currentTarget.valueAsNumber)}
+              className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+              data-testid="tft-replay-seek" />
+          </div>
+          {hasDetails && <>
+            <div data-testid="tft-replay-event-lane"
+              className="relative col-start-1 row-start-2 mx-1.5 h-7">
+              {compactMarkerGroups.length > 0 && <div aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-[#82DBF7]/25" />}
+              {compactMarkerGroups.map(group => {
+                const [{ event, time }] = group;
+                const grouped = group.length > 1;
+                const label = grouped
+                  ? `${t('clip.timelineEvents')} (${group.length}) · ${formatDuration(time)}–${formatDuration(group[group.length - 1].time)}`
+                  : `${formatEventLabel(event.label, language, gameId)} · ${formatDuration(time)}`;
+                return <button type="button" key={event.id} aria-label={label} title={label}
+                  aria-expanded={grouped ? detailsOpen : undefined} aria-controls={grouped ? detailsId : undefined}
+                  onClick={() => {
+                    if (!grouped) seekTimeline(time);
+                    else {
+                      setDetailsOpen(true);
+                      setFocusEventId(event.id);
+                    }
+                  }}
+                  style={{ left: `${toPercent(time)}%` }}
+                  className="group absolute inset-y-0 grid w-6 -translate-x-1/2 cursor-pointer place-items-center rounded focus-visible:z-10 focus-visible:outline focus-visible:outline-[#82DBF7]">
+                  {grouped
+                    ? <span aria-hidden="true" className="min-w-5 rounded-full border border-[#82DBF7]/35 bg-[#172837] px-0.5 text-[9px] leading-4 text-[#CEF0FC] font-mono-stats group-hover:border-[#82DBF7]">{group.length}</span>
+                    : <span aria-hidden="true" className="h-2 w-1 rounded-full bg-[#AEDCEC] ring-1 ring-[#0C111B] group-hover:bg-white" />}
+                </button>;
+              })}
+            </div>
+            <button type="button" className={`${control} col-start-2 row-start-2 justify-self-end`} aria-expanded={detailsOpen} aria-controls={detailsId}
               onClick={() => setDetailsOpen(value => !value)}>
               <List aria-hidden="true" className="size-3.5" />
               {t('clip.timelineEvents')}
               <ChevronDown aria-hidden="true" className={`size-3 ${detailsOpen ? 'rotate-180' : ''}`} />
-            </button>}
-          </div>
-          {compactActions}
-        </div>
-        <div className="relative mx-1.5 h-6 rounded focus-within:outline focus-within:outline-[#82DBF7]/80">
-          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-white/10">
-            {matchTimeline && matchTimeline.segments.map(segment => (
-              <span key={segment.id}
-                className={`absolute inset-y-0 rounded-full ${activeSegment?.id === segment.id ? 'bg-[#A6B0F2]/65' : 'bg-white/28'}`}
-                style={{ left: `${toPercent(segment.gameStart)}%`, width: `${toPercent(segment.gameEnd) - toPercent(segment.gameStart)}%` }} />
-            ))}
-            {!matchTimeline && <span className="absolute inset-y-0 left-0 rounded-full bg-[#A6B0F2]/70" style={{ width: `${toPercent(clock)}%` }} />}
-            <span className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#E0E8FF]"
-              style={{ left: `${toPercent(clock)}%` }} />
-          </div>
-          <input type="range" min={0} max={timelineTotal} step="any" value={clock}
-            aria-label={t(matchTimeline ? 'clip.matchTimeline' : 'clip.videoTimeline')}
-            aria-valuetext={formatDuration(clock)}
-            onKeyDown={event => {
-              const step = event.shiftKey ? 10 : 5;
-              const direction = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1
-                : event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : 0;
-              if (direction === 0) return;
-              event.preventDefault();
-              event.stopPropagation();
-              seekTimeline(Math.min(timelineTotal, Math.max(0, clock + direction * step)));
-            }}
-            onChange={event => seekTimeline(event.currentTarget.valueAsNumber)}
-            className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
-            data-testid="tft-replay-seek" />
-          {markers.map(({ event, time }) => (
-            <button type="button" key={event.id}
-              aria-label={`${formatEventLabel(event.label, language, gameId)}, ${formatDuration(time)}`}
-              title={`${formatEventLabel(event.label, language, gameId)} · ${formatDuration(time)}`}
-              onClick={() => seekTimeline(time)}
-              style={{ left: `${toPercent(time)}%` }}
-              className="group absolute inset-y-0 z-20 grid w-5 -translate-x-1/2 cursor-pointer place-items-center rounded focus-visible:z-30 focus-visible:outline focus-visible:outline-[#82DBF7]">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-[#AEDCEC] ring-1 ring-[#0C111B] group-hover:bg-white" />
             </button>
-          ))}
+          </>}
         </div>
-        {hasDetails && <div id={detailsId} hidden={!detailsOpen}>
-          <div className="flex gap-1.5 overflow-x-auto border-t border-white/[0.09] py-1.5">
+        {hasDetails && <div id={detailsId} hidden={!detailsOpen} className="mt-1 border-t border-white/[0.09]">
+          {(matchTimeline?.segments.length || chapters.length > 1) ? <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto py-1.5">
             {matchTimeline?.segments.map((segment, index) => (
               <button key={segment.id} type="button" aria-pressed={activeSegment?.id === segment.id}
                 onClick={() => onSelectSegment(segment, segment.gameStart, true)}
-                className={`${control} border border-white/10 aria-pressed:bg-[#A6B0F2]/16`}>
-                <span className="font-mono-stats text-[#A6B0F2]">#{index + 1}</span>
-                {segment.labels.map(label => formatEventLabel(label, language, gameId)).join(' · ') || t('clip.recordedSegment')}
-                <span className="font-mono-stats text-[#FFE2A4]">{formatDuration(segment.gameStart)}</span>
+                className={`${control} max-w-full border border-white/10 aria-pressed:bg-[#A6B0F2]/16`}>
+                <span className="shrink-0 font-mono-stats text-[#A6B0F2]">#{index + 1}</span>
+                <span className="min-w-0 truncate">{segment.labels.map(label => formatEventLabel(label, language, gameId)).join(' · ') || t('clip.recordedSegment')}</span>
+                <span className="shrink-0 font-mono-stats text-[#FFE2A4]">{formatDuration(segment.gameStart)}</span>
               </button>
             ))}
             {!matchTimeline && chapters.length > 1 && chapters.map((chapter, index) => (
-              <button key={chapter.id} type="button" onClick={() => onSeek(chapter.startSeconds)} className={`${control} border border-white/10`}>
-                <span className="font-mono-stats text-[#A6B0F2]">#{index + 1}</span>
-                {formatEventLabel(chapter.label, language, gameId)}
-                <span className="font-mono-stats text-[#FFE2A4]">{formatDuration(chapter.startSeconds)}</span>
+              <button key={chapter.id} type="button" onClick={() => onSeek(chapter.startSeconds)} className={`${control} max-w-full border border-white/10`}>
+                <span className="shrink-0 font-mono-stats text-[#A6B0F2]">#{index + 1}</span>
+                <span className="min-w-0 truncate">{formatEventLabel(chapter.label, language, gameId)}</span>
+                <span className="shrink-0 font-mono-stats text-[#FFE2A4]">{formatDuration(chapter.startSeconds)}</span>
               </button>
             ))}
-            {markers.map(({ event, time }) => (
-              <button key={event.id} type="button" onClick={() => seekTimeline(time)} className={`${control} border border-white/10`}>
-                {formatEventLabel(event.label, language, gameId)}
-                <span className="font-mono-stats text-[#AEDCEC]">{formatDuration(time)}</span>
-              </button>
+          </div> : null}
+          {markers.length > 0 && <ul aria-label={t('clip.timelineEvents')} data-testid="tft-replay-event-details"
+            className="max-h-40 overflow-y-auto border-t border-white/[0.07] py-0.5">
+            {compactMarkers.map(({ event, time }) => (
+              <li key={event.id} className="border-b border-white/[0.06] last:border-b-0">
+                <button type="button" onClick={() => seekTimeline(time)}
+                  className={`${control} w-full justify-between gap-3 text-start focus-visible:-outline-offset-1`}
+                  ref={button => {
+                    if (button) eventButtonsRef.current.set(event.id, button);
+                    else eventButtonsRef.current.delete(event.id);
+                  }}>
+                  <span className="min-w-0 py-1 wrap-anywhere">{formatEventLabel(event.label, language, gameId)}</span>
+                  <span className="shrink-0 font-mono-stats text-[#AEDCEC]">{formatDuration(time)}</span>
+                </button>
+              </li>
             ))}
-          </div>
+          </ul>}
         </div>}
       </section>
     );

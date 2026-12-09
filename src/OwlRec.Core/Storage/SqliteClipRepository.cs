@@ -547,7 +547,18 @@ public sealed class SqliteClipRepository
     {
         await using var conn = OpenConnection();
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE clips SET title = $title WHERE id = $id;";
+        // A deliberate title edit owns the title even if the user typed the same
+        // text as the recorder's default. Mark ownership atomically with the text.
+        cmd.CommandText = """
+            UPDATE clips SET title = $title,
+                metadata_json = CASE
+                    WHEN game_id = 'tft' AND metadata_json IS NULL THEN json_set('{}', '$.tftTitleManuallyEdited', json('true'))
+                    WHEN game_id = 'tft' AND json_valid(metadata_json) THEN
+                        CASE WHEN json_type(metadata_json) = 'object'
+                            THEN json_set(metadata_json, '$.tftTitleManuallyEdited', json('true')) ELSE metadata_json END
+                    ELSE metadata_json END
+            WHERE id = $id;
+            """;
         cmd.Parameters.AddWithValue("$title", newTitle.Trim());
         cmd.Parameters.AddWithValue("$id", clipId);
         await cmd.ExecuteNonQueryAsync(ct);
@@ -605,6 +616,31 @@ public sealed class SqliteClipRepository
         cmd.Parameters.AddWithValue("$meta", JsonSerializer.Serialize(metadata, OwlJsonOptions.Default));
         cmd.Parameters.AddWithValue("$id", clipId);
         await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    internal async Task<bool> TryUpdateTftAutoTitleAsync(string clipId, string expectedTitle,
+        string? expectedAutoTitle, string proposedTitle, CancellationToken ct = default)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        // CAS preserves a concurrent manual edit/deletion, and json_set keeps
+        // other metadata even if it changed after the title eligibility check.
+        cmd.CommandText = """
+            UPDATE clips
+            SET title = $proposed, metadata_json = json_set(COALESCE(metadata_json, '{}'), '$.tftAutoCompTitle', $proposed)
+            WHERE id = $id AND game_id = 'tft' AND deleted_at_utc IS NULL AND title = $expected COLLATE BINARY
+                AND CASE
+                    WHEN metadata_json IS NULL THEN $expectedAuto IS NULL
+                    WHEN json_valid(metadata_json) THEN json_type(metadata_json) = 'object'
+                        AND json_extract(metadata_json, '$.tftAutoCompTitle') IS $expectedAuto
+                        AND json_extract(metadata_json, '$.tftTitleManuallyEdited') IS NOT 1
+                    ELSE 0 END;
+            """;
+        cmd.Parameters.AddWithValue("$id", clipId);
+        cmd.Parameters.AddWithValue("$expected", expectedTitle);
+        cmd.Parameters.AddWithValue("$expectedAuto", (object?)expectedAutoTitle ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$proposed", proposedTitle.Trim());
+        return await cmd.ExecuteNonQueryAsync(ct) == 1;
     }
 
     public async Task UpdateClipAfterSessionAppendAsync(

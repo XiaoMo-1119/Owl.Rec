@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { I18nProvider } from '../src/i18n';
+import { TftAugmentReviewStandaloneView } from '../src/components/TftAugmentTools';
 import { ClipDetailPage } from '../src/pages/ClipDetailPage';
 import type { ClipRecord, TftAugmentReview } from '../src/types/models';
 import { useSelectionExports } from '../src/utils/useSelectionExports';
@@ -27,6 +28,16 @@ const clip: ClipRecord = {
     { id: 'midgame', label: 'Stage 3-2', startSeconds: 5, endSeconds: 17, gameStartSeconds: 145, gameEndSeconds: 157 },
   ] } : undefined,
 };
+if (gameId === 'tft' && params.get('timeline') === 'dense') {
+  const times = [60, 61, 63, 64, 145, 146, 148, 149, 151, 153, 155, 156];
+  for (const [index, gameTimeSeconds] of times.entries()) {
+    clip.events.push({
+      id: `dense-${index}`, eventType: 'Objective', label: `Dense timeline event ${index + 1}`,
+      gameTimeSeconds, offsetSeconds: gameTimeSeconds < 100 ? gameTimeSeconds - 60 : gameTimeSeconds - 140,
+      timestampUtc: new Date(Date.UTC(2026, 11, 1, 0, 0, gameTimeSeconds)).toISOString(),
+    });
+  }
+}
 const augment = { name: '測試增幅：前線支援', offsetSeconds: 12, category: 'combat' };
 const review: TftAugmentReview = {
   state: 'Ready',
@@ -40,6 +51,34 @@ const review: TftAugmentReview = {
     { provider: 'tftacademy', status: 'cached', match: { name: '海灘流行樂・彈性雙核心轉型路線（介面測試資料）', tier: 'S', confidence: 0.91, source: 'tftacademy', url: 'https://tftacademy.com/' } },
   ],
 };
+const luckFixture = params.get('luck');
+if (luckFixture) {
+  const noSamples = luckFixture === 'noSamples';
+  const hasBaseline = luckFixture === 'reference';
+  review.shopRounds = [{
+    stage: '3-2', offsetSeconds: 10, rollCount: 9, rollGoldSpent: 16, totalGoldSpent: 18,
+    isRollDown: true, snapshots: [], starHits: [], level: 8,
+  }];
+  if (luckFixture !== 'legacy') {
+    review.shopLuck = {
+      confirmedRerolls: 8,
+      confirmedFreeRerolls: null,
+      sampledRerolls: noSamples ? 0 : 4,
+      sampledSlots: noSamples ? 0 : 20,
+      baselineStatus: noSamples ? 'noCompleteSamples' : hasBaseline ? 'available' : 'unknownPatch',
+      baselinePatch: hasBaseline ? '19.1' : null,
+      targets: noSamples ? [] : [
+        { championId: 'DA_19_Ahri', name: 'Ahri', names: { zh_TW: '阿璃', zh_CN: '阿狸', en_US: 'Ahri' },
+          cost: 4, offeredCopies: 3, acquiredCopies: null, expectedCopies: hasBaseline ? 1.875 : null,
+          equalTierReference: luckFixture === 'equalTier'
+            ? { expectedCopies: 8 / 11, sameTierSlots: 8, ordinaryChampionCount: 11, catalogVersion: '16.24.1' }
+            : null },
+        { championId: 'DA_Jax19', name: 'Jax', names: { zh_TW: '賈克斯', zh_CN: '贾克斯', en_US: 'Jax' },
+          cost: 2, offeredCopies: 0, acquiredCopies: null, expectedCopies: hasBaseline ? 0.985 : null },
+      ],
+    };
+  }
+}
 let webViewListener: ((event: { data: unknown }) => void) | undefined;
 window.chrome ??= {};
 window.chrome.webview = {
@@ -60,10 +99,12 @@ function Fixture() {
   const noopAsync = async () => {};
   return <I18nProvider language="zh-TW">
     <div className="dpm-ambient-bg h-screen">
-      <ClipDetailPage clip={clip} tftFeaturesAvailable={ready}
+      {params.get('window') === 'standalone' && ready ? <TftAugmentReviewStandaloneView initialClipId={clip.id}
+        mediaServerBaseUrl={window.location.origin + '/tests'} />
+      : <ClipDetailPage clip={clip} tftFeaturesAvailable={ready}
         selectionExports={selectionExports} recentExports={[]} mediaServerBaseUrl={window.location.origin + '/tests'}
         onBack={nothing} onOpenClip={nothing} onClipUpdated={nothing}
-        onDeleteClip={noopAsync} onDeleteClipsBatch={noopAsync} onSetFavoriteBatch={noopAsync} onNotify={nothing} />
+        onDeleteClip={noopAsync} onDeleteClipsBatch={noopAsync} onSetFavoriteBatch={noopAsync} onNotify={nothing} />}
     </div>
   </I18nProvider>;
 }

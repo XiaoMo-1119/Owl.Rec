@@ -559,7 +559,8 @@ internal static class TftAugmentReviewer
 
         foreach (var arg in new[]
         {
-            "-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1",
+            "-nostdin", "-hide_banner", "-loglevel", "error", "-threads",
+            end - start >= 8.0 ? TftPostgameDecodePolicy.InputThreads : "1",
             "-ss", start.ToString(CultureInfo.InvariantCulture), "-i", file,
             "-t", (end - start).ToString(CultureInfo.InvariantCulture),
             "-map", "0:v:0", "-filter_threads", "1",
