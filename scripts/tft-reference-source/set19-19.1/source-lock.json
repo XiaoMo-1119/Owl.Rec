@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "clientFamily": "19.1",
+  "setNumber": 19,
+  "dataDragonBuild": "16.24.1",
+  "revision": 1,
+  "registries": {
+    "TW2": {
+      "bytes": 12320,
+      "sha256": "383e459716b05ee064a9355903881d9e335ab7f7b5d3d246708b50ae0b21ca68"
+    },
+    "NA1": {
+      "bytes": 11099,
+      "sha256": "807ad9529add27b1198369cd2418d533b95c34b4e8c07d185b0a8cf65433cf55"
+    }
+  },
+  "windowsClientEvidence": {
+    "launch": {
+      "releaseId": "EB87D6806DA5CAAB",
+      "fullBuild": "19.1.0.6056524",
+      "created": "2026-12-01T06:42:08.633Z"
+    },
+    "dec8": {
+      "releaseId": "8BF1C30520823093",
+      "fullBuild": "19.1.0.6110175",
+      "created": "2026-12-08T20:33:46.586Z"
+    }
+  },
+  "files": {
+    "en_US-tft-augments.json": {
+      "bytes": 86547,
+      "sha256": "22a660f92b7da0aefaa985ce1d290e2a5a4efdf35b96b496dec54499ade29e07"
+    },
+    "en_US-tft-champion.json": {
+      "bytes": 14926,
+      "sha256": "66c547d619290d5306d767fdf8c266873d1359fea9ec6c01c337aa313f29bf4f"
+    },
+    "en_US-tft-stage-round-data.json": {
+      "bytes": 8637,
+      "sha256": "194d1459d8046f907e2079550ebff76c85205bc223e3eb3f338368c7ec607561"
+    },
+    "en_US-tft-trait.json": {
+      "bytes": 6516,
+      "sha256": "0f8886fd2209eb1219e67df793f7fcb8fa585b41e8d85433fe2ba6d3ccf3e439"
+    },
+    "en_US-tft-unlockable.json": {
+      "bytes": 8248,
+      "sha256": "407bd303d40f78991858a0a29ac5d015763559b12d27581a4b7207d0379b28e6"
+    },
+    "zh_CN-tft-augments.json": {
+      "bytes": 91861,
+      "sha256": "715e67d705821df47ed73f4fc666111e0cdbb591c363e669561d4a31610b3e5a"
+    },
+    "zh_CN-tft-champion.json": {
+      "bytes": 15172,
+      "sha256": "49a1f8046cf073cb1478b91889724b435c13861c6448c7112315e8602c633943"
+    },
+    "zh_CN-tft-trait.json": {
+      "bytes": 6600,
+      "sha256": "70be0ccdc2a65181c4c9c7ac3a324fb415d0dca423e88965bef19f7cfad2fb72"
+    },
+    "zh_CN-tft-unlockable.json": {
+      "bytes": 8635,
+      "sha256": "98ed8d03c32630c1936432c11e49c49f7f2a2d8e90483af910a8bb0db2f8a947"
+    },
+    "zh_TW-tft-augments.json": {
+      "bytes": 86152,
+      "sha256": "062da5e9dc5a18d83cad9c85b3c034d70d142f989466f5e5e6c8ffc4a5e97aa8"
+    },
+    "zh_TW-tft-champion.json": {
+      "bytes": 15170,
+      "sha256": "db27ab3ad8a3bd73f875fc8655dfff0cb403ab06acb51ab3fd796c1eeba3c77a"
+    },
+    "zh_TW-tft-trait.json": {
+      "bytes": 6612,
+      "sha256": "6caf21ef36490b1c71dcfd41f7c91508aab633d7b7a82fc12d39ddf1fd565ba6"
+    },
+    "zh_TW-tft-unlockable.json": {
+      "bytes": 8272,
+      "sha256": "41c56ea226113519894d9ad8d1a58b8761c17b47c8992241c836f33ae11f9f3a"
+    }
+  }
+}
