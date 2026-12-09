@@ -373,7 +373,7 @@ public partial class MainWindow : Window
             }
             _openLocalDesktopPlanner = BindPlacedPolicy("OpenLiveWithPlacement");
             _registerDesktopPlanner = BindPlacedPolicy("RegisterForHotkeyWithPlacement");
-            var warm = type.GetMethod("WarmPublicLineups", [typeof(Func<bool>)]);
+            var warm = type.GetMethod("WarmStaticCatalog", [typeof(Func<bool>)]);
             if (warm is { IsStatic: true, ContainsGenericParameters: false } && warm.ReturnType == typeof(void))
                 _warmDesktopPlannerCatalog = warm.CreateDelegate<Action<Func<bool>>>();
             var refreshPlacement = type.GetMethod("RefreshPlacement", Type.EmptyTypes) ??

@@ -11,8 +11,6 @@ internal sealed record TftPlanOption(TftPlanUnit[] Units, TftPlanUnit[] Added, T
 internal sealed record TftPlanSearch(TftPlanOption[] Options, bool BudgetReached, bool RemovedTarget);
 internal sealed record TftPlanCatalog(TftPlanUnit[] Units, TftPlanTrait[] Traits, Dictionary<int, TftPlanUnit[]> Codes)
 {
-    internal IReadOnlyDictionary<string, TftPlanUnit[]> PublicLineups { get; init; } = new Dictionary<string, TftPlanUnit[]>(StringComparer.Ordinal);
-
     internal static TftPlanCatalog Read(string json)
     {
         using var doc = JsonDocument.Parse(json);
@@ -61,8 +59,7 @@ internal sealed record TftPlanCatalog(TftPlanUnit[] Units, TftPlanTrait[] Traits
         if (!providerDeclaresAlternateIds) CorrectKnownSet19LaunchCodeTable(codes);
         if (traits.Count < 9 || units.Count == 0 || codes.Count == 0) throw new InvalidDataException("Incomplete team code catalog");
         // Only offer verified pieces that can be encoded, and never offer another locked piece as a new buy.
-        var catalog = new TftPlanCatalog(codes.Values.SelectMany(x => x).DistinctBy(x => x.Key).ToArray(), traits.ToArray(), codes);
-        return catalog with { PublicLineups = TftSmitchPlannerLiveLineups.ReadPublic(root, catalog) };
+        return new(codes.Values.SelectMany(x => x).DistinctBy(x => x.Key).ToArray(), traits.ToArray(), codes);
     }
 
     private static void CorrectKnownSet19LaunchCodeTable(Dictionary<int, TftPlanUnit[]> codes)
