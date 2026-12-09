@@ -182,7 +182,7 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
     public event Action<ClipRecord>? ClipCreated;
     public event Action<ClipRecord>? ClipUpdated;
     public event Action<string>? TftAugmentReviewUpdated;
-    public event Action? TftItemArtUpdated;
+    public event Action<string>? TftItemArtUpdated;
     public event Action<string[]>? TftChampionArtUpdated;
     public event Action<TftAugmentReviewProgress>? TftAugmentReviewProgressChanged;
     public event Action<TftPluginInstallProgress>? TftPluginInstallProgressChanged;
@@ -4121,8 +4121,11 @@ public sealed class OwlRecOrchestrator : IAsyncDisposable
 
         async Task WarmItemsAsync()
         {
-            if (await _tftAugmentCatalog.WarmBoardItemArtAsync(itemIds, IsIdle, stop.Token) &&
-                !ct.IsCancellationRequested) TftItemArtUpdated?.Invoke();
+            await _tftAugmentCatalog.WarmBoardItemArtAsync(itemIds, IsIdle, stop.Token,
+                onCommitted: id =>
+                {
+                    if (!ct.IsCancellationRequested) TftItemArtUpdated?.Invoke(id);
+                }, requestedByReview: requestedByReview);
         }
 
         async Task WarmPortraitsAsync()

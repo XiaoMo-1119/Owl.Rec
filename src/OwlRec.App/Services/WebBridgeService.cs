@@ -80,9 +80,9 @@ public sealed class WebBridgeService
         {
             if (_orchestrator.TftPluginFeaturesAvailable) PushEvent("tft-augments:updated", new { clipId });
         };
-        _orchestrator.TftItemArtUpdated += () =>
+        _orchestrator.TftItemArtUpdated += itemId =>
         {
-            if (_orchestrator.TftPluginFeaturesAvailable) PushEvent("tft-augments:itemArtUpdated", new { });
+            if (_orchestrator.TftPluginFeaturesAvailable) PushEvent("tft-augments:itemArtUpdated", new { itemIds = new[] { itemId } });
         };
         _orchestrator.TftChampionArtUpdated += championIds =>
         {
