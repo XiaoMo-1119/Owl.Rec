@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using OwlRec.Core.Models;
 
@@ -317,7 +318,7 @@ public sealed class ClipExporter
         if (!File.Exists(_ffprobePath))
         {
             var info = await ProbeViaFfmpegStderrAsync(path, ct);
-            return Regex.Matches(info, @"Stream\s+#\d+:\d+[^\r\n]*?Audio:", RegexOptions.IgnoreCase).Count;
+            return CountAudioStreamsFromFfmpegStderr(info);
         }
         using var process = Process.Start(new ProcessStartInfo
         {
@@ -331,6 +332,72 @@ public sealed class ClipExporter
         if (process.ExitCode != 0) throw new InvalidOperationException("無法讀取影片音軌。");
         return output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length;
     }
+
+    internal async Task<(double DurationSeconds, int AudioTracks)> ProbeExportMediaAsync(string path, CancellationToken ct)
+    {
+        if (!File.Exists(path)) return (0, 0);
+        ct.ThrowIfCancellationRequested();
+        if (!File.Exists(_ffprobePath))
+        {
+            // Older/custom installations can provide just FFmpeg. Both legacy probes
+            // read the same header; parse it once instead of starting it twice.
+            var log = await ProbeViaFfmpegStderrAsync(path, ct);
+            ct.ThrowIfCancellationRequested();
+            return (ParseDurationFromFfmpegStderr(log), CountAudioStreamsFromFfmpegStderr(log));
+        }
+
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo
+            {
+                FileName = _ffprobePath,
+                Arguments = $"-v error -show_entries format=duration:stream=codec_type -of json \"{path}\"",
+                RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true
+            });
+            if (process is not null)
+            {
+                TrySetBelowNormalPriority(process);
+                using var cancel = ct.Register(() =>
+                {
+                    try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+                });
+                var stdout = process.StandardOutput.ReadToEndAsync(ct);
+                var stderr = process.StandardError.ReadToEndAsync(ct);
+                await Task.WhenAll(stdout, stderr, process.WaitForExitAsync(ct));
+                if (process.ExitCode == 0)
+                {
+                    using var json = JsonDocument.Parse(await stdout);
+                    var root = json.RootElement;
+                    if (root.TryGetProperty("format", out var format) &&
+                        format.TryGetProperty("duration", out var duration) &&
+                        double.TryParse(duration.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) &&
+                        double.IsFinite(seconds) && seconds > 0 &&
+                        root.TryGetProperty("streams", out var streams) && streams.ValueKind == JsonValueKind.Array)
+                    {
+                        var count = 0;
+                        foreach (var stream in streams.EnumerateArray())
+                        {
+                            if (!stream.TryGetProperty("codec_type", out var type) || type.GetString() is not { Length: > 0 } kind)
+                                throw new InvalidDataException("Incomplete FFprobe stream information.");
+                            if (kind == "audio") count++;
+                        }
+                        return (seconds, count);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or JsonException
+                                   or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        {
+            // Custom FFprobe builds that can't supply combined JSON retain the old behavior.
+        }
+
+        var oldDuration = await ProbeDurationSecondsAsync(path, ct);
+        return (oldDuration, oldDuration > 0 ? await CountAudioStreamsAsync(path, ct) : 0);
+    }
+
+    private static int CountAudioStreamsFromFfmpegStderr(string log) =>
+        Regex.Matches(log, @"Stream\s+#\d+:\d+[^\r\n]*?Audio:", RegexOptions.IgnoreCase).Count;
 
     public async Task<bool> HasAudioStreamAsync(string videoPath, CancellationToken ct = default)
     {
@@ -513,6 +580,11 @@ public sealed class ClipExporter
         {
             var normalizedParts = new List<string>(validSegments.Count);
             var vf = $"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={normalizedFps},format=yuv420p";
+            // Many edits contain several cuts of the same finished clip. Starting FFprobe/FFmpeg
+            // again for each cut adds overhead without changing the audio result.
+            // A false/zero result may also represent an inconclusive custom FFmpeg probe.
+            var audioCounts = new ExportAudioProbeCache<int>(CountAudioStreamsAsync, count => count > 0);
+            var audioPresence = new ExportAudioProbeCache<bool>(HasAudioStreamAsync, present => present);
 
             for (var i = 0; i < validSegments.Count; i++)
             {
@@ -534,7 +606,7 @@ public sealed class ClipExporter
                 string args;
                 if (sessionAudioTracks is int audioTracks)
                 {
-                    var inputTracks = await CountAudioStreamsAsync(seg.FilePath, ct);
+                    var inputTracks = audioTracks == 0 ? 0 : await audioCounts.GetAsync(seg.FilePath, ct);
                     var inputs = $"-ss {ss} -t {durStr} -i \"{seg.FilePath}\"";
                     if (inputTracks < audioTracks)
                         inputs += " -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=48000";
@@ -552,7 +624,7 @@ public sealed class ClipExporter
                         $"-vf \"{vf}\" -c:v {enc} {encPreset} -b:v {videoKbps}k -maxrate {(int)(videoKbps * 1.15)}k -bufsize {videoKbps * 2}k " +
                         $"{audio} -t {durStr} -f mpegts -progress pipe:1 \"{partPath}\"";
                 }
-                else if (await HasAudioStreamAsync(seg.FilePath, ct))
+                else if (await audioPresence.GetAsync(seg.FilePath, ct))
                 {
                     var af = Math.Abs(seg.Volume - 1.0) > 0.02 ? $"-af \"volume={volStr}\"" : string.Empty;
                     args =
