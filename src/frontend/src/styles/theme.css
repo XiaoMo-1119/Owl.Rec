@@ -233,10 +233,9 @@
     .match-content { --match-info-width: 114px; }
   }
 
-  /* TFT has no separate KDA column. The outcome belongs to the game
-     metadata, leaving predictable room for every mix of traits and units. */
+  /* TFT placement shares the common stats lane. Only the flexible TFT
+     evidence column needs its own sizing. */
   .match-row--tft .match-content {
-    --match-info-width: clamp(8rem, 20cqi, 17rem);
     --tft-trait-size: clamp(24px, 2.08cqi, 30px);
     --tft-portrait-size: clamp(19px, 2.02cqi, 28px);
     --tft-evidence-spacing: clamp(4px, 0.45cqi, 6px);
@@ -244,7 +243,11 @@
   .match-row--tft .match-details--fluid {
     /* Share the surplus on wide rows rather than leaving it all before the
        file controls. Keep the same leading edge, even for one/empty lanes. */
-    padding-inline-start: clamp(0px, calc((100cqi - 1040px) / 4), 82px);
+    padding-inline-start: clamp(0px, calc((100cqi - 1160px) / 5), 64px);
+  }
+  @container (width < 380px) {
+    .match-row--tft .match-recording { column-gap: 2px; }
+    .match-row--tft .match-type { padding-inline: 4px; }
   }
 }
 

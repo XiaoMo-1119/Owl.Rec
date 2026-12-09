@@ -33,6 +33,7 @@ import { getClipTypeLabel } from '../utils/clipTypeLabel';
 import { groupGameSessionClips, type LibraryEntry } from '../utils/gameSessions';
 import { formatEventLabel } from '../utils/eventLabels';
 import { getRecordingTitle } from '../utils/recordingTitle';
+import { englishTftPlacement, getRecordedTftPlacement } from '../utils/tftRecordedPlacement';
 
 const TftLibrarySummary = lazy(() => import('../components/TftLibrarySummary').then(m => ({ default: m.TftLibrarySummary })));
 
@@ -168,6 +169,11 @@ function MatchRow({
   const hasKda = clip.metadata?.kills !== undefined && clip.metadata?.kills !== null;
   const isTft = clip.gameId.toLowerCase() === 'tft';
   const showTft = isTft && tftSummariesEnabled;
+  // Group members are scoped to the same TFT match by gameSessionKey. Read
+  // their records so one highlight cannot hide the saved final result.
+  const tftPlacement = isTft ? getRecordedTftPlacement(members.length ? members : [clip]) : undefined;
+  const placementText = tftPlacement == null ? null : language === 'en' ? englishTftPlacement(tftPlacement)
+    : t('library.tftPlacement', { n: tftPlacement });
   const groupedEvents = isTft ? [] : groupClipEvents(clip.events);
   const thumbUrl = clip.thumbnailPath ? mediaServerBaseUrl + '/thumb/' + clip.id : '';
   const eventLabels = groupedEvents.map(({ sample, count }) =>
@@ -197,8 +203,8 @@ function MatchRow({
       : diffMin < 1440
       ? t('library.hoursAgo', { n: Math.floor(diffMin / 60) })
       : t('library.daysAgo', { n: Math.floor(diffMin / 1440) });
-  const resultBadge = result && (
-    <span className={`shrink-0 whitespace-nowrap rounded px-1.5 py-px text-[10px] leading-3 font-bold uppercase ${showTft ? '' : 'mt-0.5 tracking-wider'} ${
+  const resultBadge = !isTft && result && (
+    <span className={`mt-0.5 shrink-0 whitespace-nowrap rounded px-1.5 py-px text-[10px] leading-3 font-bold uppercase tracking-wider ${
       isWin ? 'bg-[#82DBF7]/15 text-[#82DBF7]' : 'bg-[#F03A38]/15 text-[#F03A38]'
     }`}>{resultText}</span>
   );
@@ -273,7 +279,6 @@ function MatchRow({
           <div className="match-game flex min-w-0 items-center gap-1 text-[11px] leading-4 text-[#CDCECF] font-medium">
             <GameIcon gameId={clip.gameId} size={13} />
             <span className="min-w-0 truncate" title={clip.gameName}>{clip.gameName}</span>
-            {showTft && resultBadge}
           </div>
           <div className="match-recording flex min-w-0 items-center gap-1.5 text-[10px] leading-[14px]">
             <span title={typeText} className={'match-type min-w-0 truncate rounded bg-white/[0.06] px-1.5 font-semibold ' + typeTextColor[clip.clipType]}>
@@ -288,8 +293,12 @@ function MatchRow({
         </div>
 
 
-        {/* Character / KDA / Result */}
-        {!showTft && <div className="match-stats flex flex-col items-center justify-center whitespace-nowrap shrink-0">
+        {/* The same stats lane holds TFT placement or the other game's KDA/result. */}
+        <div className="match-stats flex flex-col items-center justify-center whitespace-nowrap shrink-0">
+          {isTft ? placementText && (
+            <span data-testid="tft-library-placement" title={language === 'en' ? t('library.tftPlacement', { n: placementText }) : placementText}
+              className="text-sm font-bold font-mono-stats text-white">{placementText}</span>
+          ) : <>
           {characterLabel && (
             <span
               data-testid="library-character-label"
@@ -309,7 +318,8 @@ function MatchRow({
             </span>
           )}
           {resultBadge}
-        </div>}
+          </>}
+        </div>
 
         <div className={showTft ? 'match-details match-details--fluid' : 'match-details'}>
           {isTft ? (hasTftSummary && (
