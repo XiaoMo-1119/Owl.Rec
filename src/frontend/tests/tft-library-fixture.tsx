@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nProvider } from '../src/i18n';
 import { LibraryPage } from '../src/pages/LibraryPage';
@@ -25,6 +26,7 @@ const base: ClipRecord = {
     { championId: 'DA_Rell19', stars: 2, itemIds: [] },
   ] } },
 };
+if (params.has('spacing')) base.title = '心鋼之聲 · 決勝回合雙升星精華 · 第 3 名';
 // Match a late-game board without using the user's library, account, or media.
 if (params.has('lanes')) base.metadata!.tftFinalBoard!.units.push(
   { championId: 'DA_Alune19', stars: 2, itemIds: [] },
@@ -112,17 +114,24 @@ window.chrome.webview = {
 
 const nothing = () => {};
 const noopAsync = async () => {};
-createRoot(document.getElementById('root')!).render(
-<I18nProvider language={(params.get('language') ?? 'zh-TW') as AppLanguage}>
-  <div className="dpm-ambient-bg h-screen">
-    <LibraryPage clips={clips} allKnownClips={clips} tftSummariesEnabled={enabled} trashedClipsCount={0}
+function Fixture() {
+  const [game, setGame] = useState('all');
+  const [search, setSearch] = useState('');
+  const filtered = clips.filter(clip => (game === 'all' || clip.gameId === game) &&
+    (!search.trim() || (clip.title ?? '').toLowerCase().includes(search.trim().toLowerCase())));
+  return <div className="dpm-ambient-bg h-screen">
+    <LibraryPage clips={filtered} allKnownClips={clips} tftSummariesEnabled={enabled} trashedClipsCount={0}
       trashRetentionDays={7} gameProfiles={[]} status={{ state: 'Idle', ffmpegReady: true } as RecorderStatusSnapshot}
-      mediaServerBaseUrl={window.location.origin} selectedGame="all" selectedType="ALL" searchQuery="" ffmpegDownloading={null}
-      onSelectGame={nothing} onSelectType={nothing} onSearchChange={nothing}
-      onOpenClip={() => { document.documentElement.dataset.rowOpened = 'true'; }}
+      mediaServerBaseUrl={window.location.origin} selectedGame={game} selectedType="ALL" searchQuery={search} ffmpegDownloading={null}
+      onSelectGame={setGame} onSelectType={nothing} onSearchChange={setSearch}
+      onOpenClip={clip => { document.documentElement.dataset.rowOpened = clip.id; }}
       onToggleFavorite={noopAsync} onSetFavoriteBatch={noopAsync} onCopyFile={noopAsync}
       onDeleteClip={nothing} onDeleteClipsBatch={noopAsync} onRestoreClip={nothing}
       onRestoreClipsBatch={noopAsync} onPermanentDeleteClip={nothing} onPermanentDeleteClipsBatch={noopAsync}
       onEmptyTrash={noopAsync} onCheckFfmpeg={nothing} />
-  </div>
+  </div>;
+}
+createRoot(document.getElementById('root')!).render(
+<I18nProvider language={(params.get('language') ?? 'zh-TW') as AppLanguage}>
+  <Fixture />
 </I18nProvider>);

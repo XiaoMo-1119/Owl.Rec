@@ -123,6 +123,26 @@
 }
 
 @layer utilities {
+  .library-page { container-type: inline-size; --library-frame-max: 72rem; }
+  .library-page--tft { --library-frame-max: 96rem; }
+  .library-frame, .library-toolbar > * { width: 100%; max-width: var(--library-frame-max); margin-inline: auto; }
+  .library-pane { padding-inline: clamp(0.75rem, 1.7cqi, 1.5rem); scrollbar-gutter: stable; }
+  .library-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(9rem, min(42cqi, 30rem)) auto;
+    align-items: center;
+    column-gap: 0.75rem;
+  }
+  @container (width < 620px) {
+    .library-controls { grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; }
+    .library-game-scope { grid-column: 1 / -1; }
+    .library-type-tabs > button { padding-inline: 0.375rem; }
+  }
+  @container (width < 420px) {
+    .library-search input { padding-inline-end: 1.75rem; }
+    .library-search kbd { display: none; }
+  }
+
   /* One column contract for all recording rows. Widths change by container, never by content. */
   .match-row { container-type: inline-size; }
   .match-content {
@@ -138,9 +158,6 @@
   /* Let the summary measure the entire space between stats and file actions,
      not just the fixed event-grid column used by other games. */
   .match-details--fluid { flex: 1 1 0%; width: auto; }
-  @container (width >= 850px) {
-    .match-details--fluid { margin-inline-start: -10px; }
-  }
   .match-actions { flex: 0 0 84px; width: 84px; }
 
   .match-events {
@@ -214,6 +231,20 @@
   @container (width < 380px) {
     .match-row .match-portrait { display: none; }
     .match-content { --match-info-width: 114px; }
+  }
+
+  /* TFT has no separate KDA column. The outcome belongs to the game
+     metadata, leaving predictable room for every mix of traits and units. */
+  .match-row--tft .match-content {
+    --match-info-width: clamp(8rem, 20cqi, 17rem);
+    --tft-trait-size: clamp(24px, 2.08cqi, 30px);
+    --tft-portrait-size: clamp(19px, 2.02cqi, 28px);
+    --tft-evidence-spacing: clamp(4px, 0.45cqi, 6px);
+  }
+  .match-row--tft .match-details--fluid {
+    /* Share the surplus on wide rows rather than leaving it all before the
+       file controls. Keep the same leading edge, even for one/empty lanes. */
+    padding-inline-start: clamp(0px, calc((100cqi - 1040px) / 4), 82px);
   }
 }
 

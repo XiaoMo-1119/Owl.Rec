@@ -21,7 +21,8 @@ type SummaryProps = {
 
 const margin = 8;
 const gap = 6;
-const traitIconSize = 'size-6 shrink-0';
+const traitIconSize = 'size-[var(--tft-trait-size,24px)] shrink-0';
+const chipSpacing = 'gap-[var(--tft-evidence-spacing,4px)]';
 
 function countFitting(row: HTMLElement | null, available: number) {
   if (!row) return 0;
@@ -177,15 +178,15 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
       data-testid="tft-library-summary">
       {/* Measure natural chip widths, not a fixed count per breakpoint. */}
       <div aria-hidden="true" className="pointer-events-none invisible absolute h-0 w-0 overflow-hidden">
-        <div ref={traitMeasure} className="flex w-max gap-1">
+        <div ref={traitMeasure} className={`flex w-max ${chipSpacing}`}>
           {traits.map(trait => <span key={trait.apiName} className={traitIconSize} />)}
         </div>
-        <div ref={unitMeasure} className="flex w-max gap-1">{unitPills(units, true)}</div>
+        <div ref={unitMeasure} className={`flex w-max ${chipSpacing}`}>{unitPills(units, true)}</div>
       </div>
       {/* Center the rails that actually fit, without reserving a blank row.
           Both keep the same leading edge and traits precede portraits. */}
       <div className="flex min-w-0 flex-col gap-1 overflow-hidden">
-        {visibleTraits > 0 && <div data-testid="tft-visible-traits" className="flex h-6 min-w-0 items-center gap-1">
+        {visibleTraits > 0 && <div data-testid="tft-visible-traits" className={`flex min-w-0 items-center ${chipSpacing}`}>
           {traits.slice(0, visibleTraits).map(trait => <TftTraitInfoBadge key={trait.apiName} trait={trait}
             recordedSet={traitSetNumber} intent="inspect" open={compactTraitId === trait.apiName}
             onOpen={() => { setPeek(false); setCompactTraitId(trait.apiName); }}
@@ -194,7 +195,7 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
             <TftCompactTraitIcon trait={trait} mediaServerBaseUrl={mediaServerBaseUrl} />
           </TftTraitInfoBadge>)}
         </div>}
-        {visibleUnits > 0 && <div aria-hidden="true" data-testid="tft-visible-units" className="flex h-6 min-w-0 items-center gap-1">
+        {visibleUnits > 0 && <div aria-hidden="true" data-testid="tft-visible-units" className={`flex min-w-0 items-center ${chipSpacing}`}>
           {unitPills(units.slice(0, visibleUnits))}
         </div>}
       </div>

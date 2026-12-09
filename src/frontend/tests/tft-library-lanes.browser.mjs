@@ -75,7 +75,7 @@ try {
     return v.result.value;
   };
   const load = async (enabled, options = '') => {
-    const url = base + '/tests/tft-library-fixture.html?lanes=1&age=11h&plugin=' + (enabled ? 'ready':'missing') + options;
+    const url = base + '/tests/tft-library-fixture.html?lanes=1&spacing=1&age=11h&plugin=' + (enabled ? 'ready':'missing') + options;
     await cdp('Page.navigate', { url });
     await eventually(() => evaluate(() => document.readyState !== 'loading'), 'fixture page loaded');
     await eventually(() => evaluate(() => document.querySelectorAll('.match-row').length >= 5), 'real LibraryPage rows');
@@ -87,19 +87,31 @@ try {
     const rect = el => el?.getBoundingClientRect(), r=rect(row), tail=rect(q('.match-tail'));
     const lane = selector => {
       const el = q(selector), chip = rect(el?.firstElementChild);
-      return chip && { x:chip.x, y:chip.y-r.y, center:chip.y + chip.height / 2 - r.y, count:el.childElementCount,
-        end:rect(el.lastElementChild).right, iconX:rect(el.firstElementChild.querySelector('img'))?.x };
+      return chip && { x:chip.x, y:chip.y-r.y, height:chip.height, center:chip.y + chip.height / 2 - r.y,
+        count:el.childElementCount, end:rect(el.lastElementChild).right, iconX:rect(el.firstElementChild.querySelector('img'))?.x };
     };
     const details = summary?.querySelector('button[aria-expanded]');
     const d = rect(details);
     return { width:r.width, height:r.height, x:r.x, tail:tail.x, tailEnd:tail.right, right:r.right, meta:rect(q('.match-info')).x,
-      result:rect(q('.match-stats')).x, summary:rect(summary)?.x, summaryEnd:rect(summary)?.right,
+      metaWidth:rect(q('.match-info')).width, hasStats:!!q('.match-stats'),
+      modeFits:q('.match-type').scrollWidth <= q('.match-type').clientWidth + 1,
+      summary:rect(summary)?.x, summaryEnd:rect(summary)?.right,
       button:d?.x, buttonCenter:d && d.y + d.height / 2 - r.y, label:details?.textContent.trim(),
       traits:lane('[data-testid=tft-visible-traits]'), units:lane('[data-testid=tft-visible-units]'),
       totalTraits:summary?.querySelector('.invisible > div:first-child')?.childElementCount,
       totalUnits:summary?.querySelector('.invisible > div:last-child')?.childElementCount };
   }));
   const key = (name, code) => cdp('Input.dispatchKeyEvent', {type:'keyDown',key:name,code:name,windowsVirtualKeyCode:code});
+  const toolbarMetrics = () => evaluate(() => {
+    const root = document.querySelector('.library-controls');
+    const box = s => {
+      const el = root.querySelector(s), r = el.getBoundingClientRect();
+      return { left:r.left, right:r.right, top:r.top, bottom:r.bottom };
+    };
+    const r = root.getBoundingClientRect();
+    return { left:r.left, right:r.right, width:r.width, scrollWidth:root.scrollWidth,
+      scope:box('.library-game-scope'), search:box('.library-search'), select:box('.library-select') };
+  });
   const tooltipText = () => evaluate(() => document.querySelector('[role="tooltip"]:not([hidden])')?.innerText);
   const moveToFirstTrait = async () => {
     const point = await evaluate(() => {
@@ -120,6 +132,17 @@ try {
       boardOnly = rows.find(r => !r.totalTraits && r.totalUnits);
     assert.ok(mixed && traitOnly && boardOnly && rows.filter(r => r.summary!=null).length === 3);
     const near = (a,b,msg) => assert.ok(Math.abs(a-b) <= 1.1, [width,msg,a,b].join(': '));
+    const toolbar = await toolbarMetrics();
+    near(toolbar.left,mixed.x,'filter bar and list start together');
+    near(toolbar.right,mixed.right,'filter bar and list end together');
+    assert.ok(toolbar.scrollWidth <= toolbar.width+1.1, width + ': toolbar scrolls sideways');
+    near(toolbar.search.top,toolbar.select.top,'search and selection stay grouped');
+    assert.ok(toolbar.search.right+5 <= toolbar.select.left, width + ': search crowds selection');
+    if (width < 620) assert.ok(toolbar.search.top > toolbar.scope.bottom, 'narrow controls stack in reading order');
+    else near(toolbar.search.top,toolbar.scope.top,'desktop controls use one line');
+    assert.equal(mixed.hasStats,false,'TFT outcome is part of metadata instead of reserving a KDA column');
+    assert.ok(mixed.modeFits,'keep recording mode readable beside the age');
+    assert.ok(rows.some(row => row.hasStats),'non-TFT keeps its own stats column');
     for (const r of rows) {
       near(r.tail, mixed.tail, 'file actions aligned across games'); near(r.meta, mixed.meta,'same metadata start');
       assert.ok(r.tailEnd <= r.right+1.1, width + ': actions off card');
@@ -131,7 +154,8 @@ try {
       for (const lane of lanes) assert.ok(lane.end <= r.button+1, width + ': clipped chip');
       near(r.button, (lanes.length > 0 ? Math.max(...lanes.map(lane => lane.end)) : r.summary) + 6,
         'overflow stays beside visible evidence rather than file actions');
-      if (lanes.length > 0) near(lanes.reduce((sum, lane) => sum + lane.center, 0) / lanes.length, r.buttonCenter,
+      if (lanes.length > 0) near((Math.min(...lanes.map(lane => lane.y)) +
+        Math.max(...lanes.map(lane => lane.y + lane.height))) / 2, r.buttonCenter,
         lanes.length === 1 ? 'single visible rail centered' : 'two rails grouped around center');
       const hidden = r.totalTraits+r.totalUnits-(r.traits?.count||0)-(r.units?.count||0);
       assert.equal(r.label, hidden ? '+'+hidden : '', width + ': overflow count');
@@ -140,17 +164,23 @@ try {
     if (mixed.units && boardOnly.units) near(mixed.units.x,boardOnly.units.x,'portrait origin');
     if (mixed.traits && mixed.units) {
       near(mixed.traits.x,mixed.units.x,'both rails have same leading edge');
-      near(mixed.units.center - mixed.traits.center, 28, 'traits stay above portraits with the original gap');
+      near(mixed.units.y - mixed.traits.y - mixed.traits.height, 4, 'traits stay above portraits with the original gap');
     }
     if (traitOnly.traits && boardOnly.units) near(traitOnly.traits.center, boardOnly.units.center, 'single rails have same vertical position');
     if (width >= 1115) { assert.ok(mixed.traits.count >= (width >= 1422 ? 6 : 4),'unchoked traits at ' + width); assert.equal(mixed.units.count,9); }
+    if (width >= 1422) {
+      assert.ok(mixed.units.height >= 31 && mixed.traits.height >= 27, 'large rows use the space for readable evidence');
+      assert.ok(mixed.metaWidth >= 260, 'wide rows allocate real space to long titles');
+      assert.ok(mixed.tail-mixed.button-28 < 340, 'unbalanced void before right-side actions');
+    }
     console.log(JSON.stringify({width,scale,card:mixed.width,traits:mixed.traits?.count??0,units:mixed.units?.count??0,
       centers:{mixed:[mixed.traits?.center,mixed.units?.center],traits:traitOnly.traits?.center,units:boardOnly.units?.center,overflow:mixed.buttonCenter},
+      metadata:mixed.metaWidth, traitsPx:mixed.traits?.height, portraitsPx:mixed.units?.height - 5,
       detailsX:mixed.button, fileActionsX:mixed.tail, gutter:mixed.tail-mixed.summaryEnd}));
     assert.ok(await evaluate(() => [...document.querySelectorAll('[data-testid=tft-visible-traits] button')].every(b =>
       !b.innerText.trim() && !b.closest('[aria-hidden=true]') && !b.disabled &&
-      Math.abs(b.offsetWidth - 24) < 1 && !!b.getAttribute('aria-label') && !!b.querySelector('img,svg'))), 'icons without visible labels, with accessible names');
-    if (screenshots && (width === 1422 || width === 500)) {
+      b.offsetWidth >= 24 && b.offsetWidth <= 30 && !!b.getAttribute('aria-label') && !!b.querySelector('img,svg'))), 'icons without visible labels, with accessible names');
+    if (screenshots && (width === 1422 || width === 500 || width === 375)) {
       await mkdir(screenshots,{recursive:true});
       const { data } = await cdp('Page.captureScreenshot',{format:'png'});
       await writeFile(join(screenshots,'library-'+width+'.png'),Buffer.from(data,'base64'));
@@ -225,7 +255,7 @@ try {
   await eventually(async () => (await tooltipText())?.includes('分階效果數值未核實'), 'generic mechanics preserved for a trait with no verified values');
   await load(true, '&details=tier-effects&evidence=deduced&language=en');
   await cdp('Emulation.setDeviceMetricsOverride',{width:500,height:480,deviceScaleFactor:1,mobile:false});
-  await eventually(() => evaluate(() => document.querySelector('[data-testid=tft-visible-traits]')?.childElementCount === 2), 'narrow trait rail');
+  await eventually(() => evaluate(() => document.querySelector('[data-testid=tft-visible-traits]')?.childElementCount >= 2), 'narrow trait rail');
   await moveToFirstTrait();
   await eventually(async () => (await tooltipText())?.includes('Before first cast'), 'narrow localized table');
   assert.ok(await evaluate(() => {
@@ -239,7 +269,25 @@ try {
   }
   await load(false);
   assert.equal(await evaluate(() => document.querySelectorAll('[data-testid=tft-library-summary],.match-details--fluid').length),0);
-  console.log('PASS: mixed, single-lane, empty, non-TFT, no Helper; adjacent overflow, exact counts, icon-only, hover/focus/Tab/Escape, verified tier tables, older set/no-values fallback and expanded labels.');
+  await load(true);
+  await evaluate(() => document.querySelector('.library-game-scope button[aria-expanded]').click());
+  await eventually(() => evaluate(() => !!document.querySelector('.library-game-scope button[aria-expanded=true]')), 'game filter menu');
+  await evaluate(() => [...document.querySelectorAll('button')].find(b => b.closest('.dpm-glass-popover') && b.innerText.includes('英雄聯盟')).click());
+  await eventually(() => evaluate(() => document.querySelectorAll('.match-row').length === 1 &&
+    document.querySelector('.match-title').innerText.includes('一般遊戲')), 'filter finds the existing clip');
+  await evaluate(() => document.querySelector('.library-game-scope button').click());
+  await eventually(() => evaluate(() => document.querySelectorAll('.match-row').length === 5), 'clear game filter');
+  await evaluate(() => document.querySelector('.library-search input').focus());
+  await cdp('Input.insertText', {text:'決勝回合'});
+  await eventually(() => evaluate(() => document.querySelectorAll('.match-row').length === 1 &&
+    document.querySelector('.match-title').innerText.includes('決勝回合')), 'search finds clip by title');
+  await evaluate(() => document.querySelector('.library-select button').click());
+  await evaluate(() => document.querySelector('.match-row').click());
+  assert.ok(await evaluate(() => !document.documentElement.dataset.rowOpened && document.querySelector('.match-row').classList.contains('ring-2')));
+  await evaluate(() => document.querySelector('.library-select button').click());
+  await evaluate(() => document.querySelector('.match-title').click());
+  assert.equal(await evaluate(() => document.documentElement.dataset.rowOpened),'tft-one','normal row opens chosen recording');
+  console.log('PASS: full Library selection, filtering and search; responsive title/evidence/actions; mixed, single-lane, empty, non-TFT, no Helper; adjacent overflow, exact counts, icon-only, hover/focus/Tab/Escape, verified tier tables and expanded labels.');
 } finally {
   ws?.close();
   chrome.kill();
