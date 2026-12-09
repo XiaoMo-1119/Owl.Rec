@@ -10,3 +10,7 @@ public sealed class TftLocalMatchObservation(DateTimeOffset startedAtUtc, long g
 
 internal sealed record TftLocalMatchLink(long GameId, int QueueId, string? Platform,
     int? SetNumber = null, bool ConfirmedFromStats = true);
+
+// An in-memory, same-capture notice. Never serialize match-link provenance through the bridge.
+internal sealed record TftLateFinalBoard(DateTimeOffset StartedAtUtc, DateTimeOffset EndedAtUtc,
+    TftFinalBoard Board, TftLocalMatchLink Link);
