@@ -1,5 +1,4 @@
-using System.IO;
-using System.Net.Http;
+using System.Globalization;
 using System.Windows;
 
 namespace OwlRec.Plugin.TftAugments;
@@ -7,23 +6,15 @@ namespace OwlRec.Plugin.TftAugments;
 /// <summary>An optional desktop capability discovered by the host. Older hosts do not call it.</summary>
 public static class TftSmitchPlannerExtension
 {
-    private static readonly HttpClient CatalogHttp = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(5) };
-    private const string CatalogUrl = "https://www.chokomkp.com/data/s19/site-data.json";
     private static TftSmitchPlannerWindow? _window;
     private static readonly TftSmitchPlannerPortraits Portraits = new();
     private static CancellationTokenSource? _portraitCancellation;
     private static Task? _portraitWarm;
-    private static TftPlanCatalog? _catalog;
-    private static DateTimeOffset _catalogAt;
-    private static readonly TimeSpan CatalogLifetime = TimeSpan.FromHours(6);
     private static TftPlanSearch? _savedPlan;
     private static int _savedOption;
     private static readonly TftSmitchPlannerClipboardSession ClipboardSession = new();
-    private static readonly TftSmitchPlannerLiveLineups LiveLineups = new();
     private static CancellationTokenSource? _preparation;
-    private static CancellationTokenSource? _catalogWarm;
     private static CancellationTokenSource? _liveCalculation;
-    private static DateTimeOffset _nextWarmAttempt;
     private static int _request;
     private static int _liveRequest;
 
@@ -31,7 +22,8 @@ public static class TftSmitchPlannerExtension
     public static string[] Describe(string? language)
     {
         var lang = language == "en" ? 2 : language == "zh-CN" ? 1 : 0;
-        return [Ui["title"][lang], Ui["settingsHint"][lang]];
+        var cutoff = lang == 2 ? TftSmitchPlannerBundledRules.ExpiresAt : TftSmitchPlannerBundledRules.ExpiresAt.ToOffset(TimeSpan.FromHours(8));
+        return [Ui["title"][lang], string.Format(CultureInfo.InvariantCulture, Ui["settingsHint"][lang], cutoff)];
     }
 
     // Legacy ABI: live toggle cannot read even if a caller passes a clipboard delegate.
@@ -52,15 +44,14 @@ public static class TftSmitchPlannerExtension
         string position, Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)> osdBounds) =>
         OpenCore(readClipboard, canPrepare, language, toggle: false, position, osdBounds);
 
-    // New ABI: the selector has one explicit guarded clipboard read; permission
-    // is independently rechecked before and after purely local calculation.
+    // The foreground invocation reads one explicit team code; permission is
+    // independently rechecked before and after purely local calculation.
     public static void OpenLiveWithPlacement(Func<string?>? readClipboard, Func<bool> mayContinue, string? language,
-        string position, Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)> osdBounds) =>
+        string position, Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)> osdBounds)
+    {
+        if (readClipboard is null || !mayContinue()) return;
         OpenCore(readClipboard, static () => false, language, toggle: true, position, osdBounds, livePermission: mayContinue);
-
-    public static void RegisterForHotkeyWithPlacement(Func<string?>? readClipboard, Func<bool> canPrepare, string? language,
-        string position, Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)> osdBounds) =>
-        OpenCore(readClipboard, canPrepare, language, toggle: false, position, osdBounds, registerOnly: true);
+    }
 
     public static void RefreshPlacement() => _window?.RefreshPlacement();
 
@@ -72,14 +63,19 @@ public static class TftSmitchPlannerExtension
 
     private static void OpenCore(Func<string?>? readClipboard, Func<bool> canPrepare, string? language, bool toggle,
         string? position = null, Func<IntPtr, Int32Rect, uint, (Int32Rect Reserved, Int32Rect Visible)>? osdBounds = null,
-        Func<bool>? livePermission = null, bool registerOnly = false)
+        Func<bool>? livePermission = null)
     {
         var isRecall = toggle || readClipboard is null;
         if (toggle && _window is { IsRecall: true }) { _window.Close(); return; }
         // Do not reuse a nonactivating game handle for a later interactive Settings request,
         // or an interactive handle for a live shortcut after entering TFT.
         if (_window is { } existing && existing.IsRecall != isRecall) existing.Close();
-        if (DateTimeOffset.UtcNow - _catalogAt >= CatalogLifetime) _savedPlan = null;
+        var now = DateTimeOffset.UtcNow;
+        if (now >= TftSmitchPlannerBundledRules.ExpiresAt)
+        {
+            _savedPlan = null;
+            ClipboardSession.Clear();
+        }
         var lang = language == "en" ? 2 : language == "zh-CN" ? 1 : 0;
         CancelPreparation();
         CancelLiveCalculation();
@@ -111,17 +107,16 @@ public static class TftSmitchPlannerExtension
             CancelPortraitWarm();
             if (readClipboard is not null && livePermission is not null)
             {
-                var selection = LiveLineups.SelectForHotkey(readClipboard, livePermission, ClipboardSession, _savedPlan is not null,
-                    _catalog, _catalogAt + CatalogLifetime, DateTimeOffset.UtcNow);
+                var selection = TftSmitchPlannerLocalInput.ReadBundledHotkey(
+                    readClipboard, livePermission, ClipboardSession, _savedPlan is not null, now);
                 if (selection.State == "blocked") { _window?.Close(); return; }
-                if (selection is { Approved: { } lineup, Key: { } key })
+                if (selection.Input is { } input)
                 {
                     Display(selection.State, null);
                     var live = _liveCalculation = new CancellationTokenSource();
-                    _ = CalculateApprovedLiveAsync(lineup, key, livePermission, lang, _liveRequest, live.Token);
+                    _ = CalculateLocalAsync(input, livePermission, lang, _liveRequest, live.Token);
                 }
-                else Display(selection.State, selection.State is "recall" or "invalidRecall" or "liveCodeNotRegistered" or "liveCatalogMissing"
-                    ? _savedPlan : null);
+                else Display(selection.State, selection.State == "recall" ? _savedPlan : null);
                 return;
             }
             var state = readClipboard is null ? (_savedPlan is null ? "prepare" : "recall")
@@ -131,9 +126,7 @@ public static class TftSmitchPlannerExtension
             return;
         }
 
-        CancelCatalogWarm();
-        var (preparationState, ids) = registerOnly ? ClipboardSession.ForRegistration(readClipboard!)
-            : ClipboardSession.ForPreparation(readClipboard!, ValidateLocally);
+        var (preparationState, ids) = ClipboardSession.ForPreparation(readClipboard!, ValidateLocally);
         var allowed = canPrepare();
         if (ids is null || !allowed)
         {
@@ -141,22 +134,16 @@ public static class TftSmitchPlannerExtension
                 _savedPlan);
             return;
         }
-        if (registerOnly && ids.Distinct().Count() != ids.Length) { Display("invalid", _savedPlan); return; }
-        Display(registerOnly ? "registering" : "working", null);
+        Display("working", null);
         var cts = _preparation = new CancellationTokenSource();
         // Only parsed unit IDs cross the async boundary, never raw clipboard text.
-        _ = PrepareAsync(ids, canPrepare, lang, _request, cts.Token, registerOnly);
+        _ = PrepareAsync(ids, canPrepare, lang, _request, cts.Token);
     }
 
     public static void Clear()
     {
         CancelPreparation();
         CancelLiveCalculation();
-        CancelCatalogWarm();
-        LiveLineups.Clear();
-        _catalog = null;
-        _catalogAt = default;
-        _nextWarmAttempt = default;
         _savedPlan = null;
         _savedOption = 0;
         ClipboardSession.Clear();
@@ -175,7 +162,6 @@ public static class TftSmitchPlannerExtension
     public static void PausePreparation()
     {
         if (_preparation is not null) CancelPreparation();
-        CancelCatalogWarm();
         CancelPortraitWarm();
     }
 
@@ -195,28 +181,29 @@ public static class TftSmitchPlannerExtension
         _liveCalculation = null;
     }
 
-    private static async Task CalculateApprovedLiveAsync(TftSmitchPlannerLiveLineups.Lineup lineup, int[] selectionKey,
+    private static async Task CalculateLocalAsync(TftSmitchPlannerLocalInput.PlanInput input,
         Func<bool> mayContinue, int lang, int request, CancellationToken ct)
     {
         try
         {
-            if (!mayContinue() || DateTimeOffset.UtcNow >= lineup.ExpiresAt) return;
-            // No other path is reachable: no catalog fetch, portraits, game
-            // state, or clipboard. The stored published/registered roster is used.
-            var plan = await Task.Run(() => TftSmitchPlannerLogic.Find(lineup.Catalog, lineup.Units, ct), ct);
+            if (!mayContinue()) return;
+            if (DateTimeOffset.UtcNow >= input.ExpiresAt) { Present(lang, "rulesExpired", null); return; }
+            // Only the parsed user roster and embedded static rules can reach this search.
+            var plan = await Task.Run(() => TftSmitchPlannerLogic.Find(input.Catalog, input.Units, ct), ct);
             if (request != _liveRequest || ct.IsCancellationRequested || !mayContinue()) return;
+            if (DateTimeOffset.UtcNow >= input.ExpiresAt) { Present(lang, "rulesExpired", null); return; }
             if (plan.Options.Length > 0)
             {
                 _savedPlan = plan;
                 _savedOption = 0;
-                ClipboardSession.Prepared(selectionKey);
+                ClipboardSession.Prepared(input.Codes);
             }
             Present(lang, plan.Options.Length > 0 ? "readyLocal" : plan.BudgetReached ? "budget" : "none", plan);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception)
         {
-            if (request == _liveRequest && !ct.IsCancellationRequested && mayContinue()) Present(lang, "catalog", _savedPlan);
+            if (request == _liveRequest && !ct.IsCancellationRequested && mayContinue()) Present(lang, "catalog", null);
         }
         finally
         {
@@ -228,62 +215,28 @@ public static class TftSmitchPlannerExtension
         }
     }
 
-    public static void WarmPublicLineups(Func<bool> canPrepare)
+    // Optional host startup notification: parse rules embedded inside the verified plugin DLL.
+    // No published guides and no clipboard access.
+    public static void WarmStaticCatalog(Func<bool> canPrepare)
     {
-        var now = DateTimeOffset.UtcNow;
-        if (_catalogWarm is not null || _preparation is not null || now < _nextWarmAttempt ||
-            (_catalog is not null && now - _catalogAt < CatalogLifetime) || !canPrepare()) return;
-        _nextWarmAttempt = now.AddMinutes(5);
-        var warm = _catalogWarm = new CancellationTokenSource();
-        _ = WarmPublicLineupsAsync(canPrepare, warm);
+        if (canPrepare()) _ = TftSmitchPlannerBundledRules.At(DateTimeOffset.UtcNow);
     }
 
-    private static void CancelCatalogWarm() => _catalogWarm?.Cancel();
+    // ABI for hosts that still use this method name; it also loads only embedded rules.
+    public static void WarmPublicLineups(Func<bool> canPrepare) => WarmStaticCatalog(canPrepare);
 
-    private static async Task WarmPublicLineupsAsync(Func<bool> canPrepare, CancellationTokenSource warm)
-    {
-        try { _ = await GetPlanningCatalogAsync(canPrepare, warm.Token); }
-        catch (Exception) { /* No UI or input work on a background warm. */ }
-        finally
-        {
-            if (ReferenceEquals(_catalogWarm, warm)) _catalogWarm = null;
-            warm.Dispose();
-        }
-    }
-
-    // Call only from off-match Settings or the host's explicit idle warm. Live
-    // selection never calls this method, including on a cache miss.
-    private static async Task<TftPlanCatalog?> GetPlanningCatalogAsync(Func<bool> canPrepare, CancellationToken ct)
-    {
-        if (!canPrepare()) return null;
-        if (_catalog is { } cached && DateTimeOffset.UtcNow - _catalogAt < CatalogLifetime) return cached;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(9));
-        using var response = await CatalogHttp.GetAsync(CatalogUrl, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-        response.EnsureSuccessStatusCode();
-        if (response.Content.Headers.ContentLength is > 24_000_000) throw new InvalidDataException("Static catalog is too large");
-        using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
-        using var buffer = new MemoryStream();
-        var bytes = new byte[32768];
-        for (int n; (n = await stream.ReadAsync(bytes, timeout.Token)) != 0;)
-        {
-            if (buffer.Length + n > 24_000_000) throw new InvalidDataException("Static catalog is too large");
-            await buffer.WriteAsync(bytes.AsMemory(0, n), timeout.Token);
-        }
-        if (!canPrepare()) return null;
-        var json = System.Text.Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
-        var result = await Task.Run(() => TftPlanCatalog.Read(json), ct);
-        if (ct.IsCancellationRequested || !canPrepare()) return null;
-        _catalogAt = DateTimeOffset.UtcNow;
-        return _catalog = result;
-    }
-
-    private static async Task PrepareAsync(int[] codes, Func<bool> canPrepare, int lang, int request, CancellationToken ct, bool registerOnly)
+    private static async Task PrepareAsync(int[] codes, Func<bool> canPrepare, int lang, int request, CancellationToken ct)
     {
         try
         {
-            var catalog = await GetPlanningCatalogAsync(canPrepare, ct);
-            if (catalog is null || request != _request || ct.IsCancellationRequested) return;
+            if (request != _request || ct.IsCancellationRequested || !canPrepare()) return;
+            var now = DateTimeOffset.UtcNow;
+            var catalog = TftSmitchPlannerBundledRules.At(now);
+            if (catalog is null)
+            {
+                Present(lang, now >= TftSmitchPlannerBundledRules.ExpiresAt ? "rulesExpired" : "liveCatalogMissing", null);
+                return;
+            }
             var input = TftSmitchPlannerLogic.Resolve(codes, catalog);
             if (input.Error != TftPlanImportError.None)
             {
@@ -292,14 +245,9 @@ public static class TftSmitchPlannerExtension
             }
 
             if (!canPrepare()) { Present(lang, _savedPlan is null ? "prepare" : "recall", _savedPlan); return; }
-            if (registerOnly)
-            {
-                LiveLineups.Register(codes, catalog, input.Units, _catalogAt + CatalogLifetime);
-                Present(lang, "registered", _savedPlan);
-                return;
-            }
             var plan = await Task.Run(() => TftSmitchPlannerLogic.Find(catalog, input.Units, ct), ct);
             if (request != _request || ct.IsCancellationRequested) return;
+            if (DateTimeOffset.UtcNow >= TftSmitchPlannerBundledRules.ExpiresAt) { Present(lang, "rulesExpired", null); return; }
             if (!canPrepare()) { Present(lang, _savedPlan is null ? "prepare" : "recall", _savedPlan); return; }
             if (plan.Options.Length > 0)
             {
@@ -313,7 +261,7 @@ public static class TftSmitchPlannerExtension
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception)
         {
-            // Do not leak inputs, network responses, or clipboard contents to diagnostics.
+            // Do not leak lineup or clipboard contents to diagnostics.
             if (request == _request && !ct.IsCancellationRequested) Present(lang, "catalog", _savedPlan);
         }
         finally
@@ -327,7 +275,7 @@ public static class TftSmitchPlannerExtension
     }
 
     private static TftPlanImportError ValidateLocally(int[] ids) =>
-        _catalog is { } catalog && DateTimeOffset.UtcNow - _catalogAt < CatalogLifetime
+        TftSmitchPlannerBundledRules.At(DateTimeOffset.UtcNow) is { } catalog
             ? TftSmitchPlannerLogic.Resolve(ids, catalog).Error
             : TftSmitchPlannerClipboardSession.ValidatePinnedSet19(ids);
 
@@ -366,25 +314,24 @@ public static class TftSmitchPlannerExtension
     private static readonly Dictionary<string, string[]> Ui = new()
     {
         ["title"] = ["斯米奇解鎖規劃", "斯米奇解锁规划", "Smeech unlock planner"],
-        ["settingsHint"] = ["對局中複製支援的 S19 公開陣容碼，再按快捷鍵離線規劃。自訂陣容可在賽前登記，或直接開啟規劃器。", "对局中复制支持的 S19 公开阵容码，再按快捷键离线规划。自定义阵容可以在赛前登记，或直接打开规划器。", "In a match, copy a supported public Set 19 team code and press your shortcut to plan offline. Register custom codes before a match, or open the planner to calculate immediately."],
-        ["workingLocal"] = ["正在離線計算已驗證陣容…", "正在离线计算已验证阵容…", "Calculating the verified lineup offline…"],
+        ["settingsHint"] = ["在 S19 陣容規劃器手動排好棋子並複製代碼，對局中按快捷鍵就能離線計算。內建 19.1 規則到 {0:M/d HH:mm}（UTC+8），之後請更新 TFT 輔助。", "在 S19 阵容规划器中手动排好棋子并复制代码，对局中按快捷键即可离线计算。内置 19.1 规则至 {0:M/d HH:mm}（UTC+8），之后请更新 TFT Helper。", "Manually build and copy a Set 19 Team Planner code, then use the shortcut in TFT to calculate offline. Bundled 19.1 rules expire {0:MMM d, HH:mm} UTC. Update TFT Helper after that."],
+        ["workingLocal"] = ["正在本機計算你複製的陣容…", "正在本机计算你复制的阵容…", "Calculating your copied lineup locally…"],
         ["readyLocal"] = ["離線方案已完成。優先列出改動少、購買費用低的方案。", "离线方案已完成。优先列出改动少、购买费用低的方案。", "Offline plan ready. Fewest changes first, then lowest purchase cost."],
-        ["liveCatalogMissing"] = ["這次啟動尚未載入 S19 公開陣容，對局中不會連線更新。可於離開對局後開啟規劃器。", "本次启动尚未加载 S19 公开阵容，对局中不会联网更新。可在离开对局后打开规划器。", "Public Set 19 lineups are not loaded yet. The planner stays offline during a match. Open it after leaving the match."],
-        ["liveCodeNotRegistered"] = ["這不是已載入的公開陣容或賽前登記的陣容。可複製支援的公開陣容碼，或在賽前登記此碼。", "这不是已加载的公开阵容或赛前登记的阵容。可复制支持的公开阵容码，或在赛前登记此码。", "This code is not a loaded public lineup or a lineup registered before the match. Try a supported public code or register this one before a match."],
-        ["registering"] = ["正在驗證陣容碼，尚未計算方案…", "正在验证阵容码，尚未计算方案…", "Verifying the team code without calculating a plan…"],
-        ["registered"] = ["陣容碼已在這次開啟程式期間登記。對局中複製同一陣容碼並按快捷鍵即可計算。", "阵容码已在本次程序运行期间登记。对局中复制相同阵容码并按快捷键即可计算。", "Team code registered for this app session. Copy the same code and press your shortcut in a match to calculate."],
+        ["liveCatalogMissing"] = ["找不到內建的 S19 19.1 規則。請檢查 TFT 輔助是否已更新。", "找不到内置的 S19 19.1 规则。请检查 TFT Helper 是否已更新。", "The bundled Set 19 / 19.1 rules are unavailable. Check for a TFT Helper update."],
+        ["rulesExpired"] = ["內建規則只適用於 19.1，已到期。請更新 TFT 輔助，再用快捷鍵計算。", "内置规则只适用于 19.1，已到期。请更新 TFT Helper，再用快捷键计算。", "The bundled 19.1 rules have expired. Update TFT Helper to calculate again."],
+        ["duplicateUnit"] = ["陣容碼有重複棋子。請在規劃器中每隻只放一個，再複製陣容碼。", "阵容码包含重复的棋子。请在规划器中每个棋子只放一次，再复制阵容码。", "The team code lists a champion twice. Keep only one of each champion in Team Planner and copy the code again."],
         ["close"] = ["關閉", "关闭", "Close"],
         ["prepare"] = ["尚未準備方案。請在對局開始前複製 S19 陣容碼，再開啟規劃器。", "尚未准备方案。请在对局开始前复制 S19 阵容码，再打开规划器。", "No prepared plan. Copy a Set 19 team code and open the planner before entering a match."],
         ["recall"] = ["顯示上次的方案，不重新計算。", "显示上次的方案，不重新计算。", "Showing the last plan without recalculating."],
         ["queuedClipboard"] = ["已讀取新陣容碼。離開對局後，從設定開啟規劃器計算。", "已读取新阵容码。离开对局后，从设置打开规划器计算。", "New team code read. Open the planner from Settings after leaving the match to prepare it."],
         ["invalidRecall"] = ["剪貼簿沒有有效的陣容碼，畫面仍顯示賽前方案。", "剪贴板没有有效的阵容码，画面仍显示赛前方案。", "No valid team code found. Showing your saved pre-match plan."],
         ["clipboardBusy"] = ["暫時讀不到剪貼簿。請重新複製後再試。", "暂时无法读取剪贴板。请重新复制后再试。", "The clipboard is temporarily unavailable. Copy again and retry."],
-        ["invalid"] = ["沒有讀到正確的陣容碼。請只複製遊戲的完整陣容碼。", "没有读到正确的阵容码。请只复制游戏的完整阵容码。", "No valid team code found. Copy only the entire team code from the game."],
+        ["invalid"] = ["沒有讀到有效的陣容碼。請在陣容規劃器手動排好棋子，再複製完整代碼。", "没有读到有效的阵容码。请在阵容规划器手动排好棋子，再复制完整代码。", "No valid team code. Manually arrange a roster in Team Planner and copy the full code."],
         ["wrongSet"] = ["這個陣容碼不是 S19。", "这个阵容码不是 S19。", "This team code is not for Set 19."],
         ["unknown"] = ["陣容碼包含資料表不認得的棋子，沒有猜測。", "阵容码包含数据表不认识的棋子，没有猜测。", "The code includes an unknown champion. No guess was made."],
         ["ambiguous"] = ["陣容碼有棋子共用同一代號，無法確認是哪一隻。", "阵容码中有棋子共用代号，无法确定是哪一只。", "The code has an ambiguous champion ID and cannot be verified."],
         ["working"] = ["正在建立賽前方案…", "正在建立赛前方案…", "Preparing the pre-match plan…"],
-        ["catalog"] = ["暫時無法取得已驗證的 S19 19.1 公開棋子資料，請稍後再試。", "暂时无法取得已验证的 S19 19.1 公开棋子数据，请稍后再试。", "Verified Set 19, patch 19.1 data is unavailable. Try again later."],
+        ["catalog"] = ["無法完成本機計算。請再試一次。", "无法完成本机计算。请再试一次。", "Could not finish the local calculation. Try again."],
         ["ready"] = ["賽前方案已準備。先列出更動較少、購買費用較低的方案。", "赛前方案已准备。先列出改动较少、购买费用较低的方案。", "Pre-match plan ready. Fewest changes first, then lowest purchase cost."],
         ["none"] = ["在最多三次更動內，找不到能驗證的方案；不代表這套一定不能解鎖。", "在最多三次更动内，找不到能验证的方案；不代表这套一定不能解锁。", "No verified solution within three edits. This does not prove there is no solution."],
         ["budget"] = ["搜尋達到上限，尚未找到可驗證的方案。", "搜索达到上限，尚未找到可验证的方案。", "Search limit reached before a verified option was found."],
