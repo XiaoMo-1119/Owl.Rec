@@ -4,7 +4,8 @@ import { Ellipsis } from 'lucide-react';
 import { getTftTraitReference } from './tftOfficialTraitReference';
 import { useI18n } from '../i18n';
 import type { TftBoardUnit, TftFinalTrait } from '../types/models';
-import { TftBoardGrid, TftCompactUnit, TftObservedTraitBadge } from './TftBoardVisuals';
+import { TftBoardGrid, TftCompactTraitIcon, TftCompactUnit, TftObservedTraitBadge } from './TftBoardVisuals';
+import { TftTraitInfoBadge } from './TftTraitInfoBadge';
 import { readableTftId, tftBoardUnitName } from './tftBoardAssetPaths';
 import { tftTraitBadgeCount } from './tftReviewPresentation';
 
@@ -19,6 +20,7 @@ type SummaryProps = {
 
 const margin = 8;
 const gap = 6;
+const traitIconSize = 'size-6 shrink-0';
 
 function countFitting(row: HTMLElement | null, available: number) {
   if (!row) return 0;
@@ -36,7 +38,8 @@ function countFitting(row: HTMLElement | null, available: number) {
 
 export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, setNumber, mediaServerBaseUrl }: SummaryProps) {
   const { t, language } = useI18n();
-  const [visible, setVisible] = useState({ traits: 0, units: 0, available: 0 });
+  const [visible, setVisible] = useState({ traits: 0, units: 0 });
+  const [compactTraitId, setCompactTraitId] = useState<string | null>(null);
   const [activeTraitId, setActiveTraitId] = useState<string | null>(null);
   const [peek, setPeek] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -55,8 +58,7 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
   const titleId = id + '-title';
   const screenSummaryId = id + '-text';
   const total = units.length + traits.length;
-  const narrowTrait = traits.length > 0 && visible.traits === 0 && visible.available >= 24;
-  const visibleTraits = narrowTrait ? 1 : visible.traits;
+  const visibleTraits = visible.traits;
   const visibleUnits = visible.units;
   const hidden = Math.max(0, traits.length - visibleTraits) + Math.max(0, units.length - visibleUnits);
   const activeTrait = traits.find(trait => trait.apiName === activeTraitId);
@@ -80,8 +82,9 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
     const measure = () => {
       const available = Math.max(0, Math.floor(element.clientWidth - (button.current?.getBoundingClientRect().width ?? 0)
         - (Number.parseFloat(getComputedStyle(element).columnGap) || 0)));
-      const next = { traits: countFitting(traitMeasure.current, available), units: countFitting(unitMeasure.current, available), available };
-      setVisible(previous => previous.traits === next.traits && previous.units === next.units && previous.available === available ? previous : next);
+      const next = { traits: countFitting(traitMeasure.current, available), units: countFitting(unitMeasure.current, available) };
+      setVisible(previous => previous.traits === next.traits && previous.units === next.units ? previous : next);
+      setCompactTraitId(current => current && !traits.slice(0, next.traits).some(trait => trait.apiName === current) ? null : current);
     };
     const watcher = new ResizeObserver(measure);
     measure();
@@ -153,9 +156,6 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
 
   if (total === 0) return null;
 
-  const traitPills = (items: readonly TftFinalTrait[], measure = false, condensedMaxWidth?: number) => items.map(trait =>
-    <TftObservedTraitBadge key={trait.apiName} trait={trait} compact mediaServerBaseUrl={mediaServerBaseUrl}
-      measure={measure} condensedMaxWidth={condensedMaxWidth} />);
   const unitPills = (items: readonly TftBoardUnit[], measure = false) => items.map((unit, index) =>
     <TftCompactUnit key={`${unit.championId}:${index}`} unit={unit} setNumber={setNumber} mediaServerBaseUrl={mediaServerBaseUrl}
       measure={measure} />);
@@ -176,16 +176,24 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
       data-testid="tft-library-summary">
       {/* Measure natural chip widths, not a fixed count per breakpoint. */}
       <div aria-hidden="true" className="pointer-events-none invisible absolute h-0 w-0 overflow-hidden">
-        <div ref={traitMeasure} className="flex w-max gap-1">{traitPills(traits, true)}</div>
+        <div ref={traitMeasure} className="flex w-max gap-1">
+          {traits.map(trait => <span key={trait.apiName} className={traitIconSize} />)}
+        </div>
         <div ref={unitMeasure} className="flex w-max gap-1">{unitPills(units, true)}</div>
       </div>
       {/* The same two rails for every populated card: a missing trait or board
           must not move the other rail to the middle of the card. */}
-      <div aria-hidden="true" className="grid min-w-0 grid-rows-[1.5rem_1.5rem] gap-1 overflow-hidden">
+      <div className="grid min-w-0 grid-rows-[1.5rem_1.5rem] gap-1 overflow-hidden">
         {visibleTraits > 0 && <div data-testid="tft-visible-traits" className="row-start-1 flex min-w-0 items-center gap-1">
-          {traitPills(traits.slice(0, visibleTraits), false, narrowTrait ? visible.available : undefined)}
+          {traits.slice(0, visibleTraits).map(trait => <TftTraitInfoBadge key={trait.apiName} trait={trait}
+            recordedSet={traitSetNumber} intent="inspect" open={compactTraitId === trait.apiName}
+            onOpen={() => { setPeek(false); setCompactTraitId(trait.apiName); }}
+            onClose={() => setCompactTraitId(active => active === trait.apiName ? null : active)}
+            className={`grid cursor-help rounded hover:brightness-125 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-[#82DBF7] ${traitIconSize}`}>
+            <TftCompactTraitIcon trait={trait} mediaServerBaseUrl={mediaServerBaseUrl} />
+          </TftTraitInfoBadge>)}
         </div>}
-        {visibleUnits > 0 && <div data-testid="tft-visible-units" className="row-start-2 flex min-w-0 items-center gap-1">
+        {visibleUnits > 0 && <div aria-hidden="true" data-testid="tft-visible-units" className="row-start-2 flex min-w-0 items-center gap-1">
           {unitPills(units.slice(0, visibleUnits))}
         </div>}
       </div>
@@ -198,14 +206,16 @@ export function TftLibrarySummary({ units, traits, traitSetNumber, boardClipId, 
         aria-describedby={screenSummaryId}
         onPointerEnter={event => {
           if (event.pointerType === 'touch') return;
+          setCompactTraitId(null);
           anchorHover.current = true;
           peekNow();
         }}
         onPointerLeave={() => { anchorHover.current = false; closeSoon(); }}
-        onFocus={() => { anchorFocus.current = true; peekNow(); }}
+        onFocus={() => { setCompactTraitId(null); anchorFocus.current = true; peekNow(); }}
         onBlur={() => { anchorFocus.current = false; closeSoon(); }}
         onClick={event => {
           event.stopPropagation();
+          setCompactTraitId(null);
           if (pinned) { hide(); return; }
           // Keyboard activation can move directly into the details for native
           // scrolling. A hover or pointer activation does not steal focus.

@@ -9,6 +9,7 @@ namespace OwlRec.Core.Games;
 internal sealed partial class TftAugmentCatalog
 {
     private const string ModuleManifestName = "plugin-manifest.json";
+    internal const string PendingHostRefreshMarker = ".pending-host-refresh";
     private int _completedInstallGeneration;
     internal const int MaxModuleSize = 16 * 1024 * 1024;
     internal const int MaxModuleManifestSize = 64 * 1024;
@@ -108,6 +109,29 @@ internal sealed partial class TftAugmentCatalog
             MatchesInstalledDistribution(installed);
     }
 
+    // Pending is staged atomically with the version-pinned pair. An app restart
+    // must not bind a package that finished downloading just as a match began.
+    private string? SelectedPendingHostRefreshPath()
+    {
+        if (!ShouldRefreshInstalledModule || !CanReadUserCache() || DistributionCachePath is not { } directory || IsLinked(directory)) return null;
+        var marker = Path.Combine(directory, PendingHostRefreshMarker);
+        if (!File.Exists(marker) && !Directory.Exists(marker) && !IsLinked(marker)) return null;
+        var (dll, _) = GetActivePluginPaths();
+        return string.Equals(dll, Path.Combine(directory, DefaultPluginFileName), StringComparison.OrdinalIgnoreCase) ? marker : null;
+    }
+
+    internal bool HasPendingHostRefresh => SelectedPendingHostRefreshPath() is not null;
+
+    internal void MarkHostRefreshActivated()
+    {
+        try
+        {
+            if (SelectedPendingHostRefreshPath() is { } marker && !IsLinked(marker)) File.Delete(marker);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     // Called off the recording path. Return true for a verified ready module,
     // including one installed manually while this check was downloading.
     internal async Task<bool> RefreshInstalledModuleAsync(CancellationToken ct)
@@ -144,6 +168,7 @@ internal sealed partial class TftAugmentCatalog
                 {
                     await File.WriteAllBytesAsync(Path.Combine(stage, DefaultPluginFileName), package.Dll, attempt.Token);
                     await File.WriteAllBytesAsync(Path.Combine(stage, ModuleManifestName), package.Manifest, attempt.Token);
+                    await File.WriteAllBytesAsync(Path.Combine(stage, PendingHostRefreshMarker), [], attempt.Token);
                     attempt.Token.ThrowIfCancellationRequested();
                     if (!ShouldRefreshInstalledModule || !CanReadUserCache()) return false;
                     TryRemoveModuleDirectory(destination); // Only this version's invalid pair, never the older install.
@@ -269,6 +294,7 @@ internal sealed partial class TftAugmentCatalog
             if (!Directory.Exists(directory) || IsLinked(directory)) return;
             File.Delete(Path.Combine(directory, DefaultPluginFileName));
             File.Delete(Path.Combine(directory, ModuleManifestName));
+            File.Delete(Path.Combine(directory, PendingHostRefreshMarker));
             if (!Directory.EnumerateFileSystemEntries(directory).Any()) Directory.Delete(directory);
         }
         catch (IOException) { }

@@ -18,6 +18,8 @@ public sealed class TftPluginHostUpdateTests
     private const string Target = "2.10.2";
     private const string Feed = "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/updates/plugins/tft-augments-v2/";
     private const string ArchivedFeed = Feed + "hosts/" + Target + "/";
+    private const string UserReportedTarget = "2.10.14";
+    private const string UserReportedPrevious = "2.10.13";
     private static readonly byte[] PluginBytes = File.ReadAllBytes(typeof(OwlRec.Plugin.TftAugments.TftAugmentPluginEntry).Assembly.Location);
     private static readonly string PinnedSha = Convert.ToHexString(SHA256.HashData(PluginBytes));
 
@@ -143,6 +145,106 @@ public sealed class TftPluginHostUpdateTests
         Assert.Contains($"\"{Old}\"", File.ReadAllText(area.Paths.TftAugmentPluginManifestPath));
         Assert.Equal(PluginBytes, File.ReadAllBytes(area.CachedModule));
         Assert.Equal(new[] { ArchivedFeed + "manifest.json", Feed + "manifest.json", Feed + Path.GetFileName(area.CachedModule) }, feed.Requests);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HostUpgradeWhileTftRunsAutomaticallyRepairsAfterSameProcessReturnsToLobby(bool detectorAssigned)
+    {
+        using var area = new TestArea(UserReportedTarget);
+        area.WritePreviousInstall(version: UserReportedPrevious);
+        new SettingsStore(area.Paths).Save(new AppSettings
+        {
+            AutoDetectFullscreenGames = false, GameProfiles = [], OutputDirectory = area.Paths.DataRoot,
+            TftAugmentReviewEnabled = false,
+        });
+        using var feed = new ModuleFeed(version: "2.10.15", archive: true, archiveVersion: UserReportedTarget);
+        using var http = new HttpClient(feed);
+        var catalog = area.Catalog(http);
+        var at = DateTimeOffset.Parse("2026-12-09T13:27:31Z");
+        var log = Path.Combine(area.Paths.DataRoot, "upgrade-match-TFT.log");
+        const string state = "TFT: [Standalone] TFTLobbySubsystem_123: Entering LobbyState[ETFTLobbyState::";
+        File.WriteAllText(log, TftStandaloneLobbyEvidenceTests.Stamp(at.AddSeconds(7), state + "Matchmaking]"));
+        bool Allowed(ActiveGameProcess? game) => TftStandaloneLobbyEvidence.IsRefreshIdleForObservedProcesses(game?.ProcessId,
+            [1234], false, _ => TftStandaloneLobbyEvidence.HasLobbyBoundary(log, at, at.AddMinutes(9)));
+        await using var host = area.CreateHost(catalog, Allowed);
+        if (detectorAssigned)
+            Field("_currentGame").SetValue(host, new ActiveGameProcess(new GameProfile { GameId = "tft", RecordingMode = RecordingMode.Disabled },
+                1234, TftStandaloneLobbyEvidence.ProcessName, IntPtr.Zero));
+        var waiting = WatchForHostStatus(host, "waitingForIdle");
+        var ready = WatchForHostStatus(host, "hostCompatible");
+        await host.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Null((await waiting.WaitAsync(TimeSpan.FromSeconds(6))).InstalledVersion);
+        Assert.False(host.TftPluginFeaturesAvailable);
+        Assert.Empty(feed.Requests);
+        File.AppendAllText(log, TftStandaloneLobbyEvidenceTests.Stamp(at.AddSeconds(47), TftStandaloneLobbyEvidence.EnteredMatch));
+        Assert.Equal("waitingForIdle", (await host.CheckTftReviewToolUpdateAsync()).State);
+        File.AppendAllText(log, TftStandaloneLobbyEvidenceTests.Stamp(at.AddMinutes(3), state + "EndOfGameSummary]"));
+        Assert.Equal("waitingForIdle", (await host.CheckTftReviewToolUpdateAsync()).State);
+        Assert.Empty(feed.Requests);
+        File.AppendAllText(log, TftStandaloneLobbyEvidenceTests.Stamp(at.AddMinutes(4), state + "SocialMode]"));
+
+        // Use the real startup/background loop. Neither a Settings Check nor reinstallation is allowed here.
+        Assert.Equal(new TftReviewToolUpdateStatus("hostCompatible", UserReportedTarget, null), await ready.WaitAsync(TimeSpan.FromSeconds(8)));
+        Assert.True(host.TftPluginFeaturesAvailable);
+        Assert.False(host.CurrentSettings.TftAugmentReviewEnabled);
+        Assert.False(catalog.HasPendingHostRefresh);
+        Assert.Equal(PluginBytes, File.ReadAllBytes(area.CachedModule));
+        Assert.Contains($"\"{UserReportedPrevious}\"", File.ReadAllText(area.Paths.TftAugmentPluginManifestPath));
+        var exactEndpoint = Feed + "hosts/" + UserReportedTarget + "/";
+        Assert.Equal(new[] { exactEndpoint + "manifest.json", exactEndpoint + Path.GetFileName(area.CachedModule) }, feed.Requests);
+    }
+
+    [Fact]
+    public async Task VerifiedButPendingRepairWaitsAcrossRestartThenAcceptedCacheStartsNormally()
+    {
+        using var area = new TestArea(UserReportedTarget);
+        area.WritePreviousInstall(version: UserReportedPrevious);
+        new SettingsStore(area.Paths).Save(new AppSettings
+        {
+            AutoDetectFullscreenGames = false, GameProfiles = [], OutputDirectory = area.Paths.DataRoot,
+        });
+        using var feed = new ModuleFeed(archive: true, archiveVersion: UserReportedTarget);
+        using var http = new HttpClient(feed);
+        // Reproduce an exact downloaded cache after match entry won the activation race.
+        var previous = area.Catalog(http);
+        Assert.True(await previous.RefreshInstalledModuleAsync(default));
+        Assert.True(previous.HasPendingHostRefresh);
+        var requestCount = feed.Requests.Count;
+        var idle = 0;
+        var restarted = area.Catalog(http);
+        await using (var host = area.CreateHost(restarted, _ => Volatile.Read(ref idle) == 1))
+        {
+            var waiting = WatchForHostStatus(host, "waitingForIdle");
+            var ready = WatchForHostStatus(host, "hostCompatible");
+            await host.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Null((await waiting.WaitAsync(TimeSpan.FromSeconds(6))).InstalledVersion);
+            Assert.False(host.TftPluginFeaturesAvailable);
+            Assert.Null(host.GetInstalledTftPluginAssembly());
+            Assert.True(restarted.HasPendingHostRefresh);
+            Assert.Equal(requestCount, feed.Requests.Count);
+            Volatile.Write(ref idle, 1);
+            Assert.Equal(UserReportedTarget, (await ready.WaitAsync(TimeSpan.FromSeconds(8))).InstalledVersion);
+            Assert.True(host.TftPluginFeaturesAvailable);
+            Assert.False(restarted.HasPendingHostRefresh);
+        }
+        // Once this exact version has activated normally, retain the pre-existing same-host startup behavior.
+        await using var sameHost = area.CreateHost(area.Catalog(http), _ => false);
+        await sameHost.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(sameHost.TftPluginFeaturesAvailable);
+        Assert.Equal(UserReportedTarget, sameHost.GetTftReviewToolUpdateStatus().InstalledVersion);
+        Assert.Equal(requestCount, feed.Requests.Count);
+    }
+
+    private static Task<TftReviewToolUpdateStatus> WatchForHostStatus(OwlRecOrchestrator host, string expected)
+    {
+        var observed = new TaskCompletionSource<TftReviewToolUpdateStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.TftReviewToolUpdateStatusChanged += status =>
+        {
+            if (status.State == expected) observed.TrySetResult(status);
+        };
+        return observed.Task;
     }
 
     [Theory]
@@ -459,7 +561,7 @@ public sealed class TftPluginHostUpdateTests
 
     private sealed class ModuleFeed(
         string version = Target, string? failure = null,
-        Func<string, CancellationToken, Task<HttpResponseMessage?>>? intercept = null, bool archive = false) : HttpMessageHandler
+        Func<string, CancellationToken, Task<HttpResponseMessage?>>? intercept = null, bool archive = false, string archiveVersion = Target) : HttpMessageHandler
     {
         private readonly System.Collections.Concurrent.ConcurrentQueue<string> _requests = new();
         internal IReadOnlyList<string> Requests => _requests.ToArray();
@@ -469,14 +571,15 @@ public sealed class TftPluginHostUpdateTests
             var uri = request.RequestUri!.AbsoluteUri;
             _requests.Enqueue(uri);
             if (intercept is not null && await intercept(uri, cancellationToken) is { } overridden) return overridden;
-            var archived = uri.StartsWith(ArchivedFeed, StringComparison.Ordinal);
+            var archivedFeed = Feed + "hosts/" + archiveVersion + "/";
+            var archived = uri.StartsWith(archivedFeed, StringComparison.Ordinal);
             if (archived && !archive) return new HttpResponseMessage(HttpStatusCode.NotFound);
-            var feedBase = archived ? ArchivedFeed : Feed;
+            var feedBase = archived ? archivedFeed : Feed;
             if (failure == "cdn-unavailable") return new HttpResponseMessage(HttpStatusCode.NotFound);
             if (uri == feedBase + "manifest.json")
             {
                 var name = "OwlRec.Plugin.TftAugments.dll";
-                var manifest = new TftPluginManifest(archived ? Target : version, name,
+                var manifest = new TftPluginManifest(archived ? archiveVersion : version, name,
                     failure == "wrong-size" ? PluginBytes.LongLength - 1 : PluginBytes.LongLength,
                     failure == "wrong-digest" ? new string('0', 64) : Convert.ToHexString(SHA256.HashData(PluginBytes)),
                     "https://example.invalid/not-used.dll");
@@ -490,17 +593,17 @@ public sealed class TftPluginHostUpdateTests
         }
     }
 
-    private sealed class TestArea : IDisposable
+    private sealed class TestArea(string targetVersion = Target) : IDisposable
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), $"owl-tft-host-update-{Guid.NewGuid():N}");
         public AppPaths Paths => new(Path.Combine(_root, "appdata"), Path.Combine(_root, "no-ffmpeg"), Path.Combine(_root, "Plugins", "tft-augments"));
-        public string CachedModule => Path.Combine(Paths.TftCacheDir, "plugin", Target, "OwlRec.Plugin.TftAugments.dll");
+        public string CachedModule => Path.Combine(Paths.TftCacheDir, "plugin", targetVersion, "OwlRec.Plugin.TftAugments.dll");
 
         public OwlRecOrchestrator CreateHost(TftAugmentCatalog catalog, Func<ActiveGameProcess?, bool>? processIdle = null) =>
             new(Paths, catalog, tftHostRefreshProcessIdle: processIdle ?? (game => game is null));
 
         public TftAugmentCatalog Catalog(HttpClient http, bool allowUserCache = true, string? pin = null) => new(Paths.TftAugmentCatalogPath,
-            Paths.LegacyTftAugmentCatalogPath, Paths.TftCacheDir, http, Target, allowUserCache, pin ?? PinnedSha);
+            Paths.LegacyTftAugmentCatalogPath, Paths.TftCacheDir, http, targetVersion, allowUserCache, pin ?? PinnedSha);
 
         public void WritePreviousInstall(bool complete = true, string version = Old)
         {
