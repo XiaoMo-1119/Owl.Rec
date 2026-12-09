@@ -55,6 +55,23 @@ public sealed class TftStandaloneLobbyEvidenceTests
     }
 
     [Fact]
+    public void UndetectedStandaloneLobbyMustBeUniqueAndVerifyThatExactProcess()
+    {
+        var probes = 0;
+        bool Verify(int id) { probes++; return id == 1234; }
+        Assert.True(TftStandaloneLobbyEvidence.IsRefreshIdleForObservedProcesses(null, [], false, Verify));
+        Assert.False(TftStandaloneLobbyEvidence.IsRefreshIdleForObservedProcesses(1234, [], false, Verify));
+        Assert.False(TftStandaloneLobbyEvidence.IsRefreshIdleForObservedProcesses(null, [1234, 5678], false, Verify));
+        Assert.False(TftStandaloneLobbyEvidence.IsRefreshIdleForObservedProcesses(null, [1234], true, Verify));
+        Assert.False(TftStandaloneLobbyEvidence.IsRefreshIdleForObservedProcesses(5678, [1234], false, Verify));
+        Assert.Equal(0, probes);
+        Assert.True(TftStandaloneLobbyEvidence.IsRefreshIdleForObservedProcesses(null, [1234], false, Verify));
+        Assert.True(TftStandaloneLobbyEvidence.IsRefreshIdleForObservedProcesses(1234, [1234], false, Verify));
+        Assert.False(TftStandaloneLobbyEvidence.IsRefreshIdleForObservedProcesses(null, [5678], false, Verify));
+        Assert.Equal(3, probes);
+    }
+
+    [Fact]
     public void ModernPreGameAndEndScreensAreNotSocialLobby()
     {
         using var log = new Area();

@@ -23,33 +23,45 @@ internal static class TftStandaloneLobbyEvidence
         {
             // At app startup the detector may not yet have published an already
             // running client. Do not assume idle while that classification is pending.
-            var processes = Process.GetProcessesByName(ProcessName);
+            var standalone = Process.GetProcessesByName(ProcessName);
             try
             {
-                if (game is null)
+                var classic = Process.GetProcessesByName("League of Legends");
+                try
                 {
-                    if (processes.Length != 0) return false;
-                    // A legacy Riot TFT or LoL game may also exist before the
-                    // detector has assigned its profile. Do not count launchers.
-                    var classicProcesses = Process.GetProcessesByName("League of Legends");
-                    try { return classicProcesses.Length == 0; }
-                    finally { foreach (var candidate in classicProcesses) candidate.Dispose(); }
+                    return IsRefreshIdleForObservedProcesses(game?.ProcessId, standalone.Select(p => p.Id).ToArray(),
+                        classic.Length != 0, candidate => HasVerifiedLobby(standalone.Single(p => p.Id == candidate)));
                 }
-                // Multiple instances can write the shared log; the source would be ambiguous.
-                if (processes.Length != 1 || processes[0].Id != game.ProcessId || processes[0].HasExited) return false;
-
-                var processStart = new DateTimeOffset(processes[0].StartTime.ToUniversalTime());
-                var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                if (local.Length == 0) return false;
-                var log = Path.Combine(local, "TFT", "Saved", "Logs", "TFT.log");
-                return HasLobbyBoundary(log, processStart, DateTimeOffset.UtcNow);
+                finally { foreach (var candidate in classic) candidate.Dispose(); }
             }
-            finally { foreach (var candidate in processes) candidate.Dispose(); }
+            finally { foreach (var candidate in standalone) candidate.Dispose(); }
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             return false;
         }
+    }
+
+    // A recorder may be restarted after a host upgrade, or never assign a recording
+    // profile. Use the same authoritative lobby proof without requiring detection/opt-in;
+    // zero or conflicting observed matches can never attest to a selected live game.
+    internal static bool IsRefreshIdleForObservedProcesses(int? assignedProcessId, IReadOnlyList<int> standaloneProcessIds,
+        bool classicGameOpen, Func<int, bool> hasVerifiedLobby)
+    {
+        if (classicGameOpen || standaloneProcessIds.Count > 1) return false;
+        if (standaloneProcessIds.Count == 0) return assignedProcessId is null;
+        var candidate = standaloneProcessIds[0];
+        return (assignedProcessId is null || assignedProcessId == candidate) && hasVerifiedLobby(candidate);
+    }
+
+    private static bool HasVerifiedLobby(Process process)
+    {
+        if (process.HasExited) return false;
+        var processStart = new DateTimeOffset(process.StartTime.ToUniversalTime());
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (local.Length == 0) return false;
+        var log = Path.Combine(local, "TFT", "Saved", "Logs", "TFT.log");
+        return HasLobbyBoundary(log, processStart, DateTimeOffset.UtcNow) && !process.HasExited;
     }
 
     internal static bool HasLobbyBoundary(string path, DateTimeOffset processStart, DateTimeOffset now)
