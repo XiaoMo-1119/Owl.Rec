@@ -8,6 +8,8 @@
 
 **[下載 Windows 安裝程式 · v1.0.1 (x64)](https://github.com/XiaoMo-1119/Owl.Rec/releases/download/v1.0.1/Owl.Rec-v1.0.1-Setup.exe)** · [版本說明](https://github.com/XiaoMo-1119/Owl.Rec/releases/tag/v1.0.1)
 
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/xiaomo1119)
+
 **繁體中文** · [简体中文](readme/README.zh-CN.md) · [English](readme/README.en.md)
 
 </div>
