@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mapTftReplayEvents } from '../src/utils/matchTimeline.ts';
+import { hasNearbyRecordedAugmentOffer, mapTftReplayEvents } from '../src/utils/matchTimeline.ts';
+import { buildTftAugmentReplayEvents } from '../src/components/tftAugmentReplayEvents.ts';
 
 const slice = (gameStart, gameEnd, videoStart, videoEnd, playbackStart) => ({
   gameStart, gameEnd, videoStart, videoEnd, playbackStart, playbackEnd: playbackStart + videoEnd - videoStart,
@@ -30,4 +31,29 @@ test('TFT markers never jump to an unrelated recording when evidence lies in a g
   ]), []);
   const [adjacentStart] = mapTftReplayEvents([recorded[0], slice(65, 70, 7, 12, 5)], [event('shared-game-tick', 5, 65)]);
   assert.deepEqual([adjacentStart.event.offsetSeconds, adjacentStart.sourceOffset], [5, 7]);
+});
+
+test('saved review supplies the observed offer and picked frame independently, never a round anchor', () => {
+  const recorded = [slice(60, 65, 0, 5, 0), slice(145, 155, 7, 17, 5)];
+  const validates = n => recorded.some(s=>n>=s.videoStart && n<s.videoEnd);
+  const choice = (name,offsetSeconds) => ({name,offsetSeconds});
+  const round = (stage,offsetSeconds,selected,initial,replacements=[]) => ({
+    stage,offsetSeconds,selected,slots:[{slot:1,initial,replacements}],
+  });
+  const events = buildTftAugmentReplayEvents([
+    round('3-2', 8, choice('Golden Fixture',12.6), choice('Same side',10.1), [choice('Later reroll',11)]),
+    round('4-2', 7, choice('Unrecorded',6), choice('Corrupt',NaN), [choice('Valid later',15.8)]),
+    round('4-2', 16, null, null), round('9-8',7,choice('Invalid stage',8),null),
+    round('2-1', 0, {name:'Missing physical time'}, choice('  ',1)),
+  ], validates);
+  assert.deepEqual(events.map(x=>[x.id,x.offsetSeconds,x.augment.name]), [
+    ['tft-review-augment:3-2:selected',12.6,'Golden Fixture'], ['tft-review-augment:3-2:offered',10.1,undefined],
+    ['tft-review-augment:4-2:offered',15.8,undefined],
+  ]);
+  assert.ok(events.every(row=>!('timestampUtc' in row) && !('gameTimeSeconds' in row)));
+  const legacy = {...event('legacy',9),label:'增幅裝置 (Stage 3-2)'};
+  assert.equal(hasNearbyRecordedAugmentOffer(legacy,9,events),true);
+  assert.equal(hasNearbyRecordedAugmentOffer(legacy,13.2,events),false);
+  assert.equal(hasNearbyRecordedAugmentOffer({...legacy,label:'Stage 3-2'},9,events),false);
+  assert.equal(hasNearbyRecordedAugmentOffer(legacy,12.6,events.filter(x=>x.augment.kind==='selected')),false);
 });

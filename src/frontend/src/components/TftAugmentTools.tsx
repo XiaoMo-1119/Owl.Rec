@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -45,6 +45,7 @@ import { TftBoardGrid } from './TftBoardVisuals';
 import { TftShopLuckPanel } from './TftShopLuckPanel';
 import { TftShopEvidenceSummary, isVerifiedTftUpgrade } from './TftShopEvidenceSummary';
 import { cachedTftTraitIcon } from './tftBoardAssetPaths';
+import { buildTftAugmentReplayEvents, type ReplayMarker } from './tftAugmentReplayEvents';
 
 function normalizeCapturedTftKey(event: KeyboardEvent): string | null {
   const code = event.code;
@@ -1291,13 +1292,15 @@ function TftShopReviewView({
   );
 }
 
-export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canSeek, finalBoard, spacious = false }: {
+export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canSeek, finalBoard, recordedTimelineOffset, onTimelineMarkers, spacious = false }: {
   spacious?: boolean;
   clipId: string;
   mediaServerBaseUrl: string;
   onSeek: (seconds: number) => void;
   canSeek: boolean;
   finalBoard?: TftFinalBoard | null;
+  recordedTimelineOffset?: (offset: number) => boolean;
+  onTimelineMarkers?: (clipId: string, markers: ReplayMarker[] | null) => void;
 }) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<'augments' | 'shop'>('augments');
@@ -1309,6 +1312,12 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
     reanalyzing,
     confirmReanalyze,
   } = useTftAugmentReviewData(clipId);
+
+  const readyRounds = review?.state === 'Ready' ? review.rounds : null;
+  const timelineMarkers = useMemo(() => readyRounds && recordedTimelineOffset
+    ? buildTftAugmentReplayEvents(readyRounds, recordedTimelineOffset) : null, [readyRounds, recordedTimelineOffset]);
+  useEffect(() => { onTimelineMarkers?.(clipId, timelineMarkers); }, [clipId, onTimelineMarkers, timelineMarkers]);
+  useEffect(() => () => { onTimelineMarkers?.(clipId, null); }, [clipId, onTimelineMarkers]);
 
   const board = finalBoard?.units?.length ? <section className="review-section-surface space-y-2 rounded-lg border border-white/[0.09] bg-white/[0.025] p-3 sm:p-4" data-testid="tft-review-final-board">
     <div className="flex flex-wrap items-baseline justify-between gap-1">

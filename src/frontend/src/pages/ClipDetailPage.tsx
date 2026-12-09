@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import './tftReviewPlayback.css';
 import {
@@ -33,7 +33,8 @@ import { getCharacterDisplayName } from '../utils/characterPortraits';
 import { ClipPortrait } from '../components/ClipPortrait';
 import { formatEventLabel, selectionNames, withoutDuplicateTftStages } from '../utils/eventLabels';
 import { useGameSessionPlayback } from '../utils/useGameSessionPlayback';
-import { buildHighlightReel, selectionRanges, buildMatchTimeline, gameTimeAt, mapTftReplayEvents, matchEventTime, segmentAt, videoTimeAt, type MatchSegment } from '../utils/matchTimeline';
+import { buildHighlightReel, selectionRanges, buildMatchTimeline, gameTimeAt, hasNearbyRecordedAugmentOffer, mapTftReplayEvents, matchEventTime, segmentAt, videoTimeAt, type MatchSegment } from '../utils/matchTimeline';
+import type { ReplayMarker } from '../components/tftAugmentReplayEvents';
 
 const TftAugmentReviewPanel = lazy(() => import('../components/TftAugmentTools').then(m => ({ default: m.TftAugmentReviewPanel })));
 
@@ -93,6 +94,10 @@ export function ClipDetailPage({
   const [trimEnd, setTrimEnd] = useState(Math.max(0.1, clip.durationSeconds));
   const [showVideoTimeline, setShowVideoTimeline] = useState(false);
   const [selectedSegmentId, setSelectedSegmentId] = useState<string>();
+  const [timelineReview, setTimelineReview] = useState<{ clipId: string; markers: ReplayMarker[] } | null>(null);
+  const reportTimelineMarkers = useCallback((clipId: string, markers: ReplayMarker[] | null) => {
+    setTimelineReview(current => markers ? { clipId, markers } : current?.clipId === clipId ? null : current);
+  }, []);
   const playbackSliceRef = useRef(0);
 
   const [editingTitle, setEditingTitle] = useState(false);
@@ -194,17 +199,25 @@ export function ClipDetailPage({
   const visibleMatchTimeline = session?.timeline ?? singleMatchTimeline;
   const matchSegment = singleMatchTimeline?.segments.find(({ id }) => id === selectedSegmentId) ?? singleMatchTimeline?.segments[0];
   const activeSegment = matchSegment ?? reel?.playback;
+  const timelineMarkers = timelineReview?.clipId === clip.id ? timelineReview.markers : null;
+  const replaySlices = reel?.playback.slices;
+  const recordedTimelineOffset = useCallback((offset: number) => offset >= 0 && offset < duration &&
+    (!replaySlices || replaySlices.some(part => offset >= part.videoStart && offset < part.videoEnd)), [duration, replaySlices]);
   const tftReplayEvents = useMemo(() => {
-    if (!tftReviewLayout || trimEnabled || !reel) return undefined;
-    const mapped = mapTftReplayEvents(reel.playback.slices, clip.events);
+    if (!tftReviewLayout || trimEnabled) return undefined;
+    const reviewed = timelineMarkers?.filter(event => recordedTimelineOffset(event.offsetSeconds)) ?? [];
+    const map = (events: ReplayMarker[]) => replaySlices ? mapTftReplayEvents(replaySlices, events) :
+      events.filter(event => recordedTimelineOffset(event.offsetSeconds)).map(event => ({ event, sourceOffset: event.offsetSeconds }));
+    const recorded = map(clip.events).filter(({ event, sourceOffset }) => !hasNearbyRecordedAugmentOffer(event, sourceOffset, reviewed));
+    const mapped = [...recorded, ...map(reviewed)];
     return {
       events: mapped.map(({ event }) => event),
       sourceOffsets: new Map(mapped.map(({ event, sourceOffset }) => [event.id, sourceOffset])),
     };
-  }, [tftReviewLayout, trimEnabled, reel, clip.events]);
+  }, [tftReviewLayout, trimEnabled, replaySlices, clip.events, timelineMarkers, recordedTimelineOffset]);
   const sourceTimelineEvents = session?.events ?? (visibleMatchTimeline ? clip.events : reel?.events ?? clip.events);
   const timelineEvents = useMemo(() => clip.gameId === 'tft'
-    ? withoutDuplicateTftStages(tftReplayEvents?.events ?? sourceTimelineEvents)
+    ? withoutDuplicateTftStages<ReplayMarker>(tftReplayEvents?.events ?? sourceTimelineEvents)
     : sourceTimelineEvents, [clip.gameId, sourceTimelineEvents, tftReplayEvents]);
   const activeSlice = activeSegment?.slices[playbackSliceRef.current] ?? activeSegment?.slices[0];
   const playerDuration = session?.playerDuration ?? activeSegment?.duration ?? duration;
@@ -881,6 +894,8 @@ export function ClipDetailPage({
                 mediaServerBaseUrl={mediaServerBaseUrl}
                 canSeek={!clip.fileMissing}
                 onSeek={seekToVideoOffset}
+                recordedTimelineOffset={recordedTimelineOffset}
+                onTimelineMarkers={reportTimelineMarkers}
                 finalBoard={clip.metadata?.tftFinalBoard}
                 spacious
               />

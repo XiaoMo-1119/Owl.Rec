@@ -3,9 +3,10 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Scissors } from 'lucide-react';
 import { formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
-import type { HighlightChapter, TimelineEvent } from '../types/models';
+import type { HighlightChapter } from '../types/models';
 import { formatEventLabel } from '../utils/eventLabels';
 import { matchEventTime, segmentAt, type MatchSegment, type MatchTimeline } from '../utils/matchTimeline';
+import type { ReplayMarker } from './tftAugmentReplayEvents';
 import { EventIcon, getEventVisual, leagueMultikillCount } from './EventIcon';
 
 interface EventTimelineProps {
@@ -19,7 +20,7 @@ interface EventTimelineProps {
   trimStart: number;
   trimEnd: number;
   trimEnabled: boolean;
-  events: TimelineEvent[];
+  events: ReplayMarker[];
   chapters?: HighlightChapter[];
   matchTimeline?: MatchTimeline;
   hasMatchTimeline?: boolean;
@@ -31,7 +32,7 @@ interface EventTimelineProps {
   onSelectChapter: (chapter: HighlightChapter) => void;
   onSelectSegment: (segment: MatchSegment, gameTime: number, play: boolean) => void;
   onSeek: (videoTime: number) => void;
-  onSelectCompactEvent?: (event: TimelineEvent) => void;
+  onSelectCompactEvent?: (event: ReplayMarker) => void;
   onTrimChange: (startVideoSec: number, endVideoSec: number) => void;
   onToggleTrim?: () => void;
   onSaveTrim?: () => void;
@@ -79,7 +80,7 @@ export function EventTimeline({
   const { t, language } = useI18n();
   const trackRef = useRef<HTMLDivElement>(null);
   const [trackWidth, setTrackWidth] = useState(0);
-  const [hoveredEvent, setHoveredEvent] = useState<TimelineEvent | null>(null);
+  const [hoveredEvent, setHoveredEvent] = useState<ReplayMarker | null>(null);
   const [instantTooltip, setInstantTooltip] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -111,7 +112,7 @@ export function EventTimeline({
   const timelineTotal = matchTimeline?.duration ?? Math.max(0.1, duration);
   const hasMultikillLane = gameId === 'lol' && events.some(event => event.eventType === 'Multikill');
   const toPercent = (seconds: number) => Math.min(100, Math.max(0, (seconds / timelineTotal) * 100));
-  const eventPosition = useCallback((event: TimelineEvent) =>
+  const eventPosition = useCallback((event: ReplayMarker) =>
     matchTimeline ? matchEventTime(matchTimeline, event) : event.offsetSeconds, [matchTimeline]);
   const markers = useMemo(() => {
     const positioned = events.flatMap(event => {
@@ -136,14 +137,15 @@ export function EventTimeline({
     ? markers.filter(({ time }) => Number.isFinite(time) && time >= 0 && time <= timelineTotal)
       .sort((a, b) => a.time - b.time)
     : [], [compact, trimEnabled, markers, timelineTotal]);
-  // A group lands on a real event (prefer the first round start, otherwise
-  // the earliest event). Place its picker to the side with room, and combine
+  // A group lands on a real event (first round start, confirmed augment pick,
+  // then the earliest other event). Place its picker to the side with room, and combine
   // groups again when that choice would otherwise overlap another hit target.
   const compactMarkerGroups = useMemo(() => {
     type Marker = typeof markers[number];
     type Group = { items: Marker[]; primary: Marker; left: number; right: number; pickerLeft: boolean };
     if (trackWidth <= 0) return [];
-    const stage = (event: TimelineEvent) => getEventVisual(event.eventType, event.label, gameId).kind === 'stage';
+    const priority = (event: ReplayMarker) => getEventVisual(event.eventType, event.label, gameId).kind === 'stage'
+      ? 2 : event.augment?.kind === 'selected' ? 1 : 0;
     const groups: Group[] = [];
     const layout = (items: Marker[], primary: Marker): Group => {
       const x = primary.time / timelineTotal * trackWidth;
@@ -155,7 +157,7 @@ export function EventTimeline({
       let group = layout([marker], marker);
       while (groups.length && group.left < groups[groups.length - 1].right + 2) {
         const previous = groups.pop()!;
-        const primary = stage(previous.primary.event) || !stage(group.primary.event) ? previous.primary : group.primary;
+        const primary = priority(previous.primary.event) >= priority(group.primary.event) ? previous.primary : group.primary;
         previous.items.push(...group.items);
         group = layout(previous.items, primary);
       }
@@ -335,7 +337,7 @@ export function EventTimeline({
     window.addEventListener('blur', cleanup);
   };
 
-  const handleMarkerEnter = (ev: TimelineEvent) => {
+  const handleMarkerEnter = (ev: ReplayMarker) => {
     if (closeTimerRef.current) {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
@@ -386,6 +388,10 @@ export function EventTimeline({
     const control = 'inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-[#CBD3E2] hover:bg-white/[0.08] hover:text-white focus-visible:outline focus-visible:outline-[#82DBF7] cursor-pointer';
     const groupTimes = (start: number, end: number) => formatDuration(start) === formatDuration(end)
       ? formatDuration(start) : `${formatDuration(start)}–${formatDuration(end)}`;
+    const eventTitle = (event: ReplayMarker) => event.augment?.kind === 'selected'
+      ? t('clip.eventAugmentPicked', { stage: event.augment.stage, name: event.augment.name ?? '' })
+      : event.augment?.kind === 'offered' ? t('clip.eventAugmentOffered', { stage: event.augment.stage })
+      : formatEventLabel(event.label, language, gameId);
     const eventTimeLabel = ({ event, time }: typeof markers[number]) => {
       const videoClock = `${t('clip.eventVideoTime')} ${formatDuration(time)}`;
       return event.gameTimeSeconds != null && Number.isFinite(event.gameTimeSeconds)
@@ -415,7 +421,7 @@ export function EventTimeline({
               const expanded = activeCluster === group;
               const visual = getEventVisual(event.eventType, event.label, gameId);
               const stage = visual.kind === 'stage' && event.label.match(/\b[1-8]-[1-7]\b/)?.[0];
-              const label = `${t('clip.eventJump', { name: formatEventLabel(event.label, language, gameId) })} · ${eventTimeLabel(primary)}`;
+              const label = `${t('clip.eventJump', { name: eventTitle(event) })} · ${eventTimeLabel(primary)}`;
               const pickerLabel = `${t('clip.eventChoose', { n: items.length })} · ${t('clip.eventVideoTime')} ${groupTimes(items[0].time, items[items.length - 1].time)}`;
               return <div key={event.id} style={{ left: `${toPercent(time)}%` }} className="absolute top-0 w-7 -translate-x-1/2">
                 <button type="button" aria-label={label} title={label} disabled={seekDisabled}
@@ -458,7 +464,7 @@ export function EventTimeline({
                 {activeCluster.items.map(marker => {
                   const { event, time } = marker;
                   const visual = getEventVisual(event.eventType, event.label, gameId);
-                  const label = formatEventLabel(event.label, language, gameId);
+                  const label = eventTitle(event);
                   const accessibleLabel = `${t('clip.eventJump', { name: label })} · ${eventTimeLabel(marker)}`;
                   return <button key={event.id} type="button" aria-label={accessibleLabel} title={accessibleLabel}
                     data-event-choice={event.id}

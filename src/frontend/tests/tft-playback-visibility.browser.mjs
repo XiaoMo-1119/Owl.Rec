@@ -366,6 +366,45 @@ try {
   await pointer("document.querySelector('button[aria-label=\"Ordinary bookmark\"]')");
   await sought(3,'generic event timeline seeks exactly as before');
   console.log('PASS: real pointer and Enter/Space quick jumps, distinct secondary events, keyboard focus restoration, physical/clock gap rejection, narrow edge collisions, unavailable media, trim drag/export, and unchanged ordinary playback.');
+
+  await resize(1020,710);
+  const augmentPath = `${jumpPath.replace('progress=ready','progress=busy')}&augmentTimeline`;
+  await cdp('Page.navigate',{url:augmentPath});
+  await until(() => js(`location.href===${JSON.stringify(augmentPath)} && ${ready} && document.body.innerText.includes('93%')`),'decoded replay while augment analysis is queued');
+  assert.equal(await js(`!!document.querySelector('[data-event-jump^="tft-review-augment"],[data-event-choice^="tft-review-augment"]')`),false);
+  await js(`window.dispatchEvent(new CustomEvent('fixture:analysisReady')); true`);
+  await until(() => js(`document.body.innerText.includes('Golden Fixture') && !document.body.innerText.includes('93%')`), 'ready review hydrates existing replay');
+  const augmented = new Map();
+  const overview = `[...(${shelf}).querySelectorAll('[data-event-jump]')].map(b=>[b.dataset.eventJump,b.getAttribute('aria-label')])`;
+  for (const [id,label] of await js(overview)) augmented.set(id,{label, jump:selector('data-event-jump',id)});
+  for (const group of await js(`[...(${shelf}).querySelectorAll('[data-event-cluster]')].map(b=>b.dataset.eventCluster)`)) {
+    const toggle = selector('data-event-cluster',group);
+    await pointer(toggle);
+    await until(() => js(`!!(${popup})`), 'review timestamp group');
+    const choices = `[...(${popup}).querySelectorAll('[data-event-choice]')].map(b=>[b.dataset.eventChoice,b.getAttribute('aria-label')])`;
+    for (const [id,label] of await js(choices)) if (!augmented.has(id)) augmented.set(id,{label,toggle,jump:selector('data-event-choice',id)});
+    await key('Escape','Escape',27);
+  }
+  assert.deepEqual([...augmented.keys()].filter(id=>id.startsWith('tft-review-augment')).sort(), [
+    'tft-review-augment:2-1:offered','tft-review-augment:2-1:selected',
+    'tft-review-augment:3-2:offered','tft-review-augment:3-2:selected','tft-review-augment:4-2:offered',
+  ]);
+  assert.ok(!augmented.has('raw-2-1-augment') && ![...augmented.values()].some(({label})=>label.includes('No Recorded Pick')));
+  for (const [id, label, at] of [
+    ['3-2:offered', /Augment offers · Video 00:08 · Match 02:28$/, 10.1],
+    ['3-2:selected', /Augment picked: Golden Fixture · Video 00:10 · Match 02:30$/, 12.6],
+    ['4-2:offered', /Augment offers · Video 00:13 · Match 02:33$/, 15.1],
+  ]) {
+    const action = augmented.get(`tft-review-augment:${id}`);
+    assert.match(action.label,label);
+    if (action.toggle) await pointer(action.toggle);
+    await pointer(action.jump);
+    await sought(at, `review-only ${id} jumps to stored file position ${at}`);
+  }
+  assert.equal(await js('document.documentElement.dataset.reviewLoads'),'2','the existing panel loads once per Ready update, no extra timeline request');
+  await js(`window.dispatchEvent(new CustomEvent('fixture:helperAvailability',{detail:false})); true`);
+  await until(() => js(`!(${shelf}) && ${ready}`), 'review-only markers disappear without the optional Helper');
+  console.log('PASS: Ready augments hydrate the replay from the existing review request, offers vs picks remain distinct, 3-2 picks seek exact source frames, and invalid gaps and nearby legacy duplicates are never displayed.');
 } finally {
   socket?.close();
   for (const process of children) process.kill();
