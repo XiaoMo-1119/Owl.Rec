@@ -356,7 +356,7 @@ export function SettingsPage({
       : section === 'storage'
       ? { title: t('settings.storage'), subtitle: t('settings.storage.sub') }
       : section === 'tft'
-      ? { title: t('settings.tft.plugin'), subtitle: t('settings.tft.sub') }
+      ? { title: t('nav.plugins'), subtitle: t('plugins.subtitle') }
       : section === 'about'
       ? { title: t('about.title'), subtitle: t('about.subtitle') }
       : { title: t('settings.system'), subtitle: t('settings.system.sub') };

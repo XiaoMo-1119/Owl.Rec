@@ -1,10 +1,15 @@
 param([Parameter(Mandatory)][string]$InnoCompiler)
 $ErrorActionPreference = 'Stop'
 $compiler = (Resolve-Path -LiteralPath $InnoCompiler).Path
+$releaseInstaller = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../installer/Owl.Rec.iss')
+if ($releaseInstaller -notmatch '(?m)^DisableDirPage=no\r?$' -or $releaseInstaller -notmatch '(?m)^UsePreviousAppDir=yes\r?$' -or
+    $releaseInstaller -notmatch '(?m)^Name: "\{app\}\\Videos"; Permissions: users-modify\r?$') {
+    throw 'Setup must show the directory chooser, keep the previous path, and create Videos in the selected directory.'
+}
 $layoutCode = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../installer/organized-layout.iss')).Path
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $scratch = Join-Path $temp ('owlrec-layout-test-' + [guid]::NewGuid().ToString('N'))
-$target = Join-Path $scratch 'old install'
+$target = Join-Path $scratch 'old install with spaces'
 $out = Join-Path $scratch 'output'
 
 function Write-Fixture([string]$root, [string]$relative, [string]$content) {
@@ -45,6 +50,8 @@ Uninstallable=no
 CreateUninstallRegKey=no
 DisableProgramGroupPage=yes
 OutputBaseFilename=fixture-setup
+[Dirs]
+Name: "{app}\Videos"
 [Files]
 Source: "legacy-flat-files.txt"; Flags: dontcopy
 Source: "payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
@@ -66,15 +73,31 @@ end;
     & $compiler /Qp "/O$out" (Join-Path $scratch 'fixture.iss')
     if ($LASTEXITCODE) { throw 'Fixture installer compilation failed.' }
 
-    foreach ($attempt in 1..2) {
-        $log = Join-Path $scratch "setup-$attempt.log"
-        $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $target + '" /LOG="' + $log + '"'
+    function Run-FixtureSetup([string]$directory, [string]$label) {
+        $log = Join-Path $scratch "setup-$label.log"
+        $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $directory + '" /LOG="' + $log + '"'
         $process = Start-Process -FilePath (Join-Path $out 'fixture-setup.exe') -ArgumentList $args -PassThru -WindowStyle Hidden
         if (-not $process.WaitForExit(30000)) { $process.Kill($true); throw 'Setup fixture timed out.' }
         if ($process.ExitCode) {
             Get-Content -LiteralPath $log | Select-Object -Last 25 | Write-Host
             throw "Setup fixture exited $($process.ExitCode)."
         }
+    }
+    Run-FixtureSetup $target 'upgrade'
+    Run-FixtureSetup $target 'reinstall'
+
+    # WScript.Shell can expose ANSI/short aliases for Unicode links depending
+    # on the runner locale. Use an ASCII path to check the link's target; also
+    # install into a distinct Unicode path and verify the actual files there.
+    $unicodePath = Join-Path $scratch '自訂 影片錄製安裝位置'
+    Run-FixtureSetup $unicodePath 'unicode'
+    foreach ($file in @('app\OwlRec.exe','app\owlrec-install-layout.v1','Owl.Rec fixture.lnk')) {
+        if (!(Test-Path -LiteralPath (Join-Path $unicodePath $file) -PathType Leaf)) {
+            throw "Expected installed file missing at the Unicode destination: $file"
+        }
+    }
+    if (!(Test-Path -LiteralPath (Join-Path $unicodePath 'Videos') -PathType Container)) {
+        throw 'Videos was not created under the chosen Unicode destination.'
     }
 
     foreach ($removed in @('System.Example.dll', 'Microsoft.Example.dll', 'OwlRec.exe')) {

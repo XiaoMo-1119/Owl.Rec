@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "2.10.11"
+  #define MyAppVersion "2.10.13"
 #endif
 
 [Setup]
@@ -13,6 +13,8 @@ AppSupportURL=https://github.com/XiaoMo-1119/Owl.Rec/issues
 AppUpdatesURL=https://github.com/XiaoMo-1119/Owl.Rec/releases
 PrivilegesRequired=admin
 UsePreviousAppDir=yes
+DisableDirPage=no
+AlwaysShowDirOnReadyPage=yes
 DefaultDirName={commonpf32}\Owl.Rec
 DefaultGroupName=Owl.Rec
 AllowNoIcons=yes
