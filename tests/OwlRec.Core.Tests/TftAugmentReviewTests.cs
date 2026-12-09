@@ -318,6 +318,39 @@ public sealed class TftAugmentReviewTests
             "TFT_Augment_SalvageBin", "Salvage Bin", "Gain 1 random component. Selling champions breaks apart full items into components (excluding Tactician's items and Emblems)."));
     }
 
+    [Theory]
+    [InlineData("DA_WandOverflow", "魔杖湧流", "zh_TW", "獲得4支巨型魔棒。")]
+    [InlineData("DA_WandOverflow", "法杖溢流", "zh_CN", "获得4个【无用大棒】。")]
+    [InlineData("DA_WandOverflow", "Wand Overflow", "en_US", "Gain 4 Needlessly Large Rods.")]
+    [InlineData("DA_SwordOverflow", "刀劍湧流", "zh_TW", "獲得4把暴風之劍。")]
+    [InlineData("DA_SwordOverflow", "大剑溢流", "zh_CN", null)]
+    [InlineData("DA_SwordOverflow", "Sword Overflow", "en_US", null)]
+    [InlineData("DA_BeltOverflow", "腰帶多多", "zh_TW", "獲得4個巨人腰帶。")]
+    [InlineData("DA_BeltOverflow", "腰带溢流", "zh_CN", null)]
+    [InlineData("DA_BeltOverflow", "Belt Overflow", "en_US", null)]
+    public async Task ComponentOverflowFamilyIsItemEvenInExistingCatalogAndNameOnlyReview(
+        string id, string name, string locale, string? description)
+    {
+        var catalogFile = Path.Combine(Path.GetTempPath(), $"owlrec_overflow_{Guid.NewGuid():N}.json");
+        try
+        {
+            var stored = new[] { new TftAugmentCatalog.Card(id, name, description, locale, "existing.png", "combat") };
+            await File.WriteAllTextAsync(catalogFile, JsonSerializer.Serialize(stored, OwlJsonOptions.Default));
+            var read = Assert.Single(await new TftAugmentCatalog(catalogFile).LoadAsync(default));
+            Assert.Equal("item", read.Category);
+            Assert.Equal("item", TftAugmentCatalog.ClassifyCategory("", name, null));
+        }
+        finally { File.Delete(catalogFile); }
+    }
+
+    [Theory]
+    [InlineData("DA_ActionSurge", "Action Surge", "combat")]
+    [InlineData("DA_GoldOverflow", "Gold Overflow", "economy")]
+    [InlineData("DA_ArcanistCirclet", "Wand Overflow", "emblem")]
+    [InlineData("", "Overflowing Power", "combat")]
+    public void OverflowClassificationIsLimitedToVerifiedComponentFamily(string id, string name, string expected) =>
+        Assert.Equal(expected, TftAugmentCatalog.ClassifyCategory(id, name, null));
+
     [Fact]
     public void MapsScreenClickToAugmentSlotAcrossAspectRatiosAndIgnoresRerollOrHideButtons()
     {

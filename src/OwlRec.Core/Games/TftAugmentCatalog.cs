@@ -88,6 +88,20 @@ internal sealed partial class TftAugmentCatalog(
         @"獲得\s*\d+\s*(?:件|個|把|副|頂|條|滴).{0,8}(?:道具|裝備|装备|手套|之劍|之刃|魔棒|神盔|腰帶|背心|斗篷|之淚)",
         CatOpts);
 
+    // Riot Data Dragon 16.24.1 tft-augments: the component Overflow augments
+    // primarily grant base items. Don't apply this rule to other "overflow" names.
+    private static readonly HashSet<string> ComponentOverflowIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "DA_WandOverflow", "DA_SwordOverflow", "DA_BeltOverflow"
+    };
+    // Older reviews can retain only the exact title, with no catalog ID.
+    private static readonly HashSet<string> ComponentOverflowNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Wand Overflow", "Sword Overflow", "Belt Overflow",
+        "魔杖湧流", "刀劍湧流", "腰帶多多",
+        "法杖溢流", "大剑溢流", "腰带溢流"
+    };
+
     private readonly SemaphoreSlim _installGate = new(1, 1);
     private readonly SemaphoreSlim _iconGate = new(12, 12);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _missingIcons = new(StringComparer.OrdinalIgnoreCase);
@@ -251,6 +265,10 @@ internal sealed partial class TftAugmentCatalog(
 
     internal static string ClassifyCategory(string id, string name, string? description)
     {
+        if (ComponentOverflowIds.Contains(id) ||
+            (string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(name) && ComponentOverflowNames.Contains(name.Trim())))
+            return "item";
+
         var combined = string.IsNullOrWhiteSpace(description) ? name : $"{name} {description}";
         var scrubbedDesc = string.IsNullOrWhiteSpace(description)
             ? string.Empty

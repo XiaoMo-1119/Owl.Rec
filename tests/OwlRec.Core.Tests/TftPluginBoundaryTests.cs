@@ -84,6 +84,38 @@ public sealed class TftPluginBoundaryTests
     }
 
     [Fact]
+    public async Task SavedOverflowAugmentsDisplayAsItemsWithoutReanalysis()
+    {
+        using var area = new TestArea();
+        area.WritePlugin(withManifest: true);
+        var cards = new[] { new TftAugmentCatalog.Card("DA_WandOverflow", "Wand Overflow",
+            "Gain 4 Needlessly Large Rods.", "en_US", "fixture.png", "combat") };
+        await File.WriteAllTextAsync(area.Paths.TftAugmentCatalogPath, JsonSerializer.Serialize(cards, OwlJsonOptions.Default));
+
+        await using var host = new OwlRecOrchestrator(area.Paths);
+        host.ActivateInstalledTftPlugin();
+        Assert.True(host.TftPluginFeaturesAvailable);
+        var clip = new ClipRecord { GameId = "tft", FilePath = Path.Combine(area.Paths.DataRoot, "fixture.mp4") };
+        await host.Repository.InsertClipAsync(clip);
+        await host.Repository.QueueTftAugmentReviewAsync(clip.Id);
+        var oldChoice = new TftAugmentChoice("魔杖湧流", null, 8, Category: "combat");
+        var listedChoice = new TftAugmentChoice("Wand Overflow", null, 2, Category: "combat");
+        var other = new TftAugmentChoice("Action Surge", null, 5, Category: "combat");
+        await host.Repository.SaveTftAugmentReviewAsync(clip.Id,
+            new("Ready", [new("2-1", 2, [new(1, listedChoice, [other])], oldChoice)]), default);
+
+        var display = Assert.IsType<TftAugmentReview>(await host.GetEnrichedTftAugmentReviewAsync(clip.Id));
+        Assert.Equal("Ready", display.State);
+        var round = Assert.Single(display.Rounds);
+        Assert.Equal("item", round.Selected?.Category);
+        var slot = Assert.Single(round.Slots);
+        Assert.Equal("item", slot.Initial?.Category);
+        Assert.Equal("combat", Assert.Single(slot.Replacements).Category);
+        Assert.Equal("combat", Assert.Single((await host.Repository.GetTftAugmentReviewAsync(clip.Id))!.Rounds).Selected?.Category);
+        Assert.Null(await host.Repository.NextTftAugmentReviewAsync(default));
+    }
+
+    [Fact]
     public async Task LegacyAnalyzerContractStaysUsableWithoutAcquiringTheLiveCapability()
     {
         var old = new AnalysisOnlyPlugin();
