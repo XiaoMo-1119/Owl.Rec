@@ -6,7 +6,8 @@ namespace OwlRec.Core.Games;
 internal static partial class TftShopReviewer
 {
     internal static bool IsShopStageEvent(TimelineEvent item) => ShopStageName(item) is not null;
-    internal static string? ShopStageName(TimelineEvent item) => StageEventRegex.Match(item.Label ?? string.Empty) is { Success: true } match
+    internal static string? ShopStageName(TimelineEvent item) => item.EventType == TimelineEventType.Objective &&
+        StageEventRegex.Match(item.Label ?? string.Empty) is { Success: true } match
         ? match.Groups[1].Value : null;
 }
 

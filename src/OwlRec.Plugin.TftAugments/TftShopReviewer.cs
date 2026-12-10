@@ -283,9 +283,9 @@ internal static partial class TftShopReviewer
             byte[][]? pendingSigs = null;
             bool[]? pendingOccupied = null;
             double pendingVisualOffset = 0;
-            var needShopAnchor = false;
-            var triedQuickAnchor = false;
-            var stageOpeningReadUntil = double.NegativeInfinity;
+            var needShopAnchor = observationBoundaries.HasStartingStage;
+            var brightStageProbe = new BrightShopOpeningProbe();
+            brightStageProbe.Reset(observationBoundaries.HasStartingStage, 0);
             string? preferredLocale = null;
             var lastReportedPct = -1;
 
@@ -327,9 +327,7 @@ internal static partial class TftShopReviewer
                     pendingSigs = null;
                     pendingOccupied = null;
                     needShopAnchor = true;
-                    triedQuickAnchor = false;
-                    stageOpeningReadUntil = boundary.HasFlag(ShopBoundary.Stage)
-                        ? offsetSeconds + 1.5 : double.NegativeInfinity;
+                    brightStageProbe.Reset(boundary.HasFlag(ShopBoundary.Stage), offsetSeconds);
                     lastGoldXpSig = null;
                     if (boundary.HasFlag(ShopBoundary.ClipCut))
                     {
@@ -339,8 +337,8 @@ internal static partial class TftShopReviewer
                 }
 
                 var regularShopBar = IsShopBarLikelyOpen(buffer);
-                var brightOpeningShop = !regularShopBar && needShopAnchor && !triedQuickAnchor &&
-                    offsetSeconds <= stageOpeningReadUntil && IsShopBarLikelyOpen(buffer, allowBrightOpeningHud: true);
+                var brightOpeningShop = !regularShopBar && needShopAnchor && brightStageProbe.CanRead(offsetSeconds) &&
+                    IsShopBarLikelyOpen(buffer, allowBrightOpeningHud: true);
                 if (!regularShopBar && !brightOpeningShop)
                 {
                     reread?.Complete();
@@ -502,15 +500,14 @@ internal static partial class TftShopReviewer
                     }
                 }
 
-                var quickAnchor = brightOpeningShop;
-                if (quickAnchor)
+                var quickAnchor = brightOpeningShop && brightStageProbe.IsImmediate(offsetSeconds);
+                if (brightOpeningShop && occupiedCount < 2)
                 {
-                    // This one early read still needs two recognized cards,
-                    // and cannot prove either a reroll or a fresh HUD debit.
-                    if (occupiedCount < 2) continue;
-                    triedQuickAnchor = true;
+                    pendingSigs = null;
+                    pendingOccupied = null;
+                    continue;
                 }
-                else if (active is null && needShopAnchor && (pendingSigs is null || pendingOccupied is null ||
+                if (!quickAnchor && active is null && needShopAnchor && (pendingSigs is null || pendingOccupied is null ||
                     !AreShopVisualsStable(pendingOccupied, pendingSigs, occupied, sigs)))
                 {
                     pendingSigs = sigs;
@@ -524,6 +521,7 @@ internal static partial class TftShopReviewer
                 pendingOccupied = null;
 
                 // Stage 2: Selective OCR on confirmed new/refreshed shop frame
+                if (brightOpeningShop) brightStageProbe.RecordAttempt(offsetSeconds);
                 var ocrEngine = PickEngine(engines, preferredLocale);
                 var (gold, level, xp) = economy is null
                     ? await ReadHud(ocrEngine.Engine, ct)
@@ -552,7 +550,10 @@ internal static partial class TftShopReviewer
                         var (champ, parsedCost) = catalog.Match(label);
                         if (champ is not null)
                         {
-                            var exact = collectLuck ? catalog.MatchRecovery(label) : null;
+                            var exact = collectLuck || brightOpeningShop ? catalog.MatchRecovery(label) : null;
+                            // A relaxed geometry read can't borrow a fuzzy card match.
+                            if (brightOpeningShop && !string.Equals(exact?.Id, champ.Id, StringComparison.OrdinalIgnoreCase))
+                                continue;
                             attemptSlots[s] = new ObservedSlot(
                                 s + 1,
                                 champ.Name,
@@ -576,7 +577,7 @@ internal static partial class TftShopReviewer
                         }
                     }
 
-                    if (preferredLocale is not null && attemptMatched >= 1)
+                    if (!brightOpeningShop && preferredLocale is not null && attemptMatched >= 1)
                     {
                         break;
                     }
@@ -585,7 +586,7 @@ internal static partial class TftShopReviewer
                 await Task.Delay(15, ct);
 
                 // Require >= 2 recognized valid champions (or >= 1 when <= 2 slots occupied) to reject sell/combat overlays
-                var minRequired = quickAnchor || occupiedCount > 2 ? 2 : 1;
+                var minRequired = brightOpeningShop || occupiedCount > 2 ? 2 : 1;
                 if (matchedCount < minRequired)
                 {
                     continue;
@@ -646,14 +647,14 @@ internal static partial class TftShopReviewer
                     XpCur = xp?.Cur,
                     XpMax = xp?.Max,
                     IsXpOnlyUpdate = false,
-                    GoldIsFresh = !quickAnchor && gold.HasValue,
-                    XpIsFresh = !quickAnchor && xp.HasValue,
-                    LastMatchingVisualOffset = collectLuck && !quickAnchor ? offsetSeconds : null,
-                    FirstMatchingVisualOffset = collectLuck && !quickAnchor ? firstMatchingVisualOffset : null,
+                    GoldIsFresh = !brightOpeningShop && gold.HasValue,
+                    XpIsFresh = !brightOpeningShop && xp.HasValue,
+                    LastMatchingVisualOffset = collectLuck && !brightOpeningShop ? offsetSeconds : null,
+                    FirstMatchingVisualOffset = collectLuck && !brightOpeningShop ? firstMatchingVisualOffset : null,
                     ShopLocale = shopLocale,
                     InitialOccupancy = occupied,
                     StartsNewShopObservation = needShopAnchor,
-                    NeedsOpeningShopConfirmation = quickAnchor
+                    NeedsOpeningShopConfirmation = brightOpeningShop
                 };
                 for (var s = 0; s < 5; s++)
                 {
@@ -816,8 +817,8 @@ internal static partial class TftShopReviewer
         return topCount > 0 && HasShopBarGeometry(darkDividers, (double)topSum / topCount, allowBrightOpeningHud);
     }
 
-    // This alternative is used only once immediately after a verified Stage;
-    // the scanner still requires independent proof from actual card OCR.
+    // Only a bounded first-shop recovery after a verified Stage may use the
+    // brighter geometry, and it also needs two exact card names.
     internal static bool HasShopBarGeometry(int darkDividers, double topMean, bool allowBrightOpeningHud) =>
         darkDividers >= 3 && topMean < 75.0 ||
         allowBrightOpeningHud && darkDividers == 4 && topMean < 92.0;
@@ -975,9 +976,9 @@ internal static partial class TftShopReviewer
         bool allowOwnedUpgrades = true)
     {
         var stageMarkers = events
-            .Select(ev => (Event: ev, Match: StageEventRegex.Match(ev.Label ?? string.Empty)))
-            .Where(x => x.Match.Success)
-            .Select(x => (Stage: x.Match.Groups[1].Value, Offset: x.Event.OffsetSeconds))
+            .Select(ev => (Stage: ShopStageName(ev), Offset: ev.OffsetSeconds))
+            .Where(marker => marker.Stage is not null && double.IsFinite(marker.Offset) && marker.Offset >= 0)
+            .Select(marker => (Stage: marker.Stage!, marker.Offset))
             .OrderBy(x => x.Offset)
             .GroupBy(x => x.Stage, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.First())

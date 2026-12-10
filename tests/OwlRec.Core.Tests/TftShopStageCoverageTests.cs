@@ -40,6 +40,45 @@ public sealed class TftShopStageCoverageTests
         Assert.Equal(Boundary.None, windows.Advance(22));
     }
 
+    [Fact]
+    public void BrightOpeningCanWaitForAnAugmentOverlayToCloseAndRemainsBounded()
+    {
+        var probe = new TftShopReviewer.BrightShopOpeningProbe();
+        probe.Reset(true, 6);
+        Assert.True(probe.IsImmediate(6.5));
+        Assert.True(probe.CanRead(24)); // First unobscured shop appears 18 seconds into 3-2.
+        Assert.False(probe.IsImmediate(24));
+        probe.RecordAttempt(24);
+        Assert.False(probe.CanRead(25.5));
+        Assert.True(probe.CanRead(26));
+        probe.RecordAttempt(26);
+        probe.RecordAttempt(29);
+        Assert.False(probe.CanRead(67));
+        probe.Reset(false, 70); // A cut without a stage cannot relax the geometry gate.
+        Assert.False(probe.CanRead(80));
+        probe.Reset(true, 90);
+        Assert.True(probe.CanRead(91));
+    }
+
+    [Fact]
+    public void OutcomeLabelsCannotStartShopWindowsOrInventARound()
+    {
+        var resultOnly = new TimelineEvent("result", "synthetic-board", TimelineEventType.TftRoundNonWin,
+            "Stage 3-2", 15, DateTimeOffset.UnixEpoch);
+        var clip = new ClipRecord { DurationSeconds = 28, Events = [Stage("3-3", 21), resultOnly] };
+        var windows = new TftShopReviewer.ShopObservationBoundaries(clip);
+        Assert.Equal(Boundary.None, windows.Advance(15));
+        Assert.Equal(Boundary.Stage, windows.Advance(21));
+        var cards = Slots("Ahri", "Mel").OfType<Slot>().ToArray();
+        var rounds = TftShopReviewer.BuildShopRounds([new(22, null, null, cards)], clip.Events);
+        Assert.Equal("3-3", Assert.Single(rounds).Stage);
+        Assert.False(windows.HasStartingStage);
+        Assert.True(new TftShopReviewer.ShopObservationBoundaries(new ClipRecord
+        {
+            DurationSeconds = 28, Events = [Stage("3-2", 0)]
+        }).HasStartingStage);
+    }
+
     [Theory]
     [InlineData(4, 81, false, false)] // Genuine bright-HUD frames miss the regular threshold.
     [InlineData(4, 81, true, true)]   // The stage-opening check can see its four dark dividers.

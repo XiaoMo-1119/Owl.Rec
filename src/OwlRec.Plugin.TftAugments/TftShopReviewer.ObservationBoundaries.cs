@@ -12,6 +12,7 @@ internal static partial class TftShopReviewer
     {
         private readonly (double Offset, ShopBoundary Kind)[] _boundaries;
         private int _position;
+        internal bool HasStartingStage { get; }
 
         internal ShopObservationBoundaries(ClipRecord clip)
         {
@@ -22,7 +23,8 @@ internal static partial class TftShopReviewer
             var stages = (clip.Events ?? []).Select(e => (Name: ShopStageName(e), e.OffsetSeconds))
                 .Where(e => e.Name is not null && Valid(e.OffsetSeconds))
                 .GroupBy(e => e.Name, StringComparer.Ordinal)
-                .Select(g => (Offset: g.Min(e => e.OffsetSeconds), Kind: ShopBoundary.Stage));
+                .Select(g => (Offset: g.Min(e => e.OffsetSeconds), Kind: ShopBoundary.Stage)).ToArray();
+            HasStartingStage = stages.Any(stage => stage.Offset == 0);
             _boundaries = cuts.Concat(stages).Where(b => Valid(b.Offset) && b.Offset > 0)
                 .OrderBy(b => b.Offset).ToArray();
 
@@ -35,6 +37,36 @@ internal static partial class TftShopReviewer
             while (_position < _boundaries.Length && _boundaries[_position].Offset <= offset)
                 kind |= _boundaries[_position++].Kind;
             return kind;
+        }
+    }
+
+    // The stage can start while the augment picker is still covering the shop.
+    // Keep a bounded first-shop recovery open until the next stage/cut, not
+    // just for the first few seconds on the video clock.
+    internal sealed class BrightShopOpeningProbe
+    {
+        private const int MaxAttempts = 3;
+        private const double RetryDelay = 2.0;
+        private bool _verifiedStage;
+        private int _attempts;
+        private double _firstAt;
+        private double _nextAttempt;
+
+        internal void Reset(bool verifiedStage, double offset)
+        {
+            _verifiedStage = verifiedStage;
+            _attempts = 0;
+            _firstAt = offset;
+            _nextAttempt = offset;
+        }
+
+        internal bool CanRead(double offset) =>
+            _verifiedStage && _attempts < MaxAttempts && offset >= _nextAttempt;
+        internal bool IsImmediate(double offset) => _attempts == 0 && offset - _firstAt <= 1.5;
+        internal void RecordAttempt(double offset)
+        {
+            _attempts++;
+            _nextAttempt = offset + RetryDelay;
         }
     }
 

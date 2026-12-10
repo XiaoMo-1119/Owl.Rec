@@ -65,7 +65,7 @@ internal static partial class TftShopReviewer
             .Where(h => string.Equals(h.Action, "reroll", StringComparison.OrdinalIgnoreCase))
             .Select(h => h.OffsetSeconds)
             .Concat((clip.Events ?? [])
-                .Where(e => StageEventRegex.IsMatch(e.Label ?? string.Empty))
+                .Where(IsShopStageEvent)
                 .Select(e => e.OffsetSeconds))
             .Where(t => double.IsFinite(t) && t >= 0 && t < clip.DurationSeconds)
             .Distinct().OrderBy(t => t).ToArray();
