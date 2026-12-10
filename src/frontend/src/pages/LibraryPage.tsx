@@ -19,7 +19,8 @@ import {
   X,
 } from 'lucide-react';
 import { formatBytes } from '../api/bridge';
-import { EventIcon, getEventVisual, leagueMultikillCount } from '../components/EventIcon';
+import { EventIcon, getEventVisual } from '../components/EventIcon';
+import { leagueMultikillBadge, leagueMultikillCount } from '../utils/leagueMultikill';
 import { LibraryThumbnail } from '../components/LibraryThumbnail';
 import { LibraryCardTips } from '../components/LibraryCardTips';
 import { ClipPortrait } from '../components/ClipPortrait';
@@ -194,7 +195,9 @@ function MatchRow({
     : t('library.tftPlacement', { n: tftPlacement });
   const groupedEvents = isTft ? [] : groupClipEvents(clip.events, clip.gameId);
   const eventLabels = groupedEvents.map(({ sample, count }) =>
-    formatEventLabel(sample.label, language, clip.gameId) + (count > 1 ? ' x' + count : ''));
+    clip.gameId === 'lol' && sample.eventType === 'Multikill'
+      ? leagueMultikillBadge(sample.label, language, count)
+      : formatEventLabel(sample.label, language, clip.gameId) + (count > 1 ? ' x' + count : ''));
   const eventSummary = eventLabels.join('\n');
   const fileSize = formatBytes(clip.fileSizeBytes);
   // Grouped TFT entries represent one recorded match. Use one saved trait
@@ -310,9 +313,15 @@ function MatchRow({
                 traitGamePatch={traitClip?.metadata?.tftFinalBoard?.gamePatch} gamePatch={finalBoard?.gamePatch}
                 mediaServerBaseUrl={mediaServerBaseUrl} boardClipId={finalBoardSource?.id} />
             </Suspense>
-          )) : <div className="match-events">
+          )) : <div className={clip.gameId === 'lol' ? 'match-events match-events--league' : 'match-events'}>
           {groupedEvents.slice(0, maxEventPreview).map(({ sample, count }, index) => {
             const visual = getEventVisual(sample.eventType, sample.label, clip.gameId);
+            if (clip.gameId === 'lol' && sample.eventType === 'Multikill') {
+              return <span key={sample.id} data-testid="league-library-multikill"
+                className="match-event league-multikill-label inline-flex h-[21px] justify-self-start items-center whitespace-nowrap rounded border border-[#FFD47D]/55 bg-[#17140E] px-[3px] text-[9px] font-bold text-[#FFD47D]">
+                {eventLabels[index]}
+              </span>;
+            }
             return (
               <span
                 key={`${sample.id}_${sample.eventType}`}

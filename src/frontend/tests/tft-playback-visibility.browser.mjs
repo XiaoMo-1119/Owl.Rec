@@ -761,6 +761,36 @@ try {
   console.log('PASS: compact icons, bounded hover/focus tooltips, individual pointer/touch/keyboard seeks, stacked dense icons, gap rejection, unavailable media, trim and ordinary playback.');
 
   await resize(1020,710);
+  for (const [language, timelineLabels, cardLabels] of [
+    ['en', ['Double','Triple','Quadra','Penta','Hexa'], ['Hexa','Penta','Quadra ×2','Triple','Double ×2']],
+    ['zh-TW', ['雙殺','三殺','四殺','五殺','六殺'], ['六殺','五殺','四殺 ×2','三殺','雙殺 ×2']],
+    ['zh-CN', ['双杀','三杀','四杀','五杀','六杀'], ['六杀','五杀','四杀 ×2','三杀','双杀 ×2']],
+  ]) {
+    await resize(1420, 930);
+    const labelSelector = '[data-testid="league-timeline-multikill"]';
+    const labels = 'Array.from(document.querySelectorAll(' + JSON.stringify(labelSelector) + '))';
+    const leaguePath = fixture + '?game=lol&leagueProof&language=' + language;
+    await cdp('Page.navigate', {url:leaguePath});
+    await until(() => js('location.href===' + JSON.stringify(leaguePath) + ' && ' + ready + ' && ' + labels + '.length===5 && ' + labels + '.every(b=>b.style.width)'), 'League timeline uses five multikill labels');
+    assert.deepEqual(await js(labels + '.map(b=>b.textContent.trim())'), timelineLabels);
+    const tlRects = await js(labels + '.map(b=>{const r=b.getBoundingClientRect();return [r.left,r.right,r.top,r.bottom,getComputedStyle(b).borderTopWidth]})');
+    assert.ok(tlRects.every((a,i)=>a[4]==='1px' && tlRects.every((b,j)=>i===j || a[1]<=b[0] || b[1]<=a[0] || a[3]<=b[2] || b[3]<=a[2])), 'Gold-bordered timeline labels never overlap: ' + JSON.stringify(tlRects));
+    const leftmost = 'document.querySelector(' + JSON.stringify(labelSelector) + ')';
+    await pointer(leftmost);
+    await sought(1,'League multikill still seeks to its actual source time',.08);
+
+    const cardPath = fixture.replace('tft-review-fixture.html','tft-library-fixture.html') + '?leagueProof&language=' + language;
+    const cardSelector = '[data-testid="league-library-multikill"]';
+    const card = 'Array.from(document.querySelectorAll(' + JSON.stringify(cardSelector) + '))';
+    await cdp('Page.navigate', {url:cardPath});
+    await until(() => js('location.href===' + JSON.stringify(cardPath) + ' && ' + card + '.length===5'), 'League library groups each multi once');
+    assert.deepEqual(await js(card + '.map(b=>b.textContent.trim())'), cardLabels);
+    const cardRects = await js(card + '.map(b=>{const r=b.getBoundingClientRect();return [r.left,r.right,r.top,r.bottom,b.scrollWidth,b.clientWidth]})');
+    assert.ok(cardRects.every((a,i)=>a[4]<=a[5]+1 && cardRects.every((b,j)=>i===j || a[1]<=b[0] || b[1]<=a[0] || a[3]<=b[2] || b[3]<=a[2])), 'card tags fit without overlapping: ' + JSON.stringify(cardRects));
+  }
+  console.log('PASS: League timeline and library multikill labels, counts, borders, separate hitboxes and true seeks in three languages.');
+  await resize(1020,710);
+
   const augmentPath = `${jumpPath.replace('progress=ready','progress=busy')}&augmentTimeline&timelineEvidence`;
   await cdp('Page.navigate',{url:augmentPath});
   await until(() => js(`location.href===${JSON.stringify(augmentPath)} && ${ready} && document.body.innerText.includes('93%')`),'decoded replay while analysis is queued');

@@ -236,6 +236,40 @@
     .match-events:has(.match-event) .match-more { display: flex; }
   }
 
+  /* Wider slots only for League; the gold outlines still hug each word.
+     Each narrow layout reserves a slot for the full-event tooltip. */
+  .match-events.match-events--league { grid-template-columns: repeat(6, 60px); }
+  @container match-evidence (width < 380px) {
+    .match-events.match-events--league { grid-template-columns: repeat(5, 60px); }
+    .match-events--league:has(.match-event:nth-child(11)) .match-event:nth-child(n+10) { display: none; }
+    .match-events--league:has(.match-event:nth-child(11)) .match-more { display: flex; }
+  }
+  @container match-evidence (width < 316px) {
+    .match-events.match-events--league { grid-template-columns: repeat(4, 60px); }
+    .match-events--league:has(.match-event:nth-child(9)) .match-event:nth-child(n+8) { display: none; }
+    .match-events--league:has(.match-event:nth-child(9)) .match-more { display: flex; }
+  }
+  @container match-evidence (width < 252px) {
+    .match-events.match-events--league { grid-template-columns: repeat(3, 60px); }
+    .match-events--league:has(.match-event:nth-child(7)) .match-event:nth-child(n+6) { display: none; }
+    .match-events--league:has(.match-event:nth-child(7)) .match-more { display: flex; }
+  }
+  @container match-evidence (width < 188px) {
+    .match-events.match-events--league { grid-template-columns: repeat(2, 60px); }
+    .match-events--league:has(.match-event:nth-child(5)) .match-event:nth-child(n+4) { display: none; }
+    .match-events--league:has(.match-event:nth-child(5)) .match-more { display: flex; }
+  }
+  @container match-evidence (width < 124px) {
+    .match-events.match-events--league { grid-template-columns: 60px; }
+    .match-events--league:has(.match-event:nth-child(3)) .match-event:nth-child(n+2) { display: none; }
+    .match-events--league:has(.match-event:nth-child(3)) .match-more { display: flex; }
+  }
+  @container match-evidence (width < 60px) {
+    .match-events.match-events--league { grid-template-columns: minmax(0, 26px); }
+    .match-events--league .match-event { display: none; }
+    .match-events--league:has(.match-event) .match-more { display: flex; }
+  }
+
   @container library-card (width < 1080px) {
     .match-content { padding-inline: 8px; }
   }

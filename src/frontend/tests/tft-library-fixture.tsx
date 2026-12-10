@@ -49,6 +49,13 @@ const clips: ClipRecord[] = [
     { id: 'lol-event', eventType: 'Kill', label: 'Kill', timestampUtc: '2026-12-01T00:00:10Z', offsetSeconds: 10 },
   ] },
 ];
+if (params.has('leagueProof')) {
+  const leagueClip = clips.find(c => c.id === 'lol-one')!;
+  const labels = ['雙殺', '雙殺', '三殺', '四殺', '四殺', '五殺 PENTA', '6 連殺'];
+  leagueClip.events.push(...labels.map((label, i) => ({
+    id: 'multi-' + i, label, eventType: 'Multikill' as const, offsetSeconds: 2 + i, timestampUtc: createdAtUtc,
+  })));
+}
 if (params.get('content') === 'split') {
   const match = { gameSessionId: 'synthetic-split', matchStartedAtUtc: createdAtUtc };
   clips.push({ ...base, id: 'tft-content-board', clipType: 'FullMatch', metadata: { ...base.metadata, ...match } });

@@ -6,7 +6,8 @@ import type { HighlightChapter } from '../types/models';
 import { formatEventLabel } from '../utils/eventLabels';
 import { matchEventTime, segmentAt, type MatchSegment, type MatchTimeline } from '../utils/matchTimeline';
 import type { ReplayMarker } from './tftAugmentReplayEvents';
-import { EventIcon, getEventVisual, leagueMultikillCount } from './EventIcon';
+import { EventIcon, getEventVisual } from './EventIcon';
+import { layoutLeagueMultikills, leagueMultikillCount, leagueMultikillName } from '../utils/leagueMultikill';
 import { TftDirectEventRail } from './TftDirectEventRail';
 import { activeTftEventIndex, layoutTftEvents } from './tftDirectEventLayout';
 import { TftReplayScrubber, type TftReplayScrubControl } from './TftReplayScrubber';
@@ -133,6 +134,13 @@ export function EventTimeline({
     }
     return [...positioned.filter(({ event }) => event.eventType !== 'Multikill'), ...groups];
   }, [events, eventPosition, hasMultikillLane, timelineTotal, trackWidth]);
+
+  const leagueLane = useMemo(() => layoutLeagueMultikills(
+    hasMultikillLane && trackWidth > 0 ? markers.flatMap(({ event, time }) => event.eventType === 'Multikill'
+      ? [{ id: event.id, x: trackWidth * Math.max(0, Math.min(1, time / timelineTotal)), label: leagueMultikillName(event.label, language) }]
+      : []) : [],
+    trackWidth,
+  ), [hasMultikillLane, language, markers, timelineTotal, trackWidth]);
 
   const compactMarkers = useMemo(() => compact && !trimEnabled
     ? markers.filter(({ time }) => Number.isFinite(time) && time >= 0 && time <= timelineTotal)
@@ -424,6 +432,7 @@ export function EventTimeline({
         <div
           ref={trackRef}
           onMouseDown={compact ? undefined : startScrubPlayhead}
+          style={leagueLane.extraHeight ? { height: 38 + leagueLane.extraHeight } : undefined}
           className={`relative h-[38px] rounded bg-[#0A0C0F] border border-white/[0.08] overflow-visible ${matchTimeline || compact ? '' : 'cursor-pointer'}`}
         >
           {/* Highlight chapters on the video timeline */}
@@ -485,14 +494,17 @@ export function EventTimeline({
           {markers.map(({ event: ev, time }) => {
             const leftPct = toPercent(time);
             const visual = getEventVisual(ev.eventType, ev.label, gameId);
-            const markerPosition = hasMultikillLane
-              ? `${ev.eventType === 'Multikill' ? 'top-[8px]' : 'top-[27px]'} -ml-2 -mt-2 w-4 h-4`
-              : 'top-1/2 -ml-2.5 -mt-2.5 w-5 h-5';
+            const leagueBadge = hasMultikillLane && ev.eventType === 'Multikill' ? leagueMultikillName(ev.label, language) : null;
+            const placed = leagueLane.placements.get(ev.id);
+            const markerPosition = leagueBadge
+              ? 'h-[14px] whitespace-nowrap border border-[#FFD47D]/55 bg-[#17140E] px-[3px] text-[9px] font-bold leading-none'
+              : hasMultikillLane ? '-ml-2 -mt-2 w-4 h-4' : 'top-1/2 -ml-2.5 -mt-2.5 w-5 h-5';
             return (
               <button
                 key={ev.id}
                 type="button"
-                aria-label={formatEventLabel(ev.label, language, gameId)}
+                data-testid={leagueBadge ? 'league-timeline-multikill' : undefined}
+                aria-label={leagueBadge ?? formatEventLabel(ev.label, language, gameId)}
                 disabled={compact && seekDisabled}
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
@@ -501,12 +513,17 @@ export function EventTimeline({
                 }}
                 onMouseEnter={() => handleMarkerEnter(ev)}
                 onMouseLeave={handleMarkerLeave}
-                style={{ left: `${leftPct}%`, color: visual.color }}
-                className={`absolute ${markerPosition} rounded flex items-center justify-center cursor-pointer z-25 ${
-                  gameId === 'lol' ? 'hover:z-30' : 'btn-press bg-[#131619]/90 hover:bg-[#1E232B] border border-white/[0.12] shadow'
-                }`}
+                style={{
+                  color: visual.color,
+                  left: placed ? placed.left : String(leftPct) + '%',
+                  width: placed?.width,
+                  visibility: leagueBadge && !placed ? 'hidden' : undefined,
+                  top: leagueBadge ? 1 + (placed?.row ?? 0) * 15 : hasMultikillLane ? 27 + leagueLane.extraHeight : undefined,
+                }}
+                className={['absolute rounded flex items-center justify-center cursor-pointer z-25', markerPosition,
+                  gameId === 'lol' ? 'hover:z-30 focus-visible:z-30' : 'btn-press bg-[#131619]/90 hover:bg-[#1E232B] border border-white/[0.12] shadow'].join(' ')}
               >
-                <EventIcon eventType={ev.eventType} label={ev.label} size={12} gameId={gameId} />
+                {leagueBadge ?? <EventIcon eventType={ev.eventType} label={ev.label} size={12} gameId={gameId} />}
               </button>
             );
           })}
