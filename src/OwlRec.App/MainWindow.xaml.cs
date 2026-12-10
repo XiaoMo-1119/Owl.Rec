@@ -1314,14 +1314,16 @@ public partial class MainWindow : Window
         {
             EnsureHotkeysInitialized();
             var supportsFullGame = GameProfile.SupportsFullGameRecording(prompt.GameId);
-            _hotkeys?.RegisterModePickerHotkeys(supportsFullGame);
+            var supportsHighlights = GameProfile.SupportsHighlightsRecording(prompt.GameId);
+            _hotkeys?.RegisterModePickerHotkeys(supportsFullGame, supportsHighlights);
             _modePickerWindow.ShowPrompt(
                 prompt.GameName,
                 prompt.SupportsAutoEvents,
                 prompt.SupportsMatchBoundaries,
                 _orchestrator.CurrentSettings.Language,
                 supportsFullGame,
-                allowManualReplayBuffer: !supportsFullGame);
+                allowManualReplayBuffer: !supportsFullGame,
+                hideHighlights: !supportsHighlights);
         });
     }
 

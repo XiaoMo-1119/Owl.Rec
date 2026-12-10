@@ -688,6 +688,28 @@ try {
     await writeFile(join(screenshots,'Owl.Rec-影片庫-未安裝TFT輔助-示意.png'),Buffer.from(data,'base64'));
   }
   await cdp('Emulation.setDeviceMetricsOverride',{width:1450,height:980,deviceScaleFactor:1,mobile:false});
+  for (const language of ['zh-TW', 'zh-CN', 'en']) {
+    for (const width of [1450, 900, 500]) {
+      await cdp('Emulation.setDeviceMetricsOverride',{width,height:980,deviceScaleFactor:1,mobile:false});
+      await load(false, '&leagueProof=1&language='+language+(width===500?'&compact=1':''));
+      const layout = await eventually(() => evaluate(() => {
+        const rail=document.querySelector('.match-events--league');
+        if (!rail) return null;
+        const bounds=rail.getBoundingClientRect();
+        const visible=[...rail.children].filter(el=>el.getBoundingClientRect().width>0);
+        const all=visible.map(el=>el.getBoundingClientRect());
+        return {gap:getComputedStyle(rail).columnGap,
+          fits:all.every(r=>r.right<=bounds.right+.5 && r.top>=bounds.top-.5 && r.bottom<=bounds.bottom+.5),
+          gaps:all.slice(1).flatMap((rect,i)=>rect.top===all[i].top?[rect.left-all[i].right]:[]),
+          widths:visible.filter(el=>el.matches('[data-testid=league-library-multikill]')).map(el=>el.getBoundingClientRect().width)};
+      }), 'League multikill library fixture');
+      assert.equal(layout.gap,'4px');
+      assert.ok(layout.fits && layout.gaps.every(gap=>Math.abs(gap-4)<.6), JSON.stringify({language,width,layout}));
+      if (width===1450) assert.ok(layout.widths.length===5 && new Set(layout.widths).size>1, JSON.stringify({language,width,layout}));
+    }
+  }
+  console.log('PASS: League multikill badges use intrinsic widths and their original 4px gap, without covering adjacent card content.');
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1450,height:980,deviceScaleFactor:1,mobile:false});
   await load(false,'&valorantPortraitProof=1&language=zh-TW');
   const valCards = await eventually(() => evaluate(async () => {
     const rows = [...document.querySelectorAll('.match-row')];

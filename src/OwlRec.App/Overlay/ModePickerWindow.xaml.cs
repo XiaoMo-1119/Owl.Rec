@@ -74,9 +74,10 @@ public partial class ModePickerWindow : Window
             13);
     }
 
-    public void ShowPrompt(string gameName, bool supportsAutoEvents, bool supportsMatchBoundaries, string language, bool supportsFullGame = true, bool allowManualReplayBuffer = false)
+    public void ShowPrompt(string gameName, bool supportsAutoEvents, bool supportsMatchBoundaries, string language, bool supportsFullGame = true, bool allowManualReplayBuffer = false, bool hideHighlights = false)
     {
-        _supportsAutoEvents = supportsAutoEvents || allowManualReplayBuffer;
+        _supportsAutoEvents = !hideHighlights && (supportsAutoEvents || allowManualReplayBuffer);
+        Opt1Border.Visibility = hideHighlights ? Visibility.Collapsed : Visibility.Visible;
         _supportsMatchBoundaries = supportsMatchBoundaries;
         _supportsFullGame = supportsFullGame;
         _language = language;
@@ -89,6 +90,17 @@ public partial class ModePickerWindow : Window
             "en" => "Click a mode or press Ctrl+1–5, then confirm with Ctrl+Enter",
             _ => "點選模式或按 Ctrl+1～5，再按 Ctrl+Enter 確認"
         };
+
+        if (hideHighlights)
+        {
+            PromptHintText.Text = language switch
+            {
+                "zh-CN" => "点击模式，或按 Ctrl+2～5，再用 Ctrl+Enter 确认",
+                "en" => "Click a mode or press Ctrl+2–5, then confirm with Ctrl+Enter",
+                _ => "點選模式或按 Ctrl+2～5，再按 Ctrl+Enter 確認"
+            };
+        }
+
 
         Opt1Text.Text = language switch
         {

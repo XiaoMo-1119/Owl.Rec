@@ -343,9 +343,18 @@ public sealed class GameProfile
         gameId?.StartsWith("auto_tft_", StringComparison.OrdinalIgnoreCase) != true &&
         gameId?.StartsWith("riot_teamfight_tactics_", StringComparison.OrdinalIgnoreCase) != true;
 
-    internal static RecordingMode ResolveSupportedRecordingMode(string? gameId, RecordingMode proposed, RecordingMode? previous = null) =>
-        proposed != RecordingMode.FullGame || SupportsFullGameRecording(gameId) ? proposed :
+    public static bool SupportsHighlightsRecording(string? gameId) =>
+        !string.Equals(gameId, "riot_valorant", StringComparison.OrdinalIgnoreCase);
+
+    internal static RecordingMode ResolveSupportedRecordingMode(string? gameId, RecordingMode proposed, RecordingMode? previous = null)
+    {
+        if (proposed == RecordingMode.ReplayBufferAndHighlights && !SupportsHighlightsRecording(gameId))
+            return RecordingMode.FullMatch;
+
+        return proposed != RecordingMode.FullGame || SupportsFullGameRecording(gameId) ? proposed :
             previous is { } retained && retained != RecordingMode.FullGame ? retained : RecordingMode.ReplayBufferAndHighlights;
+    }
+
 
     // For these games, current standalone signals can mark highlights but cannot reliably start an entire match.
     internal static bool HasUnverifiedFullMatchBoundaries(string? gameId) =>

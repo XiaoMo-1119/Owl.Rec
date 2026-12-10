@@ -199,7 +199,8 @@ function MatchRow({
     clip.gameId === 'lol' && sample.eventType === 'Multikill'
       ? leagueMultikillBadge(sample.label, language, count)
       : formatEventLabel(sample.label, language, clip.gameId) + (count > 1 ? ' x' + count : ''));
-  const needsWiderMultikills = clip.gameId === 'lol' && groupedEvents.some(({ sample }, index) =>
+  const hasLeagueMultikills = clip.gameId === 'lol' && groupedEvents.some(({ sample }) => sample.eventType === 'Multikill');
+  const hasWideLeagueMultikill = hasLeagueMultikills && groupedEvents.some(({ sample }, index) =>
     sample.eventType === 'Multikill' && eventLabels[index].length > 6);
   const eventSummary = eventLabels.join('\n');
   const fileSize = formatBytes(clip.fileSizeBytes);
@@ -316,12 +317,12 @@ function MatchRow({
                 traitGamePatch={traitClip?.metadata?.tftFinalBoard?.gamePatch} gamePatch={finalBoard?.gamePatch}
                 mediaServerBaseUrl={mediaServerBaseUrl} boardClipId={finalBoardSource?.id} />
             </Suspense>
-          )) : <div className={needsWiderMultikills ? 'match-events match-events--league' : 'match-events'}>
+          )) : <div className={'match-events' + (hasLeagueMultikills ? ' match-events--league' : '') + (hasWideLeagueMultikill ? ' match-events--league-wide' : '')}>
           {groupedEvents.slice(0, maxEventPreview).map(({ sample, count }, index) => {
             const visual = getEventVisual(sample.eventType, sample.label, clip.gameId);
             if (clip.gameId === 'lol' && sample.eventType === 'Multikill') {
               return <span key={sample.id} data-testid="league-library-multikill"
-                className="match-event league-multikill-label inline-flex h-[21px] justify-self-start items-center whitespace-nowrap rounded border border-[#FFD47D]/55 bg-[#17140E] px-[3px] text-[9px] font-bold text-[#FFD47D]">
+                className="match-event league-multikill-label inline-flex h-[21px] items-center whitespace-nowrap rounded border border-[#FFD47D]/55 bg-[#17140E] px-[3px] text-[9px] font-bold text-[#FFD47D]">
                 {eventLabels[index]}
               </span>;
             }

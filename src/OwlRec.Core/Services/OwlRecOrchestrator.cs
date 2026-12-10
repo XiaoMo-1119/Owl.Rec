@@ -2252,7 +2252,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
 
             var supportsEvents = SupportsRuntimeAutoEvents(pending.Profile);
             var supportsMatch = SupportsRuntimeMatchBoundaries(pending.Profile);
-            if (choiceIndex == 1 && !supportsEvents && !IsTftGame(pending.Profile.GameId))
+            if (choiceIndex == 1 && (!GameProfile.SupportsHighlightsRecording(pending.Profile.GameId) || (!supportsEvents && !IsTftGame(pending.Profile.GameId))))
             {
                 return;
             }

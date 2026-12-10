@@ -61,6 +61,7 @@ public sealed class GlobalHotkeyService : IDisposable
     private bool _prevConfirmDown;
     private long _lastConfirmTick;
     private bool _modePickerActive;
+    private bool _modePickerSupportsHighlights = true;
     private bool _modePickerSupportsFullGame = true;
     private string? _registeredDesktopPlanner;
 
@@ -177,10 +178,11 @@ public sealed class GlobalHotkeyService : IDisposable
         _registeredDesktopPlanner = null;
     }
 
-    public void RegisterModePickerHotkeys(bool supportsFullGame = true)
+    public void RegisterModePickerHotkeys(bool supportsFullGame = true, bool supportsHighlights = true)
     {
         UnregisterModePickerHotkeys();
         _modePickerSupportsFullGame = supportsFullGame;
+        _modePickerSupportsHighlights = supportsHighlights;
         _modePickerActive = true;
         Array.Clear(_lastChoiceTick);
         _lastConfirmTick = 0;
@@ -189,7 +191,7 @@ public sealed class GlobalHotkeyService : IDisposable
         var comboMod = IsVkDown(VK_CONTROL) && !IsVkDown(VK_MENU) && !IsVkDown(VK_SHIFT);
         for (int choice = 1; choice <= 5; choice++)
         {
-            if (choice == 3 && !_modePickerSupportsFullGame) continue;
+            if ((choice == 1 && !_modePickerSupportsHighlights) || (choice == 3 && !_modePickerSupportsFullGame)) continue;
             var topState = GetAsyncKeyState(VK_1 + (choice - 1));
             var numState = GetAsyncKeyState(VK_NUMPAD1 + (choice - 1));
             _prevChoiceDown[choice] = comboMod && (((topState & 0x8000) != 0) || ((numState & 0x8000) != 0));
@@ -214,6 +216,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
         foreach (var (id, vk) in items)
         {
+            if (!_modePickerSupportsHighlights && (id is IdModeChoice1 or IdModeNum1)) continue;
             if (!_modePickerSupportsFullGame && (id is IdModeChoice3 or IdModeNum3)) continue;
             RegisterHotKey(_hwnd, id, MOD_CONTROL | MOD_NOREPEAT, vk);
         }
@@ -254,7 +257,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
         for (int choice = 1; choice <= 5; choice++)
         {
-            if (choice == 3 && !_modePickerSupportsFullGame) continue;
+            if ((choice == 1 && !_modePickerSupportsHighlights) || (choice == 3 && !_modePickerSupportsFullGame)) continue;
             var isDown = comboMod && (IsVkDown(VK_1 + (choice - 1)) || IsVkDown(VK_NUMPAD1 + (choice - 1)));
             var rising = isDown && !_prevChoiceDown[choice];
             _prevChoiceDown[choice] = isDown;
@@ -276,7 +279,8 @@ public sealed class GlobalHotkeyService : IDisposable
 
     private void EmitModeChoiceDebounced(int choice)
     {
-        if (!_modePickerActive || choice is < 1 or > 5 || (choice == 3 && !_modePickerSupportsFullGame)) return;
+        if (!_modePickerActive || choice is < 1 or > 5 ||
+            (choice == 1 && !_modePickerSupportsHighlights) || (choice == 3 && !_modePickerSupportsFullGame)) return;
         var now = Environment.TickCount64;
         if (now - _lastChoiceTick[choice] < 160) return;
         _lastChoiceTick[choice] = now;

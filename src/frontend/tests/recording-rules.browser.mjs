@@ -73,7 +73,7 @@ try {
   for (const language of ['zh-TW','zh-CN','en']) {
     await cdp('Page.navigate', { url: fixture+'?language='+language });
     await until(() => js("document.querySelectorAll('[data-testid=recording-mode-row]').length === 11"), 'recording rules');
-    const matches = await js(`Object.fromEntries([...document.querySelectorAll('[data-testid=recording-mode-row]')].map(row=>[row.closest('.neon-edge-left').querySelector('h2').textContent, !row.querySelectorAll('button')[1].disabled]))`);
+    const matches = await js(`Object.fromEntries([...document.querySelectorAll('[data-testid=recording-mode-row]')].map(row=>[row.closest('.neon-edge-left').querySelector('h2').textContent, !(row.querySelectorAll('button')[row.querySelectorAll('button').length === 4 ? 0 : 1]).disabled]))`);
     assert.deepEqual(matches, { generic: false, darktide: true, tft: true, lol: true, riot_valorant: true, riot_lor: true, cs2: true, overwatch2: true, apex_legends: false, pubg: false, r6_siege: false });
     const valorantRow = await js("(() => { const card=[...document.querySelectorAll('.neon-edge-left')].find(c=>c.querySelector('h2')?.textContent==='riot_valorant' && c.querySelector('[data-testid=recording-mode-row]')); return { events:[...card.querySelectorAll('button[role=switch]')].map(b=>b.textContent.trim()), hint:card.querySelector('[data-testid=valorant-event-limit]')?.textContent }; })()");
     assert.deepEqual(valorantRow.events, {
@@ -82,6 +82,7 @@ try {
       en: ['Round Wins', 'Round Losses', 'Match Point / Overtime'],
     }[language]);
     assert.ok(valorantRow.hint?.length > 0);
+    assert.ok(await js("(() => { const row=[...document.querySelectorAll('[data-testid=recording-mode-row]')].find(row=>row.closest('.neon-edge-left').querySelector('h2').textContent==='riot_valorant'); return row.children.length===4 && row.firstElementChild.getAttribute('aria-pressed')==='true'; })()"), 'legacy VALORANT highlights select match-only; no highlights tile');
     for (const width of [1450, 1020, 900, 730, 550, 400]) {
       await cdp('Emulation.setDeviceMetricsOverride', {width,height:940,deviceScaleFactor:1.25,mobile:false});
       await js('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
@@ -89,11 +90,11 @@ try {
         const buttons=[...row.querySelectorAll('button')];
         const rects=buttons.map(b=>b.getBoundingClientRect());
         const scroll=row.parentElement;
-        return {count:buttons.length,rows:new Set(rects.map(r=>r.top)).size,
+        return {valorant:row.closest('.neon-edge-left').querySelector('h2').textContent==='riot_valorant',count:buttons.length,rows:new Set(rects.map(r=>r.top)).size,
           widthDelta: Math.max(...rects.map(r=>r.width))-Math.min(...rects.map(r=>r.width)),
           outerWidth: scroll.getBoundingClientRect().width, scrollWidth: scroll.scrollWidth, clientWidth:scroll.clientWidth};
       })`);
-      assert.ok(report.every(x=>x.count===5 && x.rows===1 && x.widthDelta<1), language+' '+width+': '+JSON.stringify(report));
+      assert.ok(report.every(x=>x.count===(x.valorant ? 4 : 5) && x.rows===1 && x.widthDelta<1), language+' '+width+': '+JSON.stringify(report));
       if (width===400) assert.ok(report.every(x=>x.scrollWidth>x.clientWidth && x.outerWidth<=width));
       if (width>=900) assert.ok(report.every(x=>x.scrollWidth<=x.clientWidth+1));
     }
@@ -108,7 +109,7 @@ try {
     assert.ok(result.scrollLeft>0 && result.right<=result.scrollRight+1, JSON.stringify(result));
     await until(() => js("document.querySelector('[data-testid=recording-mode-row] button:last-child').getAttribute('aria-pressed')==='true'"), 'selection persists in form');
   }
-  console.log('PASS: five equal columns without wrapping, contained scrolling and selectable last mode across all three languages.');
+  console.log('PASS: equal recording-mode columns without wrapping, contained scrolling and selectable last mode across all three languages.');
 } finally {
   socket?.close();
   for (const child of children) child.kill();

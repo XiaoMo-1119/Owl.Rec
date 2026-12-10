@@ -275,7 +275,7 @@ export function GamesPage({
       gameId: id,
       displayName: canonical ? canonical.name : baseName,
       processNames: canonical ? canonical.procs : [baseName],
-      recordingMode: canonical?.supportsAuto ? 'ReplayBufferAndHighlights' : 'FullGame',
+      recordingMode: canonical?.id === 'riot_valorant' ? 'FullMatch' : canonical?.supportsAuto ? 'ReplayBufferAndHighlights' : 'FullGame',
       isBuiltIn: false,
       modeConfirmed: false,
       eventFilter: {
@@ -425,7 +425,7 @@ export function GamesPage({
           : isR6
           ? ['RainbowSix', 'RainbowSix_DX11', 'RainbowSix_Vulkan']
           : [g.processName],
-        recordingMode: supportsAuto ? 'ReplayBufferAndHighlights' : isDarktide ? 'FullMatch' : 'FullGame',
+        recordingMode: isVal || isDarktide ? 'FullMatch' : supportsAuto ? 'ReplayBufferAndHighlights' : 'FullGame',
         isBuiltIn: false,
         modeConfirmed: false,
         eventFilter: {
@@ -754,14 +754,15 @@ export function GamesPage({
               </div>
 
               <div className="max-w-full min-w-0 overflow-x-auto p-0.5 -m-0.5" data-testid="recording-mode-scroll">
-              <div className="grid min-w-[40rem] grid-cols-5 gap-2" data-testid="recording-mode-row">
-                {modeOptions.map((opt) => {
+              <div className={gid === 'riot_valorant' ? "grid min-w-[32rem] grid-cols-4 gap-2" : "grid min-w-[40rem] grid-cols-5 gap-2"} data-testid="recording-mode-row">
+                {modeOptions.filter(({ value }) => gid !== 'riot_valorant' || value !== 'ReplayBufferAndHighlights').map((opt) => {
                   const hasMatchBoundaries = (hasRichEvents || gid === 'darktide') && !['apex_legends', 'pubg', 'r6_siege'].includes(gid);
                   const tftFullGameUnsupported = gid === 'tft' && opt.value === 'FullGame';
                   const unsupported = tftFullGameUnsupported ||
                     (opt.value === 'ReplayBufferAndHighlights' && !hasRichEvents && gid !== 'tft') ||
                     (opt.value === 'FullMatch' && !hasMatchBoundaries);
-                  const active = profile.recordingMode === opt.value && !unsupported;
+                  const active = (profile.recordingMode === opt.value ||
+                    (gid === 'riot_valorant' && opt.value === 'FullMatch' && profile.recordingMode === 'ReplayBufferAndHighlights')) && !unsupported;
                   const visual = MODE_VISUALS[opt.value];
                   const ModeIcon = unsupported ? Lock : visual.icon;
                   const unsupportedTip = tftFullGameUnsupported ? t('games.tft.fullGameUnsupported') :
