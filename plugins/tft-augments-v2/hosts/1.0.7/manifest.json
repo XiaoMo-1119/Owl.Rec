@@ -1,0 +1,9 @@
+{
+  "version": "1.0.7",
+  "fileName": "OwlRec.Plugin.TftAugments.dll",
+  "size": 801280,
+  "sha256": "106736B08655354C3674F2BE379E0166C9F57595D2C7AED557E8BF1544E5297E",
+  "downloadUrl": "https://raw.githubusercontent.com/XiaoMo-1119/Owl.Rec/owlrec-stable-updates/plugins/tft-augments-v2/hosts/1.0.7/OwlRec.Plugin.TftAugments.dll",
+  "uiManifestSha256": "f0b14708dd9564a801a2976ce4670190fe6636c0c57498eae8b82c8a3c48e1f8",
+  "compatibleHostVersion": "1.0.7"
+}
