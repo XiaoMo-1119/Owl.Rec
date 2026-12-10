@@ -1,22 +1,18 @@
-export const tftEventHitSize = 28;
+export const tftEventHitSize = 18;
+export const tftEventRowHeight = 20;
+const pitch = tftEventHitSize + 1;
 
-export type TftEventSlot = { x: number; offset: number; width: number; compact: boolean };
+export type TftEventSlot = { x: number; row: number };
 
-/** Use the ruler's linear coordinates. Crowded events become small ticks, not displaced icons. */
+/** Keep recognizable icon silhouettes and the true horizontal time: only stack collisions. */
 export function layoutTftEvents(times: readonly number[], width: number, duration: number): TftEventSlot[] {
-  const centers = times.map(time => width * time / Math.max(.001, duration));
-  return centers.map((x, index) => {
-    const adjacent = Math.min(x - (centers[index - 1] ?? -Infinity), (centers[index + 1] ?? Infinity) - x);
-    const compact = adjacent < tftEventHitSize + 2;
-    if (!compact) return { x, offset: 0, width: tftEventHitSize, compact };
-    // Same-frame markers share the same click position (and seek the same frame).
-    // Use their nearest distinct neighbors for the hit area; each remains keyboard accessible.
-    let left = index - 1, right = index + 1;
-    while (centers[left] === x) left--;
-    while (centers[right] === x) right++;
-    const nearest = Math.min(x - (centers[left] ?? -Infinity), (centers[right] ?? Infinity) - x);
-    const width = Math.max(1, Math.min(tftEventHitSize, nearest)) / (right - left - 1);
-    return { x, offset: (index - (left + right) / 2) * width, width, compact };
+  const laneEnds: number[] = [];
+  return times.map(time => {
+    const x = width * time / Math.max(.001, duration);
+    const open = laneEnds.findIndex(end => end <= x);
+    const row = open < 0 ? laneEnds.length : open;
+    laneEnds[row] = x + pitch;
+    return { x, row };
   });
 }
 

@@ -42,7 +42,7 @@
 .tft-review-dock {
   --tft-pane-pad: min(0.5rem, 3cqh);
   --tft-player-gap: min(0.375rem, 3cqh);
-  --tft-tools-band: min(5.75rem, 26cqh);
+  --tft-tools-band: min(7.125rem, 26cqh);
   --tft-review-band: min(8rem, 22cqh);
   --tft-playback-headroom: calc(100cqh - var(--tft-review-band) - 2 * var(--tft-pane-pad) - var(--tft-player-gap));
   --tft-review-video-height: min(62dvh, 640px, max(6rem, 52cqh),
@@ -67,12 +67,6 @@
   justify-self: center;
   min-inline-size: 0;
   inline-size: min(100%, calc(var(--tft-review-video-height) * 16 / 9));
-}
-
-.tft-review-playback-content[data-video-size='compact'] .tft-review-media-slot {
-  /* Scale against the available image, not just a ceiling that ignores most
-     windows. The timeline stays the same width and never gains extra wraps. */
-  inline-size: min(82%, 44rem, calc(var(--tft-review-video-height) * 16 / 9 * 0.82));
 }
 
 .tft-review-player-tools {
@@ -213,10 +207,6 @@
   .tft-review-timeline-tools,
   .tft-review-playback-details { max-block-size: none; overflow: visible; }
   .tft-review-playback-details { margin-block-start: 5px; }
-}
-
-.tft-review-arrow-inline {
-  display: none;
 }
 
 /* An inspector can be narrow even in a large native window. Base its rhythm
@@ -367,7 +357,7 @@
 
 @container clip-body (width >= 58rem) or ((width >= 36rem) and (height <= 11rem)) {
   .tft-review-dock {
-    --tft-tools-band: min(5rem, 22cqh);
+    --tft-tools-band: min(7.125rem, 22cqh);
     --tft-review-band: 0px;
     --tft-review-video-height: min(62dvh, 640px,
       calc(var(--tft-playback-headroom) - var(--tft-tools-band)));
@@ -392,11 +382,4 @@
     background: rgb(11 14 23 / 0.45);
   }
 
-  .tft-review-arrow-inline {
-    display: block;
-  }
-
-  .tft-review-arrow-below {
-    display: none;
-  }
 }

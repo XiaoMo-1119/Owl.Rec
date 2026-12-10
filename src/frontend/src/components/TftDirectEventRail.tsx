@@ -6,7 +6,7 @@ import { useI18n } from '../i18n';
 import { formatEventLabel } from '../utils/eventLabels';
 import { EventIcon, getEventVisual } from './EventIcon';
 import type { ReplayMarker } from './tftAugmentReplayEvents';
-import { tftEventHitSize, type TftEventSlot } from './tftDirectEventLayout';
+import { tftEventHitSize, tftEventRowHeight, type TftEventSlot } from './tftDirectEventLayout';
 import './tftDirectEventRail.css';
 
 export type PositionedTftReplayMarker = { event: ReplayMarker; time: number };
@@ -161,10 +161,12 @@ export function TftDirectEventRail({ markers, slots, activeEventId, disabled, ga
   }), [markers, gameId, language, t]);
 
   if (!markers.length) return null;
+  const rows = slots.reduce((max, { row }) => Math.max(max, row + 1), 1);
   const activeIndex = !disabled && anchor ? items.findIndex(({ marker }) => marker.event.id === anchor.id) : -1;
   const active = items[activeIndex];
-  return <div className="tft-event-rail" data-testid="tft-replay-event-lane" data-layout="positioned"
-    style={{ '--tft-event-hit': `${tftEventHitSize}px` } as CSSProperties}>
+  return <div className="tft-event-rail" data-testid="tft-replay-event-lane" data-layout="positioned" data-rows={rows}
+    style={{ '--tft-event-hit': `${tftEventHitSize}px`,
+      '--tft-event-row-height': `${tftEventRowHeight}px`, '--tft-event-rows': rows } as CSSProperties}>
     <div ref={rail} role="group" aria-label={t('clip.timelineEvents')} className="tft-event-rail__buttons"
       onKeyDown={e => {
         if (disabled || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) ||
@@ -192,9 +194,7 @@ export function TftDirectEventRail({ markers, slots, activeEventId, disabled, ga
           disabled={disabled} data-event-jump={event.id} data-event-kind={kind}
           aria-current={activeEventId === event.id ? 'time' : undefined}
           data-near-playhead={activeEventId === event.id ? 'true' : undefined}
-          data-compact-event={slots[index].compact || undefined}
-          style={{ left: slots[index].x + slots[index].offset, width: slots[index].width,
-            '--tft-event-visual-offset': `${-slots[index].offset}px` } as CSSProperties}
+          style={{ left: slots[index].x, top: slots[index].row * tftEventRowHeight }}
           className="tft-event-rail__button" onClick={() => onSelect(marker)}
           onPointerEnter={e => {
             if (disabled || e.pointerType === 'touch') return;
@@ -231,7 +231,7 @@ export function TftDirectEventRail({ markers, slots, activeEventId, disabled, ga
       })}
     </div>
     {anchor && active && <TftEventTooltip id={tooltipId} anchor={anchor} name={active.name} clocks={active.clocks}
-      layoutPosition={slots[activeIndex].x}
+      layoutPosition={slots[activeIndex].x + slots[activeIndex].row / 100}
       onEnter={() => { inTooltip.current = true; cancelClose(); }}
       onLeave={() => { inTooltip.current = false; closeSoon(); }} />}
   </div>;

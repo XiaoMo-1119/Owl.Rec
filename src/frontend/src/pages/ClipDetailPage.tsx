@@ -2,9 +2,7 @@ import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useLayoutEffec
 import { createPortal } from 'react-dom';
 import './tftReviewPlayback.css';
 import {
-  ArrowDown,
   ArrowLeft,
-  ArrowRight,
   Check,
   ChevronDown,
   ChevronUp,
@@ -13,8 +11,6 @@ import {
   FolderOpen,
   PanelsTopLeft,
   Upload,
-  Maximize2,
-  Minimize2,
   Play,
   Scissors,
   Send,
@@ -88,7 +84,6 @@ export function ClipDetailPage({
   const [sideRevealed, setSideRevealed] = useState(false);
   const [sideJump, requestSideJump] = useState(0);
   const pendingSideJump = useRef<'review' | 'export' | null>(null);
-  const [videoExpanded, setVideoExpanded] = useState(true);
   const [trimToolsHeight, setTrimToolsHeight] = useState(0);
   const mountedRef = useRef(true);
   const activeClipIdRef = useRef(clip.id);
@@ -765,11 +760,11 @@ export function ClipDetailPage({
           {/* Size the 16:9 player against the actual body, not the app's title/tool bars.
               Leave room for the event markers and keep enough headroom on tall screens. */}
            <div className={tftReviewLayout ? 'tft-review-playback-content mx-auto min-w-0' : 'contents'}
-             data-video-size={tftReviewLayout ? (videoExpanded ? 'expanded' : 'compact') : undefined}>
+            >
           <div className={tftReviewLayout ? 'tft-review-media-slot' : 'contents'}>
           <VideoPlayer
              pinToPlaybackPane={isTftPlayback && !tftReviewLayout}
-            reviewLayout={tftReviewLayout ? (videoExpanded ? 'expanded' : 'compact') : undefined}
+            reviewLayout={tftReviewLayout ? 'expanded' : undefined}
             src={videoSrc}
             microphoneSrc={(mediaClip.metadata?.audioTrackCount ?? 0) >= 2
               ? videoSrc.replace('/media/', '/microphone/') : undefined}
@@ -816,22 +811,9 @@ export function ClipDetailPage({
             seekDisabled={mediaClip.fileMissing}
             compactActions={tftReviewLayout && (
               <nav aria-label={t('tftAugment.title')} className="flex flex-wrap items-center gap-1">
-                <button type="button" ref={el => { sideLinks.current.review = el; }}
-                  aria-controls={`${paneIds}-panel-review`} onClick={() => selectSideView('review', true)}
-                  className={`${tftReviewNavClass} text-[#A6B0F2]`}>
-                   <ArrowDown className="tft-review-arrow-below size-3" aria-hidden="true" />
-                   <ArrowRight className="tft-review-arrow-inline size-3" aria-hidden="true" />
-                  {t('tftAugment.title')}
-                </button>
                 <button type="button" ref={el => { sideLinks.current.export = el; }}
                   aria-controls={`${paneIds}-panel-export`} onClick={() => selectSideView('export', true)} className={tftReviewNavClass}>
                   {t('clip.tftMoreTools')}
-                </button>
-                <button type="button" aria-pressed={!videoExpanded} onClick={() => setVideoExpanded(v => !v)}
-                  aria-label={t(videoExpanded ? 'clip.tftCompactVideo' : 'clip.tftExpandVideo')}
-                  data-owl-tip={t(videoExpanded ? 'clip.tftCompactVideo' : 'clip.tftExpandVideo')}
-                  className={tftReviewNavClass}>
-                  {videoExpanded ? <Minimize2 className="size-3.5" aria-hidden="true" /> : <Maximize2 className="size-3.5" aria-hidden="true" />}
                 </button>
               </nav>
             )}
@@ -955,7 +937,7 @@ export function ClipDetailPage({
             aria-label={t('clip.tftRetractInspector')} data-owl-tip={t('clip.tftRetractInspector')}
             onClick={() => {
               setSideRevealed(false);
-              sideLinks.current[sideView]?.focus({ preventScroll: true });
+              (sideLinks.current[sideView] ?? sideTabs.current[sideView])?.focus({ preventScroll: true });
             }}>
             <ChevronUp size={15} aria-hidden="true" />
           </button>}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type CSSProperties, type PointerEvent } from 'react';
+import { useCallback, useEffect, useRef, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { PositionedTftReplayMarker } from './TftDirectEventRail';
@@ -12,8 +12,9 @@ export type TftReplayScrubControl = {
 
 type Gesture = {
   id: number;
-  target: HTMLDivElement;
-  touchStart?: { x: number; y: number };
+  target: HTMLElement;
+  start?: { x: number; y: number };
+  eventButton: boolean;
   finish?: (resume: boolean) => void;
   frame?: number;
   lastTime?: number;
@@ -22,16 +23,19 @@ type Gesture = {
 
 const touchSlop = 6;
 
-export function TftReplayScrubber({ markers, duration, currentTime, activeEventId, disabled, control }: {
+export function TftReplayScrubber({ markers, duration, currentTime, activeEventId, disabled, control, children }: {
   markers: readonly PositionedTftReplayMarker[];
   duration: number;
   currentTime: number;
   activeEventId?: string;
   disabled: boolean;
   control: TftReplayScrubControl;
+  children: ReactNode;
 }) {
   const { t } = useI18n();
   const drag = useRef<Gesture | null>(null);
+  const slider = useRef<HTMLDivElement>(null);
+  const suppressClick = useRef(false);
   const seek = useRef(control.seek);
   seek.current = control.seek;
   const total = Number.isFinite(duration) && duration > 0 ? duration : 0;
@@ -62,11 +66,11 @@ export function TftReplayScrubber({ markers, duration, currentTime, activeEventI
     const finish = control.begin();
     if (!finish) { end(false); return false; }
     gesture.finish = finish;
-    gesture.target.focus({ preventScroll: true });
+    slider.current?.focus({ preventScroll: true });
     return true;
   };
-  const timeAt = (gesture: Gesture, x: number) => {
-    const { left, width } = gesture.target.getBoundingClientRect();
+  const timeAt = (x: number) => {
+    const { left, width } = slider.current!.getBoundingClientRect();
     return total * Math.min(1, Math.max(0, (x - left) / Math.max(1, width)));
   };
   const apply = (gesture: Gesture, time: number) => {
@@ -76,41 +80,51 @@ export function TftReplayScrubber({ markers, duration, currentTime, activeEventI
   };
   const belongsTo = (event: PointerEvent<HTMLDivElement>) =>
     drag.current?.id === event.pointerId ? drag.current : null;
-  const touchIntent = (gesture: Gesture, event: PointerEvent<HTMLDivElement>) => {
-    const { x, y } = gesture.touchStart!;
+  const pointerIntent = (gesture: Gesture, event: PointerEvent<HTMLDivElement>) => {
+    const { x, y } = gesture.start!;
     const dx = Math.abs(event.clientX - x), dy = Math.abs(event.clientY - y);
     return Math.max(dx, dy) < touchSlop ? 'tap' : dy > dx ? 'scroll' : 'scrub';
   };
   const clock = (seconds: number) => formatDuration(Math.round(seconds * 100) / 100);
 
-  return <div className="tft-compact-scrub" data-testid="tft-replay-scrubber"
-    role="slider" tabIndex={inactive ? -1 : 0} aria-disabled={inactive || undefined}
-    aria-label={t('clip.videoTimeline')} aria-valuemin={0} aria-valuemax={total} aria-valuenow={time}
-    aria-valuetext={`${clock(time)} / ${clock(total)}`}
+  return <div className="tft-shared-timeline" data-testid="tft-shared-timeline"
     style={{ '--tft-scrub-progress': percent(time) } as CSSProperties}
-    onPointerDown={event => {
-      if (inactive || drag.current || !event.isPrimary || event.button !== 0) return;
+    onClickCapture={event => {
+      if (!suppressClick.current || event.detail === 0) return;
+      suppressClick.current = false;
       event.preventDefault();
-      const gesture: Gesture = { id: event.pointerId, target: event.currentTarget };
+      event.stopPropagation();
+    }}
+    onPointerDown={event => {
+      if (inactive || drag.current || !event.isPrimary || event.button !== 0 ||
+          !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
+      suppressClick.current = false;
+      const button = event.target instanceof Element
+        ? event.target.closest<HTMLButtonElement>('button[data-event-jump]') : null;
+      const target = button ?? event.currentTarget;
+      const gesture: Gesture = { id: event.pointerId, target, eventButton: !!button };
       drag.current = gesture;
-      event.currentTarget.setPointerCapture(event.pointerId);
-      if (event.pointerType === 'touch') {
-        // A vertical touch gesture remains native page scroll; only a tap or
-        // clearly horizontal drag is allowed to start a seek.
-        gesture.touchStart = { x: event.clientX, y: event.clientY };
-      } else if (activate(gesture)) apply(gesture, timeAt(gesture, event.clientX));
+      target.setPointerCapture(event.pointerId);
+      if (button || event.pointerType === 'touch') {
+        // A stationary icon click still jumps to its exact event. A sideways
+        // drag uses the ruler, while vertical touch remains native scrolling.
+        gesture.start = { x: event.clientX, y: event.clientY };
+      } else {
+        event.preventDefault();
+        if (activate(gesture)) apply(gesture, timeAt(event.clientX));
+      }
     }}
     onPointerMove={event => {
       const gesture = belongsTo(event);
       if (!gesture) return;
       if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) { end(true); return; }
-      if (!gesture.finish && gesture.touchStart) {
-        const intent = touchIntent(gesture, event);
+      if (!gesture.finish && gesture.start) {
+        const intent = pointerIntent(gesture, event);
         if (intent === 'tap') return;
         if (intent === 'scroll') { end(false); return; }
         if (!activate(gesture)) return;
       }
-      gesture.nextTime = timeAt(gesture, event.clientX);
+      gesture.nextTime = timeAt(event.clientX);
       if (gesture.frame == null) gesture.frame = requestAnimationFrame(() => {
         gesture.frame = undefined;
         if (drag.current === gesture && gesture.nextTime != null) apply(gesture, gesture.nextTime);
@@ -119,14 +133,18 @@ export function TftReplayScrubber({ markers, duration, currentTime, activeEventI
     onPointerUp={event => {
       const gesture = belongsTo(event);
       if (!gesture) return;
-      if (!gesture.finish && gesture.touchStart && touchIntent(gesture, event) === 'scroll') { end(false); return; }
-      if (activate(gesture)) apply(gesture, timeAt(gesture, event.clientX));
+      if (!gesture.finish && gesture.start) {
+        const intent = pointerIntent(gesture, event);
+        if (intent === 'scroll' || (intent === 'tap' && gesture.eventButton)) { end(false); return; }
+      }
+      if (gesture.eventButton) suppressClick.current = true;
+      if (activate(gesture)) apply(gesture, timeAt(event.clientX));
       end(true);
     }}
     onPointerCancel={event => { if (belongsTo(event)) end(true); }}
     onLostPointerCapture={event => { if (belongsTo(event)) end(true); }}
     onKeyDown={event => {
-      if (inactive || drag.current || event.ctrlKey || event.altKey || event.metaKey) return;
+      if (event.target !== slider.current || inactive || drag.current || event.ctrlKey || event.altKey || event.metaKey) return;
       const step = event.shiftKey ? 5 : 1;
       const next = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? time + step
         : event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? time - step
@@ -137,10 +155,16 @@ export function TftReplayScrubber({ markers, duration, currentTime, activeEventI
       event.stopPropagation();
       seek.current(Math.min(total, Math.max(0, next)));
     }}>
-    <div aria-hidden="true" className="tft-compact-scrub__track">
+    <div ref={slider} className="tft-compact-scrub" data-testid="tft-replay-scrubber"
+      role="slider" tabIndex={inactive ? -1 : 0} aria-disabled={inactive || undefined}
+      aria-label={t('clip.videoTimeline')} aria-valuemin={0} aria-valuemax={total} aria-valuenow={time}
+      aria-valuetext={`${clock(time)} / ${clock(total)}`}>
+      <div aria-hidden="true" className="tft-compact-scrub__track">
       {markers.map(({ event, time }) => <i key={event.id} data-active-event-tick={event.id === activeEventId ? 'true' : undefined}
         style={{ left: percent(time) }} />)}
+      </div>
     </div>
+    {children}
     <span aria-hidden="true" className="tft-compact-scrub__playhead" />
   </div>;
 }

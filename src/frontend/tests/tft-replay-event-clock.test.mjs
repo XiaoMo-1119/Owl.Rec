@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hasNearbyRecordedAugmentOffer, mapTftReplayEvents } from '../src/utils/matchTimeline.ts';
 import { buildTftAugmentReplayEvents, buildTftShopReplayEvents } from '../src/components/tftAugmentReplayEvents.ts';
-import { activeTftEventIndex, layoutTftEvents } from '../src/components/tftDirectEventLayout.ts';
+import { activeTftEventIndex, layoutTftEvents, tftEventHitSize } from '../src/components/tftDirectEventLayout.ts';
 
 const slice = (gameStart, gameEnd, videoStart, videoEnd, playbackStart) => ({
   gameStart, gameEnd, videoStart, videoEnd, playbackStart, playbackEnd: playbackStart + videoEnd - videoStart,
@@ -14,22 +14,22 @@ const event = (id, offsetSeconds, gameTimeSeconds) => Object.freeze({
 test('events stay on the linear axis, including colliding and simultaneous markers', () => {
   const times = [0, 2, 5, 5, 5, 5.1, 8, 10];
   const slots = layoutTftEvents(times, 400, 10);
-  assert.deepEqual(slots.map(s => s.compact), [false, false, true, true, true, true, false, false]);
+  assert.deepEqual(slots.map(s => s.row), [0, 0, 0, 1, 2, 3, 0, 0]);
   for (const [i, { x }] of slots.entries()) {
     assert.ok(Math.abs(x - (400 * times[i] / 10)) < 1e-9);
   }
   assert.equal(slots[2].x, slots[4].x);
-  assert.ok(slots[2].width <= 4.01);
+  assert.notEqual(slots[2].row, slots[4].row);
 });
 
-test('dense events all fit in one row at both desktop and narrow viewport sizes', () => {
+test('crowded visible icons stack without horizontal overlap at all tested widths', () => {
   const times = Array.from({ length: 51 }, (_, i) => i / 10);
   for (const width of [300, 500, 1000]) {
     const slots = layoutTftEvents(times, width, 5);
     assert.equal(slots.length, times.length);
     assert.equal(slots[0].x, 0);
     assert.equal(slots.at(-1).x, width);
-    assert.ok(slots.every((s, i) => i === 0 || slots[i - 1].x + slots[i - 1].width / 2 <= s.x - s.width / 2 + 1e-9));
+    assert.ok(slots.every((s, i) => slots.slice(0,i).every(a => s.row !== a.row || s.x - a.x >= tftEventHitSize)));
   }
 });
 

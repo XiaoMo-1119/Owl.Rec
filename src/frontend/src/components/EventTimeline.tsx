@@ -311,17 +311,17 @@ export function EventTimeline({
       if (onSelectCompactEvent) onSelectCompactEvent(event);
       else seekTimeline(time);
     };
+    const eventRail = <TftDirectEventRail markers={compactMarkers} slots={compactSlots} activeEventId={activeEventId}
+      gameId={gameId} disabled={seekDisabled} onSelect={selectEvent} />;
     return (
       <section aria-label={t('clip.timelineEvents')} data-testid="tft-replay-timeline"
         className="relative rounded-lg bg-[#0E1420] py-0.5">
         {/* Match the player's horizontal inset: frame and overlay borders + inset + padding. */}
         <div ref={trackRef} className="mx-[calc(2px+0.375rem+0.5rem)]">
-          <div className="tft-shared-timeline" data-testid="tft-shared-timeline">
-            {compactScrub && <TftReplayScrubber key={compactScrub.identity} control={compactScrub}
-                markers={compactMarkers} duration={timelineTotal} currentTime={currentTime} activeEventId={activeEventId} disabled={seekDisabled} />}
-            <TftDirectEventRail markers={compactMarkers} slots={compactSlots} activeEventId={activeEventId}
-              gameId={gameId} disabled={seekDisabled} onSelect={selectEvent} />
-          </div>
+          {compactScrub ? <TftReplayScrubber key={compactScrub.identity} control={compactScrub}
+            markers={compactMarkers} duration={timelineTotal} currentTime={currentTime} activeEventId={activeEventId} disabled={seekDisabled}>
+            {eventRail}
+          </TftReplayScrubber> : eventRail}
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 sm:px-3">
           <div className="mr-auto flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] text-[#AAB6CA]">

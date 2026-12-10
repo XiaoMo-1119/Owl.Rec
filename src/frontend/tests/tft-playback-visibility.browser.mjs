@@ -121,7 +121,6 @@ try {
     await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...hit,button:'left',buttons:1,clickCount:1});
     await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...hit,button:'left',buttons:0,clickCount:1});
   };
-  const zoomClick = () => directClick(resizeButton);
   const captureViewport = async name => {
     const dir = process.env.OWLREC_REVIEW_SCREENSHOTS;
     if (!dir) return;
@@ -148,14 +147,7 @@ try {
   })()`);
   await resize(690,620);
   await load('ready');
-  await until(() => js(`(${resizeButton})?.ariaLabel==='Compact video'`), 'ordinary playback size switch');
-  const wideImage = (await read()).width;
-  await zoomClick();
-  await until(() => js(`(${resizeButton})?.ariaLabel==='Larger video'`), 'switch to the compact image');
-  const smallImage = (await read()).width;
-  await zoomClick();
-  await until(() => js(`(${resizeButton})?.ariaLabel==='Compact video'`), 'restore the larger image');
-  const restoredImage = (await read()).width;
+  assert.equal(await js(`!!(${resizeButton})`), false, 'the old zoom shortcut is absent');
 
   await resize(835,355,1.5);
   await load('ready');
@@ -163,10 +155,9 @@ try {
   await until(() => js(`!!(${trimStartHandle})`), 'real trim layout after entering editing');
   await delay(80);
   const shortEdit = await editGeometry();
-  assert.ok(wideImage - smallImage > 32 && Math.abs(restoredImage - wideImage) < 2 &&
-    shortEdit.gripTop && shortEdit.gripBottom && shortEdit.rulerBottom <= shortEdit.editBottom &&
+  assert.ok(shortEdit.gripTop && shortEdit.gripBottom && shortEdit.rulerBottom <= shortEdit.editBottom &&
     shortEdit.rulerBottom <= shortEdit.metadataTop && shortEdit.rulerBottom <= shortEdit.viewport,
-    JSON.stringify({wideImage,smallImage,restoredImage,shortEdit}));
+    JSON.stringify(shortEdit));
   const shortGrip = await hitTarget(trimStartHandle);
   assert.ok(shortGrip, 'start of the trim is draggable without a compensating scroll');
   const nextGrip = {...shortGrip,x:shortGrip.x+shortEdit.railWidth*.14};
@@ -176,15 +167,7 @@ try {
   const edited = await editGeometry();
   assert.match(edited.start,/^1\d(?:\.\d+)?%$/,'a physical drag changes the short-window selection');
   await js(`window.__trimMedia=document.querySelector('video'); true`);
-  await zoomClick();
-  const editingSmall = await editGeometry();
-  await zoomClick();
-  const editingRestored = await editGeometry();
-  assert.ok(edited.width - editingSmall.width > 16 && Math.abs(editingRestored.width-edited.width)<2,
-    JSON.stringify({edited,editingSmall,editingRestored}));
-  assert.equal(editingRestored.start,edited.start);
-  assert.equal(editingRestored.railWidth,edited.railWidth);
-  assert.ok(editingRestored.gripTop && editingRestored.gripBottom);
+  assert.equal(await js(`!!(${resizeButton})`), false, 'zoom is also removed from trim mode');
   assert.equal(await js(`document.querySelector('video') === window.__trimMedia`),true);
   assert.ok(await hitTarget(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Save Trim')`));
   await captureViewport('tft-trim-short');
@@ -269,27 +252,21 @@ try {
   await until(() => js(`!!(${reviewWorkspace})?.querySelector('.review-rounds-card')`), 'real clip has a Review workspace');
   const sidebarHeight = (await read()).sideHeight;
   await js(`window.__panelMedia=document.querySelector('video'); (${side}).scrollTop=10000; true`);
-  await directClick(jumpToPanel('review'));
-  await until(() => selectedPanelVisible('review'), 'the timeline Review button opens and focuses the actual Review below');
+  assert.equal(await js(`!!(${jumpToPanel('review')})`), false, 'there is no duplicate Review shortcut');
+  await directClick(jumpToPanel('export'));
+  await until(() => selectedPanelVisible('export'), 'the remaining Export shortcut opens and focuses the panel');
   const revealedHeight = (await read()).sideHeight;
-  assert.ok(revealedHeight >= sidebarHeight + 40,'the narrow review gains usable space when requested');
-  assert.ok(await js(`(() => {
-    const button=${jumpToPanel('review')}, r=button.getBoundingClientRect();
-    const track=button.closest('.tft-review-timeline-tools').getBoundingClientRect();
-    return r.top>=track.top-1 && r.bottom<=track.bottom+1;
-  })()`), 'the complete timeline Review button stays visible after revealing its panel');
+  assert.ok(revealedHeight >= sidebarHeight + 40, 'the narrow inspector gains space when requested');
   await captureViewport('tft-review-revealed-narrow');
   await directClick(collapseInspector);
-  await until(async () => (await read()).sideHeight === sidebarHeight, 'collapse restores the previous playback layout');
-  assert.ok(await js(`document.activeElement === ${jumpToPanel('review')}`));
+  await until(async () => (await read()).sideHeight === sidebarHeight, 'collapse restores previous playback layout');
+  assert.ok(await js(`document.activeElement === ${jumpToPanel('export')}`));
   await resize(1420,780);
-  await until(() => hitTarget(jumpToPanel('export')), 'wide timeline actions');
-  await directClick(jumpToPanel('export'));
-  await until(() => selectedPanelVisible('export'), 'timeline Export switches the actual right pane');
-  await directClick(jumpToPanel('review'));
-  await until(() => selectedPanelVisible('review'), 'timeline Review returns to the visible panel without reloading the video');
+  await directClick(`(${tabs}).firstElementChild`);
+  await js(`(${side}).scrollTop=0; true`);
+  await until(() => selectedPanelVisible('review'), 'the right-side Review tab still switches its panel without reloading');
   assert.equal(await hitTarget(collapseInspector),null,'the wide right pane does not show a redundant collapse affordance');
-  console.log(`PASS: video changes ${wideImage.toFixed(1)}→${smallImage.toFixed(1)}→${restoredImage.toFixed(1)}px; short trim keeps its edited range; Review grows ${sidebarHeight}→${revealedHeight}px on narrow and switches visibly on wide.`);
+  console.log('PASS: the extra zoom and Review shortcuts are gone; side tabs, Export and short-window trim still work.');
 
   const key = async (key, code = key, windowsVirtualKeyCode = 0) => {
     const text = key === 'Enter' ? '\r' : key === ' ' ? ' ' : undefined;
@@ -405,12 +382,12 @@ try {
     const lane=${shelf}, rail=lane.querySelector('[role=group]'), box=lane.closest('section').getBoundingClientRect();
     const viewport=lane.closest('[data-testid=tft-shared-timeline]'), r=viewport.getBoundingClientRect(), buttons=${allButtons}, boxes=buttons.map(el=>el.getBoundingClientRect());
     return lane.dataset.layout===${JSON.stringify(scroll ? 'scroll' : 'positioned')} &&
-      (${scroll} ? viewport.scrollWidth > viewport.clientWidth : viewport.scrollWidth <= viewport.clientWidth + 1) &&
+      (${scroll} ? lane.closest('section').scrollWidth > lane.closest('section').clientWidth + 1 : lane.closest('section').scrollWidth <= lane.closest('section').clientWidth + 1) &&
       r.left>=box.left-1 && r.right<=box.right+1 &&
       boxes.every((b,i)=>(${scroll} || b.left>=box.left-1 && b.right<=box.right+1) &&
-        b.width>0 && b.height>=28 && boxes.slice(0,i).every(a=>a.right<=b.left+1 || a.bottom<=b.top+1 || b.bottom<=a.top+1)) &&
+        b.width>=18 && b.height>=20 && boxes.slice(0,i).every(a=>a.right<=b.left+1 || a.bottom<=b.top+1 || b.bottom<=a.top+1)) &&
       buttons.every(b=>!b.textContent.trim() && !b.title && b.querySelector('svg') &&
-        b.firstElementChild.getBoundingClientRect().width <= (b.dataset.compactEvent ? 4 : 18));
+        b.firstElementChild.getBoundingClientRect().width === 16 && b.querySelector('svg').getBoundingClientRect().width > 0);
   })()`);
   const hoverId = async id => {
     const target = selector('data-event-jump', id);
@@ -444,16 +421,16 @@ try {
     await until(() => js(`location.href===${JSON.stringify(jumpPath)} && ${ready} && !!(${seekStage})`), 'new decoded replay and direct stage');
     assert.match(await js(`(${eventLabel})(${seekStage})`), /Video 00:10 · Match 02:30 · Source file 00:12$/);
     assert.equal(await noPickers(), true);
-    await until(() => iconGeometry(false), 'all ordinary markers fit as 18px icons with honest, separate 28px targets');
-    const line = `(${scrubber}).querySelector('.tft-compact-scrub__playhead')`;
+    await until(() => iconGeometry(false), 'all ordinary markers keep visible, non-overlapping icons');
+    const line = `(${scrubber}).parentElement.querySelector('.tft-compact-scrub__playhead')`;
     const lineGeometry = () => js(`(() => {
       const line=${line}, r=line.getBoundingClientRect(), style=getComputedStyle(line);
       return { x:r.left+r.width/2, y:r.top+r.height/2, width:r.width, height:r.height,
         pointerEvents:style.pointerEvents, guide:getComputedStyle(line,'::after').height };
     })()`);
     const originalLine = await lineGeometry();
-    assert.ok(originalLine.width <= 3 && originalLine.height >= 14 && originalLine.guide === 'auto',
-      'a narrow vertical playhead stays inside the ruler; no misleading extension into the icon row');
+    assert.ok(originalLine.width <= 3 && originalLine.height >= 32 && originalLine.guide === 'auto',
+      'the vertical playhead extends from the ruler through the icon row');
     assert.equal(originalLine.pointerEvents,'none','the playhead guide does not eat event clicks');
     if (width === 1420) {
       const rect = await scrubGeometry();
@@ -470,7 +447,7 @@ try {
       await until(async () => Math.abs((await lineGeometry()).x-at(3.2).x)<1.5,
         'visible playhead tracks the actual replay position');
       const grip = await lineGeometry();
-      assert.equal(await js(`document.elementFromPoint(${grip.x},${grip.y}) === ${scrubber}`),true,
+      assert.equal(await js(`(${scrubber}).parentElement.contains(document.elementFromPoint(${grip.x},${grip.y}))`),true,
         'the visible upright line is in the slider hit area');
       await mouseDown({x:grip.x,y:grip.y});
       await mouseMove(at(4.6));
@@ -478,7 +455,7 @@ try {
       await mouseMove(at(5.4));
       await sought(7.4,'continuous dragging crosses to the next included physical frame',.08);
       await mouseMove(at(9.1));
-      await sought(11.1,'continuous dragging previews a second position without release',.08);
+      await sought(11.1,'dragging from the icon band previews another position without release',.08);
       await mouseUp({x:rect.left+rect.width+90,y:rect.y+40});
       await sought(16.999,'pointer capture clamps the release outside to the last playable frame');
       assert.ok(await js(`document.querySelector('video').currentTime < 17 &&
@@ -496,6 +473,13 @@ try {
       await key('End','End',35);
       await sought(16.999,'End stays inside the kept footage');
 
+      const grab = await until(() => hitTarget(`(${seekStage})`), 'a real icon can start a drag');
+      await mouseDown(grab);
+      await sought(16.999, 'pressing an icon waits to distinguish a click from a drag');
+      await mouseMove(at(7));
+      await sought(9, 'dragging a real event icon seeks continuously');
+      await mouseUp(at(7));
+      await sought(9, 'releasing the icon drag does not re-seek its original marker');
       await mouseDown(at(2));
       await sought(2, 'mouse starts another gesture after keyboard use',.08);
       await js("window.dispatchEvent(new Event('blur')); true");
@@ -608,11 +592,11 @@ try {
   const overflow = `${jumpPath}&timelineOverflow`;
   await cdp('Page.navigate',{url:overflow});
   await until(() => js(`location.href===${JSON.stringify(overflow)} && ${ready} && !!(${seekStage})`), 'narrow dense recording');
-  await until(() => iconGeometry(false), 'all dense events are visible in one fixed row');
+  await until(() => iconGeometry(false), 'all dense events are readable without horizontal scrolling');
   assert.equal(await js(`${allButtons}.length`), 51);
   const rail = query('tft-shared-timeline');
-  const scrollState = () => js(`(() => { const r=${rail}, p=${tools}; return {
-    left:r.scrollLeft, right:r.scrollWidth-r.clientWidth, top:p.scrollTop, bottom:p.scrollHeight-p.clientHeight,
+  const scrollState = () => js(`(() => { const r=${rail}.closest('section'), p=${tools}; return {
+    left:r.scrollLeft, right:Math.max(0,r.scrollWidth-r.clientWidth-1), top:p.scrollTop, bottom:p.scrollHeight-p.clientHeight,
   }; })()`);
   const resetScroll = (_left, top = 0) => js(`${tools}.scrollTop=${top}; true`);
   const watchWheel = () => js(`window.addEventListener('wheel', e => {
@@ -637,7 +621,7 @@ try {
     const ir=(${denseButton}).firstElementChild.getBoundingClientRect();
     const track=(${scrubber}).querySelector('.tft-compact-scrub__track'), tr=track.getBoundingClientRect();
     const tick=track.querySelector('[data-active-event-tick=true]'), t=tick.getBoundingClientRect();
-    const p=(${scrubber}).querySelector('.tft-compact-scrub__playhead').getBoundingClientRect();
+    const p=(${scrubber}).parentElement.querySelector('.tft-compact-scrub__playhead').getBoundingClientRect();
     const main=document.querySelector('[data-testid=tft-video-seek]');
     return { iconX:ir.left+ir.width/2, playheadX:p.left+p.width/2,
       tickX:t.left+t.width/2, expectedX:tr.left+tr.width*(9.55/15),
@@ -681,7 +665,7 @@ try {
   await cdp('Emulation.setTouchEmulationEnabled',{enabled:false});
   await until(async () => (await scrollState()).top > 0,'vertical touch motion over the slider still scrolls the tools');
   await sought(0,'a touch swipe that scrolls the viewport never seeks');
-  console.log('PASS: 51 events fit the shared timeline without a horizontal scrollbar; the wheel scrolls normally.');
+  console.log('PASS: 51 icons retain their shapes on the shared timeline without a horizontal scrollbar; the wheel scrolls normally.');
   await cdp('Page.navigate',{url:`${jumpPath}&fileMissing=true`});
   await until(() => js(`location.search.includes('fileMissing=true') && !!(${seekStage})`),'missing media still lists markers');
   assert.ok(await js(`${allButtons}.every(b=>b.disabled)`));
@@ -708,7 +692,7 @@ try {
   await pointer(scrubber);
   await sought(8.5,'a recording with zero event markers still has a working continuous scrubber',.08);
   console.log('PASS: the independent compact ruler drags/clicks/taps through kept footage, preserves playback state, handles keyboard and lost focus, and lets vertical touch scroll through.');
-  console.log('PASS: compact icons, bounded hover/focus tooltips, individual pointer/touch/keyboard seeks, single-row dense events, gap rejection, unavailable media, trim and ordinary playback.');
+  console.log('PASS: compact icons, bounded hover/focus tooltips, individual pointer/touch/keyboard seeks, stacked dense icons, gap rejection, unavailable media, trim and ordinary playback.');
 
   await resize(1020,710);
   const augmentPath = `${jumpPath.replace('progress=ready','progress=busy')}&augmentTimeline&timelineEvidence`;
