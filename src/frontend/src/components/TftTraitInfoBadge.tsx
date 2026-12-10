@@ -142,7 +142,7 @@ export function TftTraitInfoBadge({ trait, recordedSet, content, className, chil
   const count = tftTraitBadgeCount(trait);
   const packed = findContentTrait(content, trait.apiName, language);
   const source = packed && content ? t('tftTraits.dataReference', { set: content.setNumber, patch: content.gamePatch, rev: content.revision }) : undefined;
-  const basis = inspect ? (packed ? packed.effects?.basis : tftReferenceBasis(trait.apiName, recordedSet)) : undefined;
+  const basis = packed ? packed.effects?.basis : tftReferenceBasis(trait.apiName, recordedSet);
   const countLabel = basis === 'related' ? t('tftTraits.relatedEffect')
     : count === null || basis === 'unique' ? t('tftTraits.uniqueTrait')
     : basis === 'stars' ? t('tftTraits.starThreshold')
@@ -151,7 +151,9 @@ export function TftTraitInfoBadge({ trait, recordedSet, content, className, chil
   // inspected tooltip; the playback variant keeps its existing full semantics.
   const reference = !inspect || open ? packed ?? getTftTraitReference(trait.apiName, language, recordedSet) : null;
   const breakpoints = reference?.breakpoints ?? [];
-  const effects = inspect || packed ? reference?.effects : null;
+  // Seek badges in playback use the same verified effect details as the Library.
+  // An exact signed pack remains authoritative when it has no detailed table.
+  const effects = reference?.effects;
   const description = packed ? (packed.effects?.intro || packed.description)
     : effects?.intro ?? reference?.description ?? t('tftTraits.descriptionUnavailable');
   return (
@@ -229,7 +231,7 @@ export function TftTraitInfoBadge({ trait, recordedSet, content, className, chil
             {trait.source === 'deduced' && <li>{t('tftTraits.sourceDeduced')}</li>}
           </ul>
           {reference && <p className="mt-1 text-[10px] text-[#A8AFBE]">{source ?? t(effects ? 'tftTraits.effectReference'
-            : inspect && breakpoints.length > 1 ? 'tftTraits.effectNumbersNotVerified' : 'tftTraits.referenceSource')}</p>}
+            : breakpoints.length > 1 ? 'tftTraits.effectNumbersNotVerified' : 'tftTraits.referenceSource')}</p>}
         </div>,
         document.body,
       )}

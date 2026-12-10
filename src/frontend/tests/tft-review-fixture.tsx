@@ -163,6 +163,7 @@ if (fixtureBoard && boardVariant === 'duplicate') {
   fixtureBoard.units = [fixtureBoard.units[0], { ...fixtureBoard.units[0], championId: 'DA_Ahri19' }];
 }
 const officialFixtureTraits: TftFinalTrait[] = [
+  { apiName: 'DA_GlitterBomb19', name: 'Hyperpop', count: 5, activeStyle: 3, offsetSeconds: 15, source: 'left_bar' },
   { apiName: 'DA_IonicSpark19', name: 'Ionic Spark', count: 7, activeStyle: 3, offsetSeconds: 12,
     source: 'left_bar', description: 'LEGACY CHOKO COPY', descriptionLocale: 'en', breakpoints: [99] },
   { apiName: 'DA_Malzahar19_UniqueTrait', name: '作曲', count: 1, activeStyle: 3, offsetSeconds: 13, source: 'left_bar' },

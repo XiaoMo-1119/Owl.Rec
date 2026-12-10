@@ -777,6 +777,29 @@ try {
   await js(`window.dispatchEvent(new CustomEvent('fixture:helperAvailability',{detail:false})); true`);
   await until(() => js(`!(${shelf}) && ${ready}`), 'review-only markers disappear without the optional Helper');
   console.log('PASS: Ready data hydrates once, direct changed/offered/chosen augment, shop/free reroll and verified upgrades reach separate source frames, while gaps/guesses/duplicate screens stay out.');
+
+  await resize(1420,860);
+  const traitPath = `${fixture}?plugin=ready&progress=ready&language=en&board=wide&traits=official`;
+  await cdp('Page.navigate',{url:traitPath});
+  const hyperpop = "document.querySelector('button[aria-label=Hyperpop]')";
+  const unknownTrait = "document.querySelector('button[aria-label=\"Unknown set trait\"]')";
+  await until(() => js(`location.href===${JSON.stringify(traitPath)} && ${ready} && !!(${hyperpop})`), 'official final traits in playback');
+  await js(`(${hyperpop}).scrollIntoView({block:'center'});true`);
+  await delay(150);
+  const hyperpopBox=await js(`(${hyperpop}).getBoundingClientRect().toJSON()`);
+  await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',x:hyperpopBox.x+hyperpopBox.width/2,y:hyperpopBox.y+hyperpopBox.height/2});
+  await until(() => js(`document.querySelector('[role=tooltip]:not([hidden]) [data-testid=tft-trait-effects] tr[aria-current=true]')?.innerText.includes('33%')`),
+    'playback displays and highlights the real Hyperpop five-unit tier even without a signed reference pack');
+  const actualTable = await js("document.querySelector('[role=tooltip]:not([hidden]) [data-testid=tft-trait-effects]').innerText");
+  assert.match(actualTable,/Hype multiplier/);
+  assert.match(actualTable,/350/);
+  await js(`(${hyperpop}).click();true`);
+  await sought(15,'clicking Hyperpop still jumps to the recorded time');
+  await js(`(${unknownTrait}).scrollIntoView({block:'center'});(${unknownTrait}).focus();true`);
+  await until(() => js("document.querySelector('[role=tooltip]:not([hidden])')?.innerText.includes('Unknown set trait')"),
+    'unknown older trait has its own tooltip');
+  assert.equal(await js("!!document.querySelector('[role=tooltip]:not([hidden]) [data-testid=tft-trait-effects]')"),false);
+  console.log('PASS: playback shows verified Hyperpop tiers and preserves click-to-seek without inferring unknown-set effects.');
 } finally {
   socket?.close();
   for (const process of children) process.kill();
