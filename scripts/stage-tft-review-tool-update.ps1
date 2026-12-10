@@ -7,7 +7,8 @@ param(
     [Parameter(Mandatory)][string]$NewStagingDirectory,
     [string]$DetachedSignature,
     [string]$PreviousIndex,
-    [string]$PreviousSignature
+    [string]$PreviousSignature,
+    [string]$ReplacementWebRoot
 )
 
 # Offline prepare/verify only. This script never reads, writes or uses a private
@@ -48,9 +49,10 @@ try {
     $length = $reader.ReadInt32()
     if ($length -le 0 -or $length -gt 128 -or $length -gt $reader.RemainingBytes) { throw 'Invalid v2 host protocol marker length.' }
     $tag = [Text.Encoding]::ASCII.GetString($reader.ReadBytes($length)).Replace("`r`n", "`n").TrimEnd("`n")
-    if ($tag -cne "owlrec-tft-review-tool-v2`nowlrec-tft-helper-native-v1") {
-        throw 'The protected host does not support this v2 channel and native ABI.'
-    }
+    $v2 = "owlrec-tft-review-tool-v2`nowlrec-tft-helper-native-v1"
+    $replaceable = "$v2`nowlrec-tft-ui-entry-v1"
+    if ($tag -cne $v2 -and $tag -cne $replaceable) { throw 'The protected host does not support this channel and native ABI.' }
+    if ($ReplacementWebRoot -and $tag -cne $replaceable) { throw 'This released host does not support separately signed TFT UI updates.' }
 }
 finally {
     if ($pe) { $pe.Dispose() }
@@ -69,7 +71,48 @@ if (!$moduleVersion -or $moduleVersion.Split('+')[0] -cne $version) {
 }
 $digest = (Get-FileHash -LiteralPath $module.FullName -Algorithm SHA256).Hash
 $uiDigest = (Get-FileHash -LiteralPath $descriptorPath -Algorithm SHA256).Hash
-Assert-TftUiEmbeddedPackage $module.FullName @{ ManifestPath = $descriptorPath; Descriptor = $descriptor; Hash = $uiDigest }
+$replacementUiDigest = $null
+if ($ReplacementWebRoot) {
+    $replacementRoot = (Resolve-Path -LiteralPath $ReplacementWebRoot).Path
+    $baselineRoot = Join-Path $hostPath 'wwwroot'
+    Assert-TftUiBaseInventory $baselineRoot
+    Assert-TftUiBaseInventory $replacementRoot
+    $replacementPath = Join-Path $replacementRoot 'tft-ui-manifest.json'
+    $replacement = Get-Content -LiteralPath $replacementPath -Raw -Encoding utf8 | ConvertFrom-Json
+    $aliases = @('assets/tft-optional/owl-tft-ui-entry-v1.js', 'assets/tft-optional/owl-tft-ui-entry-v1.css')
+    foreach ($d in @($descriptor, $replacement)) {
+        if ($d.schema -ne 1 -or $d.appVersion -cne $version -or @($d.files).Count -ne 2) {
+            throw 'Replacement UI requires exact compatible two-file descriptors.'
+        }
+        foreach ($alias in $aliases) {
+            $entry = @($d.files | Where-Object path -CEQ $alias)
+            if ($entry.Count -ne 1) { throw 'The host and replacement must both use the fixed TFT UI aliases.' }
+            $extension = [IO.Path]::GetExtension($alias)
+            $contentType = if ($extension -ceq '.js') { 'text/javascript; charset=utf-8' } else { 'text/css; charset=utf-8' }
+            if ($entry[0].resource -cne ('OwlRec.TftUi.Asset.' + [IO.Path]::GetFileName($alias)) -or
+                $entry[0].contentType -cne $contentType -or $entry[0].size -lt 1 -or $entry[0].size -gt 4MB -or
+                $entry[0].sha256 -notmatch '^[0-9a-f]{64}$') { throw 'Invalid replacement UI asset metadata.' }
+        }
+    }
+    # Optional modules are allowed to import the exact installed host bundle,
+    # never a JavaScript dependency produced by a different build.
+    $hosts = @(Get-ChildItem -LiteralPath $baselineRoot -File -Recurse | Where-Object Name -CNE 'tft-ui-manifest.json')
+    $candidateFiles = @(Get-ChildItem -LiteralPath $replacementRoot -File -Recurse | Where-Object Name -CNE 'tft-ui-manifest.json')
+    if ($hosts.Count -ne $candidateFiles.Count) { throw 'Replacement changed the base web inventory.' }
+    foreach ($file in $hosts) {
+        $relative = [IO.Path]::GetRelativePath($baselineRoot, $file.FullName)
+        $other = Join-Path $replacementRoot $relative
+        if (!(Test-Path -LiteralPath $other -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $other -Algorithm SHA256).Hash -cne
+            (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash) {
+            throw "Replacement changed base web file: $relative. A host release is required."
+        }
+    }
+    $replacementUiDigest = (Get-FileHash -LiteralPath $replacementPath -Algorithm SHA256).Hash
+    Assert-TftUiEmbeddedPackage $module.FullName @{ ManifestPath = $replacementPath; Descriptor = $replacement; Hash = $replacementUiDigest }
+} else {
+    Assert-TftUiEmbeddedPackage $module.FullName @{ ManifestPath = $descriptorPath; Descriptor = $descriptor; Hash = $uiDigest }
+}
 
 $node = @'
 const fs = require('node:fs'), crypto = require('node:crypto'), path = require('node:path');
@@ -98,7 +141,7 @@ const boundedFile = (file, max) => {
 try {
   const input = JSON.parse(fs.readFileSync(0,'utf8'));
   const [dest, keyFile, dll, hostVersion, packageVersion, revision, baseModuleSha256, uiManifestSha256, expectedSha,
-    detached, previousIndex, previousSignature] = input;
+    detached, previousIndex, previousSignature, replacementUiManifestSha256] = input;
   if (!parseRelease(packageVersion)) throw new Error('Expected canonical standalone version, e.g. 1.0.0-beta or 1.0.0-beta.1.');
   const key = crypto.createPublicKey({ key: boundedFile(keyFile, 512), format:'der', type:'spki' });
   const verify = (payload, file) => {
@@ -110,14 +153,17 @@ try {
   const bytes = boundedFile(dll, 16 * 1024 * 1024);
   const sha256 = crypto.createHash('sha256').update(bytes).digest('hex').toUpperCase();
   if (sha256 !== expectedSha) throw new Error('Native module changed after its UI resources were verified.');
-  const record = {schema:2,channel:'owlrec-tft-review-tool-v2',revision,packageVersion,
+  const record = {schema:replacementUiManifestSha256 ? 3 : 2,channel:'owlrec-tft-review-tool-v2',revision,packageVersion,
     hostVersion,nativeAbi:'owlrec-tft-helper-native-v1',baseModuleSha256,uiManifestSha256,size:bytes.length,sha256};
+  if (replacementUiManifestSha256) record.replacementUiManifestSha256 = replacementUiManifestSha256;
   if (revision > 1) {
     const priorBytes = boundedFile(previousIndex, 8192);
     verify(priorBytes, previousSignature);
     const prior = JSON.parse(priorBytes.toString('utf8'));
-    if (Object.keys(prior).length !== fields.length || fields.some(field => !Object.hasOwn(prior, field)) ||
-      ['schema','channel','hostVersion','nativeAbi','baseModuleSha256','uiManifestSha256'].some(field => prior[field] !== record[field]) ||
+    const priorFields = prior.schema === 3 ? [...fields, 'replacementUiManifestSha256'] : fields;
+    if (![2,3].includes(prior.schema) || (prior.schema === 3 && !/^[0-9a-f]{64}$/i.test(prior.replacementUiManifestSha256)) ||
+      Object.keys(prior).length !== priorFields.length || priorFields.some(field => !Object.hasOwn(prior, field)) ||
+      ['channel','hostVersion','nativeAbi','baseModuleSha256','uiManifestSha256'].some(field => prior[field] !== record[field]) ||
       !Number.isInteger(prior.revision) || prior.revision < 1 || prior.revision >= revision || !orderedAfter(packageVersion, prior.packageVersion))
       throw new Error('Both signed revision and standalone release must advance for this exact compatible host.');
   }
@@ -143,7 +189,7 @@ try {
 }
 '@
 $request = @([IO.Path]::GetFullPath($NewStagingDirectory), $publicKey.FullName, $module.FullName, $version, $PackageVersion,
-    $Revision, $pin.Substring(0,64), $uiDigest, $digest, $DetachedSignature, $PreviousIndex, $PreviousSignature) | ConvertTo-Json -Compress
+    $Revision, $pin.Substring(0,64), $uiDigest, $digest, $DetachedSignature, $PreviousIndex, $PreviousSignature, $replacementUiDigest) | ConvertTo-Json -Compress
 # Keep the JavaScript CLI program separate from its input even for paths with non-ASCII characters.
 $saved = $OutputEncoding
 try {

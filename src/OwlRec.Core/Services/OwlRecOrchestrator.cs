@@ -3616,7 +3616,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         if (_startupReviewToolModule is { } module)
         {
             if (_tftPluginLoader.TryLoad(module.DllPath, module.ManifestPath,
-                    requiredVersion ?? _tftAugmentCatalog.DistributionVersion, module.Sha256) is { } updated)
+                    requiredVersion ?? _tftAugmentCatalog.DistributionVersion, module.Sha256, module.ReplacementUiManifestSha256) is { } updated)
             {
                 _tftReviewToolUpdater.SetStartupModule(module);
                 return updated;

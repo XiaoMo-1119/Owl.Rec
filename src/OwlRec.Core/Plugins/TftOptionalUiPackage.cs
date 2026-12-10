@@ -22,6 +22,8 @@ internal sealed class TftOptionalUiPackage
 {
     internal const string AssetFolder = "assets/tft-optional/";
     internal const string ManifestResource = "OwlRec.TftUi.Manifest.json";
+    internal const string StableScript = AssetFolder + "owl-tft-ui-entry-v1.js";
+    internal const string StableStyle = AssetFolder + "owl-tft-ui-entry-v1.css";
     private const string AssetResourcePrefix = "OwlRec.TftUi.Asset.";
     private const int MaxManifestBytes = 65536;
     private const int MaxAssetBytes = 4 * 1024 * 1024;
@@ -45,23 +47,29 @@ internal sealed class TftOptionalUiPackage
 
     internal TftOptionalUiAsset? Find(string path) => _assets.GetValueOrDefault(path);
 
-    internal static TftOptionalUiPackage? Read(string trustedDescriptorPath, Assembly verifiedAssembly, string appVersion)
+    internal static TftOptionalUiPackage? Read(string trustedDescriptorPath, Assembly verifiedAssembly, string appVersion, string? signedReplacementSha = null)
     {
         if (!File.Exists(trustedDescriptorPath) || File.GetAttributes(trustedDescriptorPath).HasFlag(FileAttributes.ReparsePoint)) return null;
         using var descriptor = File.OpenRead(trustedDescriptorPath);
-        return Read(descriptor, verifiedAssembly.GetManifestResourceStream, appVersion);
+        return Read(descriptor, verifiedAssembly.GetManifestResourceStream, appVersion, signedReplacementSha);
     }
 
-    internal static TftOptionalUiPackage? Read(Stream trustedDescriptor, Func<string, Stream?> openEmbedded, string appVersion)
+    internal static TftOptionalUiPackage? Read(Stream trustedDescriptor, Func<string, Stream?> openEmbedded, string appVersion, string? signedReplacementSha = null)
     {
         if (string.IsNullOrWhiteSpace(appVersion) || ReadBounded(trustedDescriptor, MaxManifestBytes) is not { } trustedBytes) return null;
         using var pluginDescriptor = openEmbedded(ManifestResource);
-        if (pluginDescriptor is null || ReadBounded(pluginDescriptor, MaxManifestBytes) is not { } pluginBytes ||
-            !trustedBytes.AsSpan().SequenceEqual(pluginBytes)) return null;
+        if (pluginDescriptor is null || ReadBounded(pluginDescriptor, MaxManifestBytes) is not { } pluginBytes) return null;
 
-        Descriptor? descriptor;
-        try { descriptor = JsonSerializer.Deserialize<Descriptor>(trustedBytes, JsonOptions); }
-        catch (JsonException) { return null; }
+        if (signedReplacementSha is null)
+        {
+            if (!trustedBytes.AsSpan().SequenceEqual(pluginBytes)) return null;
+        }
+        else if (!SupportsSignedReplacement(trustedBytes, appVersion) ||
+            !SupportsSignedReplacement(pluginBytes, appVersion) ||
+            !string.Equals(Convert.ToHexString(SHA256.HashData(pluginBytes)), signedReplacementSha, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var descriptor = ParseDescriptor(pluginBytes);
         if (descriptor is not { Schema: 1, Files.Length: > 0 and <= 32 } ||
             !string.Equals(descriptor.AppVersion, appVersion, StringComparison.Ordinal)) return null;
 
@@ -87,6 +95,33 @@ internal sealed class TftOptionalUiPackage
             assets.Add(path, new TftOptionalUiAsset(contentType, bytes));
         }
         return hasJavaScript ? new TftOptionalUiPackage(assets) : null;
+    }
+
+    // A future host opts in by shipping these exact URL aliases. Legacy hashed
+    // descriptors can never admit replacement UI, even with a valid DLL signature.
+    internal static bool SupportsSignedReplacement(byte[] bytes, string appVersion) =>
+        ParseDescriptor(bytes) is { Schema: 1, Files.Length: 2 } descriptor &&
+        descriptor.AppVersion == appVersion &&
+        descriptor.Files.Count(file => file?.Path == StableScript) == 1 &&
+        descriptor.Files.Count(file => file?.Path == StableStyle) == 1;
+
+    private static Descriptor? ParseDescriptor(byte[] bytes)
+    {
+        try
+        {
+            using var raw = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 6 });
+            if (!UniqueProperties(raw.RootElement)) return null;
+            return JsonSerializer.Deserialize<Descriptor>(bytes, JsonOptions);
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private static bool UniqueProperties(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Array) return element.EnumerateArray().All(UniqueProperties);
+        if (element.ValueKind != JsonValueKind.Object) return true;
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        return element.EnumerateObject().All(property => names.Add(property.Name) && UniqueProperties(property.Value));
     }
 
     private static byte[]? ReadBounded(Stream stream, int maxBytes)

@@ -99,7 +99,7 @@ trust root and exact compatibility verification still apply.
 
 ## Scope of independent updates
 
-This is a **native-only** first phase. A compatible OCR or solver change can
+Schema 2 remains **native-only**. A compatible OCR or solver change can
 be independently staged if neither the host ABI nor the exact optional UI
 resources change. Updating the data or strings compiled into the Library,
 including the current all-traits UI, changes the published descriptor and
@@ -107,3 +107,26 @@ requires a regular host release. A future format for independent content
 should be bounded, validated and non-executable, bound in its own signed
 manifest to an exact host/API schema and versioned by set/patch. Do not
 relax the current WebView route, byte pins or ABI checks to deliver it.
+
+## Independently signed optional UI (requires a host with the new UI capability)
+
+Hosts that ship the fixed `owl-tft-ui-entry-v1.js` and `.css` assets and the
+`owlrec-tft-ui-entry-v1` protocol marker support signed schema 3 on the same exact-host
+feed. Released hosts without these aliases retain their existing schema-2
+native-only behavior.
+
+- Build from the exact released host, against its Core and package version.
+  Cleanly rebuild the optional plugin with the replacement Vite package, not the base
+  host's optional descriptor. Pass `-ReplacementWebRoot <candidate-wwwroot>` to
+  both calls of `stage-tft-review-tool-update.ps1`. The script compares every
+  ordinary base web asset to the protected released files byte-for-byte.
+  If the ordinary files change, use an app release instead.
+- The schema-3 signed index keeps the base Helper pin and the baseline UI
+  descriptor digest, and additionally binds `replacementUiManifestSha256`.
+  The whole DLL remains size- and SHA-256-pinned. The embedded descriptor and
+  both exact resource paths, MIME types, lengths and digests are verified
+  before staging and again on startup. No unsigned package or new WebView
+  route is allowed.
+- Revision ordering and rollback rules are shared with schema 2. Existing
+  safe-idle and restart requirements apply. Ordinary recording, no-plugin
+  playback, and the shared timeline continue to use the installed host.

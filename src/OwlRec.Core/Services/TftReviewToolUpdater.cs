@@ -15,7 +15,7 @@ public sealed record TftReviewToolUpdateStatus(string State, string? InstalledVe
     string? HostVersion = null, string? CompatibleHostVersion = null, string? InstalledSource = null,
     bool IndependentUpdatesSupported = false);
 
-/// <summary>The signed native-only Review Tool channel. The recorder never updates itself here.</summary>
+/// <summary>The signed TFT Helper channel. The recorder never updates itself here.</summary>
 internal sealed class TftReviewToolUpdater(
     TftAugmentCatalog catalog, string protectedAppRoot, HttpClient? feedHttp = null,
     byte[]? trustedPublicKey = null)
@@ -42,9 +42,11 @@ internal sealed class TftReviewToolUpdater(
     };
 
     internal sealed record SignedIndex(int Schema, string? Channel, int Revision, string? PackageVersion, string? HostVersion,
-        string? NativeAbi, string? BaseModuleSha256, string? UiManifestSha256, long Size, string? Sha256);
-    internal sealed record TrustedModule(string DllPath, string ManifestPath, string Sha256, string Version, int Revision);
-    private sealed record Trust(string Host, string BaseSha, string DescriptorPath, string UiSha, byte[] Key);
+        string? NativeAbi, string? BaseModuleSha256, string? UiManifestSha256, long Size, string? Sha256,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReplacementUiManifestSha256 = null);
+    internal sealed record TrustedModule(string DllPath, string ManifestPath, string Sha256, string Version, int Revision,
+        string? ReplacementUiManifestSha256 = null);
+    private sealed record Trust(string Host, string BaseSha, string DescriptorPath, string UiSha, byte[] Key, bool SupportsReplacementUi);
     private sealed record Candidate(SignedIndex Index, byte[] Json, byte[] Signature, Trust Trust, TftHelperReleaseVersion Version)
     {
         internal string Label => Index.PackageVersion!;
@@ -105,7 +107,8 @@ internal sealed class TftReviewToolUpdater(
                         native.Size != candidate.Index.Size || !string.Equals(native.Sha256, candidate.Index.Sha256, StringComparison.OrdinalIgnoreCase))
                         continue;
                     if (!ModuleMatches(candidate, bytes)) continue;
-                    if (canActivate()) return new(dll, manifest, candidate.Index.Sha256!, candidate.Label, candidate.Index.Revision);
+                    if (canActivate()) return new(dll, manifest, candidate.Index.Sha256!, candidate.Label, candidate.Index.Revision,
+                        candidate.Index.ReplacementUiManifestSha256);
                     // A restart during active/unknown TFT is not permission to
                     // switch helpers. Retain the staged update for an idle restart.
                     Volatile.Write(ref _staged, candidate);
@@ -249,7 +252,8 @@ internal sealed class TftReviewToolUpdater(
             verifier.ImportSubjectPublicKeyInfo(key, out var consumed);
             if (consumed != key.Length || verifier.ExportParameters(false).Curve.Oid.Value != "1.2.840.10045.3.1.7") return null;
             var ui = TftAugmentCatalog.ReadModuleFileBounded(descriptor, TftAugmentCatalog.MaxModuleManifestSize);
-            return new(version.ToString(), baseSha.ToUpperInvariant(), descriptor, Convert.ToHexString(SHA256.HashData(ui)), key);
+            return new(version.ToString(), baseSha.ToUpperInvariant(), descriptor, Convert.ToHexString(SHA256.HashData(ui)), key,
+                TftOptionalUiPackage.SupportsSignedReplacement(ui, version.ToString()));
         }
         catch (Exception ex) when (IsExpectedFailure(ex)) { return null; }
     }
@@ -275,9 +279,10 @@ internal sealed class TftReviewToolUpdater(
         var names = new HashSet<string>(StringComparer.Ordinal);
         if (document.RootElement.EnumerateObject().Any(property => !names.Add(property.Name))) return null;
         var index = JsonSerializer.Deserialize<SignedIndex>(json, IndexJson);
-        if (index is not { Schema: 2, Channel: Channel, Revision: > 0, Size: > 0 and <= TftAugmentCatalog.MaxModuleSize } ||
+        if (index is not { Schema: 2 or 3, Channel: Channel, Revision: > 0, Size: > 0 and <= TftAugmentCatalog.MaxModuleSize } ||
             TftHelperReleaseVersion.Parse(index.PackageVersion) is not { } version || ParseHostVersion(index.HostVersion) is null ||
-            !IsSha(index.Sha256) || !IsSha(index.BaseModuleSha256) || !IsSha(index.UiManifestSha256)) return null;
+            !IsSha(index.Sha256) || !IsSha(index.BaseModuleSha256) || !IsSha(index.UiManifestSha256) ||
+            (index.Schema == 2 ? names.Contains("replacementUiManifestSha256") : !IsSha(index.ReplacementUiManifestSha256))) return null;
         return new(index, json, sig, trust, version);
     }
 
@@ -288,15 +293,16 @@ internal sealed class TftReviewToolUpdater(
         int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) && parsed > 0 &&
         value == parsed.ToString(CultureInfo.InvariantCulture) ? parsed : null;
     private static bool MatchesHost(SignedIndex index, Trust trust) => index.HostVersion == trust.Host && index.NativeAbi == NativeAbi &&
+        (index.Schema == 2 || trust.SupportsReplacementUi) &&
         string.Equals(index.UiManifestSha256, trust.UiSha, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(index.BaseModuleSha256, trust.BaseSha, StringComparison.OrdinalIgnoreCase);
 
     private bool ModuleMatches(Candidate candidate, byte[] bytes) =>
         MatchesHost(candidate.Index, candidate.Trust) && bytes.LongLength == candidate.Index.Size &&
         string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), candidate.Index.Sha256, StringComparison.OrdinalIgnoreCase) &&
-        VerifyEmbeddedUi(bytes, candidate.Trust.DescriptorPath, candidate.Trust.Host);
+        VerifyEmbeddedUi(bytes, candidate.Trust.DescriptorPath, candidate.Trust.Host, candidate.Index.ReplacementUiManifestSha256);
 
-    private static bool VerifyEmbeddedUi(byte[] dll, string descriptorPath, string version)
+    private static bool VerifyEmbeddedUi(byte[] dll, string descriptorPath, string version, string? replacementUiSha)
     {
         // Do not instantiate or execute new content while checking an update.
         using var stream = new MemoryStream(dll, writable: false);
@@ -319,7 +325,7 @@ internal sealed class TftReviewToolUpdater(
                 return new MemoryStream(reader.ReadBytes(length), writable: false);
             }
             return null;
-        }, version) is not null;
+        }, version, replacementUiSha) is not null;
     }
 
     private Candidate? ReadStoredCandidate(string directory, Trust trust)

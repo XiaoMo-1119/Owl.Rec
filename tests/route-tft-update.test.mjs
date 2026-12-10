@@ -42,3 +42,11 @@ test('test and release-note-only changes do not recommend a release', () => {
     'docs/release-notes/v1.0.4.md', 'src/frontend/tests/tft-replay-event-clock.test.mjs',
   ]).channels, []);
 });
+
+test('TFT panel assets use the Helper only when the released host supports signed UI', () => {
+  const files = ['src/frontend/src/components/TftAugmentTools.tsx', 'src/frontend/tft-ui-package.css'];
+  assert.deepEqual(classifyTftRelease(files).channels, ['host']);
+  assert.deepEqual(classifyTftRelease(files, { supportsSignedUi: true }).channels, ['helper-ui-candidate']);
+  assert.deepEqual(classifyTftRelease([...files, 'src/frontend/src/components/EventTimeline.tsx'],
+    { supportsSignedUi: true }).channels, ['host']);
+});

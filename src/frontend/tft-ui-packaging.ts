@@ -3,16 +3,11 @@ import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/pr
 import { basename, resolve, sep } from 'node:path';
 import type { Plugin, ResolvedConfig } from 'vite';
 import { version as appVersion } from './package.json';
+import files from './tft-ui-feature-files.json';
 
 const chunkName = 'owl-tft-ui';
 const prefix = 'assets/tft-optional/';
 const descriptor = 'tft-ui-manifest.json';
-const files = [
-  'TftShopLuckPanel.tsx', 'TftShopEvidenceSummary.tsx', 'tftAugmentReplayEvents.ts',
-  'tftShopTwoStar.ts', 'tftReviewPresentation.ts',
-  'tftContentReference.ts', 'useTftContentReference.ts',
-  'TftAugmentTools.tsx', 'TftBoardVisuals.tsx', 'tftBoardAssetPaths.ts', 'TftDesktopCompanionSettings.tsx', 'tftDesktopPlannerShortcut.ts', 'TftLibrarySummary.tsx', 'TftTraitInfoBadge.tsx', 'TftTraitEffectTable.tsx', 'tftOfficialTraitReference.ts', 'tftSet19EffectDetails.ts',
-];
 const normalized = (id: string) => id.replaceAll('\\', '/').split('?')[0];
 const isFeature = (id: string) => files.some(file => normalized(id).endsWith(`/src/components/${file}`)) ||
   normalized(id).endsWith('/tft-ui-package.css');
@@ -40,10 +35,10 @@ export const optionalTftOutput = {
   onlyExplicitManualChunks: true,
   manualChunks(id: string) { return isFeature(id) ? chunkName : undefined; },
   chunkFileNames({ name }: { name: string }) {
-    return (name === chunkName ? prefix : 'assets/') + '[name]-[hash].js';
+    return name === chunkName ? prefix + 'owl-tft-ui-entry-v1.js' : 'assets/[name]-[hash].js';
   },
   assetFileNames({ names }: { names: string[] }) {
-    return (names.some(name => name === `${chunkName}.css`) ? prefix : 'assets/') + '[name]-[hash][extname]';
+    return names.some(name => name === `${chunkName}.css`) ? prefix + 'owl-tft-ui-entry-v1.css' : 'assets/[name]-[hash][extname]';
   },
 };
 

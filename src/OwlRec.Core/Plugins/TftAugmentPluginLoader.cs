@@ -22,6 +22,7 @@ internal sealed class TftAugmentPluginLoader
     private (string Path, DateTime LastWriteUtc, long Length, string ManifestPath, DateTime ManifestUtc, long ManifestLength)? _loadedKey;
     private string? _loadedVersion;
     private string? _loadedSha256;
+    private string? _signedReplacementUiSha;
     private bool _loadedPackageUsable;
     private (string TrustedPath, string AppVersion)? _presentationKey;
     private TftOptionalUiPackage? _presentation;
@@ -82,8 +83,10 @@ internal sealed class TftAugmentPluginLoader
         return false;
     }
 
-    internal ITftAugmentAnalyzer? TryLoad(string dllPath, string? manifestPath, string? requiredVersion, string? requiredSha256 = null)
+    internal ITftAugmentAnalyzer? TryLoad(string dllPath, string? manifestPath, string? requiredVersion, string? requiredSha256 = null,
+        string? signedReplacementUiSha = null)
     {
+        if (signedReplacementUiSha is not null && requiredSha256 is null) return null;
         if (string.IsNullOrWhiteSpace(dllPath) || !File.Exists(dllPath) ||
             string.IsNullOrWhiteSpace(manifestPath) || !File.Exists(manifestPath))
         {
@@ -115,7 +118,8 @@ internal sealed class TftAugmentPluginLoader
                 if (_loadedPackageUsable && _analyzer is not null && _loadedKey == key)
                 {
                     return VersionMatches(_loadedVersion, requiredVersion) &&
-                        ShaMatches(_loadedSha256, requiredSha256) ? _analyzer : null;
+                        ShaMatches(_loadedSha256, requiredSha256) &&
+                        string.Equals(_signedReplacementUiSha, signedReplacementUiSha, StringComparison.OrdinalIgnoreCase) ? _analyzer : null;
                 }
 
                 var bytes = TftAugmentCatalog.ReadModuleFileBounded(dllPath, TftAugmentCatalog.MaxModuleSize);
@@ -145,6 +149,7 @@ internal sealed class TftAugmentPluginLoader
                 _loadedKey = key;
                 _loadedVersion = manifestVersion;
                 _loadedSha256 = actualSha;
+                _signedReplacementUiSha = signedReplacementUiSha;
                 Volatile.Write(ref _loadedPackageUsable, true);
                 return instance;
             }
@@ -230,7 +235,7 @@ internal sealed class TftAugmentPluginLoader
             {
                 _presentation = null;
                 _presentationKey = key;
-                try { _presentation = TftOptionalUiPackage.Read(trustedDescriptorPath, _analyzer.GetType().Assembly, appVersion); }
+                try { _presentation = TftOptionalUiPackage.Read(trustedDescriptorPath, _analyzer.GetType().Assembly, appVersion, _signedReplacementUiSha); }
                 catch (Exception ex) { Debug.WriteLine($"Optional TFT UI could not be verified: {ex.Message}"); }
             }
             return _presentation;
@@ -243,6 +248,7 @@ internal sealed class TftAugmentPluginLoader
         _loadedKey = null;
         _loadedVersion = null;
         _loadedSha256 = null;
+        _signedReplacementUiSha = null;
         Volatile.Write(ref _loadedPackageUsable, false);
         _presentationKey = null;
         _presentation = null;

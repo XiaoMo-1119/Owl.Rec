@@ -13,6 +13,7 @@ The second command exits 2 when there are only independent TFT changes or no pro
 | --- | --- |
 | `reference` | Publish an exact-set, exact-client-patch [signed data revision](tft-reference-packs.md). Use this for trait effects and champion/augment descriptions. Keep the installed app version unchanged. |
 | `helper-candidate` | Use the [native TFT Helper update](tft-review-tool-update-protocol.md) after verifying the exact public host, unchanged protected ABI and optional UI assets, and signing a new revision. Do not bump Owl.Rec just to obtain a new Helper version. |
+| `helper-ui-candidate` | A compatible host can receive a signed replacement for the optional TFT panels. Stage against its exact released web assets and run the isolated restart test. |
 | `host` | Use a regular Owl.Rec release when the host, update compatibility, or UI bytes really change. Extract unrelated catalog/native changes into separate commits when practical. |
 | No channels | No release. |
 
@@ -20,4 +21,10 @@ The path check is intentionally conservative. A candidate is **not** proof of bi
 
 ## UI migration boundary
 
-The replay clock, ordinary video seeking, and no-Helper fallback stay in the host. TFT-only controls can move behind an optional UI interface with an explicit API version. The existing optional JS/CSS is pinned byte-for-byte by the host, so a source-file move alone does not make UI updates independent. A future host release must ship a separate signed UI package contract that covers exact host/API compatibility, a fixed resource allowlist, size and byte hashes, and rollback rules. Verify the whole bundle before making it active on a clean app restart. Do not loosen the current pin or let data packs distribute executable UI.
+The replay clock, ordinary video seeking, and no-Helper fallback stay in the
+host. TFT-only controls inside the optional TFT UI package can be updated
+independently after a host ships the fixed optional entry aliases and the
+[signed UI protocol](tft-review-tool-update-protocol.md#independently-signed-optional-ui-requires-a-host-with-the-new-ui-capability).
+The staging tool requires that the normal host web assets remain byte-identical.
+If an interface change also modifies shared player or settings code, it still
+needs a host release.

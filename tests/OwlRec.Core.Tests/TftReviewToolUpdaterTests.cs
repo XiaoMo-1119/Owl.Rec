@@ -281,11 +281,16 @@ public sealed class TftReviewToolUpdaterTests
         using var http = new HttpClient(area.Feed);
         var paths = new AppPaths(Path.Combine(area.App, "data"), Path.Combine(area.App, "ffmpeg"),
             Path.GetDirectoryName(area.CatalogFile)!);
-        var baseBytes = File.ReadAllBytes(typeof(OwlRec.Plugin.TftAugments.TftAugmentPluginEntry).Assembly.Location);
-        var baseline = Convert.ToHexString(SHA256.HashData(baseBytes));
         var packaged = Environment.GetEnvironmentVariable("OWLREC_TFT_TEST_PACKAGED_DLL");
         var packagedUi = Environment.GetEnvironmentVariable("OWLREC_TFT_TEST_PACKAGED_DESCRIPTOR");
+        var replacementDll = Environment.GetEnvironmentVariable("OWLREC_TFT_TEST_REPLACEMENT_DLL");
+        var replacementUi = Environment.GetEnvironmentVariable("OWLREC_TFT_TEST_REPLACEMENT_DESCRIPTOR");
         var realPackage = packaged is not null && packagedUi is not null;
+        var replacement = replacementDll is not null && replacementUi is not null;
+        if (replacement) Assert.True(realPackage);
+        var baseBytes = File.ReadAllBytes(replacement ? packaged! :
+            typeof(OwlRec.Plugin.TftAugments.TftAugmentPluginEntry).Assembly.Location);
+        var baseline = Convert.ToHexString(SHA256.HashData(baseBytes));
         var version = Fixtures.Host;
         var index = area.Index with { BaseModuleSha256 = baseline };
         if (realPackage)
@@ -299,6 +304,13 @@ public sealed class TftReviewToolUpdaterTests
             index = index with { HostVersion = version, UiManifestSha256 = Convert.ToHexString(SHA256.HashData(descriptor)),
                 Size = bytes.LongLength, Sha256 = Convert.ToHexString(SHA256.HashData(bytes)) };
         }
+        if (replacement)
+        {
+            area.Feed.Module = File.ReadAllBytes(replacementDll!);
+            index = index with { Schema = 3, Size = area.Feed.Module.LongLength,
+                Sha256 = Convert.ToHexString(SHA256.HashData(area.Feed.Module)),
+                ReplacementUiManifestSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(replacementUi!))) };
+        }
         area.Feed.TargetHost = version;
         area.WriteFeed(index);
         File.WriteAllBytes(paths.TftAugmentPluginDllPath, baseBytes);
@@ -307,6 +319,17 @@ public sealed class TftReviewToolUpdaterTests
             OwlJsonOptions.Default));
         var catalog = new TftAugmentCatalog(paths.TftAugmentCatalogPath, paths.LegacyTftAugmentCatalogPath, paths.TftCacheDir,
             distributionVersion: version, allowUserCache: true, expectedModuleSha256: baseline);
+        void AssertStyle(OwlRecOrchestrator host, string expectedDescriptor)
+        {
+            using var expected = JsonDocument.Parse(File.ReadAllBytes(expectedDescriptor));
+            var css = expected.RootElement.GetProperty("files").EnumerateArray().Single(item =>
+                item.GetProperty("path").GetString() == TftOptionalUiPackage.StableStyle);
+            var current = host.GetInstalledTftUi(version, Path.Combine(area.App, "wwwroot", "tft-ui-manifest.json"));
+            var asset = Assert.IsType<TftOptionalUiAsset>(current?.Find(TftOptionalUiPackage.StableStyle));
+            using var stream = asset.OpenRead();
+            Assert.Equal(css.GetProperty("sha256").GetString(), Convert.ToHexString(SHA256.HashData(stream)), ignoreCase: true);
+        }
+
         var phase = TftStandaloneLobbyEvidence.RefreshPhase.ActiveMatch;
         TftStandaloneLobbyEvidence.RefreshObservation Observe(ActiveGameProcess? _) => new(phase);
         var manualFlag = typeof(OwlRecOrchestrator).GetField("_isManualRecording", BindingFlags.NonPublic | BindingFlags.Instance)!;
@@ -329,6 +352,7 @@ public sealed class TftReviewToolUpdaterTests
                 Assert.Equal("restartRequired", staged.State);
                 Assert.Equal(Fixtures.Next, staged.AvailableVersion);
                 Assert.Equal("hostPinned", staged.InstalledSource);
+                if (replacement) AssertStyle(host, packagedUi!);
             }
             phase = TftStandaloneLobbyEvidence.RefreshPhase.Closed;
             await using (var restarted = new OwlRecOrchestrator(paths, catalog, new(catalog, area.App, http, area.Key),
@@ -342,6 +366,7 @@ public sealed class TftReviewToolUpdaterTests
                 // back. The actual built Helper activates with its own label.
                 Assert.Equal(realPackage ? "signed" : "hostPinned", status.InstalledSource);
                 Assert.Equal(realPackage ? Fixtures.Next : version, status.InstalledVersion);
+                if (replacement) AssertStyle(restarted, replacementUi!);
             }
             Assert.Equal(baseBytes, File.ReadAllBytes(paths.TftAugmentPluginDllPath));
         }
@@ -402,6 +427,35 @@ public sealed class TftReviewToolUpdaterTests
         Assert.False(Directory.Exists(area.Cache));
     }
 
+    [Fact]
+    public async Task SignedUiStagesAndActivatesOnlyOnTheExactCompatibleHost()
+    {
+        using var area = new Fixtures(stableUi: true);
+        using var http = new HttpClient(area.Feed);
+        var digest = area.SetReplacementUi();
+        var updater = area.Updater(http);
+        Assert.Equal("available", (await updater.CheckAsync(default)).State);
+        Assert.Equal("restartRequired", (await area.Apply(updater)).State);
+        Assert.Null(area.Updater(http).SelectStartupModule(() => false));
+        var selected = Assert.IsType<TftReviewToolUpdater.TrustedModule>(
+            area.Updater(http).SelectStartupModule(() => true));
+        Assert.Equal(digest, selected.ReplacementUiManifestSha256);
+    }
+
+    [Theory]
+    [InlineData(false, true, false, "hostUpdateRequired")]
+    [InlineData(true, false, false, "error")]
+    [InlineData(true, true, true, "error")]
+    public async Task IndependentUiRejectsOldHostWrongDescriptorAndCorruptAsset(
+        bool stableHost, bool validDigest, bool corruptAsset, string state)
+    {
+        using var area = new Fixtures(stableUi: stableHost);
+        using var http = new HttpClient(area.Feed);
+        area.SetReplacementUi(validDigest, corruptAsset);
+        Assert.Equal(state, (await area.Apply(area.Updater(http))).State);
+        Assert.Null(area.Updater(http).SelectStartupModule(() => true));
+    }
+
     private sealed class Fixtures : IDisposable
     {
         internal const string Host = "2.10.3";
@@ -422,13 +476,13 @@ public sealed class TftReviewToolUpdaterTests
         internal byte[] Key => _signer.ExportSubjectPublicKeyInfo();
         internal string ModuleSha => Convert.ToHexString(SHA256.HashData(ModuleBytes));
 
-        internal Fixtures(bool optedIn = true, bool ordinaryToken = true, string? baseDigest = null)
+        internal Fixtures(bool optedIn = true, bool ordinaryToken = true, string? baseDigest = null, bool stableUi = false)
         {
             var www = Path.Combine(App, "wwwroot");
             Directory.CreateDirectory(www);
             var descriptor = Path.Combine(www, "tft-ui-manifest.json");
-            Ui = DescribeUi();
-            ModuleBytes = MakeModule(Ui);
+            Ui = DescribeUi(stableUi);
+            ModuleBytes = MakeModule(Ui, stable: stableUi);
             File.WriteAllBytes(descriptor, Ui);
             Catalog = new(CatalogFile, userCacheDir: Path.Combine(_root, "cache"), distributionVersion: Host,
                 allowUserCache: ordinaryToken, expectedModuleSha256: baseDigest ?? BaseSha);
@@ -480,7 +534,20 @@ public sealed class TftReviewToolUpdaterTests
         private static readonly byte[] Script = "export {};"u8.ToArray();
         private static readonly byte[] Style = ".test {}"u8.ToArray();
 
-        private static byte[] DescribeUi()
+        internal string SetReplacementUi(bool validDigest = true, bool corruptAsset = false)
+        {
+            var replacement = ".replacement { color: cyan; }"u8.ToArray();
+            var descriptor = DescribeUi(true, replacement);
+            var digest = Convert.ToHexString(SHA256.HashData(descriptor));
+            Feed.Module = MakeModule(descriptor, differentStyle: corruptAsset, stable: true, replacementStyle: replacement);
+            WriteFeed(Index with {
+                Schema = 3, ReplacementUiManifestSha256 = validDigest ? digest : new string('D', 64),
+                Size = Feed.Module.LongLength, Sha256 = Convert.ToHexString(SHA256.HashData(Feed.Module)),
+            });
+            return digest;
+        }
+
+        private static byte[] DescribeUi(bool stable = false, byte[]? replacementStyle = null)
         {
             static object Entry(string file, byte[] bytes, string contentType) => new
             {
@@ -490,11 +557,12 @@ public sealed class TftReviewToolUpdaterTests
             };
             return JsonSerializer.SerializeToUtf8Bytes(new { schema = 1, appVersion = Host, files = new[]
             {
-                Entry(ScriptName, Script, "text/javascript; charset=utf-8"), Entry(StyleName, Style, "text/css; charset=utf-8")
+                Entry(stable ? Path.GetFileName(TftOptionalUiPackage.StableScript) : ScriptName, Script, "text/javascript; charset=utf-8"),
+                Entry(stable ? Path.GetFileName(TftOptionalUiPackage.StableStyle) : StyleName, replacementStyle ?? Style, "text/css; charset=utf-8")
             } });
         }
 
-        internal static byte[] MakeModule(byte[] descriptor, bool differentStyle = false)
+        internal static byte[] MakeModule(byte[] descriptor, bool differentStyle = false, bool stable = false, byte[]? replacementStyle = null)
         {
             // A valid managed PE with real embedded resources, but no methods
             // or game code. The production validator is always exercised.
@@ -514,8 +582,9 @@ public sealed class TftReviewToolUpdaterTests
                 resources.WriteBytes(content);
             }
             AddResource(TftOptionalUiPackage.ManifestResource, descriptor);
-            AddResource("OwlRec.TftUi.Asset." + ScriptName, Script);
-            AddResource("OwlRec.TftUi.Asset." + StyleName, differentStyle ? ".bad! {}"u8.ToArray() : Style);
+            AddResource("OwlRec.TftUi.Asset." + (stable ? Path.GetFileName(TftOptionalUiPackage.StableScript) : ScriptName), Script);
+            AddResource("OwlRec.TftUi.Asset." + (stable ? Path.GetFileName(TftOptionalUiPackage.StableStyle) : StyleName),
+                differentStyle ? ".bad! {}"u8.ToArray() : replacementStyle ?? Style);
             var binary = new BlobBuilder();
             new ManagedPEBuilder(new PEHeaderBuilder(imageCharacteristics: Characteristics.ExecutableImage | Characteristics.Dll),
                 new MetadataRootBuilder(metadata), new BlobBuilder(), managedResources: resources).Serialize(binary);
