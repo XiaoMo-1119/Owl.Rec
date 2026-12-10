@@ -32,6 +32,10 @@ In 24 hand-checked foreground HUD crops from three separate local recordings,
 22 were correctly classified and two dimmed augment screens were skipped. This
 is a check of the pixel classifier, not live-match recall or an accuracy estimate
 across clients. A dedicated draw marker accepts only repeated, explicit personal round draw text;
-no real match showing that text has been verified. Synthetic tests also exercise two HUD sizes, queue restrictions,
+no real match showing that text has been verified. On a subsequent local recording, the red
+HUD icon did not have a corresponding distinct loss banner in the checked settlement frames or
+a player-scoped round result in the local log. Normal/contrast OCR duplicates now count as
+one observation, while contradictory reads cannot anchor a result.
+Synthetic tests also exercise two HUD sizes, queue restrictions,
 time boundaries, and timeline display. Untested modes or uncertain frames need
 no badge; already recorded clips are not reprocessed by this change.

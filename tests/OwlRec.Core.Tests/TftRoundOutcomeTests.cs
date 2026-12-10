@@ -86,6 +86,41 @@ public sealed class TftRoundOutcomeTests
     }
 
     [Fact]
+    public async Task AgreeingNormalAndContrastOcrReadingsCountAsOneFreshLossPerFrame()
+    {
+        await using var integration = new TeamfightTacticsIntegration();
+        var events = Capture(integration);
+        Enter(integration);
+        Scan(integration, 176, "3-2\n３－２");
+        Scan(integration, 177, "3-2\n３－２");
+        const string banner = "你輸掉了這個回合！\n你輸掉了這個回合。";
+        Scan(integration, 183, "3-2\n３－２", banner);
+        Scan(integration, 184, "3-2\n３－２", banner, cached: true);
+        Assert.DoesNotContain(events, e => TftRoundOutcomeTracker.IsMarker(e.EventType));
+        Scan(integration, 185, "3-2\n３－２", banner);
+        var outcome = Assert.Single(events, e => TftRoundOutcomeTracker.IsMarker(e.EventType));
+        Assert.Equal(TimelineEventType.TftRoundLoss, outcome.EventType);
+        Assert.Equal("Stage 3-2", outcome.Label);
+    }
+
+    [Fact]
+    public async Task ConflictingStageReadsCannotCreateAShopRoundOrAnchorAnOutcome()
+    {
+        await using var integration = new TeamfightTacticsIntegration();
+        var events = Capture(integration);
+        Enter(integration);
+        Scan(integration, 176, "3-2");
+        Scan(integration, 177, "3-2\n3-3");
+        Scan(integration, 178, "3-2");
+        Assert.DoesNotContain(events, e => e.EventType == TimelineEventType.Objective && e.Label.Contains("3-2"));
+        Scan(integration, 179, "3-2");
+        Assert.Contains(events, e => e.EventType == TimelineEventType.Objective && e.Label.Contains("3-2"));
+        Scan(integration, 183, "3-2 3-3", "YOU LOST THIS ROUND");
+        Scan(integration, 184, "3-2 3-3", "YOU LOST THIS ROUND");
+        Assert.DoesNotContain(events, e => TftRoundOutcomeTracker.IsMarker(e.EventType));
+    }
+
+    [Fact]
     public async Task AResultCannotFollowAStageRolloverOrSurviveAcrossMatches()
     {
         await using var integration = new TeamfightTacticsIntegration();

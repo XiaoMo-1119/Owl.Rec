@@ -86,8 +86,13 @@ internal sealed class TftRoundOutcomeTracker
     private static TimelineEventType? ReadExplicitPersonalRoundResult(string? text)
     {
         if (string.IsNullOrWhiteSpace(text) || text.Length > 96) return null;
-        var key = string.Join(' ', text.Normalize(NormalizationForm.FormKC)
-            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant().TrimEnd('!', '！', '.', '。');
+        var normalized = text.Normalize(NormalizationForm.FormKC);
+        var key = NormalizeLine(normalized);
+        // The scanner joins the normal and enhanced reads with a newline.
+        // Treat two identical phrases in one frame as one read, not extra evidence.
+        var recognizedLines = normalized.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(NormalizeLine).Distinct(StringComparer.Ordinal).ToArray();
+        if (recognizedLines.Length == 1) key = recognizedLines[0];
         // Exact, self-addressed phrasing is essential. Don't accept a generic
         // "Victory", "Defeat", "Round Win", another player's feed or tooltip.
         return key switch
@@ -104,4 +109,8 @@ internal sealed class TftRoundOutcomeTracker
             _ => null
         };
     }
+
+    private static string NormalizeLine(string text) => string.Join(' ',
+        text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        .ToUpperInvariant().TrimEnd('!', '！', '.', '。');
 }

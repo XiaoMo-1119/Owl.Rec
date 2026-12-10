@@ -387,7 +387,17 @@ try {
       boxes.every((b,i)=>(${scroll} || b.left>=box.left-1 && b.right<=box.right+1) &&
         b.width>=18 && b.height>=20 && boxes.slice(0,i).every(a=>a.right<=b.left+1 || a.bottom<=b.top+1 || b.bottom<=a.top+1)) &&
       buttons.every(b=>!b.title && (b.dataset.eventKind==='stage'
-        ? /^[1-8]-[1-7]$/.test(b.textContent.trim()) && b.firstElementChild.getBoundingClientRect().width===28
+        ? (() => {
+            if (!/^[1-8]-[1-7]$/.test(b.textContent.trim())) return false;
+            const pill = b.firstElementChild, digits = pill.firstElementChild;
+            const range = document.createRange(); range.selectNodeContents(digits);
+            const bounds = pill.getBoundingClientRect();
+            const text = range.getBoundingClientRect();
+            const icon = pill.querySelector('svg')?.getBoundingClientRect();
+            return bounds.width === b.getBoundingClientRect().width && range.getClientRects().length === 1 &&
+              text.left >= bounds.left && text.right <= bounds.right &&
+              (!icon || (icon.width >= 7 && icon.left >= text.right && icon.right <= bounds.right));
+          })()
         : !!b.querySelector('svg') && b.firstElementChild.getBoundingClientRect().width===16));
   })()`);
   const hoverId = async id => {

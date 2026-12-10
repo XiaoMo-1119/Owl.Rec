@@ -112,11 +112,16 @@
   display: flex;
   justify-content: center;
   gap: 1px;
-  inline-size: 28px;
+  inline-size: var(--tft-event-hit);
   block-size: 18px;
   font-size: 10px;
   font-weight: 650;
   line-height: 1;
+  white-space: nowrap;
+}
+
+.tft-event-rail__button[data-event-kind='stage'] .tft-event-rail__icon > * {
+  flex: 0 0 auto;
 }
 
 .tft-event-rail__button[data-round-outcome='win'] .tft-event-rail__icon { color: #a6e6c4; border-color: #5f9c7d; }

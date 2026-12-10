@@ -385,12 +385,15 @@ public sealed class TftEventParser
         bool requireTwoFrameConfirmation = true)
     {
         var events = new List<DetectedGameEvent>();
-        var stageMatch = HudStage.Match(text);
-        if (!stageMatch.Success) return events;
+        if (ReadUnambiguousHudStage(text) is not { } observed)
+        {
+            // A conflicting normal/enhanced OCR result is not an observation.
+            _pendingStage = null;
+            _pendingStageConfirmations = 0;
+            return events;
+        }
 
-        var stage = stageMatch.Groups[1].Value[0] - '0';
-        var round = stageMatch.Groups[2].Value[0] - '0';
-        if (stage == 1 && round > 4) return events;
+        var (stage, round) = observed;
 
         // Reject OCR misreads jumping straight to Stage 2+ within the first 90 seconds before Stage 1 completes.
         if (_lastConfirmedStage is null && elapsedSeconds is >= 0 and < 90 && stage >= 2)
@@ -469,12 +472,9 @@ public sealed class TftEventParser
         if (_lastConfirmedStage is not { Stage: >= 2, Round: 1 or 2 or 3 or 5 or 6 } confirmed ||
             _lastStageConfirmedUtc is not { } confirmedAt || now - confirmedAt < TimeSpan.FromSeconds(2))
             return null;
-        // Match the two-frame-confirmed stage to this scan's one unambiguous
-        // stage badge. A second badge or fast rollover cannot anchor a result.
-        var matches = HudStage.Matches(currentStageText);
-        return matches.Count == 1 &&
-            matches[0].Groups[1].Value[0] - '0' == confirmed.Stage &&
-            matches[0].Groups[2].Value[0] - '0' == confirmed.Round
+        // OCR can repeat the very same badge in its normal and contrast reads.
+        // Distinct badges are ambiguous and cannot anchor a result.
+        return ReadUnambiguousHudStage(currentStageText) == confirmed
             ? $"Stage {confirmed.Stage}-{confirmed.Round}" : null;
     }
 
@@ -483,9 +483,21 @@ public sealed class TftEventParser
         if (text is null || _lastConfirmedStage is not { Stage: >= 2 } confirmed ||
             _lastStageConfirmedUtc is not { } at || now < at || now - at > TimeSpan.FromSeconds(12))
             return null;
-        var matches = HudStage.Matches(text);
-        return matches.Count == 1 && matches[0].Groups[1].Value[0] - '0' == confirmed.Stage &&
-            matches[0].Groups[2].Value[0] - '0' == confirmed.Round ? (confirmed.Stage, confirmed.Round) : null;
+        return ReadUnambiguousHudStage(text) == confirmed ? confirmed : null;
+    }
+
+    private static (int Stage, int Round)? ReadUnambiguousHudStage(string text)
+    {
+        (int Stage, int Round)? found = null;
+        var normalized = text.Normalize(System.Text.NormalizationForm.FormKC);
+        foreach (Match badge in HudStage.Matches(normalized))
+        {
+            var candidate = (Stage: badge.Groups[1].Value[0] - '0', Round: badge.Groups[2].Value[0] - '0');
+            if (candidate is { Stage: 1, Round: > 4 } || found is { } previous && previous != candidate)
+                return null;
+            found = candidate;
+        }
+        return found;
     }
 
     private static bool IsCarouselRound(int stage, int round) =>
