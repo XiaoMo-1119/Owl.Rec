@@ -58,7 +58,7 @@ public class TftAndValorantIntegrationTests
         integration.ProcessStandaloneStatsSnapshot(StandaloneStats(rank, health), eliminatedAt);
         var end = Assert.Single(ends);
         Assert.Equal(result, end.Metadata?.Result);
-        Assert.Contains($"第 {rank} 名", end.TitleHint);
+        Assert.Equal("聯盟戰棋 對局", end.TitleHint);
         Assert.Equal(eliminatedAt, end.TimestampUtc);
         Assert.Equal(TimelineEventType.MissionEnd, Assert.Single(events).EventType);
 

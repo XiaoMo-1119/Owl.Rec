@@ -124,7 +124,6 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
 
         if (runTraits)
         {
-            onProgress?.Invoke(new TftAugmentReviewProgress(clip.Id, "AnalyzingTraits", cursor, null, 0, 0));
             try
             {
                 ct.ThrowIfCancellationRequested();
@@ -132,10 +131,12 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
                     PluginTraitEvidence.FinalBoardAnchor(clip));
                 if (finalTraits is null)
                 {
+                    onProgress?.Invoke(new TftAugmentReviewProgress(clip.Id, "AnalyzingTraits", cursor, null, 0, 0));
                     var (leftBarObs, overflowCount) = await TftTraitsReviewer.ScanFinalLeftBarAsync(clip, ffmpegPath, traits, ct);
                     finalTraits = TftTraitsReviewer.CombineFinalTraits(leftBarObs, traits);
                     traitOverflow = overflowCount;
                 }
+                else onProgress?.Invoke(new TftAugmentReviewProgress(clip.Id, "ReadingFinalBoard", cursor, null, 0, 0));
             }
             catch (OperationCanceledException)
             {

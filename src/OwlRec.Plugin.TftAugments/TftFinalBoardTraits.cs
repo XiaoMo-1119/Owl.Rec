@@ -38,17 +38,35 @@ internal static partial class TftFinalBoardTraits
 
         var byId = champions.Where(c => Set19Id().IsMatch(c.Id)).ToLookup(c => ChampionKey(c.Id), compare);
         var members = new Dictionary<string, Dictionary<string, int>>(compare);
+        // A four-champion milestone is irreversible. Fewer than four still on
+        // the board is not evidence that earlier three-stars were never sold.
+        var superstarProven = board.Units.Where(u => u.Stars is >= 3 and <= 9 && Set19Id().IsMatch(u.ChampionId) &&
+                !IsSeraphine(ChampionKey(u.ChampionId)))
+            .Select(u => ChampionKey(u.ChampionId)).Distinct(compare).Take(4).Count() == 4;
         foreach (var unit in board.Units)
         {
             if (!Set19Id().IsMatch(unit.ChampionId) || unit.ItemIds is null || unit.Stars is < 1 or > 9) return null;
             var key = ChampionKey(unit.ChampionId);
-            // This payload lacks Sona's chosen band and Seraphine's progression.
-            // Use the HUD rather than treating their base catalog row as the final state.
-            if (compare.Equals(key, "Sona19") || key.StartsWith("Seraphine19", StringComparison.OrdinalIgnoreCase) ||
+            // Sona's selection changes another trait's count; unlike Seraphine's
+            // isolated progression, it cannot safely be omitted from the math.
+            if (compare.Equals(key, "Sona19") ||
                 (compare.Equals(key, "Rakan19") && unit.ItemIds.Any(i => i.Contains("Emblem", StringComparison.OrdinalIgnoreCase))))
                 return null;
             HashSet<string>? inherent = null;
-            foreach (var candidate in byId[key].Where(c => c.Traits is { Count: > 0 }))
+            if (IsSeraphine(key))
+            {
+                inherent = new(compare);
+                var form = superstarProven || compare.Equals(key, "Seraphine19_Superstar")
+                    ? "DA_Seraphine19_SuperstarTrait"
+                    : compare.Equals(key, "Seraphine19_RisingStar") ? "DA_Seraphine19_RisingStarTrait" : null;
+                // With only the base ID and fewer than four known three-stars,
+                // omit this one unresolved trait. Other traits still have exact
+                // roster counts, and her equipment is handled below as usual.
+                if (form is not null && catalog[form].Any(t => t.Breakpoints is { Count: > 0 })) inherent.Add(form);
+            }
+            foreach (var candidate in IsSeraphine(key)
+                ? Enumerable.Empty<TftChampionInfo>()
+                : byId[key].Where(c => c.Traits is { Count: > 0 }))
             {
                 var list = new HashSet<string>(compare);
                 foreach (var raw in candidate.Traits!)
@@ -108,6 +126,10 @@ internal static partial class TftFinalBoardTraits
                 map[normalized] = null;
         }
     }
+
+    private static bool IsSeraphine(string key) =>
+        key.Equals("Seraphine19", StringComparison.OrdinalIgnoreCase) ||
+        key.StartsWith("Seraphine19_", StringComparison.OrdinalIgnoreCase);
 
     private static string ChampionKey(string id) => id.StartsWith("DA_19_", StringComparison.OrdinalIgnoreCase)
         ? id[6..] + "19" : id[3..];

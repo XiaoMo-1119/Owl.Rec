@@ -6,10 +6,6 @@ namespace OwlRec.Core.Games;
 
 internal static class TftCompMatcher
 {
-    private static readonly Regex PlacementRankRegex = new(
-        @"(?:第\s*([1-8])\s*名|#([1-8])\b|Top\s*([1-8])\b|Place\s*([1-8])\b)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
     private static readonly Regex DefaultTftTitleRegex = new(
         @"^(?:聯盟戰棋|联盟战棋|Teamfight\s+Tactics|TFT)(?:\s*(?:對局|对局|對局精華|对局精华|完整對局|完整对局|Match|Replay|Highlight|·\s*(?:對局結束|对局结束|第\s*[1-8]\s*名(?:\s*·\s*前四勝出)?|#[1-8])))?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -53,7 +49,7 @@ internal static class TftCompMatcher
         var observedVector = new Dictionary<string, (int Count, int ActiveStyle)>(StringComparer.OrdinalIgnoreCase);
         foreach (var ft in finalTraits ?? [])
         {
-            if (ft.Source != "left_bar" && (requireConfidentTitle || ft.Source != TftFinalBoardTraits.Source)) continue;
+            if (ft.Source is not ("left_bar" or TftFinalBoardTraits.Source)) continue;
             if (ft.Count <= 0) continue;
             var key = CanonicalizeTrait(ft.ApiName, aliases)
                 ?? CanonicalizeTrait(ft.Name, aliases)
@@ -197,7 +193,8 @@ internal static class TftCompMatcher
         if (comp is null || comp.Source is not (TftCompSources.Academy or TftCompSources.Choko) ||
             string.IsNullOrWhiteSpace(comp.Name) || string.IsNullOrWhiteSpace(comp.CompId) ||
             clip.Metadata?.TftFinalBoard?.Units is not { Count: >= 2 }) return null;
-        if (evidence is not { Count: > 0 } || evidence.Any(t => t.Source != "left_bar")) return null;
+        if (evidence is not { Count: > 0 } || evidence.Any(t => t.Source is not ("left_bar" or TftFinalBoardTraits.Source)) ||
+            clip.Metadata?.TftTitleManuallyEdited == true) return null;
         if (!string.Equals(clip.GameId, "tft", StringComparison.OrdinalIgnoreCase)) return null;
 
         var currentTitle = (clip.Title ?? string.Empty).Trim();
@@ -213,42 +210,7 @@ internal static class TftCompMatcher
             return null;
         }
 
-        var rank = ExtractPlacementRank(clip);
-        var cleanComp = comp.Name.Trim();
-        return rank is >= 1 and <= 8
-            ? $"{cleanComp} · 第 {rank} 名"
-            : cleanComp;
-    }
-
-    internal static int? ExtractPlacementRank(ClipRecord clip)
-    {
-        static int? TryParseFrom(string? text)
-        {
-            if (string.IsNullOrWhiteSpace(text)) return null;
-            var m = PlacementRankRegex.Match(text);
-            if (!m.Success) return null;
-            for (var g = 1; g <= 4; g++)
-            {
-                if (m.Groups[g].Success && int.TryParse(m.Groups[g].Value, out var r) && r is >= 1 and <= 8)
-                {
-                    return r;
-                }
-            }
-            return null;
-        }
-
-        if (TryParseFrom(clip.Title) is { } fromTitle) return fromTitle;
-        if (TryParseFrom(clip.Metadata?.Result) is { } fromResult) return fromResult;
-
-        if (clip.Events is { Count: > 0 })
-        {
-            foreach (var ev in clip.Events.Where(e => e.EventType == TimelineEventType.MissionEnd))
-            {
-                if (TryParseFrom(ev.Label) is { } fromEv) return fromEv;
-            }
-        }
-
-        return null;
+        return comp.Name.Trim();
     }
 
     private static double ComputeWeightedTraitSimilarity(

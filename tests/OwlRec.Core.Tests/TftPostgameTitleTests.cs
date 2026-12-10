@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Reflection;
+using OwlRec.Core.Services;
 using Microsoft.Data.Sqlite;
 using OwlRec.Core.Games;
 using OwlRec.Core.Models;
@@ -122,6 +124,50 @@ public sealed class TftPostgameTitleTests : IDisposable
         Assert.Equal(saved.Title, saved.Metadata?.TftAutoCompTitle);
         Assert.Equal("other metadata survived", saved.Metadata?.MissionName);
         Assert.Equal(Board.Units.Select(u => u.ChampionId), saved.Metadata?.TftFinalBoard?.Units.Select(u => u.ChampionId));
+    }
+
+    [Fact]
+    public async Task CompletedReviewNamesTheSavedClipFromTheFinalBoardAndKeepsManualEdits()
+    {
+        var paths = new AppPaths(Path.Combine(_root, "profile"));
+        await using var host = new OwlRecOrchestrator(paths);
+        var completed = typeof(OwlRecOrchestrator).GetMethod("TryApplyCompletedTftTitleAsync",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var compAnalysis = new TftPluginCompAnalysis();
+        var guide = new TftCompCatalogEntry("fixture", "確認陣容", "A", 19, ["DA_Jax19"],
+            [new() { ["Jazz"] = 2 }], [["DA_Jax19", "DA_Bard19"]], false, null, TftCompSources.Choko);
+        TftCompCatalogResult[] catalogs = [new(TftCompSources.Choko, "cached", [guide])];
+        var trait = Measured with { Source = "final_board" };
+        var matchStart = DateTimeOffset.UtcNow.AddMinutes(-30);
+        var clip = new ClipRecord { Id = "board-late-title", GameId = "tft", Title = DefaultTitle,
+            Metadata = new() { MatchStartedAtUtc = matchStart } };
+        await host.Repository.InsertClipAsync(clip);
+        var published = new List<ClipRecord>();
+        host.ClipUpdated += published.Add;
+
+        Task Apply(string state) => (Task)completed.Invoke(host,
+            [clip, new TftAugmentReview(state, [], FinalTraits: [trait]), compAnalysis, catalogs, Traits, Champions,
+                null, CancellationToken.None])!;
+
+        await Apply("Queued");
+        await Apply("Ready");
+        Assert.Equal(DefaultTitle, (await host.Repository.GetClipByIdAsync(clip.Id))!.Title);
+        await host.Repository.UpdateClipMetadataAsync(clip.Id, new() { TftFinalBoard = Board, MatchStartedAtUtc = matchStart });
+        await host.Repository.QueueTftAugmentReviewAsync(clip.Id);
+        await host.Repository.SaveTftAugmentReviewAsync(clip.Id, new("Ready", [], FinalTraits: [trait]), default);
+        await Apply("Ready");
+        Assert.Equal("確認陣容", (await host.Repository.GetClipByIdAsync(clip.Id))!.Title);
+        Assert.Equal("確認陣容", Assert.Single(published).Title);
+        await host.Repository.UpdateClipTitleAsync(clip.Id, "我自己的標題 · 第 1 名");
+        await host.Repository.UpdateClipAfterSessionAppendAsync(clip.Id, "錄影中的自動標題", "", "", 10, 100,
+            new() { TftFinalBoard = Board, MatchStartedAtUtc = matchStart }, []);
+        await host.Repository.UpdateClipTitleAndMetadataAsync(clip.Id, "聯盟戰棋 對局",
+            new() { TftFinalBoard = Board, MatchStartedAtUtc = matchStart });
+        await Apply("Ready");
+        var manuallyNamed = (await host.Repository.GetClipByIdAsync(clip.Id))!;
+        Assert.True(manuallyNamed.Metadata?.TftTitleManuallyEdited);
+        Assert.Equal("我自己的標題 · 第 1 名", manuallyNamed.Title);
+        Assert.Single(published);
     }
 
     private sealed class LegacyAnalyzer : ITftAugmentAnalyzer

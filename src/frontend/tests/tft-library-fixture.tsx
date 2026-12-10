@@ -181,6 +181,10 @@ if (params.get('details') === 'tier-effects') {
   traits[1] = { apiName: 'DA_Pentakill19', name: '殺五社', count: 3, activeStyle: 1, offsetSeconds: 58,
     source: 'left_bar', iconFile: 'DA_Pentakill19.png' };
 }
+if (params.get('evidence') === 'kda-board') {
+  traits[0] = { apiName: 'DA_KDA19', name: 'K/DA', count: 13, activeStyle: 4, offsetSeconds: 58,
+    source: 'final_board', nextBreakpoint: 15 };
+}
 if (params.get('details') === 'all-effects') {
   const samples: [string, string, number][] = [
     ['DA_KDA19', 'K/DA', 3], ['DA_Garen19_UniqueTrait', '合成波', 1],

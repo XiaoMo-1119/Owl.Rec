@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -364,6 +364,7 @@ function useTftAugmentReviewData(clipId: string, recordedSet?: number | null, ga
   const [progress, setProgress] = useState<TftAugmentReviewProgress | null>(null);
   const [confirmingReanalyze, setConfirmingReanalyze] = useState(false);
   const [reanalyzing, setReanalyzing] = useState(false);
+  const refreshReview = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     let version = 0;
@@ -409,10 +410,12 @@ function useTftAugmentReviewData(clipId: string, recordedSet?: number | null, ga
       }
     });
 
+    refreshReview.current = load;
     load();
     return () => {
       disposed = true;
       version++;
+      refreshReview.current = null;
       offUpdated();
       offContent?.();
       offSettings();
@@ -428,28 +431,9 @@ function useTftAugmentReviewData(clipId: string, recordedSet?: number | null, ga
     setConfirmingReanalyze(false);
     try {
       const queued = await api.reanalyzeTftAugmentReview(clipId, scope);
-      if (queued) {
-        const initialPhase = scope.includeTraits
-          ? 'AnalyzingTraits'
-          : scope.includeAugments
-            ? 'Preparing'
-            : 'AnalyzingShop';
-        setProgress({ clipId, phase: initialPhase, percent: 2, completedRounds: 0, totalRounds: 0 });
-        setResult((prev) => {
-          const prevReview = prev?.clipId === clipId ? prev.review : null;
-          const isFull = scope.includeAugments && scope.includeShop && scope.includeTraits;
-          return {
-            clipId,
-            review: {
-              state: 'Queued',
-              rounds: isFull || scope.includeAugments ? [] : (prevReview?.rounds ?? []),
-              shopRounds: isFull || scope.includeShop ? [] : (prevReview?.shopRounds ?? []),
-              finalTraits: isFull || scope.includeTraits ? [] : (prevReview?.finalTraits ?? []),
-              detectedComp: isFull || scope.includeTraits ? null : (prevReview?.detectedComp ?? null),
-            },
-          };
-        });
-      }
+      // A board-only review can finish before the queue acknowledgement arrives.
+      // Never replace the host's result or progress with an optimistic OCR state.
+      if (queued) refreshReview.current?.();
     } finally {
       setReanalyzing(false);
     }
@@ -598,19 +582,20 @@ function AnalysisProgressBar({
   }
 
   const percent = Math.max(0, Math.min(100, progress.percent ?? 0));
-  const stageText = progress.phase === 'AnalyzingTraits'
-    ? t('tftAugment.analyzingTraits')
-    : progress.phase === 'AnalyzingShop'
-      ? t('tftAugment.analyzingShop')
-      : progress.phase === 'RefiningSelection' && progress.stage
-        ? t('tftAugment.refiningSelection', { stage: progress.stage })
-        : progress.stage && progress.totalRounds > 0
-          ? t('tftAugment.analyzingStage', {
-              stage: progress.stage,
-              done: Math.min(progress.completedRounds + 1, progress.totalRounds),
-              total: progress.totalRounds,
-            })
-          : t('tftAugment.analyzingGeneric');
+  const stageText = (() => {
+    switch (progress.phase) {
+      case 'Preparing': return t('tftAugment.preparingReview');
+      case 'ReadingFinalBoard': return t('tftAugment.readingFinalBoard');
+      case 'AnalyzingTraits': return t('tftAugment.analyzingTraits');
+      case 'AnalyzingShop': return t('tftAugment.analyzingShop');
+      case 'RefiningSelection':
+        if (progress.stage) return t('tftAugment.refiningSelection', { stage: progress.stage });
+        break;
+    }
+    return progress.stage && progress.totalRounds > 0 ? t('tftAugment.analyzingStage', {
+      stage: progress.stage, done: Math.min(progress.completedRounds + 1, progress.totalRounds), total: progress.totalRounds,
+    }) : t('tftAugment.analyzingGeneric');
+  })();
 
   return (
     <div className="rounded-md border border-[#82DBF7]/25 bg-[#82DBF7]/[0.06] p-2.5 space-y-1.5">
@@ -624,10 +609,11 @@ function AnalysisProgressBar({
           style={{ width: `${Math.max(5, percent)}%` }}
         />
       </div>
+      {progress.phase !== 'Preparing' && progress.phase !== 'ReadingFinalBoard' &&
       <div className="flex items-center gap-1.5 text-[10px] text-[#9B9C9E]">
         <Cpu className="h-3 w-3 shrink-0 text-[#82DBF7]/80" />
         <span>{t('tftAugment.cpuRunningHint')}</span>
-      </div>
+      </div>}
     </div>
   );
 }

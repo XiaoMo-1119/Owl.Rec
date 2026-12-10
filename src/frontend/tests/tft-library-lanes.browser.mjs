@@ -214,6 +214,12 @@ try {
   await moveToFirstTrait();
   await eventually(async () => (await tooltipText())?.includes('Derived from the final board'),
     'roster-derived Library tooltip explicitly identifies its source');
+  await load(true, '&details=tier-effects&evidence=kda-board&language=en');
+  await moveToFirstTrait();
+  await eventually(async () => (await tooltipText())?.includes('Final board total: 13★'),
+    'real Library tooltip names the K/DA total from the board');
+  assert.match(await evaluate(() =>
+    document.querySelector('[role=tooltip]:not([hidden]) tr[aria-current=true] th')?.textContent ?? ''), /^13\b/);
   const reviewUrl = base+'/tests/tft-library-fixture.html?plugin=ready&content=exact&preview=contentReview&language=en';
   await cdp('Page.navigate',{url:reviewUrl});
   await eventually(() => evaluate(() => document.body.innerText.includes('Verified augment r1')), 'enriched augment in standalone review');

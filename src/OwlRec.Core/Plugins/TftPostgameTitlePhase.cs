@@ -30,4 +30,13 @@ internal static class TftPostgameTitlePhase
         traits?.Where(t => t.Source == "left_bar" && t.Count is >= 1 and <= 15 &&
                               t.ActiveStyle is >= 1 and <= 5 &&
                               !string.IsNullOrWhiteSpace(t.ApiName)).ToArray() ?? [];
+
+    // At completion the actual Riot final roster can corroborate traits without OCR.
+    // Never promote shop inferences or an ambiguous provider suggestion into a title.
+    internal static TftFinalTrait[] CompletedTraits(IReadOnlyList<TftFinalTrait>? traits)
+    {
+        var boardTraits = traits?.Where(t => t.Source == "final_board" && t.Count > 0 &&
+            t.ActiveStyle is >= 1 and <= 5 && !string.IsNullOrWhiteSpace(t.ApiName)).ToArray() ?? [];
+        return boardTraits.Length > 0 ? boardTraits : MeasuredTraits(traits);
+    }
 }

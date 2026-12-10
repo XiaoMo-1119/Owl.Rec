@@ -9,10 +9,15 @@ export function TftTraitEffectTable({ effects, trait, recordedSet, contentCaptio
   contentCaption?: string;
 }) {
   const { t } = useI18n();
-  // Highlight an exact match of a directly read count, not a tier inferred from
-  // a screenshot, a different patch, a quest, or a count between tiers.
-  const observed = effects.basis === 'units' && (Boolean(contentCaption) || recordedSet === 19) && trait.source === 'left_bar' &&
-    Number.isInteger(trait.count) && trait.count > 0 && trait.activeStyle > 0 ? trait.count : null;
+  const knownCount = (Boolean(contentCaption) || recordedSet === 19) &&
+    Number.isInteger(trait.count) && trait.count > 0 && trait.activeStyle > 0;
+  const boardStars = knownCount && effects.basis === 'stars' && trait.source === 'final_board' &&
+    trait.apiName.toLowerCase() === 'da_kda19';
+  // Only a board-sourced total stars value identifies the highest reached K/DA tier.
+  // Legacy sidebar counts are only highlighted on an exact unit-tier match.
+  const observed = boardStars
+    ? effects.rows.reduce<number | null>((tier, row) => row.at <= trait.count ? Math.max(tier ?? 0, row.at) : tier, null)
+    : knownCount && effects.basis === 'units' && trait.source === 'left_bar' ? trait.count : null;
   return <div data-testid="tft-trait-effect-detail" className="mt-2 space-y-1.5">
     {effects.dec8 && <p data-testid="tft-trait-hotfix" className="text-[10px] text-[#B6C4E1]">{t('tftTraits.dec8Hotfix')}</p>}
     {effects.rows.length > 0 && <table data-testid="tft-trait-effects"
@@ -30,7 +35,7 @@ export function TftTraitEffectTable({ effects, trait, recordedSet, contentCaptio
         <tr key={at} aria-current={at === observed ? true : undefined}
           className={at === observed ? 'bg-[#82DBF7]/12 text-[#EDFAFF]' : 'text-[#E2E8F0]'}>
           <th scope="row" className={`border-t border-white/[0.08] px-1.5 py-1 text-center font-semibold ${at === observed ? 'text-[#82DBF7]' : 'text-[#AFBCD2]'}`}>
-            {at}{at === observed && <span className="sr-only"> {t('tftTraits.matchesObservedCount')}</span>}
+            {at}{at === observed && <span className="sr-only"> {t(boardStars ? 'tftTraits.sourceFinalBoard' : 'tftTraits.matchesObservedCount')}</span>}
           </th>
           {values.map((value, index) => <td key={index} className="border-t border-white/[0.08] px-1.5 py-1">{value}</td>)}
         </tr>

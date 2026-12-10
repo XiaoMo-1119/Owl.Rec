@@ -819,7 +819,13 @@ public sealed class SqliteClipRepository
     {
         await using var conn = OpenConnection();
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE clips SET title = $title, metadata_json = $meta WHERE id = $id;";
+        cmd.CommandText = """
+            UPDATE clips SET title = CASE WHEN game_id = 'tft'
+                AND json_extract(metadata_json, '$.tftTitleManuallyEdited') = 1 THEN title ELSE $title END,
+                metadata_json = CASE WHEN game_id = 'tft' AND json_extract(metadata_json, '$.tftTitleManuallyEdited') = 1
+                THEN json_set($meta, '$.tftTitleManuallyEdited', json('true')) ELSE $meta END
+            WHERE id = $id;
+            """;
         cmd.Parameters.AddWithValue("$title", title.Trim());
         cmd.Parameters.AddWithValue("$meta", JsonSerializer.Serialize(metadata, OwlJsonOptions.Default));
         cmd.Parameters.AddWithValue("$id", clipId);
@@ -882,12 +888,14 @@ public sealed class SqliteClipRepository
             cmd.Transaction = tx;
             cmd.CommandText = """
                 UPDATE clips
-                SET title = $title,
+                SET title = CASE WHEN game_id = 'tft' AND json_extract(metadata_json, '$.tftTitleManuallyEdited') = 1
+                        THEN title ELSE $title END,
                     file_path = $filePath,
                     thumbnail_path = $thumbPath,
                     duration_seconds = $duration,
                     file_size_bytes = $size,
-                    metadata_json = $meta
+                    metadata_json = CASE WHEN game_id = 'tft' AND json_extract(metadata_json, '$.tftTitleManuallyEdited') = 1
+                        THEN json_set($meta, '$.tftTitleManuallyEdited', json('true')) ELSE $meta END
                 WHERE id = $id;
                 """;
             cmd.Parameters.AddWithValue("$id", clipId);

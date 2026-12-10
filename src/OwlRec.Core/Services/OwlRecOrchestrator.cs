@@ -2900,6 +2900,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
 
     private async void OnTftStandaloneFinalBoardAvailable(TeamfightTacticsIntegration source, TftLateFinalBoard evidence)
     {
+        var lateBoardClips = new List<string>();
         await _opGate.WaitAsync();
         try
         {
@@ -2913,6 +2914,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                 // INSERT OR IGNORE preserves an analysis that already has OCR evidence.
                 // Existing reviews can now re-match from this board without scanning the video.
                 await QueueTftAugmentReviewAsync(clip);
+                lateBoardClips.Add(id);
             }
         }
         catch (Exception ex)
@@ -2920,6 +2922,11 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             Debug.WriteLine($"Late TFT final board could not be saved: {ex.GetType().Name}");
         }
         finally { _opGate.Release(); }
+        foreach (var id in lateBoardClips)
+        {
+            try { await RefreshTftCompsAsync(id, forceRefresh: false); }
+            catch (Exception ex) { Debug.WriteLine($"Late TFT board title was skipped: {ex.GetType().Name}"); }
+        }
     }
 
     private async Task FinalizeMatchAsync(MatchResultInfo result, bool keepBufferRunning)
@@ -4139,7 +4146,9 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
     private Task<TftCompCatalogResult[]> LoadTftCompCatalogsAsync(string? selection, IReadOnlyList<TftChampionInfo> champions, CancellationToken ct, bool forceRefresh = false) =>
         Task.WhenAll(TftCompSources.SelectedProviders(selection).Select(provider => _tftAugmentCatalog.LoadCompsAsync(provider, champions, ct, forceRefresh)));
 
-    public async Task<string> ReanalyzeTftCompsAsync(string clipId)
+    public Task<string> ReanalyzeTftCompsAsync(string clipId) => RefreshTftCompsAsync(clipId, forceRefresh: true);
+
+    private async Task<string> RefreshTftCompsAsync(string clipId, bool forceRefresh)
     {
         if (GetTftPluginLifetime() is not { } plugin) return "noEvidence";
         if (!_settings.TftAugmentReviewEnabled) return "featureDisabled";
@@ -4157,18 +4166,22 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         snapshot = HostTraitEvidence.RemoveLegacyEstimates(snapshot);
         if (!TftCompSources.HasCompEvidence(snapshot, finalBoard)) return "noEvidence";
 
-        // Saved evidence only: do not reopen the video, invoke the plugin, or rename an existing clip.
+        // Saved evidence only: re-match the final board without reopening the video.
         var selection = _settings.TftCompSource;
         var champions = await _tftAugmentCatalog.LoadChampionsAsync(ct);
         var traits = await _tftAugmentCatalog.LoadTraitsAsync(ct);
         if (IsTftReviewPausedByActiveMatch) return "duringMatch";
-        var catalogs = await LoadTftCompCatalogsAsync(selection, champions, ct, forceRefresh: true);
+        var catalogs = await LoadTftCompCatalogsAsync(selection, champions, ct, forceRefresh);
         if (IsTftReviewPausedByActiveMatch) return "duringMatch";
+        var anchor = HostTraitEvidence.FinalBoardAnchor(clip);
+        if (finalBoard is not null && composition.ReadBoardTraits(finalBoard, champions, traits, anchor) is { } derived)
+            snapshot = snapshot with { FinalTraits = derived, TraitOverflowCount = null };
         var updated = TftCompSources.KeepInactiveResults(snapshot, TftCompSources.WithCatalogRefresh(
-            composition.Analyze(snapshot, catalogs, traits, champions, HostTraitEvidence.FinalBoardAnchor(clip), finalBoard), catalogs))
+            composition.Analyze(snapshot, catalogs, traits, champions, anchor, finalBoard), catalogs))
             with { FinalTraits = snapshot.FinalTraits };
         // A full re-scan or another window can replace the same review while the catalogs are loading.
         if (ct.IsCancellationRequested || !await _clipRepo.TrySaveRefreshedTftCompsAsync(clipId, updated, version, ct)) return "busy";
+        await TryApplyCompletedTftTitleAsync(clip, updated, composition, catalogs, traits, champions, finalBoard, ct);
         TftAugmentReviewUpdated?.Invoke(clipId);
         return "ready";
     }
@@ -4547,6 +4560,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             var clip = await _clipRepo.GetClipByIdAsync(id, ct);
             if (clip is null || clip.DeletedAtUtc.HasValue) return;
             TftAugmentReview result;
+            Func<TftAugmentReview, Task>? completeTitle = null;
             var finalBoard = clip.Metadata?.TftFinalBoard;
             try
             {
@@ -4664,6 +4678,8 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                     result = composition is null ? HostTraitEvidence.RemoveLegacyEstimates(result)
                         : TftCompSources.WithCatalogRefresh(composition.Analyze(result, catalogs, traits, champions,
                             anchor, finalBoard), catalogs);
+                    if (scope.IncludeTraits && composition is not null)
+                        completeTitle = saved => TryApplyCompletedTftTitleAsync(clip, saved, composition, catalogs, traits, champions, finalBoard, ct);
                 }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -4676,6 +4692,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             await _clipRepo.SaveTftAugmentReviewAsync(id, result, ct);
             _pendingTftReviewScopes.TryRemove(id, out _);
             _inProgressTftReviews.TryRemove(id, out _);
+            if (completeTitle is not null) await completeTitle(result);
             PrewarmTftReview(result, result.State == "Ready" ? finalBoard : null);
             _nextTftReviewCheckUtc = DateTimeOffset.MinValue;
             TftAugmentReviewUpdated?.Invoke(id);
@@ -4694,6 +4711,37 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                     TftAugmentReviewUpdated?.Invoke(activeClipId);
                 }
             }
+        }
+    }
+
+    private async Task TryApplyCompletedTftTitleAsync(ClipRecord clip, TftAugmentReview review,
+        ITftPluginCompAnalysis composition, IReadOnlyList<TftCompCatalogResult> catalogs,
+        IReadOnlyList<TftTraitCatalogItem> traits, IReadOnlyList<TftChampionInfo> champions,
+        TftFinalBoard? finalBoard, CancellationToken ct)
+    {
+        if (review.State != "Ready" || IsTftReviewPausedByActiveMatch || ct.IsCancellationRequested) return;
+        try
+        {
+            var finalTraits = review.FinalTraits;
+            // The board can be written between the first metadata read and the
+            // review commit. Re-read after commit so either completion path sees it.
+            if (finalBoard is null && clip.Metadata?.MatchStartedAtUtc is { } matchStart &&
+                await _clipRepo.GetClipByIdAsync(clip.Id, ct) is { DeletedAtUtc: null, Metadata: { } fresh } &&
+                matchStart == fresh.MatchStartedAtUtc && fresh.TftFinalBoard is { } lateBoard)
+            {
+                finalBoard = lateBoard;
+                finalTraits = composition.ReadBoardTraits(lateBoard, champions, traits,
+                    HostTraitEvidence.FinalBoardAnchor(clip)) ?? finalTraits;
+            }
+            if (finalBoard?.Units is not { Count: >= 2 }) return;
+            var evidence = TftPostgameTitlePhase.CompletedTraits(finalTraits);
+            if (evidence.Length == 0) return;
+            var comp = composition.MatchForAutoTitle(evidence, catalogs, traits, champions, finalBoard);
+            await TryApplyTftAutoCompTitleAsync(clip, composition, comp, evidence, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            Debug.WriteLine($"Completed TFT title was skipped: {ex.Message}");
         }
     }
 

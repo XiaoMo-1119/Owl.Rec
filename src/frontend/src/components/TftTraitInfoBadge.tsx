@@ -145,7 +145,8 @@ export function TftTraitInfoBadge({ trait, recordedSet, content, className, chil
   const basis = packed ? packed.effects?.basis : tftReferenceBasis(trait.apiName, recordedSet);
   const countLabel = basis === 'related' ? t('tftTraits.relatedEffect')
     : count === null || basis === 'unique' ? t('tftTraits.uniqueTrait')
-    : basis === 'stars' ? t('tftTraits.starThreshold')
+    : basis === 'stars' ? (trait.source === 'final_board' && typeof count === 'number'
+      ? t('tftTraits.finalBoardStars', { n: count }) : t('tftTraits.starThreshold'))
     : count === '?' ? t('tftTraits.countUnknown') : t('tftTraits.tooltipCount', { n: count });
   // Library lists may contain many visible traits. Only mount the currently
   // inspected tooltip; the playback variant keeps its existing full semantics.

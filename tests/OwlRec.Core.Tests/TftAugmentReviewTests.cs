@@ -1173,7 +1173,10 @@ public sealed class TftAugmentReviewTests
         Assert.Null(TftCompMatcher.TryBuildAutoCompTitle(defaultClip, comp, verified));
         var board = new TftFinalBoard([new("DA_Yuumi19", 2, []), new("DA_Annie19", 2, [])], 19);
         defaultClip.Metadata = new ClipMetadata { TftFinalBoard = board };
-        Assert.Equal("金絲貓 · 第 1 名", TftCompMatcher.TryBuildAutoCompTitle(defaultClip, comp, verified));
+        Assert.Equal("金絲貓", TftCompMatcher.TryBuildAutoCompTitle(defaultClip, comp, verified));
+        Assert.Equal("金絲貓", TftCompMatcher.TryBuildAutoCompTitle(defaultClip, comp, [verified[0] with { Source = "final_board" }]));
+        defaultClip.Metadata.TftTitleManuallyEdited = true;
+        Assert.Null(TftCompMatcher.TryBuildAutoCompTitle(defaultClip, comp, verified));
 
         Assert.Null(TftCompMatcher.TryBuildAutoCompTitle(defaultClip, comp, [verified[0] with { Source = "both" }]));
         Assert.Null(TftCompMatcher.TryBuildAutoCompTitle(defaultClip, comp, [verified[0] with { Source = "deduced" }]));

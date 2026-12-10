@@ -1461,7 +1461,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
         if (detected.EventType == TimelineEventType.MissionEnd)
         {
             var result = new MatchResultInfo(GameId, TftEventParser.Name,
-                $"{TftEventParser.Name} · {detected.Label}", metadata, now, gameTime);
+                $"{TftEventParser.Name} 對局", metadata, now, gameTime);
             CompleteMatch(result);
         }
     }
