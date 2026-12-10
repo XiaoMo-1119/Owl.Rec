@@ -39,3 +39,31 @@ one observation, while contradictory reads cannot anchor a result.
 Synthetic tests also exercise two HUD sizes, queue restrictions,
 time boundaries, and timeline display. Untested modes or uncertain frames need
 no badge; already recorded clips are not reprocessed by this change.
+
+### Low-light and multilingual regression check
+
+During augment selection the gold active glyph, the prior combat glyph and the
+stage number can all be dimmed. The host now adjusts the two glyphs' brightness
+floors only when the expected active augment contains a dim gold core and no
+bright gold. It still requires the expected shapes, geometry and agreement
+between two captures. Native Windows OCR retries a dim stage crop at a bounded
+1.8× exposure only if both ordinary passes were blank or showed only the same
+single digit. A retry must supply an unambiguous badge consistent with any
+digit already read. Personal result phrases allow Han word spacing and
+equivalent whole-phrase readings; unknown or conflicting passes, generic
+“defeat”, and a cached repeat are not evidence.
+
+On the same **24 development crops from three recordings** described above,
+the stage-number check with native zh-Hant/en-US OCR and the separate icon
+classifier each went from 22 correct / 2 unread to 24 correct / 0 unread;
+neither returned a wrong label. Icon references were 9 blue and 15 red.
+Another 12-row HUD sheet yielded the nine expected prior-combat glyphs and
+three correct abstentions for inapplicable slots. Offline replay of four frames
+each from the three original 1080p recordings at stage 3-2 read the correct
+number in all 12 frames and emitted one stage 3-1 event per recording through
+the normal scan handler (two HUD wins, one unresolved non-win).
+
+These are deliberately targeted checks, not an independent match-level
+benchmark. Stage/glyph labels cannot distinguish a defeat from a draw; there
+are no independently verified loss/draw round labels in this set. The replay
+exercised detection, not live foreground capture or app installation.

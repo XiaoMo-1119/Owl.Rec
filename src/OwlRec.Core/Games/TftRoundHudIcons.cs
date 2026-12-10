@@ -35,14 +35,22 @@ internal static class TftRoundHudIcons
         var cap = Math.Min(height, (int)Math.Ceiling(34 * unit));
         var mask = new Ink[width * cap];
         int left = Math.Max(0, (int)middle - halfRail), right = Math.Min(width - 1, (int)middle + halfRail);
+        // The augment selection overlay dims the entire round bar. Only adjust
+        // brightness floors when the independently located current augment has
+        // enough dim gold pixels and no bright core. Chroma, silhouette, slot
+        // geometry, uniqueness and temporal confirmation are never relaxed.
+        bool dim = (stage, current) is (3, 2) or (4, 2) &&
+            HasDimAugmentExposure(pixels, width, cap, middle, unit);
+        int goldR = dim ? 67 : 100, goldG = dim ? 49 : 74, redR = dim ? 39 : 58;
+        int blueG = dim ? 36 : 54, blueB = dim ? 33 : 50;
         for (var y = 1; y < cap; y++)
         for (var x = left; x <= right; x++)
         {
             var i = (y * width + x) * 4;
             int b = pixels[i], g = pixels[i + 1], r = pixels[i + 2];
-            mask[y * width + x] = r > 100 && g > 74 && r > g && g * 10 > b * 18 ? Ink.Gold :
-                r > 58 && r * 4 > g * 7 && r * 4 > b * 5 ? Ink.Red :
-                g > 54 && b > 50 && g * 20 > r * 31 && b * 20 > r * 31 ? Ink.Blue : Ink.Other;
+            mask[y * width + x] = r > goldR && g > goldG && r > g && g * 10 > b * 18 ? Ink.Gold :
+                r > redR && r * 4 > g * 7 && r * 4 > b * 5 ? Ink.Red :
+                g > blueG && b > blueB && g * 20 > r * 31 && b * 20 > r * 31 ? Ink.Blue : Ink.Other;
         }
 
         var gold = FindBoxes(mask, width, cap, left, right, Ink.Gold, unit)
@@ -76,6 +84,25 @@ internal static class TftRoundHudIcons
         int Matches(Ink color) => FindBoxes(mask, width, cap, localLeft, localRight, color, unit).Count(box =>
             IsGlyph(box, unit) && Math.Abs(box.X - previousX) <= tolerance && Math.Abs(box.Y - active.Y) <= 3.5 * unit &&
             Score(mask, width, box, color, template) >= 0.69);
+    }
+
+    private static bool HasDimAugmentExposure(byte[] pixels, int width, int height, double middle, double unit)
+    {
+        // Round two is two slots left of center. Allow the same 25–40 px
+        // pitch as the full geometry check plus the glyph's half-width.
+        int left = Math.Max(0, (int)(middle - 89 * unit)), right = Math.Min(width - 1, (int)(middle - 41 * unit));
+        int top = Math.Max(1, (int)(9 * unit)), bottom = Math.Min(height - 1, (int)(24 * unit));
+        int dimGold = 0;
+        for (var y = top; y <= bottom; y++)
+        for (var x = left; x <= right; x++)
+        {
+            var i = (y * width + x) * 4;
+            int b = pixels[i], g = pixels[i + 1], r = pixels[i + 2];
+            if (r < 80 || g < 57 || r <= g || g < 2 * b) continue;
+            if (r >= 155) return false;
+            dimGold++;
+        }
+        return dimGold >= 32 * unit * unit;
     }
 
     private static bool IsGlyph(Box box, double unit) =>

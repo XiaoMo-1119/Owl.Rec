@@ -79,8 +79,7 @@ internal static class TftShopLuckAnalyzer
             : null;
         if (played is not null)
             foreach (var id in played.Where(units.ContainsKey)) shownTargets.Add(id);
-        var milestones = frames.Count == 0 ? new Dictionary<string, Milestone>(StringComparer.OrdinalIgnoreCase)
-            : ReadTwoStarMilestones(clip, catalog, units);
+        var milestones = ReadTwoStarMilestones(clip, catalog, units);
         foreach (var id in milestones.Keys) shownTargets.Add(id);
         var timeline = new List<MatchedRoll>();
         var offers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -171,10 +170,25 @@ internal static class TftShopLuckAnalyzer
                 if (TftShopSet19Reference.OrdinaryTier(target.ChampionId) == target.Cost) shownTargets.Add(target.ChampionId);
         }
 
+        // A physical click can appear in more than one chapter; conflicting copies don't count.
+        var buys = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (!unsupportedMode && clip.Metadata?.HasRebasedChapters == false)
+        {
+            foreach (var click in frames.Where(f => !f.IsXpOnlyUpdate).SelectMany(f => f.Slots)
+                .Where(s => s.VerifiedBuyClick is not null && s.Purchased && s.ExactChampionId is not null)
+                .GroupBy(s => s.VerifiedBuyClick!.Value.UtcTicks))
+            {
+                var ids = click.Select(s => s.ExactChampionId!).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+                if (ids.Length != 1 || !units.TryGetValue(ids[0], out var unit) || click.Any(s => s.Cost != unit.Cost)) continue;
+                shownTargets.Add(unit.ChampionId);
+                buys[unit.ChampionId] = buys.GetValueOrDefault(unit.ChampionId) + 1;
+            }
+        }
         var result = shownTargets.Select(id => units[id])
             .Select(target => target with
             {
                 OfferedCopies = sampled > 0 ? offers.GetValueOrDefault(target.ChampionId) : null,
+                AcquiredCopies = buys.TryGetValue(target.ChampionId, out var n) ? n : null,
                 EqualTierReference = BuildEqualTierReference(target, sampled, ordinaryTierSlots),
                 TwoStarReroll = !unsupportedMode && milestones.TryGetValue(target.ChampionId, out var milestone)
                     ? SummarizeBefore(milestone, target) : null

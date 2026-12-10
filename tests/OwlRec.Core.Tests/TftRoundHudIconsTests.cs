@@ -56,20 +56,39 @@ public sealed class TftRoundHudIconsTests
         Assert.Null(tracker.Observe(3, 6, TimelineEventType.TftRoundNonWin, now));
     }
 
+    [Theory]
+    [InlineData(1080, 32, TimelineEventType.TftRoundHudWin)]
+    [InlineData(1440, 43, TimelineEventType.TftRoundNonWin)]
+    public void DimAugmentOverlayStillNeedsTheCorrectCurrentGlyphAndPreviousCombatSlot(
+        int height, int pitch, TimelineEventType outcome)
+    {
+        var valid = Sample(height, pitch, 2, outcome, dimAugment: true);
+        Assert.Equal(outcome, TftRoundHudIcons.ReadPrevious(valid, 3, 2));
+        Assert.Null(TftRoundHudIcons.ReadPrevious(valid, 3, 5)); // previous slot isn't combat
+        Assert.Null(TftRoundHudIcons.ReadPrevious(valid, 2, 2)); // current glyph should be combat
+        Assert.Null(TftRoundHudIcons.ReadPrevious(valid, 3, 4)); // not the active slot
+        Assert.Null(TftRoundHudIcons.ReadPrevious(Sample(height, pitch, 2, null, dimAugment: true), 3, 2));
+        Assert.Null(TftRoundHudIcons.ReadPrevious(Sample(height, pitch, 2, outcome, box: true, dimAugment: true), 3, 2));
+        Assert.Null(TftRoundHudIcons.ReadPrevious(Sample(height, pitch, 2, outcome, duplicateActive: true, dimAugment: true), 3, 2));
+    }
+
     internal static TftRoundHudIcons.Frame Sample(int size, int pitch, int current, TimelineEventType? result,
-        bool box = false, bool duplicateActive = false)
+        bool box = false, bool duplicateActive = false, bool dimAugment = false)
     {
         var width = 620 * size / 1080;
         var height = 43 * size / 1080;
         var pixels = new byte[width * height * 4];
         var center = width / 2 + (current - 4) * pitch;
-        Paint(center, (28, 183, 228), false);
-        if (duplicateActive) Paint(center - 2 * pitch, (28, 183, 228), false);
+        var active = dimAugment ? (12, 83, 108) : (28, 183, 228);
+        Paint(center, active, false, dimAugment);
+        if (duplicateActive) Paint(dimAugment ? center + pitch : center - 2 * pitch, active, false, dimAugment);
         if (result is not null)
-            Paint(center - pitch, result == TimelineEventType.TftRoundHudWin ? (91, 89, 20) : (25, 14, 102), box);
+            Paint(center - pitch, result == TimelineEventType.TftRoundHudWin
+                ? (dimAugment ? (47, 46, 11) : (91, 89, 20))
+                : (dimAugment ? (16, 11, 49) : (25, 14, 102)), box);
         return new(pixels, width, height, size);
 
-        void Paint(int cx, (int B, int G, int R) color, bool filled)
+        void Paint(int cx, (int B, int G, int R) color, bool filled, bool cards = false)
         {
             var w = 16 * size / 1080;
             var h = 14 * size / 1080;
@@ -77,7 +96,8 @@ public sealed class TftRoundHudIconsTests
             for (var y = 0; y < h; y++)
             for (var x = 0; x < w; x++)
             {
-                if (!filled && Swords[y * 14 / h][x * 16 / w] != '#') continue;
+                var symbol = cards ? Cards : Swords;
+                if (!filled && symbol[y * symbol.Length / h][x * symbol[0].Length / w] != '#') continue;
                 var i = ((top + y) * width + cx - w / 2 + x) * 4;
                 pixels[i] = (byte)color.B;
                 pixels[i + 1] = (byte)color.G;
@@ -86,4 +106,14 @@ public sealed class TftRoundHudIconsTests
             }
         }
     }
+
+    // A pair of overlapping cards, rasterized independently of the classifier.
+    private static readonly string[] Cards =
+    [
+        ".##########......", "###########......", "####...#####.....", "###.....####.....",
+        "###......###.#...", "###......###.###.", "####....####.####", "#####.######.####",
+        "############.###.", "############.###.", "############.###.", "############.###.",
+        "############.##..", "###########..##..", ".#########...##..", "............###..",
+        "...........###...", "....##########...", ".......#######...", "...........##...."
+    ];
 }

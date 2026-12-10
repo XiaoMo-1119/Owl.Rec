@@ -95,7 +95,7 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
 
     /// <summary>
     /// Maps a screen click coordinate inside the TFT client window to a shop button action
-    /// ("buy_xp" or "reroll") using calibrated 1920x1080 HUD coordinates.
+    /// or numbered shop offer using calibrated 1920x1080 HUD coordinates. Coordinates are not saved.
     /// </summary>
     internal static string? MapScreenPointToShopAction(
         int cursorX,
@@ -114,6 +114,13 @@ internal sealed class TftAugmentClickTracker : IAsyncDisposable
         var x1080 = (cursorX - clientLeft) * scale + (1920.0 - scaledW) / 2.0;
         var y1080 = (cursorY - clientTop) * scale;
 
+        // Exclude separators, end caps, and the bench.
+        if (y1080 is >= 932 and <= 1065 && x1080 >= 552)
+        {
+            var slot = (int)((x1080 - 552) / 202);
+            if (slot < 5 && (x1080 - 552) - slot * 202 <= 182)
+                return slot switch { 0 => "shop_slot_1", 1 => "shop_slot_2", 2 => "shop_slot_3", 3 => "shop_slot_4", _ => "shop_slot_5" };
+        }
         if (x1080 < 328.0 || x1080 > 534.0) return null;
         if (y1080 >= 920.0 && y1080 <= 995.0) return "buy_xp";
         if (y1080 > 995.0 && y1080 <= 1074.0) return "reroll";

@@ -184,7 +184,7 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBas
           slots: equalTier.sameTierSlots, n: equalTier.ordinaryChampionCount, version: equalTier.catalogVersion,
         }) : t(baselineExpected == null ? baselineWhy : 'tftShopLuck.assumptions')}
           {baselineExpected != null && luck.baselinePatch ? ` ${t('tftShopLuck.patch', { patch: luck.baselinePatch })}` : ''}
-          {target.acquiredCopies == null ? ` ${t('tftShopLuck.acquiredUnknown')}` : ''}</p>}
+          {` ${t(target.acquiredCopies == null ? 'tftShopLuck.acquiredUnknown' : 'tftShopLuck.acquiredScope')}`}</p>}
       </div>
     </>
   );

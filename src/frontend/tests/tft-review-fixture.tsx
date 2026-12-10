@@ -323,6 +323,18 @@ window.addEventListener('fixture:boardArtUpdated', event => fixturePush('tft-aug
 window.addEventListener('fixture:shopRescan', () => fixturePush('tft-augments:progress',
   { clipId: clip.id, phase: 'AnalyzingShop', completedRounds: 0, totalRounds: 2, percent: 2 }));
 window.addEventListener('fixture:shopRescanDone', () => {
+  if (params.has('purchaseRescan') && review.shopLuck && review.shopRounds?.length) {
+    review.shopRounds[0].starHits = [
+      { unitName: 'Ahri', cost: 4, starLevel: 2, offsetSeconds: 12, source: 'ownedHudFeed' },
+      { unitName: 'Viego', cost: 5, starLevel: 3, offsetSeconds: 13, source: 'ownedLog' },
+    ];
+    review.shopLuck.targets = [{ championId: 'DA_19_Ahri', name: 'Ahri', names: { en_US: 'Ahri' }, cost: 4,
+      offeredCopies: null, acquiredCopies: 1, expectedCopies: null, twoStarReroll: {
+        firstObservedAtSeconds: 12, startOffsetSeconds: 5, confirmedRerolls: 0, confirmedPaidRerolls: 0,
+        confirmedFreeRerolls: 0, unknownPriceRerolls: 0, unmatchedInputRerolls: 0, confirmedPaidGold: 0,
+        sampledRerolls: 0, sampledSlots: 0, offeredCopies: null,
+      } }];
+  }
   fixturePush('tft-augments:progress', { clipId: clip.id, phase: 'Done', completedRounds: 2, totalRounds: 2, percent: 100 });
   fixturePush('tft-augments:updated', { clipId: clip.id });
 });
@@ -338,6 +350,8 @@ window.chrome.webview = {
       JSON.stringify([...JSON.parse(document.documentElement.dataset.windowRequests ?? '[]'), method]);
     if (method.startsWith('tft-augments:')) document.documentElement.dataset.reviewCalls =
       String(Number(document.documentElement.dataset.reviewCalls ?? 0) + 1);
+    if (params.has('purchaseRescan') && method === 'tft-augments:reanalyze')
+      document.documentElement.dataset.purchaseRescan = JSON.stringify(args);
     if (method === 'tft-augments:review') {
       document.documentElement.dataset.reviewLoads = String(Number(document.documentElement.dataset.reviewLoads ?? 0) + 1);
     }

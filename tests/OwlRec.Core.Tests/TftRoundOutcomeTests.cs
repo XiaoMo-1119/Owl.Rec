@@ -12,12 +12,53 @@ public sealed class TftRoundOutcomeTests
     private const string Leave = "TFT: [Standalone] TFTLobbySubsystem_123: Entering LobbyState[ETFTLobbyState::EndOfGameSummary]";
 
     [Theory]
+    [InlineData("", "", true, 0)]
+    [InlineData("", "2", true, 2)]
+    [InlineData(" 2 ", "2", true, 2)]
+    [InlineData("2", "3", false, 2)]
+    [InlineData("3-2", "", false, 0)]
+    [InlineData("2-2 / 3-2", "", false, 0)]
+    [InlineData("x", "2", false, 0)]
+    public void DimRetryNeverReplacesACompleteConflictingOrUnrelatedReading(
+        string normal, string enhanced, bool allowed, int fragment)
+    {
+        Assert.Equal(allowed, ScreenHudOcrScanner.TryIncompleteTftStage(normal, enhanced, out var actual));
+        Assert.Equal(fragment, actual);
+    }
+
+    [Fact]
+    public void ExtraNativeOcrPassIsRestrictedToDimBadgeCropsWithVisibleContrast()
+    {
+        const int width = 210, height = 54;
+        var crop = new byte[width * height * 4];
+        Assert.False(ScreenHudOcrScanner.IsDimTftStageBadge(crop, width, height));
+        Array.Fill(crop, (byte)85);
+        Assert.False(ScreenHudOcrScanner.IsDimTftStageBadge(crop, width, height)); // flat overlay
+        Array.Fill(crop, (byte)15);
+        void Glyph(int value)
+        {
+            for (var y = 10; y < 23; y++)
+            for (var x = 44; x < 72; x++)
+                for (var c = 0; c < 3; c++) crop[(width * y + x) * 4 + c] = (byte)value;
+        }
+        Glyph(95);
+        Assert.True(ScreenHudOcrScanner.IsDimTftStageBadge(crop, width, height));
+        Glyph(190);
+        Assert.False(ScreenHudOcrScanner.IsDimTftStageBadge(crop, width, height));
+        Assert.False(ScreenHudOcrScanner.IsDimTftStageBadge(crop, 1920, 1080));
+    }
+
+    [Theory]
     [InlineData("YOU WON THE ROUND!", TimelineEventType.TftRoundWin, 1090)]
     [InlineData("YOU DREW THIS ROUND!", TimelineEventType.TftRoundDraw, 1090)]
     [InlineData("你本回合打成平手。", TimelineEventType.TftRoundDraw, 1100)]
     [InlineData("你在本回合打成平局。", TimelineEventType.TftRoundDraw, 1100)]
     [InlineData("你輸掉本回合。", TimelineEventType.TftRoundLoss, 1100)]
     [InlineData("你本回合获胜", TimelineEventType.TftRoundWin, 1100)]
+    [InlineData("你 輸 掉 了 這 個 回 合 ！", TimelineEventType.TftRoundLoss, 1100)]
+    [InlineData("你 贏 得 本 回 合 。\n你本回合獲勝", TimelineEventType.TftRoundWin, 1100)]
+    [InlineData("你 在 本 回 合 打 成 平 手\nYOU DREW THE ROUND!", TimelineEventType.TftRoundDraw, 1090)]
+    [InlineData("YOU LOST THIS ROUND\nYOU LOST THE ROUND", TimelineEventType.TftRoundLoss, 1100)]
     public async Task ExplicitPersonalResultRequiresTwoFreshEquivalentReadsAndAnExactPvpStage(
         string phrase, TimelineEventType kind, int queue)
     {
@@ -50,6 +91,11 @@ public sealed class TftRoundOutcomeTests
     [InlineData("An opponent won the round")]
     [InlineData("YOU WON THE ROUND OR LOSE NEXT ROUND")]
     [InlineData("YOU WON THE ROUND\nYOU LOST THE ROUND")]
+    [InlineData("你 贏 得 本 回 合\n你 輸 掉 本 回 合")]
+    [InlineData("你 本 回 合 落 敗\n平 局")]
+    [InlineData("你 本 回 合 落 敗\n另一個玩家")]
+    [InlineData("YOU WON THE ROUND\nOR NEXT ROUND")]
+    [InlineData("Y O U W O N T H E R O U N D")]
     [InlineData("You were eliminated")]
     [InlineData("5 WIN STREAK")]
     public async Task GenericOrConflictingBannerAndOtherLegacyHighlightsDoNotProveAnyOutcome(string text)

@@ -81,7 +81,7 @@ internal static partial class TftShopReviewer
         RegexOptions.CultureInvariant);
 
     internal sealed record ObservedSlot(int Slot, string Name, int Cost, bool Purchased, string? ImageFile = null,
-        double? PurchasedAt = null, string? ExactChampionId = null);
+        double? PurchasedAt = null, string? ExactChampionId = null, DateTimeOffset? VerifiedBuyClick = null);
 
     internal sealed record ObservedShopFrame(
         double OffsetSeconds,
@@ -178,7 +178,7 @@ internal static partial class TftShopReviewer
             ShopRereadBoundaries(clip, includeTriggers: true),
             new ShopObservationBoundaries(clip),
             new ShopRerollSampling(clip),
-            priceProbe);
+            priceProbe, collectLuck ? ShopBuyProbe.Create(clip) : null);
         ct.ThrowIfCancellationRequested();
         await RecoverShopSlotsAsync(clip, ffmpegPath, baseline, engines, catalogs, ct);
 
@@ -225,7 +225,7 @@ internal static partial class TftShopReviewer
         IReadOnlyList<double> rereadBoundaries,
         ShopObservationBoundaries observationBoundaries,
         ShopRerollSampling sampling,
-        RerollPriceProbe? priceProbe)
+        RerollPriceProbe? priceProbe, ShopBuyProbe? buyProbe)
     {
         var vf = $"{sampling.Filter},{ShopCropFilter}";
 
@@ -332,6 +332,7 @@ internal static partial class TftShopReviewer
                 var boundary = observationBoundaries.Advance(offsetSeconds);
                 if (boundary != ShopBoundary.None)
                 {
+                    buyProbe?.Break();
                     // A round can begin with the same locked shop. A highlight
                     // cut can also repeat frames from a different game time.
                     // End the old comparison before trying to read this window.
@@ -361,6 +362,7 @@ internal static partial class TftShopReviewer
                 var brightShopBar = brightOpeningShop || brightTrackedShop;
                 if (!regularShopBar && !brightShopBar)
                 {
+                    buyProbe?.Break();
                     reread?.Complete();
                     reread = null;
                     pendingSigs = null;
@@ -405,6 +407,29 @@ internal static partial class TftShopReviewer
                     reread.Complete();
                     reread = null;
                 }
+
+                if (buyProbe is not null && active is { NeedsOpeningShopConfirmation: false, HasVerifiedShopNames: true })
+                {
+                    try
+                    {
+                        var confirmation = await buyProbe.ObserveAsync(offsetSeconds, active, active.Slots, active.Occupied,
+                            active.Signatures, occupied, sigs, () =>
+                                (economy ??= new(ReadHud)).ReadAsync(PickEngine(engines, preferredLocale).Engine, ct),
+                            async slot =>
+                            {
+                                var lang = PickEngine(engines, active.ShopLocale);
+                                var label = TftShopChampionMatcher.Parse(await OcrSlotNameAsync(buffer, slot, lang.Engine, ct));
+                                return catalogs.ForBaseline(lang.Locale).MatchRecovery(label)?.Id;
+                            });
+                        if (confirmation is { } buy && active.Slots[buy.Index] is { } card)
+                            active.Slots[buy.Index] = card with { VerifiedBuyClick = buy.Click };
+                    }
+                    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.Runtime.InteropServices.ExternalException)
+                    {
+                        buyProbe.Break(); // Optional evidence must not discard the ordinary scan.
+                    }
+                }
+                else buyProbe?.Break();
 
                 var goldXpSig = SampleGoldXpSignature(buffer);
 

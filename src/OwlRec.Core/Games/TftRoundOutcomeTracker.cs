@@ -85,14 +85,25 @@ internal sealed class TftRoundOutcomeTracker
 
     private static TimelineEventType? ReadExplicitPersonalRoundResult(string? text)
     {
-        if (string.IsNullOrWhiteSpace(text) || text.Length > 96) return null;
+        // At most four readings (normal/contrast × primary/English OCR).
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 256) return null;
         var normalized = text.Normalize(NormalizationForm.FormKC);
-        var key = NormalizeLine(normalized);
-        // The scanner joins the normal and enhanced reads with a newline.
-        // Treat two identical phrases in one frame as one read, not extra evidence.
-        var recognizedLines = normalized.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(NormalizeLine).Distinct(StringComparer.Ordinal).ToArray();
-        if (recognizedLines.Length == 1) key = recognizedLines[0];
+        var lines = normalized.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (lines.Length is 0 or > 4) return null;
+        TimelineEventType? consensus = null;
+        foreach (var line in lines)
+        {
+            var outcome = ParsePhrase(NormalizeLine(line));
+            // All nonempty passes must independently describe the same personal result.
+            // Don't cherry-pick one plausible phrase out of context or across opposite results.
+            if (outcome is null || (consensus.HasValue && consensus != outcome)) return null;
+            consensus = outcome;
+        }
+        return consensus;
+    }
+
+    private static TimelineEventType? ParsePhrase(string key)
+    {
         // Exact, self-addressed phrasing is essential. Don't accept a generic
         // "Victory", "Defeat", "Round Win", another player's feed or tooltip.
         return key switch
@@ -110,7 +121,13 @@ internal sealed class TftRoundOutcomeTracker
         };
     }
 
-    private static string NormalizeLine(string text) => string.Join(' ',
-        text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-        .ToUpperInvariant().TrimEnd('!', '！', '.', '。');
+    private static string NormalizeLine(string text)
+    {
+        var key = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .ToUpperInvariant().TrimEnd('!', '.', '。').TrimEnd();
+        // Windows OCR can segment each Han character as a separate word.
+        // Only remove segmentation spaces in all-Han phrases: English still requires word boundaries.
+        return key.Length != 0 && key.All(c => c is ' ' or (>= '\u4E00' and <= '\u9FFF'))
+            ? key.Replace(" ", "", StringComparison.Ordinal) : key;
+    }
 }

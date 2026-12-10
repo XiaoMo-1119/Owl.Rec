@@ -486,7 +486,7 @@ public sealed class TftEventParser
         return ReadUnambiguousHudStage(text) == confirmed ? confirmed : null;
     }
 
-    private static (int Stage, int Round)? ReadUnambiguousHudStage(string text)
+    internal static (int Stage, int Round)? ReadUnambiguousHudStage(string text)
     {
         (int Stage, int Round)? found = null;
         var normalized = text.Normalize(System.Text.NormalizationForm.FormKC);
@@ -740,7 +740,25 @@ public sealed class TftEventParser
     {
         if (_upgradeRiotId is null && _upgradeDisplayName is null) return null;
 
-        var match = StarUpgrade.Match(line.Trim());
+        line = line.Trim();
+        // WinRT inserts spaces between Han words. Only normalize the *message*, after an
+        // exact known owner on this same system-feed line. Never compact player names/chat.
+        if (source == "ownedHudFeed" && line.Length <= 160 && line.Contains('升') && line.Contains(' '))
+        {
+            foreach (var owner in new[] { _upgradeRiotId, _upgradeDisplayName })
+            {
+                if (string.IsNullOrWhiteSpace(owner) || !line.StartsWith(owner, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var body = Regex.Match(line[owner.Length..],
+                    @"^[ \t]*[:：]?[ \t]*(?:已[ \t]*)?[將将][ \t]*(?<unit>[\u3400-\u9fff](?:[ \t]*[\u3400-\u9fff]){0,15}?)[ \t]*升[ \t]*[級级]?[ \t]*[至為为][ \t]*(?<tier>[二兩两三23])[ \t]*(?:星|★)[ \t]*[!！。]?$",
+                    RegexOptions.CultureInvariant);
+                if (!body.Success) continue;
+                var name = Regex.Replace(body.Groups["unit"].Value, @"[ \t]+", string.Empty);
+                line = $"{owner} 將 {name} 升至 {body.Groups["tier"].Value}星";
+                break;
+            }
+        }
+        var match = StarUpgrade.Match(line);
         if (!match.Success) return null;
 
         var player = NormalizeRiotId(match.Groups["player"].Value.TrimEnd(' ', '\t', ':', '：'));
@@ -813,7 +831,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
 
     private static readonly IReadOnlyList<NormalizedRect> HudRegions =
     [
-        new NormalizedRect(0.38, 0.00, 0.11, 0.05), // 0: Top-center Stage badge ONLY (1-1, 2-1, etc.)
+        new NormalizedRect(0.38, 0.00, 0.11, 0.05) { RetryDimTftStageBadge = true }, // 0: Stage badge only
         new NormalizedRect(0.24, 0.14, 0.52, 0.28), // 1: Center-upper Placement / Victory / Defeat / Carousel / Augment banners
         new NormalizedRect(0.13, 0.77, 0.15, 0.08), // 2: Bottom-left Tactician Level HUD (Lv. 4, 等級 5)
         new NormalizedRect(0.68, 0.12, 0.31, 0.48) { PreserveLines = true }, // 3: Mid-right star-up & streak feed

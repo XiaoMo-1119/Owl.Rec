@@ -15,6 +15,7 @@ public readonly record struct NormalizedRect(double X, double Y, double Width, d
 {
     public bool PreserveLines { get; init; }
     public bool EnhanceHudText { get; init; }
+    internal bool RetryDimTftStageBadge { get; init; }
     public bool DetectOverwatchEliminationBadge { get; init; }
 }
 
@@ -290,9 +291,59 @@ internal sealed class ScreenHudOcrScanner : IDisposable
         // Fallback high-contrast pass for translucent bright/gold/red HUD text over complex scenes.
         var contrastBgra = BuildHighContrastHudBgra(ocrBgra);
         var contrastText = await RecognizeBgraAsync(contrastBgra, ocrW, ocrH, region.PreserveLines, ct);
+        if (region.RetryDimTftStageBadge && TryIncompleteTftStage(text, contrastText, out var fragment) &&
+            IsDimTftStageBadge(bgra, width, height))
+        {
+            // A dim augment selection can erase the stage badge on both ordinary
+            // passes, sometimes leaving just one digit. Retry only this
+            // small crop once; never replace a complete or contradictory badge.
+            var brighter = (byte[])ocrBgra.Clone();
+            for (var i = 0; i < brighter.Length; i += 4)
+                for (var c = 0; c < 3; c++)
+                    brighter[i + c] = (byte)Math.Min(255, brighter[i + c] * 9 / 5);
+            var retry = await RecognizeBgraAsync(brighter, ocrW, ocrH, region.PreserveLines, ct);
+            if (TftEventParser.ReadUnambiguousHudStage(retry) is { } stage &&
+                (fragment == 0 || stage.Stage == fragment || stage.Round == fragment)) return retry;
+        }
         if (string.IsNullOrWhiteSpace(contrastText) || contrastText == text) return text;
         if (string.IsNullOrWhiteSpace(text)) return contrastText;
         return $"{text}\n{contrastText}";
+    }
+
+    internal static bool TryIncompleteTftStage(string normal, string enhanced, out int fragment)
+    {
+        fragment = 0;
+        return ReadFragment(normal, ref fragment) && ReadFragment(enhanced, ref fragment);
+
+        static bool ReadFragment(string input, ref int value)
+        {
+            var s = input.AsSpan().Trim();
+            if (s.IsEmpty) return true;
+            if (s.Length != 1 || s[0] is < '1' or > '8') return false;
+            var digit = s[0] - '0';
+            if (value != 0 && value != digit) return false;
+            value = digit;
+            return true;
+        }
+    }
+
+    internal static bool IsDimTftStageBadge(byte[] pixels, int width, int height)
+    {
+        // Tiny stage ROIs only. Sample around the actual number, avoiding
+        // scenery at the bottom/right. Require visible midtones but very few
+        // bright pixels; solid black and ordinary bright badges don't qualify.
+        if (width is < 32 or > 720 || height is < 24 or > 144 || pixels.Length != width * height * 4) return false;
+        int count = 0, mid = 0, bright = 0;
+        for (int y = 2; y < height * 2 / 3; y += 2)
+        for (int x = width / 10; x < width * 3 / 5; x += 2)
+        {
+            var i = (y * width + x) * 4;
+            var peak = Math.Max(pixels[i], Math.Max(pixels[i + 1], pixels[i + 2]));
+            count++;
+            if (peak >= 60) mid++;
+            if (peak > 128) bright++;
+        }
+        return mid * 50 >= count && mid * 2 <= count && bright * 50 < count;
     }
 
     private static byte[] Downscale2xBgra(byte[] src, int srcW, int srcH, out int dstW, out int dstH)

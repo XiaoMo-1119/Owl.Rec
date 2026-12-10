@@ -31,7 +31,7 @@ public sealed class TftShopReviewTests
         // Ultrawide, on another monitor: shop is anchored to the middle and bottom.
         Assert.Equal("buy_xp", Hit(550, 1055));
         Assert.Equal("reroll", Hit(550, 1130));
-        Assert.Null(Hit(900, 1130)); // Champion cards are not shop controls.
+        Assert.Equal("shop_slot_2", Hit(900, 1130)); // Only candidate evidence until the recording corroborates it.
         Assert.Null(Hit(550, 1180)); // Outside the game client.
         Assert.Null(mouse.Update(true, false, true, null, start));
         Assert.Null(mouse.Update(false, true, false, Hit(550, 1130), start)); // Drag onto button.
