@@ -593,11 +593,13 @@ public class TftAndValorantIntegrationTests
 
         // Win a round (1-0)
         var r1 = parser.ParsePresencesJson(BuildPresencePayload("INGAME", "/Game/Maps/Triad/Triad", "competitive", 1, 0), puuid, t0.AddSeconds(95));
-        Assert.Contains(r1!.NewEvents, e => e.EventType == TimelineEventType.Kill && e.Label == "回合勝利 (1-0)");
+        Assert.Contains(r1!.NewEvents, e => e.EventType == TimelineEventType.ValorantRoundWin && e.Label == "回合勝利 (1-0)");
 
         // Reach Overtime (12-12)
         var ot = parser.ParsePresencesJson(BuildPresencePayload("INGAME", "/Game/Maps/Triad/Triad", "competitive", 12, 12), puuid, t0.AddSeconds(900));
         Assert.Contains(ot!.NewEvents, e => e.EventType == TimelineEventType.Objective && e.Label.Contains("延長賽"));
+        Assert.Contains(ot.NewEvents, e => e.EventType == TimelineEventType.ValorantRoundLoss);
+        Assert.DoesNotContain(ot.NewEvents, e => e.EventType is TimelineEventType.Kill or TimelineEventType.Death or TimelineEventType.Assist or TimelineEventType.Multikill);
 
         // Win final round (14-12) and return to MENUS -> Victory
         parser.ParsePresencesJson(BuildPresencePayload("INGAME", "/Game/Maps/Triad/Triad", "competitive", 14, 12), puuid, t0.AddSeconds(1020));
@@ -605,6 +607,13 @@ public class TftAndValorantIntegrationTests
         Assert.NotNull(end?.MatchEnded);
         Assert.Equal("Win", end!.MatchEnded!.Metadata?.Result);
         Assert.Contains("Haven", end.MatchEnded.TitleHint);
+        Assert.Contains("14-12", end.MatchEnded.TitleHint);
+        Assert.Null(end.MatchEnded.Metadata?.Kills);
+        Assert.Null(end.MatchEnded.Metadata?.Deaths);
+        Assert.Null(end.MatchEnded.Metadata?.Assists);
+        var filter = new GameEventFilter { RecordKills = false, RecordDeaths = true };
+        Assert.False(filter.IsEnabled(TimelineEventType.ValorantRoundWin));
+        Assert.True(filter.IsEnabled(TimelineEventType.ValorantRoundLoss));
 
         // Passive ShooterGame.log fallback
         var logMap = parser.ParseShooterLogLine("LogLoad: LoadMap: /Game/Maps/Infinity/Infinity", t0.AddSeconds(2000));

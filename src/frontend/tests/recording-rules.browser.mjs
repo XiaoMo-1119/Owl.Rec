@@ -75,6 +75,13 @@ try {
     await until(() => js("document.querySelectorAll('[data-testid=recording-mode-row]').length === 11"), 'recording rules');
     const matches = await js(`Object.fromEntries([...document.querySelectorAll('[data-testid=recording-mode-row]')].map(row=>[row.closest('.neon-edge-left').querySelector('h2').textContent, !row.querySelectorAll('button')[1].disabled]))`);
     assert.deepEqual(matches, { generic: false, darktide: true, tft: true, lol: true, riot_valorant: true, riot_lor: true, cs2: true, overwatch2: true, apex_legends: false, pubg: false, r6_siege: false });
+    const valorantRow = await js("(() => { const card=[...document.querySelectorAll('.neon-edge-left')].find(c=>c.querySelector('h2')?.textContent==='riot_valorant' && c.querySelector('[data-testid=recording-mode-row]')); return { events:[...card.querySelectorAll('button[role=switch]')].map(b=>b.textContent.trim()), hint:card.querySelector('[data-testid=valorant-event-limit]')?.textContent }; })()");
+    assert.deepEqual(valorantRow.events, {
+      'zh-TW': ['回合勝利', '回合失利', '賽點 / 延長賽'],
+      'zh-CN': ['回合胜利', '回合失利', '赛点 / 加时赛'],
+      en: ['Round Wins', 'Round Losses', 'Match Point / Overtime'],
+    }[language]);
+    assert.ok(valorantRow.hint?.length > 0);
     for (const width of [1450, 1020, 900, 730, 550, 400]) {
       await cdp('Emulation.setDeviceMetricsOverride', {width,height:940,deviceScaleFactor:1.25,mobile:false});
       await js('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');

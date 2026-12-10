@@ -66,6 +66,14 @@ export interface EventVisual {
 export function getEventVisual(eventType: TimelineEventType, label = '', gameId?: string): EventVisual {
   const lower = label.toLowerCase();
 
+  // Old VALORANT files marked rounds as kills/deaths. Show those as rounds, too.
+  if (gameId === 'riot_valorant') {
+    const won = eventType === 'ValorantRoundWin' || (eventType === 'Kill' && /^回合[勝胜]利(?:\s|$)/.test(label));
+    const lost = eventType === 'ValorantRoundLoss' || (eventType === 'Death' && /^回合失利(?:\s|$)/.test(label));
+    if (won) return { kind: 'missionStart', color: '#6EE7B7', bgClass: 'bg-emerald-500/15', textClass: 'text-emerald-300', borderClass: 'border-emerald-500/35' };
+    if (lost) return { kind: 'missionStart', color: '#FCA5A5', bgClass: 'bg-rose-500/15', textClass: 'text-rose-300', borderClass: 'border-rose-500/35' };
+  }
+
   // TFT & Match Objective specialization
   if (eventType === 'Objective') {
     if (label.includes('飛龍') || label.includes('小龍') || label.includes('小龙') || lower.includes('dragon')) {

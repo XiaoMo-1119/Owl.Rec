@@ -84,7 +84,9 @@ public enum TimelineEventType
     TftRoundLoss,
     TftRoundHudWin,
     TftRoundNonWin,
-    TftRoundDraw
+    TftRoundDraw,
+    ValorantRoundWin,
+    ValorantRoundLoss
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -282,8 +284,8 @@ public sealed class GameEventFilter
 
     public bool IsEnabled(TimelineEventType eventType) => eventType switch
     {
-        TimelineEventType.Kill => RecordKills,
-        TimelineEventType.Death => RecordDeaths,
+        TimelineEventType.Kill or TimelineEventType.ValorantRoundWin => RecordKills,
+        TimelineEventType.Death or TimelineEventType.ValorantRoundLoss => RecordDeaths,
         TimelineEventType.Assist => RecordAssists,
         TimelineEventType.Multikill => RecordMultikills,
         TimelineEventType.Victory => RecordVictory,

@@ -184,7 +184,8 @@ function MatchRow({
     || getCharacterDisplayName(clip.gameId, clip.metadata?.characterName, language)?.trim()
     || '';
   const displayTitle = getRecordingTitle(clip, characterLabel, resultText);
-  const hasKda = clip.metadata?.kills !== undefined && clip.metadata?.kills !== null;
+  // Older VALORANT recordings stored team round scores in the K/D fields, without assists.
+  const hasKda = clip.metadata?.kills != null && (clip.gameId !== 'riot_valorant' || clip.metadata?.assists != null);
   const isTft = clip.gameId.toLowerCase() === 'tft';
   const showTft = isTft && tftSummariesEnabled;
   // Group members are scoped to the same TFT match by gameSessionKey. Read

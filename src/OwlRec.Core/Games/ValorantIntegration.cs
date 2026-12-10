@@ -169,9 +169,9 @@ public sealed class ValorantEventParser
         {
             var scoreLabel = $"({_score.Ally ?? 0}-{_score.Enemy ?? 0})";
             if (_score.Ally > previous.Ally)
-                events.Add(BuildEvent(TimelineEventType.Kill, $"回合勝利 {scoreLabel}", timestampUtc));
+                events.Add(BuildEvent(TimelineEventType.ValorantRoundWin, $"回合勝利 {scoreLabel}", timestampUtc));
             if (_score.Enemy > previous.Enemy)
-                events.Add(BuildEvent(TimelineEventType.Death, $"回合失利 {scoreLabel}", timestampUtc));
+                events.Add(BuildEvent(TimelineEventType.ValorantRoundLoss, $"回合失利 {scoreLabel}", timestampUtc));
 
             var overtime = _score.Ally >= 12 && _score.Enemy >= 12;
             var reachedOvertime = overtime && !(previous.Ally >= 12 && previous.Enemy >= 12);
@@ -277,8 +277,6 @@ public sealed class ValorantEventParser
         GameMode = _queue,
         CharacterName = CharacterName,
         MissionName = _map ?? GetFriendlyMapName(null),
-        Kills = _score.Ally,
-        Deaths = _score.Enemy,
         MatchDurationSeconds = _matchStartUtc is { } start ? Math.Max(0, (now - start).TotalSeconds) : null
     };
 

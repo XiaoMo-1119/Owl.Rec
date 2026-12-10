@@ -97,7 +97,6 @@ const EVENT_RULES: Record<string, readonly (readonly [keyof GameProfile['eventFi
   riot_valorant: [
     ['recordKills', 'games.val.kills'],
     ['recordDeaths', 'games.val.deaths'],
-    ['recordMultikills', 'games.val.multikills'],
     ['recordObjectives', 'games.val.objectives'],
   ],
   riot_lor: [
@@ -862,6 +861,12 @@ export function GamesPage({
                       );
                     })}
                   </div>
+
+                  {gid === 'riot_valorant' && (
+                    <p className="text-[11px] text-[#9B9C9E]" data-testid="valorant-event-limit">
+                      {t('games.val.eventLimit')}
+                    </p>
+                  )}
 
                   {profile.recordingMode === 'ReplayBufferAndHighlights' && (
                     <div className="flex flex-wrap items-center gap-6 text-xs text-[#CDCECF]">
