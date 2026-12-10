@@ -31,6 +31,8 @@ const updatePayload = () => ({
   compatibleHostVersion: updateState === 'hostUpdateRequired' || params.has('wrongHost') ? '2.10.19' : hostVersion,
   installedSource: activeHelper ? 'signed' : 'hostPinned',
   independentUpdatesSupported: signedChannel,
+  releaseNotes: params.get('notes') ?? undefined,
+  installedReleaseNotes: params.get('installedNotes') ?? undefined,
 });
 const pushUpdate = () => fromHost?.({ data: { event: 'tft-augments:update-statusChanged', payload: updatePayload() } });
 const revision = (n: number) => ({ setNumber: 19, gamePatch: '19.1', revision: n });
@@ -67,7 +69,7 @@ window.addEventListener('fixture:tftPluginRemoved', () => {
   fromHost?.({ data: { event: 'tft-augments:update-statusChanged', payload: { state: 'restartTftRequired' } } });
 });
 const bootstrap = {
-  appVersion: hostVersion, mediaServerBaseUrl: location.origin, usedStorageBytes: 0,
+  appVersion: hostVersion, previousInstalledVersion: params.get('previousHost') ?? undefined, mediaServerBaseUrl: location.origin, usedStorageBytes: 0,
   monitors: [], playbackDevices: [], recordingDevices: [], darktideDiagnostics: [], darktideLogsDir: '',
   status: {
     state: 'Idle', activeGameId: '', activeGameName: '', recordingMode: 'ReplayBufferAndHighlights',
@@ -77,7 +79,7 @@ const bootstrap = {
   settings: {
     language, fps: 60, resolution: 'P1080', disclaimerAccepted: true, maxStorageGb: 30, trashRetentionDays: 7,
     replayBufferSeconds: 30, replayPostSeconds: 5, uiZoomPercent: 100, gameProfiles: [],
-    tftAugmentReviewEnabled: false, hotkeys: { saveReplay: 'F8', toggleRecording: 'Ctrl+F4' },
+    tftAugmentReviewEnabled: params.has('enabledTft'), hotkeys: { saveReplay: 'F8', toggleRecording: 'Ctrl+F4' },
   },
 };
 window.chrome ??= {};

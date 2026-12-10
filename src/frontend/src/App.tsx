@@ -13,8 +13,6 @@ import { TitleBar } from './components/TitleBar';
 import { canUseTftFeatures } from './utils/tftPluginAvailability';
 import { useTftPluginStatus } from './utils/useTftPluginStatus';
 import { useTftReviewToolUpdates } from './utils/useTftReviewToolUpdates';
-import { useTftFeatureIntro } from './utils/useTftFeatureIntro';
-import { OptionalFeatureIntroModal } from './components/OptionalFeatureIntroModal';
 import { UpdateReadyModal } from './components/UpdateReadyModal';
 import { TftReviewToolUpdateNotice } from './components/TftReviewToolUpdateNotice';
 import { I18nProvider, labelsFor, useI18n } from './i18n';
@@ -159,15 +157,6 @@ function MainApp() {
   const tftUpdates = useTftReviewToolUpdates(tftPluginStatus);
   const tftFeaturesAvailable = canUseTftFeatures(tftPluginStatus);
   const [disclaimerViewOpen, setDisclaimerViewOpen] = useState(false);
-  const tftIntro = useTftFeatureIntro({
-    pluginStatus: tftPluginStatus,
-    enabled: settings?.tftAugmentReviewEnabled === true,
-    recorder: status,
-    unobstructed: settings?.disclaimerAccepted === true &&
-      !closeModalOpen && !disclaimerViewOpen && !updateReadyModalOpen && !selectedClip && !selectedSessionKey,
-    language: settings?.language,
-  });
-  const observeTftIntroBoot = tftIntro.observeBoot;
   const [montageExportProgress, setMontageExportProgress] = useState<number | null>(null);
   const [focusSearchTick, setFocusSearchTick] = useState(0);
   const [recordingSubTabResetTick, setRecordingSubTabResetTick] = useState(0);
@@ -305,7 +294,6 @@ function MainApp() {
       const boot = await api.getBootstrap();
       if (!active) return;
       setAppVersion(boot.appVersion || buildVersion);
-      if (bridge.isHostAvailable) observeTftIntroBoot(boot.appVersion, boot.previousInstalledVersion, boot.settings.tftAugmentReviewEnabled === true);
       setIsLocalTestBuild(boot.isLocalTestBuild === true);
       settingsRef.current = boot.settings;
       acknowledgedSettingsRef.current = boot.settings;
@@ -410,7 +398,7 @@ function MainApp() {
       offWindowResumed();
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [loadChangelog, notify, observeTftIntroBoot, pauseAllMedia, reloadAllClips]);
+  }, [loadChangelog, notify, pauseAllMedia, reloadAllClips]);
 
   // Synchronous zero-latency filtering for instant search & tab switching
   const selectedSessionClips = useMemo(() => selectedSessionKey
@@ -943,8 +931,10 @@ function MainApp() {
         </div>
 
         <TftReviewToolUpdateNotice status={tftUpdates.status} pluginStatus={tftPluginStatus}
+          showInstalled={settings.tftAugmentReviewEnabled === true && status?.state === 'Idle' && !status.activeGameId &&
+            !status.activeGameName && !status.isManualRecording && !status.isSavingReplay && !selectedClip && !selectedSessionKey}
           visible={tab !== 'settings-tft' && settings.disclaimerAccepted && !disclaimerViewOpen && !closeModalOpen &&
-            !updateReadyModalOpen && !tftIntro.localized}
+            !updateReadyModalOpen}
           onOpen={() => {
             refreshTftPluginStatus(false);
             setTab('settings-tft');
@@ -963,10 +953,6 @@ function MainApp() {
           onCancel={() => setCloseModalOpen(false)}
           onConfirm={(action, remember) => void handleConfirmClose(action, remember)}
         />
-
-        {tftIntro.localized && (
-          <OptionalFeatureIntroModal copy={tftIntro.localized} version={tftIntro.displayVersion.replace(/^v/i, '')} onDismiss={tftIntro.dismiss} />
-        )}
 
         <UpdateReadyModal
           open={updateReadyModalOpen && Boolean(pendingUpdateVersion)}

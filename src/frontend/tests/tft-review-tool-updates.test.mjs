@@ -186,7 +186,23 @@ test('only a different exact-host verified version or confirmed restart is actio
   assert.equal(tftNativeUpdateNotice({state:'restartTftRequired'},'ready'),null);
   assert.equal(tftNativeUpdateNotice(candidate,'ready').kind,'available');
   assert.equal(tftNativeUpdateNotice(status('restartRequired','1.0.0-beta'),'ready').kind,'restartOwl');
-  assert.equal(tftNativeUpdateNotice(status('restartTftRequired'),'updateRequired').kind,'restartTft');
+  assert.equal(tftNativeUpdateNotice(status('restartTftRequired'),'updateRequired'),null);
+  assert.equal(tftNativeUpdateNotice(status('restartTftRequired'),'ready'),null);
+});
+
+test('release summaries follow verified compatible candidates, not host repairs or stale notes', () => {
+  const { controller, changes } = harness();
+  const payload = (state, releaseNotes) => ({ ...status(state,'1.0.1'), releaseNotes });
+  controller.receive(payload('available', '修正斯米奇規劃器的圖示'));
+  assert.equal(tftNativeUpdateNotice(changes.at(-1),'ready').releaseNotes,'修正斯米奇規劃器的圖示');
+  controller.receive(payload('restartRequired', '修正斯米奇規劃器的圖示'));
+  assert.equal(changes.at(-1).releaseNotes,'修正斯米奇規劃器的圖示');
+  controller.receive(payload('restartTftRequired', '上一版內容'));
+  assert.equal(changes.at(-1).releaseNotes,undefined);
+  controller.receive(payload('available', 'bad\ncopy'));
+  assert.equal(changes.at(-1).releaseNotes,undefined);
+  controller.receive(payload('available', 'x'.repeat(321)));
+  assert.equal(changes.at(-1).releaseNotes,undefined);
 });
 
 test('notice receipts persist by native version and transition, separately from signed data revisions', () => {
@@ -200,13 +216,11 @@ test('notice receipts persist by native version and transition, separately from 
   assert.equal(reloaded.claimNative(getKey('restartRequired','1.0.0-beta')),true);
   assert.equal(reloaded.claimNative(getKey('restartRequired','1.0.0-beta')),false);
   assert.equal(reloaded.claimNative(getKey('available','1.0.0-beta.1')),true);
-  assert.equal(reloaded.claimNative(getKey('restartTftRequired')),true);
   const r2 = { setNumber:19, gamePatch:'19.1', revision:2 };
   assert.deepEqual(reloaded.claimData({...r2, clipId:'discarded'}), r2);
   const later = createTftUpdateNoticeHistory(getStorage);
   assert.equal(later.claimData(r2),null);
   assert.equal(later.claimData({...r2,revision:1}),null);
-  assert.equal(later.claimNative(getKey('restartTftRequired')),false);
   assert.deepEqual(later.claimData({...r2,revision:3}),{...r2,revision:3});
   assert.deepEqual(later.claimData({...r2,gamePatch:'19.2',revision:1}),{...r2,gamePatch:'19.2',revision:1});
   assert.equal(saved.includes('discarded'),false,'only a bounded patch and revision are stored');

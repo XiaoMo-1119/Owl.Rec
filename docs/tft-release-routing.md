@@ -19,6 +19,19 @@ The second command exits 2 when there are only independent TFT changes or no pro
 
 The path check is intentionally conservative. A candidate is **not** proof of binary compatibility. Test against the released host and do not bypass signature, ABI, asset-pin, or rollback verification. Run the preflight before version stamping; version stamps themselves affect host files.
 
+## Plugin notification and release notes
+
+Do not advance the Helper version or feed when only Owl.Rec changes. Before staging,
+run the routing check on source changes; rebuilt bytes alone do not imply a product
+change. Staging rejects byte-identical Helper packages. For hosts advertising
+`owlrec-tft-release-notes-v1`, include a new, user-facing one-line summary with
+`-ReleaseNotes`. It is signed with the same manifest as the candidate and is shown
+with that candidate in Plugins and in the update notice. After verified activation,
+the installed version and the same notes appear in Plugins; the app announces that
+Helper version once, without relying on Owl.Rec's version. Hosts without the marker
+still use their previous format without that field. Same-host compatibility repairs
+can show actionable guidance in Plugins but do not produce a new-update popup.
+
 ## UI migration boundary
 
 The replay clock, ordinary video seeking, and no-Helper fallback stay in the

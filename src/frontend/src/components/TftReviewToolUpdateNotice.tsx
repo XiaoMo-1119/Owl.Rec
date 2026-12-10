@@ -3,7 +3,6 @@ import { ArrowRight, Check, Download, RotateCw, X } from 'lucide-react';
 import { bridge } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { TftPluginStatus, TftReviewToolUpdateStatus } from '../types/models';
-import { isTftPluginInstalled } from '../utils/tftPluginAvailability';
 import { isTftReviewToolUpdateBusy } from '../utils/tftReviewToolUpdates';
 import { createTftUpdateNoticeHistory, tftNativeUpdateNotice, type TftNativeUpdateNotice } from '../utils/tftUpdateNoticeHistory';
 
@@ -38,14 +37,15 @@ function useReferenceCompletion(ready: boolean, enabled: boolean, history: Notic
 }
 
 function keepThroughProgress(notice: TftNativeUpdateNotice, status: TftReviewToolUpdateStatus | null, pluginStatus: TftPluginStatus) {
-  return isTftPluginInstalled(pluginStatus) && (notice.kind === 'restartTft' || pluginStatus === 'ready') &&
+  return pluginStatus === 'ready' &&
     isTftReviewToolUpdateBusy(status?.state) && (!status?.hostVersion || notice.hostVersion === status.hostVersion);
 }
 
-export function TftReviewToolUpdateNotice({ status, pluginStatus, visible, onOpen }: {
+export function TftReviewToolUpdateNotice({ status, pluginStatus, visible, showInstalled, onOpen }: {
   status: TftReviewToolUpdateStatus | null;
   pluginStatus: TftPluginStatus;
   visible: boolean;
+  showInstalled: boolean;
   onOpen: () => void;
 }) {
   const { t } = useI18n();
@@ -59,36 +59,38 @@ export function TftReviewToolUpdateNotice({ status, pluginStatus, visible, onOpe
   }, []);
   useEffect(() => {
     if (!visible) { updatePresentation(null); return; }
-    const candidate = tftNativeUpdateNotice(status, pluginStatus);
+    const candidate = tftNativeUpdateNotice(status, pluginStatus, showInstalled);
     const current = shown.current;
     // Progress can come and go during repeated checks. Keep a still-valid
     // shown notice in place instead of removing and announcing it again.
     if (current && (current.key === candidate?.key ||
-        !candidate && keepThroughProgress(current, status, pluginStatus))) return;
+        !candidate && (current.kind !== 'installed' || showInstalled) && keepThroughProgress(current, status, pluginStatus))) return;
     updatePresentation(candidate && history.claimNative(candidate.key) ? candidate : null);
-  }, [visible, status, pluginStatus, history, updatePresentation]);
+  }, [visible, status, pluginStatus, showInstalled, history, updatePresentation]);
 
-  const candidate = tftNativeUpdateNotice(status, pluginStatus);
+  const candidate = tftNativeUpdateNotice(status, pluginStatus, showInstalled);
   const native = visible && presented &&
-    (presented.key === candidate?.key || !candidate && keepThroughProgress(presented, status, pluginStatus)) ? presented : null;
+    (presented.key === candidate?.key || !candidate && (presented.kind !== 'installed' || showInstalled) && keepThroughProgress(presented, status, pluginStatus)) ? presented : null;
   const data = useReferenceCompletion(pluginStatus === 'ready', visible && !native, history);
   const kind = native?.kind ?? (data.completion ? 'data' : null);
   const title = kind ? t(`tftUpdateNotice.${kind}.title`) : '';
   const detail = !kind ? '' : kind === 'data' && data.completion ? t('tftUpdateNotice.data.detail', {
     scope: t('settings.tftData.version', { set: data.completion.setNumber, patch: data.completion.gamePatch, revision: data.completion.revision }),
   }) : t(`tftUpdateNotice.${kind}.detail`, { version: native?.version ?? '' });
-  const Icon = kind === 'available' ? Download : kind === 'data' ? Check : RotateCw;
+  const notes = native?.releaseNotes;
+  const Icon = kind === 'available' ? Download : kind === 'data' || kind === 'installed' ? Check : RotateCw;
   return <>
-    <span role="status" aria-atomic="true" data-testid="tft-update-announcement" className="sr-only">{kind ? `${title}. ${detail}` : ''}</span>
+    <span role="status" aria-atomic="true" data-testid="tft-update-announcement" className="sr-only">{kind ? `${title}. ${detail}${notes ? ` ${notes}` : ''}` : ''}</span>
     {kind && (
       <div className="pointer-events-none absolute inset-x-3 bottom-16 z-40 flex justify-end sm:inset-x-5">
         <aside aria-label={title} data-testid="tft-update-notice" data-kind={kind}
           className="pointer-events-auto w-full max-w-sm rounded-md border border-[#465575] bg-[#151D2D] px-3 py-2.5">
           <div className="flex items-start gap-2.5">
-            <Icon aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${kind === 'restartTft' ? 'text-[#FFD47D]' : 'text-[#82DBF7]'}`} />
+            <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-[#82DBF7]" />
             <div className="min-w-0 flex-1 space-y-1">
               <p className="text-xs font-semibold text-[#F4F7FF]">{title}</p>
               <p className="break-words text-xs leading-relaxed text-[#BEC9DE]">{detail}</p>
+              {notes && <p data-testid="tft-update-notes" dir="auto" className="break-words text-xs leading-relaxed text-[#DFE9FE]">{notes}</p>}
               {native && <button type="button" onClick={onOpen}
                 className="btn-press inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded border border-white/15 px-2 text-[11px] font-semibold text-[#DFE9FE] hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[#82DBF7]">
                 {t('tftUpdateNotice.open')}<ArrowRight aria-hidden="true" className="size-3.5 shrink-0" />

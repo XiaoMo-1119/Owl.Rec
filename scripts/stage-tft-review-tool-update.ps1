@@ -8,7 +8,8 @@ param(
     [string]$DetachedSignature,
     [string]$PreviousIndex,
     [string]$PreviousSignature,
-    [string]$ReplacementWebRoot
+    [string]$ReplacementWebRoot,
+    [string]$ReleaseNotes
 )
 
 # Offline prepare/verify only. This script never reads, writes or uses a private
@@ -51,8 +52,11 @@ try {
     $tag = [Text.Encoding]::ASCII.GetString($reader.ReadBytes($length)).Replace("`r`n", "`n").TrimEnd("`n")
     $v2 = "owlrec-tft-review-tool-v2`nowlrec-tft-helper-native-v1"
     $replaceable = "$v2`nowlrec-tft-ui-entry-v1"
-    if ($tag -cne $v2 -and $tag -cne $replaceable) { throw 'The protected host does not support this channel and native ABI.' }
-    if ($ReplacementWebRoot -and $tag -cne $replaceable) { throw 'This released host does not support separately signed TFT UI updates.' }
+    $withNotes = "$replaceable`nowlrec-tft-release-notes-v1"
+    if ($tag -cne $v2 -and $tag -cne $replaceable -and $tag -cne $withNotes) { throw 'The protected host does not support this channel and native ABI.' }
+    if ($tag -ceq $withNotes -and !$ReleaseNotes) { throw 'Write a new one-line Helper release summary with -ReleaseNotes.' }
+    if ($tag -cne $withNotes -and $ReleaseNotes) { throw 'This released host does not support signed Helper release notes.' }
+    if ($ReplacementWebRoot -and $tag -cne $replaceable -and $tag -cne $withNotes) { throw 'This released host does not support separately signed TFT UI updates.' }
 }
 finally {
     if ($pe) { $pe.Dispose() }
@@ -141,7 +145,7 @@ const boundedFile = (file, max) => {
 try {
   const input = JSON.parse(fs.readFileSync(0,'utf8'));
   const [dest, keyFile, dll, hostVersion, packageVersion, revision, baseModuleSha256, uiManifestSha256, expectedSha,
-    detached, previousIndex, previousSignature, replacementUiManifestSha256] = input;
+    detached, previousIndex, previousSignature, replacementUiManifestSha256, releaseNotes] = input;
   if (!parseRelease(packageVersion)) throw new Error('Expected canonical standalone version, e.g. 1.0.0-beta or 1.0.0-beta.1.');
   const key = crypto.createPublicKey({ key: boundedFile(keyFile, 512), format:'der', type:'spki' });
   const verify = (payload, file) => {
@@ -156,16 +160,28 @@ try {
   const record = {schema:replacementUiManifestSha256 ? 3 : 2,channel:'owlrec-tft-review-tool-v2',revision,packageVersion,
     hostVersion,nativeAbi:'owlrec-tft-helper-native-v1',baseModuleSha256,uiManifestSha256,size:bytes.length,sha256};
   if (replacementUiManifestSha256) record.replacementUiManifestSha256 = replacementUiManifestSha256;
+  const validNotes = value => typeof value === 'string' && value.length > 0 && value.length <= 320 &&
+    value === value.trim() && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
+  if (releaseNotes) {
+    if (!validNotes(releaseNotes)) throw new Error('Use a plain single-line Helper release summary of at most 320 characters.');
+    record.releaseNotes = releaseNotes;
+  }
+  if (sha256 === baseModuleSha256.toUpperCase()) throw new Error('The candidate is identical to the bundled Helper. No Helper release is needed.');
   if (revision > 1) {
     const priorBytes = boundedFile(previousIndex, 8192);
     verify(priorBytes, previousSignature);
     const prior = JSON.parse(priorBytes.toString('utf8'));
-    const priorFields = prior.schema === 3 ? [...fields, 'replacementUiManifestSha256'] : fields;
+    const priorFields = [...fields];
+    if (prior.schema === 3) priorFields.push('replacementUiManifestSha256');
+    if (Object.hasOwn(prior, 'releaseNotes')) priorFields.push('releaseNotes');
     if (![2,3].includes(prior.schema) || (prior.schema === 3 && !/^[0-9a-f]{64}$/i.test(prior.replacementUiManifestSha256)) ||
-      Object.keys(prior).length !== priorFields.length || priorFields.some(field => !Object.hasOwn(prior, field)) ||
+      (Object.hasOwn(prior, 'releaseNotes') && !validNotes(prior.releaseNotes)) ||
+      !/^[0-9a-f]{64}$/i.test(prior.sha256) || Object.keys(prior).length !== priorFields.length || priorFields.some(field => !Object.hasOwn(prior, field)) ||
       ['channel','hostVersion','nativeAbi','baseModuleSha256','uiManifestSha256'].some(field => prior[field] !== record[field]) ||
       !Number.isInteger(prior.revision) || prior.revision < 1 || prior.revision >= revision || !orderedAfter(packageVersion, prior.packageVersion))
       throw new Error('Both signed revision and standalone release must advance for this exact compatible host.');
+    if (prior.sha256.toUpperCase() === sha256) throw new Error('The candidate is identical to the previous Helper. No Helper release is needed.');
+    if (releaseNotes && prior.releaseNotes === releaseNotes) throw new Error('Describe what changed in this Helper release instead of reusing the previous summary.');
   }
   const index = Buffer.from(JSON.stringify(record), 'utf8');
   if (!detached) {
@@ -189,7 +205,7 @@ try {
 }
 '@
 $request = @([IO.Path]::GetFullPath($NewStagingDirectory), $publicKey.FullName, $module.FullName, $version, $PackageVersion,
-    $Revision, $pin.Substring(0,64), $uiDigest, $digest, $DetachedSignature, $PreviousIndex, $PreviousSignature, $replacementUiDigest) | ConvertTo-Json -Compress
+    $Revision, $pin.Substring(0,64), $uiDigest, $digest, $DetachedSignature, $PreviousIndex, $PreviousSignature, $replacementUiDigest, $ReleaseNotes) | ConvertTo-Json -Compress
 # Keep the JavaScript CLI program separate from its input even for paths with non-ASCII characters.
 $saved = $OutputEncoding
 try {

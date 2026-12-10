@@ -69,6 +69,7 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
   const busy = isTftReviewToolUpdateBusy(state);
   const displayed = useReadableUpdateStatus(status, busy);
   const shownState = displayed?.state;
+  const notes = displayed?.releaseNotes ?? (verifiedReady ? displayed?.installedReleaseNotes : undefined);
   const available = state === 'available';
   const staged = state === 'restartRequired' || state === 'restartTftRequired';
   const waiting = state === 'notInstalled';
@@ -98,6 +99,7 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
             ? 'text-[#FFD47D]' : shownState === 'available' ? 'text-[#82DBF7]' : 'text-[#CDCECF]'}`} role="status" aria-atomic="true">
             {t(`settings.tftUpdate.status.${statusKey}`, { version: displayed?.availableVersion ?? '', host: displayed?.compatibleHostVersion ?? '' })}
           </p>
+          {notes && <p dir="auto" data-testid="tft-update-notes" className="break-words text-xs leading-relaxed text-[#DFE9FE]">{notes}</p>}
           <p className="text-[11px] leading-relaxed text-[#9B9C9E]">{t(status?.independentUpdatesSupported === false
             ? 'settings.tftUpdate.hostOnlyNote' : 'settings.tftUpdate.note')}</p>
         </div>

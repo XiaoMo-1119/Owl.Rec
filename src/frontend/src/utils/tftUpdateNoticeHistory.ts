@@ -1,11 +1,12 @@
 import type { TftPluginStatus, TftReviewToolUpdateStatus } from '../types/models';
-import { isTftPluginInstalled } from './tftPluginAvailability.ts';
+import { tftReleaseNotes } from './tftReviewToolUpdates.ts';
 import { parseTftReferenceDataStatus, type TftReferenceDataStatus } from './tftReferenceDataStatus.ts';
 
 type DataRevision = TftReferenceDataStatus['revisions'][number];
 type NoticeStorage = Pick<Storage, 'getItem' | 'setItem'>;
 export type TftNativeUpdateNotice = {
-  kind: 'available' | 'restartOwl' | 'restartTft';
+  kind: 'available' | 'restartOwl' | 'installed';
+  releaseNotes?: string;
   key: string;
   hostVersion: string;
   version: string;
@@ -15,7 +16,7 @@ const historyKey = 'owlrec.tft-update-notice-history.v1';
 const limit = 32;
 const hostPattern = '(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)';
 const helperPattern = hostPattern + '(?:-(?:beta|rc)(?:\\.[1-9][0-9]*)?)?';
-const nativeKeyPattern = new RegExp(`^(?:restartTft:${hostPattern}|(?:available|restartOwl):${hostPattern}:${helperPattern})$`);
+const nativeKeyPattern = new RegExp(`^(?:restartTft:${hostPattern}|(?:available|restartOwl):${hostPattern}:${helperPattern}|installed:${helperPattern})$`);
 const validKey = (key: unknown): key is string => typeof key === 'string' && key.length <= 108 && nativeKeyPattern.test(key);
 const scopeOf = ({ setNumber, gamePatch }: DataRevision) => `${setNumber}:${gamePatch}`;
 const readRevision = (value: unknown) =>
@@ -24,14 +25,18 @@ const readRevision = (value: unknown) =>
 export function tftNativeUpdateNotice(
   status: TftReviewToolUpdateStatus | null,
   pluginStatus: TftPluginStatus,
+  showInstalled = true,
 ): TftNativeUpdateNotice | null {
   if (!status?.hostVersion) return null;
   const hostVersion = status.hostVersion;
-  // The host has already confirmed a deferral tied to a running TFT client.
-  // This is a different path from a signed package waiting for Owl.Rec.
-  if (status.state === 'restartTftRequired' && isTftPluginInstalled(pluginStatus)) {
-    const key = `restartTft:${hostVersion}`;
-    return validKey(key) ? { kind: 'restartTft', key, hostVersion, version: '' } : null;
+  // Host compatibility repair (including restartTftRequired) belongs in
+  // Settings; it is not an independently published Helper update.
+  if (showInstalled && pluginStatus === 'ready' && status.installedSource === 'signed' && status.installedVersion &&
+      (status.state === 'idle' || status.state === 'upToDate' || status.state === 'unavailable' || status.state === 'error')) {
+    const releaseNotes = tftReleaseNotes(status.installedReleaseNotes);
+    const key = `installed:${status.installedVersion}`;
+    if (releaseNotes && validKey(key))
+      return { kind: 'installed', key, hostVersion, version: status.installedVersion, releaseNotes };
   }
   if (pluginStatus !== 'ready' || status.independentUpdatesSupported !== true ||
       status.compatibleHostVersion !== hostVersion || !status.availableVersion ||
@@ -40,7 +45,7 @@ export function tftNativeUpdateNotice(
   if (!kind) return null;
   const version = status.availableVersion;
   const key = `${kind}:${hostVersion}:${version}`;
-  return validKey(key) ? { kind, key, hostVersion, version } : null;
+  return validKey(key) ? { kind, key, hostVersion, version, releaseNotes: tftReleaseNotes(status.releaseNotes) } : null;
 }
 
 /** Local presentation receipts, not update state. Only bounded version/scope

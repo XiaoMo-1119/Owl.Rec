@@ -1,3 +1,4 @@
 owlrec-tft-review-tool-v2
 owlrec-tft-helper-native-v1
 owlrec-tft-ui-entry-v1
+owlrec-tft-release-notes-v1

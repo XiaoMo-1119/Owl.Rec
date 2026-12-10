@@ -4297,7 +4297,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                 ? status.State
                 : blocker ?? "repairRequired";
         return status with { State = unavailable, InstalledVersion = null, InstalledSource = null,
-            AvailableVersion = null, CompatibleHostVersion = null };
+            AvailableVersion = null, CompatibleHostVersion = null, ReleaseNotes = null, InstalledReleaseNotes = null };
     }
 
     private TftReviewToolUpdateStatus ReportTftHostStatus(string state)

@@ -15,18 +15,29 @@ export function isTftReviewToolUpdateBusy(state?: TftReviewToolUpdateState) {
   return state === 'checking' || state === 'installing';
 }
 
+export function tftReleaseNotes(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 && value.length <= 320 && value === value.trim() &&
+    !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value) ? value : undefined;
+}
+
 function parseUpdate(encoded: unknown): TftReviewToolUpdateStatus | null {
   if (!encoded || typeof encoded !== 'object') return null;
   const { state, installedVersion, availableVersion, hostVersion, compatibleHostVersion, installedSource,
-    independentUpdatesSupported } = encoded as TftReviewToolUpdateStatus;
+    independentUpdatesSupported, releaseNotes, installedReleaseNotes } = encoded as TftReviewToolUpdateStatus;
   if (!states.has(state)) return null;
   const host = versionOf(hostVersion, hostVersionPattern);
   const compatible = versionOf(compatibleHostVersion, hostVersionPattern);
   const available = versionOf(availableVersion, helperVersionPattern);
   const source = installedSource === 'signed' || installedSource === 'hostPinned' ? installedSource : null;
   if (state === 'available' && (!available || !host || compatible !== host || independentUpdatesSupported !== true)) return null;
+  const notes = independentUpdatesSupported === true && available && host && compatible === host &&
+    (state === 'available' || state === 'installing' || state === 'restartRequired') ? tftReleaseNotes(releaseNotes) : undefined;
+  const installedNotes = source === 'signed' && versionOf(installedVersion, helperVersionPattern)
+    ? tftReleaseNotes(installedReleaseNotes) : undefined;
   return {
-    state, installedVersion: versionOf(installedVersion, source === 'signed' ? helperVersionPattern : hostVersionPattern),
+    state,
+    ...(installedNotes !== undefined ? { installedReleaseNotes: installedNotes } : {}),
+    ...(notes !== undefined ? { releaseNotes: notes } : {}), installedVersion: versionOf(installedVersion, source === 'signed' ? helperVersionPattern : hostVersionPattern),
     availableVersion: available,
     ...(hostVersion !== undefined ? { hostVersion: host } : {}),
     ...(compatibleHostVersion !== undefined ? { compatibleHostVersion: compatible } : {}),

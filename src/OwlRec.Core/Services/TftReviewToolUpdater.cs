@@ -13,7 +13,7 @@ namespace OwlRec.Core.Services;
 
 public sealed record TftReviewToolUpdateStatus(string State, string? InstalledVersion, string? AvailableVersion,
     string? HostVersion = null, string? CompatibleHostVersion = null, string? InstalledSource = null,
-    bool IndependentUpdatesSupported = false);
+    bool IndependentUpdatesSupported = false, string? ReleaseNotes = null, string? InstalledReleaseNotes = null);
 
 /// <summary>The signed TFT Helper channel. The recorder never updates itself here.</summary>
 internal sealed class TftReviewToolUpdater(
@@ -43,9 +43,10 @@ internal sealed class TftReviewToolUpdater(
 
     internal sealed record SignedIndex(int Schema, string? Channel, int Revision, string? PackageVersion, string? HostVersion,
         string? NativeAbi, string? BaseModuleSha256, string? UiManifestSha256, long Size, string? Sha256,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReplacementUiManifestSha256 = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReplacementUiManifestSha256 = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReleaseNotes = null);
     internal sealed record TrustedModule(string DllPath, string ManifestPath, string Sha256, string Version, int Revision,
-        string? ReplacementUiManifestSha256 = null);
+        string? ReplacementUiManifestSha256 = null, string? ReleaseNotes = null);
     private sealed record Trust(string Host, string BaseSha, string DescriptorPath, string UiSha, byte[] Key, bool SupportsReplacementUi);
     private sealed record Candidate(SignedIndex Index, byte[] Json, byte[] Signature, Trust Trust, TftHelperReleaseVersion Version)
     {
@@ -73,8 +74,8 @@ internal sealed class TftReviewToolUpdater(
             var current = Volatile.Read(ref _status);
             if (current is not null && current.State is not "notInstalled" &&
                 (staged is null || current.State == "restartRequired"))
-                return current with { InstalledVersion = InstalledVersion, InstalledSource = InstalledSource };
-            return Describe(staged is null ? "idle" : "restartRequired", staged?.Label, staged?.Index.HostVersion);
+                return current with { InstalledVersion = InstalledVersion, InstalledSource = InstalledSource, InstalledReleaseNotes = _startup?.ReleaseNotes };
+            return Describe(staged is null ? "idle" : "restartRequired", staged?.Label, staged?.Index.HostVersion, staged?.Index.ReleaseNotes);
         }
     }
 
@@ -108,7 +109,7 @@ internal sealed class TftReviewToolUpdater(
                         continue;
                     if (!ModuleMatches(candidate, bytes)) continue;
                     if (canActivate()) return new(dll, manifest, candidate.Index.Sha256!, candidate.Label, candidate.Index.Revision,
-                        candidate.Index.ReplacementUiManifestSha256);
+                        candidate.Index.ReplacementUiManifestSha256, candidate.Index.ReleaseNotes);
                     // A restart during active/unknown TFT is not permission to
                     // switch helpers. Retain the staged update for an idle restart.
                     Volatile.Write(ref _staged, candidate);
@@ -146,7 +147,7 @@ internal sealed class TftReviewToolUpdater(
         {
             if (!catalog.IsExplicitlyInstalled) return Report("notInstalled");
             if (ReadTrust() is not { } trust) return Report("unavailable");
-            if (Volatile.Read(ref _staged) is { } staged) return Report("restartRequired", staged.Label, staged.Index.HostVersion);
+            if (Volatile.Read(ref _staged) is { } staged) return Report("restartRequired", staged.Label, staged.Index.HostVersion, staged.Index.ReleaseNotes);
             return await CheckCoreAsync(trust, ct);
         }
         catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound && !ct.IsCancellationRequested)
@@ -170,12 +171,12 @@ internal sealed class TftReviewToolUpdater(
         {
             if (!catalog.IsExplicitlyInstalled) return Report("notInstalled");
             if (ReadTrust() is not { } trust) return Report("unavailable");
-            if (Volatile.Read(ref _staged) is { } staged) return Report("restartRequired", staged.Label, staged.Index.HostVersion);
+            if (Volatile.Read(ref _staged) is { } staged) return Report("restartRequired", staged.Label, staged.Index.HostVersion, staged.Index.ReleaseNotes);
             if (publicationBlocker() is { } initialBlocker) return Report(initialBlocker);
             var consent = Volatile.Read(ref _consentGeneration);
             // Recheck current signed metadata before applying; the check snapshot is only a UI hint.
             if ((await CheckCoreAsync(trust, ct)).State != "available" || _candidate is not { } candidate) return Status;
-            Report("installing", candidate.Label, candidate.Index.HostVersion);
+            Report("installing", candidate.Label, candidate.Index.HostVersion, candidate.Index.ReleaseNotes);
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
             attempt.CancelAfter(TimeSpan.FromSeconds(15));
             var bytes = await DownloadAsync(FeedBase + $"hosts/{trust.Host}/releases/{candidate.RevisionPath}/{ModuleName}",
@@ -201,7 +202,7 @@ internal sealed class TftReviewToolUpdater(
                     if (await StageAsync(candidate, bytes, publicationBlocker, attempt.Token) is { } commitBlocker)
                         return Report(commitBlocker);
                     Volatile.Write(ref _staged, candidate);
-                    return Report("restartRequired", candidate.Label, candidate.Index.HostVersion);
+                    return Report("restartRequired", candidate.Label, candidate.Index.HostVersion, candidate.Index.ReleaseNotes);
                 }
                 finally { packageGate.Release(); }
             }
@@ -233,8 +234,10 @@ internal sealed class TftReviewToolUpdater(
         if (!MatchesHost(candidate.Index, trust)) return Report("hostUpdateRequired", candidate.Label, candidate.Index.HostVersion);
         var blocked = RevisionBlocker(candidate, ReadStoredCandidates(trust));
         if (blocked is not null) return Report(blocked, compatibleHost: candidate.Index.HostVersion);
+        if (string.Equals(candidate.Index.Sha256, _startup?.Sha256 ?? trust.BaseSha, StringComparison.OrdinalIgnoreCase))
+            return Report("upToDate", compatibleHost: candidate.Index.HostVersion);
         _candidate = candidate;
-        return Report("available", candidate.Label, candidate.Index.HostVersion);
+        return Report("available", candidate.Label, candidate.Index.HostVersion, candidate.Index.ReleaseNotes);
     }
 
     private Trust? ReadTrust()
@@ -282,9 +285,14 @@ internal sealed class TftReviewToolUpdater(
         if (index is not { Schema: 2 or 3, Channel: Channel, Revision: > 0, Size: > 0 and <= TftAugmentCatalog.MaxModuleSize } ||
             TftHelperReleaseVersion.Parse(index.PackageVersion) is not { } version || ParseHostVersion(index.HostVersion) is null ||
             !IsSha(index.Sha256) || !IsSha(index.BaseModuleSha256) || !IsSha(index.UiManifestSha256) ||
+            (names.Contains("releaseNotes") && !IsReleaseNotes(index.ReleaseNotes)) ||
             (index.Schema == 2 ? names.Contains("replacementUiManifestSha256") : !IsSha(index.ReplacementUiManifestSha256))) return null;
         return new(index, json, sig, trust, version);
     }
+
+    private static bool IsReleaseNotes(string? value) =>
+        value is { Length: > 0 and <= 320 } && value == value.Trim() &&
+        value.All(c => !char.IsControl(c) && char.GetUnicodeCategory(c) is not (UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator));
 
     private static bool IsSha(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
     private static Version? ParseHostVersion(string? value) => value is { Length: <= 32 } &&
@@ -512,16 +520,16 @@ internal sealed class TftReviewToolUpdater(
         return result.ToArray();
     }
 
-    private TftReviewToolUpdateStatus Describe(string state, string? available = null, string? compatibleHost = null) =>
+    private TftReviewToolUpdateStatus Describe(string state, string? available = null, string? compatibleHost = null, string? releaseNotes = null) =>
         new(state, InstalledVersion, available, catalog.DistributionVersion,
             compatibleHost ?? (_startup is not null ? catalog.DistributionVersion : null),
-            InstalledSource, CanCheckAutomatically);
+            InstalledSource, CanCheckAutomatically, releaseNotes, _startup?.ReleaseNotes);
 
-    private TftReviewToolUpdateStatus Report(string state, string? available = null, string? compatibleHost = null)
+    private TftReviewToolUpdateStatus Report(string state, string? available = null, string? compatibleHost = null, string? releaseNotes = null)
     {
         var status = state == "notInstalled" || !catalog.IsExplicitlyInstalled
             ? new TftReviewToolUpdateStatus("notInstalled", null, null)
-            : Describe(state, available, compatibleHost);
+            : Describe(state, available, compatibleHost, releaseNotes);
         Volatile.Write(ref _status, status);
         Changed?.Invoke(status);
         return status;

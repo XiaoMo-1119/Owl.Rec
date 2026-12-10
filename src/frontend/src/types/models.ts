@@ -361,6 +361,8 @@ export interface TftReviewToolUpdateStatus {
   compatibleHostVersion?: string | null;
   installedSource?: 'hostPinned' | 'signed' | null;
   independentUpdatesSupported?: boolean;
+  releaseNotes?: string;
+  installedReleaseNotes?: string;
 }
 
 export type TftCompProvider = 'chokomkp' | 'tftacademy';

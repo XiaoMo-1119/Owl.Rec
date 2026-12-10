@@ -365,10 +365,11 @@ try {
     return true;
   })()`);
   await resize(1050);
-  await load(globalPage + '&plugin=ready&signedChannel&update=available&applyRechecks&reference=verified',
+  await load(globalPage + '&plugin=ready&signedChannel&update=available&applyRechecks&reference=verified&notes=Improved%20Smeech%20planner',
     `${mainReady} && (${notice})?.dataset.kind==='available'`);
   assert.equal(await js(`!(${updateControl}) && ${mainReady}`),true);
   assert.equal(await js(`${requests}.filter(x=>x==='tft-augments:update-status').length`),1,'startup alone reads the cached actionable result');
+  assert.equal(await js(`(${notice}).querySelector('[data-testid=tft-update-notes]').textContent`),'Improved Smeech planner');
   assert.ok(await js(`!(${notice}).closest('main') && !(${notice}).contains(document.activeElement)`),'overlay does not reflow Library or take focus');
   await watchAnnouncements();
   await js(`window.initialUpdateCard=${notice};true`);
@@ -391,6 +392,7 @@ try {
   await emit('nav','settings-tft');
   await until(() => js(`(${updateControl})?.textContent.trim()==='Update TFT Helper'`),
     'silent global notice does not hide the still-available Settings action');
+  assert.equal(await js("document.querySelector('[data-testid=tft-update-notes]').textContent"),'Improved Smeech planner');
   await watchText();
   await js(`(${updateControl}).click();true`);
   assert.equal(await js(`(${updateControl}).disabled && (${updateControl}).getAttribute('aria-busy')==='true' &&
@@ -425,9 +427,10 @@ try {
     `${mainReady} && ${requests}.includes('tft-augments:update-status')`);
   await delay(120);
   assert.equal(await quiet(),true,'a payload repeating the already installed label never presents an alert');
-  await load(globalPage + '&plugin=ready&signedChannel&update=available&activeHelper=1.0.0-beta',
+  await load(globalPage + '&plugin=ready&signedChannel&update=available&activeHelper=1.0.0-beta&notes=Fixed%20the%20Duplicate%20augment',
     `${mainReady} && (${notice})?.dataset.kind==='available'`);
   assert.match(await js(`(${notice}).textContent`),/1\.0\.0-beta\.1/);
+  assert.equal(await js(`(${notice}).querySelector('[data-testid=tft-update-notes]').textContent`),'Fixed the Duplicate augment');
   await watchAnnouncements();
   await nativePush('available');
   await emit('tftResume');
@@ -465,14 +468,13 @@ try {
   await nativePush('restartTftRequired',true);
   assert.equal(await js(`!(${notice})`),true);
   await emit('tftResume');
-  await until(() => js(`(${notice})?.textContent.includes('After the match, close and reopen Teamfight Tactics')`),
-    'missed cache result appears on real App resume without entering Settings');
-  await watchAnnouncements();
+  await delay(180);
+  assert.equal(await quiet(),true,'a cached compatibility repair does not become an update popup on resume');
   await nativePush('restartTftRequired');
   await nativePush('checking');
   await nativePush('restartTftRequired');
   await delay(170);
-  assert.equal(await js('window.fixtureAnnouncements.length'),1,'a confirmed restart stays a single announcement during status noise');
+  assert.equal(await quiet(),true,'host repair and repeated checks do not announce a Helper release');
   assert.deepEqual(await js('document.querySelector("main").getBoundingClientRect().toJSON()'),libraryRect);
   assert.equal(await js(`${requests}.some(x=>x.endsWith("check-update")||x.endsWith("apply-update"))`),false);
   await emit('tftPluginRemoved');
@@ -480,7 +482,20 @@ try {
   await load(globalPage + '&plugin=outdated&update=restartTftRequired',
     `${mainReady} && ${requests}.includes('tft-augments:update-status')`);
   await delay(100);
-  assert.equal(await quiet(),true,'the same known requirement to restart TFT is quiet across reopen');
+  assert.equal(await quiet(),true,'host compatibility repair is quiet across reopen');
+  await emit('nav','settings-tft');
+  await until(() => js(`(${nativeLine})?.textContent.includes('compatibility repair')`),'repair guidance remains actionable in Plugins');
+
+  await load(globalPage + '&plugin=ready&signedChannel&hostVersion=2.10.18&previousHost=2.10.17&enabledTft&update=hostCompatible', mainReady);
+  await delay(530);
+  assert.equal(await quiet(),true,'a main app upgrade alone never advertises a Helper update');
+  assert.equal(await js(`${requests}.includes('tft-augments:featureIntro')`),false);
+  await load(globalPage + '&plugin=ready&signedChannel&enabledTft&update=upToDate&activeHelper=1.0.0-beta.2&installedNotes=Fixed%20Smeech%20portraits',
+    `${mainReady} && (${notice})?.dataset.kind==='installed'`);
+  assert.equal(await js(`(${notice}).querySelector('[data-testid=tft-update-notes]').textContent`),'Fixed Smeech portraits');
+  await reloadMain();
+  await delay(180);
+  assert.equal(await quiet(),true,'the installed version is shown once after real Helper activation');
 
   await load(globalPage + '&plugin=ready&signedChannel&update=restartRequired&wrongHost',
     `${mainReady} && ${requests}.includes('tft-augments:update-status')`);
@@ -530,7 +545,7 @@ try {
   }
   console.log('PASS: real App startup, cache recovery on restore, unfocused out-of-flow notification, single workflow, subdued rapid progress, and scope/Helper/dismissal guards.');
   console.log('PASS: shown version/transition notices and installed data revision receipts survive reload without repeat overlays or live-region announcements; Settings remains accurate.');
-  console.log('PASS: only a verified in-match deferral asks for TFT restart; Settings localizes the notice and ordinary idle repair remains available.');
+  console.log('PASS: host upgrades and compatibility repairs are quiet; Helper-specific notes display on availability and activation.');
   console.log('PASS: standalone beta and exact host labels; no request until Check, explicit staging, full Owl.Rec exit, no incompatible Apply, and no updater UI for an absent Helper.');
   console.log('PASS: Addons navigation and Plugins page in three languages; adjacent mode/dot/time across five widths and all four recording modes.');
 } finally {

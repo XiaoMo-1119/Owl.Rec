@@ -66,6 +66,53 @@ public sealed class TftReviewToolUpdaterTests
     }
 
     [Fact]
+    public async Task SignedReleaseNotesSurviveCheckApplyAndDeferredStartup()
+    {
+        using var area = new Fixtures();
+        using var http = new HttpClient(area.Feed);
+        const string notes = "Fixed Duplicate augment recognition.";
+        area.WriteFeed(area.Index with { ReleaseNotes = notes });
+        var updater = area.Updater(http);
+        Assert.Equal(notes, (await updater.CheckAsync(default)).ReleaseNotes);
+        Assert.Equal(notes, (await area.Apply(updater)).ReleaseNotes);
+        var pending = area.Updater(http);
+        Assert.Null(pending.SelectStartupModule(() => false));
+        Assert.Equal(notes, pending.Status.ReleaseNotes);
+        var active = area.Updater(http);
+        active.SetStartupModule(active.SelectStartupModule(() => true));
+        Assert.Equal(notes, active.Status.InstalledReleaseNotes);
+        Assert.Equal(notes, (await active.CheckAsync(default)).InstalledReleaseNotes);
+        area.WriteFeed(area.Index with { ReleaseNotes = "invalid\ncopy" });
+        Assert.Equal("error", (await area.Updater(http).CheckAsync(default)).State);
+        area.WriteFeed(area.Index with { ReleaseNotes = notes });
+        area.Feed.Index[^3] ^= 1;
+        Assert.Equal("error", (await area.Updater(http).CheckAsync(default)).State);
+    }
+
+    [Fact]
+    public async Task RenumberingIdenticalHelperBytesIsSilentAndDoesNotDownload()
+    {
+        using var area = new Fixtures();
+        using var http = new HttpClient(area.Feed);
+        var bundled = area.Updater(http);
+        bundled.SetBaseModuleLoaded();
+        area.WriteFeed(area.Index with { Sha256 = area.Index.BaseModuleSha256, ReleaseNotes = "Not a real change." });
+        Assert.Equal("upToDate", (await bundled.CheckAsync(default)).State);
+        Assert.Null(bundled.Status.ReleaseNotes);
+        Assert.DoesNotContain(area.Feed.Requests, path => path.EndsWith(".dll"));
+
+        area.WriteFeed(area.Index);
+        Assert.Equal("restartRequired", (await area.Apply(bundled)).State);
+        var running = area.Updater(http);
+        running.SetStartupModule(running.SelectStartupModule(() => true));
+        area.Feed.Requests.Clear();
+        area.WriteFeed(area.Index with { Revision = 2, PackageVersion = "1.0.1", ReleaseNotes = "Still identical." });
+        Assert.Equal("upToDate", (await area.Apply(running)).State);
+        Assert.Null(running.Status.AvailableVersion);
+        Assert.DoesNotContain(area.Feed.Requests, path => path.EndsWith(".dll"));
+    }
+
+    [Fact]
     public async Task SharedApplyStagesTheBinaryAndRefreshesSignedReferenceDataIndependently()
     {
         var loaded = File.ReadAllBytes(typeof(Plugin.TftAugments.TftAugmentPluginEntry).Assembly.Location);
@@ -191,7 +238,10 @@ public sealed class TftReviewToolUpdaterTests
         Assert.Equal("restartRequired", (await area.Apply(updater)).State);
         var booted = area.Updater(http);
         booted.SetStartupModule(booted.SelectStartupModule(() => true));
-        var later = area.Index with { Revision = 2, PackageVersion = "1.0.0-beta.1" };
+        var module = area.ModuleBytes.Concat(new byte[] { 1 }).ToArray();
+        area.Feed.Module = module;
+        var later = area.Index with { Revision = 2, PackageVersion = "1.0.0-beta.1",
+            Size = module.Length, Sha256 = Convert.ToHexString(SHA256.HashData(module)) };
         area.WriteFeed(later);
         Assert.Equal("restartRequired", (await area.Apply(booted)).State);
         // Lose both the newest DLL and its co-located index. The independent
@@ -243,7 +293,10 @@ public sealed class TftReviewToolUpdaterTests
         Assert.Equal("updateRejected", (await area.Apply(running)).State);
         area.WriteFeed(area.Index with { Revision = 2, PackageVersion = "0.9.0" });
         Assert.Equal("updateRejected", (await area.Apply(running)).State);
-        area.WriteFeed(area.Index with { Revision = 2, PackageVersion = "1.0.0" });
+        var module = area.ModuleBytes.Concat(new byte[] { 2 }).ToArray();
+        area.Feed.Module = module;
+        area.WriteFeed(area.Index with { Revision = 2, PackageVersion = "1.0.0",
+            Size = module.Length, Sha256 = Convert.ToHexString(SHA256.HashData(module)) });
         Assert.Equal("restartRequired", (await area.Apply(running)).State);
     }
 
