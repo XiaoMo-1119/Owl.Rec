@@ -13,6 +13,9 @@ public sealed class TftRoundOutcomeTests
 
     [Theory]
     [InlineData("YOU WON THE ROUND!", TimelineEventType.TftRoundWin, 1090)]
+    [InlineData("YOU DREW THIS ROUND!", TimelineEventType.TftRoundDraw, 1090)]
+    [InlineData("你本回合打成平手。", TimelineEventType.TftRoundDraw, 1100)]
+    [InlineData("你在本回合打成平局。", TimelineEventType.TftRoundDraw, 1100)]
     [InlineData("你輸掉本回合。", TimelineEventType.TftRoundLoss, 1100)]
     [InlineData("你本回合获胜", TimelineEventType.TftRoundWin, 1100)]
     public async Task ExplicitPersonalResultRequiresTwoFreshEquivalentReadsAndAnExactPvpStage(
@@ -38,6 +41,10 @@ public sealed class TftRoundOutcomeTests
     [Theory]
     [InlineData("VICTORY")]
     [InlineData("DEFEAT")]
+    [InlineData("DRAW")]
+    [InlineData("平局")]
+    [InlineData("Your opponent drew the round")]
+    [InlineData("YOU DREW THIS ROUND OR LOST IT")]
     [InlineData("ROUND WIN")]
     [InlineData("ROUND LOSS")]
     [InlineData("An opponent won the round")]

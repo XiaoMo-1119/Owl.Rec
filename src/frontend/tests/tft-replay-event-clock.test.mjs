@@ -136,10 +136,15 @@ test('settled HUD evidence joins the previous stage without conflating red with 
   const red = row('red','Stage 3-5',48,'TftRoundNonWin');
   const blue = row('blue','Stage 3-5',49,'TftRoundHudWin');
   const lost = row('lost','Stage 3-5',40,'TftRoundLoss');
+  const draw = row('draw','Stage 3-5',42,'TftRoundDraw');
   const annotate = (...extra) => focusTftTimeline([...stages,...extra]).map(({event})=>[event.id,event.roundOutcome]);
   assert.deepEqual(annotate(red), [['prior','nonWin'],['next',undefined]]);
   assert.deepEqual(annotate(blue), [['prior','win'],['next',undefined]]);
   assert.deepEqual(annotate(red,lost), [['prior','loss'],['next',undefined]]);
+  assert.deepEqual(annotate(red,draw), [['prior','draw'],['next',undefined]]);
+  assert.deepEqual(annotate(red,lost,draw), [['prior',undefined],['next',undefined]]);
+  assert.deepEqual(annotate(blue,draw), [['prior',undefined],['next',undefined]]);
+  assert.deepEqual(focusTftTimeline([draw,red]).map(({event})=>event.roundOutcome), ['draw']);
   assert.deepEqual(annotate(red,blue), [['prior',undefined],['next',undefined]]);
   assert.deepEqual(annotate(row('late','Stage 3-5',61,'TftRoundNonWin')), [['prior',undefined],['next',undefined]]);
   assert.deepEqual(focusTftTimeline([stages[1],red]).map(({event})=>event.id), ['next']);

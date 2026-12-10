@@ -20,6 +20,7 @@ export type TimelineEventType =
   | 'TftRoundLoss'
   | 'TftRoundHudWin'
   | 'TftRoundNonWin'
+  | 'TftRoundDraw'
   | 'Custom';
 export type RecorderState = 'Idle' | 'Buffering' | 'RecordingMatch' | 'Error';
 export type CloseWindowBehavior = 'Ask' | 'HideToTray' | 'ExitApp';

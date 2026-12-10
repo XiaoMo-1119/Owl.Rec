@@ -17,7 +17,7 @@ internal sealed class TftRoundOutcomeTracker
 
     internal static bool IsMarker(TimelineEventType kind) =>
         kind is TimelineEventType.TftRoundWin or TimelineEventType.TftRoundLoss or
-            TimelineEventType.TftRoundHudWin or TimelineEventType.TftRoundNonWin;
+            TimelineEventType.TftRoundHudWin or TimelineEventType.TftRoundNonWin or TimelineEventType.TftRoundDraw;
 
     internal void Reset()
     {
@@ -98,6 +98,9 @@ internal sealed class TftRoundOutcomeTracker
             "YOU LOST THE ROUND" or "YOU LOST THIS ROUND" or "YOU LOSE THIS ROUND" or
                 "你輸掉本回合" or "你輸掉了這個回合" or "你本回合落敗" or "你输掉本回合" or "你输掉了这个回合" or
                 "你本回合落败" => TimelineEventType.TftRoundLoss,
+            "YOU DREW THE ROUND" or "YOU DREW THIS ROUND" or "YOU TIED THIS ROUND" or
+                "你本回合打成平手" or "你在本回合打成平手" or "你本回合打成平局" or
+                "你在本回合打成平局" => TimelineEventType.TftRoundDraw,
             _ => null
         };
     }

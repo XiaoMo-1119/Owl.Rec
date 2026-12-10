@@ -87,6 +87,7 @@ if (gameId === 'tft' && params.get('timeline') === 'jump') {
   if (params.has('timelineEvidence')) clip.events.push(
     { id: 'stage-result-win', eventType: 'TftRoundWin', label: 'Stage 2-1', offsetSeconds: 2.2, gameTimeSeconds: 62.2, timestampUtc: clip.createdAtUtc },
     { id: 'stage-result-loss', eventType: 'TftRoundLoss', label: 'Stage 3-4', offsetSeconds: 12.4, gameTimeSeconds: 150.4, timestampUtc: clip.createdAtUtc },
+    { id: 'explicit-draw', eventType: 'TftRoundDraw', label: 'Stage 3-3', offsetSeconds: 12.12, gameTimeSeconds: 150.12, timestampUtc: clip.createdAtUtc },
     { id: 'settled-hud-nonwin', eventType: 'TftRoundNonWin', label: 'Stage 3-5', offsetSeconds: 16.90, gameTimeSeconds: 154.90, timestampUtc: clip.createdAtUtc },
     { id: 'legacy-unscoped-result', eventType: 'Kill', label: '回合勝利', offsetSeconds: 12.1, gameTimeSeconds: 150.1, timestampUtc: clip.createdAtUtc },
   );

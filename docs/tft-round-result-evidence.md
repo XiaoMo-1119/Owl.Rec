@@ -24,13 +24,14 @@ The foreground reader aligns an independently confirmed stage badge with the
 yellow current slot and tests the preceding same-stage PvP slot. It compares
 both glyph shape and finalized color on two consistent captures after the stage
 transition. Carousel and PvE results are not read. Blue is a win; red is only
-non-win. A separately confirmed loss can refine red, while contradictions do not
+non-win. Separately confirmed loss or draw text can refine red, while contradictions do not
 display an outcome. The timeline uses the previous round's existing jump target,
 never a new target at the later read.
 
 In 24 hand-checked foreground HUD crops from three separate local recordings,
 22 were correctly classified and two dimmed augment screens were skipped. This
 is a check of the pixel classifier, not live-match recall or an accuracy estimate
-across clients. Synthetic tests also exercise two HUD sizes, queue restrictions,
+across clients. A dedicated draw marker accepts only repeated, explicit personal round draw text;
+no real match showing that text has been verified. Synthetic tests also exercise two HUD sizes, queue restrictions,
 time boundaries, and timeline display. Untested modes or uncertain frames need
 no badge; already recorded clips are not reprocessed by this change.

@@ -83,7 +83,8 @@ public enum TimelineEventType
     TftRoundWin,
     TftRoundLoss,
     TftRoundHudWin,
-    TftRoundNonWin
+    TftRoundNonWin,
+    TftRoundDraw
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

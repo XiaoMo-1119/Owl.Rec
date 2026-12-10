@@ -2,8 +2,10 @@ import type { ReplayMarker } from '../components/tftAugmentReplayEvents';
 
 type RoundOutcome = NonNullable<ReplayMarker['roundOutcome']>;
 function displayOutcome(values: Set<RoundOutcome> | undefined): RoundOutcome | undefined {
-  if (!values?.size || values.has('win') && (values.has('loss') || values.has('nonWin'))) return undefined;
-  return values.has('win') ? 'win' : values.has('loss') ? 'loss' : 'nonWin';
+  if (!values?.size) return undefined;
+  const exact = [...values].filter(value => value !== 'nonWin');
+  if (exact.length > 1 || exact[0] === 'win' && values.has('nonWin')) return undefined;
+  return exact[0] ?? 'nonWin';
 }
 
 const stageLabel = /^(?:(?:Stage\s+)?([1-8]-[1-7])|(?:增幅裝置|增幅装置|選秀|选秀|Augment|Carousel)\s*\(Stage\s+([1-8]-[1-7])\))$/i;
@@ -37,13 +39,14 @@ export function focusTftTimeline<T extends { event: ReplayMarker }>(markers: T[]
   }).sort((a,b) => a.event.offsetSeconds - b.event.offsetSeconds);
   const evidence = new Map<string, Set<RoundOutcome>>();
   const newestFirst = [...stages].reverse();
-  const fallback = new Map<string, { marker: T; outcome: 'win' | 'loss'; conflict?: boolean }>();
+  const fallback = new Map<string, { marker: T; outcome: Exclude<RoundOutcome, 'nonWin'>; conflict?: boolean }>();
   const absentEvidence = new Map<string, Set<RoundOutcome>>();
   for (const marker of markers) {
     const {event} = marker;
     const fromHud = event.eventType === 'TftRoundHudWin' || event.eventType === 'TftRoundNonWin';
     const outcome = event.eventType === 'TftRoundWin' || event.eventType === 'TftRoundHudWin' ? 'win'
-      : event.eventType === 'TftRoundLoss' ? 'loss' : event.eventType === 'TftRoundNonWin' ? 'nonWin' : null;
+      : event.eventType === 'TftRoundLoss' ? 'loss' : event.eventType === 'TftRoundDraw' ? 'draw'
+        : event.eventType === 'TftRoundNonWin' ? 'nonWin' : null;
     const exact = /^Stage ([1-8]-[1-7])$/.exec(event.label)?.[1];
     if (!outcome || !exact || !Number.isFinite(event.offsetSeconds)) continue;
     if (!stages.some(stage => stage.stage === exact)) {
