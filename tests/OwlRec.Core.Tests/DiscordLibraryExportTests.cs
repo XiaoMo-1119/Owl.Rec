@@ -5,6 +5,7 @@ using OwlRec.Core.Models;
 using OwlRec.Core.Services;
 using OwlRec.Core.Storage;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace OwlRec.Core.Tests;
 
@@ -12,7 +13,13 @@ public sealed class DiscordLibraryExportTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"owlrec-discord-tests-{Guid.NewGuid():N}");
 
-    public DiscordLibraryExportTests() => Directory.CreateDirectory(_dir);
+    private readonly ITestOutputHelper _output;
+
+    public DiscordLibraryExportTests(ITestOutputHelper output)
+    {
+        _output = output;
+        Directory.CreateDirectory(_dir);
+    }
 
     [Fact]
     public async Task BothLibraryPresetsExportSingleAndMultiSourceClipsWithTheirRequestedFilename()
@@ -68,6 +75,52 @@ public sealed class DiscordLibraryExportTests : IDisposable
             Assert.Equal("h264", streams[0].GetProperty("codec_name").GetString());
             Assert.Equal("yuv420p", streams[0].GetProperty("pix_fmt").GetString());
             Assert.Equal("aac", streams[1].GetProperty("codec_name").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task LargeLibraryClipActuallyShrinksWithBothDiscordPresets()
+    {
+        var paths = new AppPaths(_dir);
+        var ff = new FfmpegProvisioner(paths).Resolve();
+        Assert.True(ff.IsReady);
+        var store = new SettingsStore(paths);
+        var settings = store.Load();
+        settings.OutputDirectory = _dir;
+        settings.OutputDirectoryIsCustom = true;
+        settings.CustomFfmpegPath = ff.FfmpegPath;
+        settings.VideoCodec = VideoCodec.H265;
+        store.Save(settings);
+        var source = new ClipRecord
+        {
+            FilePath = Path.Combine(_dir, "large full clip.mp4"),
+            GameId = "lol",
+            GameName = "League",
+            Title = "Large source",
+            DurationSeconds = 10
+        };
+        await Tool(ff.FfmpegPath, "-v", "error", "-f", "lavfi", "-i",
+            "testsrc2=s=640x360:r=30:d=10,noise=alls=60:allf=t+u",
+            "-f", "lavfi", "-i", "sine=f=440:d=10",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "0", "-threads", "2",
+            "-c:a", "aac", source.FilePath);
+        source.FileSizeBytes = new FileInfo(source.FilePath).Length;
+        Assert.True(source.FileSizeBytes > 25_000_000, $"Fixture too small: {source.FileSizeBytes}");
+        var db = new SqliteClipRepository(paths.DatabasePath);
+        await db.InsertClipAsync(source);
+        await using var host = new OwlRecOrchestrator(paths);
+        await host.ReprobeEncodersAsync();
+
+        foreach (var mb in new[] { 10, 25 })
+        {
+            var clip = await host.ExportSelectionAsync(source.Id, [new(0, 10)], mb, false, null);
+            var actualBytes = new FileInfo(clip.FilePath).Length;
+            Assert.InRange(actualBytes, 1, mb * 1_000_000L);
+            Assert.True(actualBytes < source.FileSizeBytes);
+            Assert.InRange(clip.DurationSeconds, 9.9, 10.1);
+            Assert.EndsWith($"({mb}mb).mp4", clip.FilePath);
+            Assert.Equal(source.FileSizeBytes, new FileInfo(source.FilePath).Length);
+            _output.WriteLine($"{mb} MB preset: {source.FileSizeBytes} -> {actualBytes} bytes; duration {clip.DurationSeconds:F3}s");
         }
     }
 
