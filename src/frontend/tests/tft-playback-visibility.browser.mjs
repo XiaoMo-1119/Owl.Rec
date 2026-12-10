@@ -711,6 +711,37 @@ try {
   assert.equal(await js(`!!(${replayTimeline}) || !!document.querySelector('[data-event-jump],[data-event-cluster]')`),false);
   await pointer("document.querySelector('button[aria-label=\"Ordinary bookmark\"]')");
   await sought(3,'generic event timeline seeks exactly as before');
+  const trimActions = query('trim-discord-actions');
+  assert.equal(await js('!!(' + trimActions + ')'), false, 'trim commands stay hidden during normal playback');
+  await resize(1420, 930);
+  await button('Trim Clip');
+  await until(() => js('!!(' + trimActions + ')'), 'both trim quick exports are visible in trim mode');
+  await until(() => js('(() => { const h=(' + query('clip-shortcut-hints') + ').getBoundingClientRect(); const a=(' +
+    trimActions + ').getBoundingClientRect(); return a.left>=h.right && h.top<a.bottom && a.top<h.bottom; })()'),
+    'shortcut hints and Discord actions share one row, with actions to the right');
+  assert.deepEqual(await js('[...(' + trimActions + ').querySelectorAll("button")].map(b=>getComputedStyle(b).backgroundColor)'),
+    ['rgb(130, 219, 247)', 'rgb(179, 154, 248)']);
+  const genericTrimHandle = 'document.querySelector(' + JSON.stringify('[data-owl-tip="Drag to set trim start"]') + ')';
+  const trimEdge = await until(async () => { const p = await point(genericTrimHandle); return p?.hits && p; }, 'usable generic trim handle');
+  const {x: trimX,y: trimY}=trimEdge;
+  await cdp('Input.dispatchMouseEvent',{type:'mousePressed',x:trimX,y:trimY,button:'left',buttons:1,clickCount:1});
+  await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',x:trimX+50,y:trimY,buttons:1});
+  await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',x:trimX+50,y:trimY,button:'left',buttons:0,clickCount:1});
+  const captureTrimRequests = 'JSON.parse(document.documentElement.dataset.exportCalls ?? "[]")';
+  const beforeTrimRequests = await js(captureTrimRequests + '.length');
+  for (const mb of [10,25]) {
+    await button('Discord '+mb+' MB', '('+trimActions+')');
+  }
+  await button('Save Trim');
+  await until(() => js(captureTrimRequests + '.length >= ' + (beforeTrimRequests+3)), 'two compressions and uncompressed trim save');
+  const trimRequests = (await js(captureTrimRequests)).slice(beforeTrimRequests);
+  assert.deepEqual(trimRequests.map(c=>[c.method,c.args.targetSizeMb??null,!!c.args.clipboardOnly]), [
+    ['clips:exportSelection',10,false], ['clips:exportSelection',25,false], ['clips:exportSelection',null,false],
+  ]);
+  assert.ok(trimRequests[0].args.ranges[0].startSeconds>0,'compression uses the edited start, not the whole source');
+  assert.deepEqual(trimRequests[0].args.ranges,trimRequests[1].args.ranges);
+  assert.deepEqual(trimRequests[0].args.ranges,trimRequests[2].args.ranges);
+  console.log('PASS: generic trim action placement/colors and both limits use the identical edited range as Save Trim.');
 
   await resize(1418,710);
   const sparse = jumpPath.replace('timeline=jump', 'timeline=sparse');

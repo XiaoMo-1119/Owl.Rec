@@ -660,11 +660,31 @@ export function ClipDetailPage({
     ))}
   </>;
   const recentOpen = tftReviewLayout ? inlineRecent : !!recentPosition;
-  const shortcutHints = <div className={`flex items-center gap-x-4 text-[11px] text-[#9B9C9E] ${tftReviewLayout ? 'flex-wrap gap-y-1 px-2' : ''}`}>
-    <span><kbd className="font-mono-stats text-white">Space</kbd> {t('clip.shortcutPlayPause')}</span>
-    <span><kbd className="font-mono-stats text-white">← / →</kbd> ±5s</span>
-    {isTrimming && <span><kbd className="font-mono-stats text-white">I / O</kbd> {t('clip.shortcutTrim')}</span>}
-  </div>;
+  const shortcutFooter = (
+    <div data-testid="clip-shortcut-footer" className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+      <div data-testid="clip-shortcut-hints" className={['flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#9B9C9E]', tftReviewLayout ? 'px-2' : ''].join(' ')}>
+        <span><kbd className="font-mono-stats text-white">Space</kbd> {t('clip.shortcutPlayPause')}</span>
+        <span><kbd className="font-mono-stats text-white">← / →</kbd> ±5s</span>
+        {isTrimming && <span><kbd className="font-mono-stats text-white">I / O</kbd> {t('clip.shortcutTrim')}</span>}
+      </div>
+      {isTrimming && (
+        <div data-testid="trim-discord-actions" className="ml-auto flex max-w-full flex-wrap justify-end gap-2">
+          {([10, 25] as const).map(mb => (
+            <button key={mb} type="button" aria-label={t('clip.discordLimit', { mb })}
+              onClick={() => void exportSelection(false, mb)} disabled={!canExport}
+              className={[
+                'btn-press inline-flex min-h-7 items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 py-1 text-[11px] font-bold text-[#101321] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-40',
+                mb === 10 ? 'border-[#9BE7F7] bg-[#82DBF7] hover:bg-[#A3E8FA] focus-visible:outline-[#82DBF7]'
+                  : 'border-[#C3AAFF] bg-[#B39AF8] hover:bg-[#C6B4FB] focus-visible:outline-[#B39AF8]',
+              ].join(' ')}>
+              <Send size={13} aria-hidden="true" />
+              Discord {mb} MB
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className={`h-full flex flex-col ${tftReviewLayout ? 'overflow-clip' : 'overflow-hidden'}`}>
@@ -877,7 +897,7 @@ export function ClipDetailPage({
           />
           </div>
 
-          {!tftReviewLayout && shortcutHints}
+          {!tftReviewLayout && shortcutFooter}
           </div>
           {tftReviewLayout && <div ref={playbackDetailsRef} data-testid="tft-review-playback-details"
             className="tft-review-playback-details min-h-0 min-w-0">
@@ -904,7 +924,7 @@ export function ClipDetailPage({
                 ))}
               </ol>
             </details>}
-            {isTrimming && shortcutHints}
+            {isTrimming && shortcutFooter}
           </div>}
         </div>
         </div>
