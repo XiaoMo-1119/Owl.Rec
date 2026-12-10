@@ -18,6 +18,10 @@ internal sealed class TftPluginCompAnalysis : ITftPluginCompAnalysis
     public string? TryBuildAutoTitle(ClipRecord clip, TftDetectedComp? comp, IReadOnlyList<TftFinalTrait>? evidence) =>
         TftCompMatcher.TryBuildAutoCompTitle(clip, comp, evidence);
 
+    public IReadOnlyList<TftFinalTrait>? ReadBoardTraits(TftFinalBoard board, IReadOnlyList<TftChampionInfo> champions,
+        IReadOnlyList<TftTraitCatalogItem> traits, double anchor) =>
+        TftFinalBoardTraits.Resolve(board, champions, traits, anchor);
+
     public TftDetectedComp? MatchForAutoTitle(IReadOnlyList<TftFinalTrait> observed, IReadOnlyList<TftCompCatalogResult> catalogs,
         IReadOnlyList<TftTraitCatalogItem> traits, IReadOnlyList<TftChampionInfo> champions, TftFinalBoard finalBoard)
     {

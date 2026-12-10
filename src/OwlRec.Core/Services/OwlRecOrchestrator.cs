@@ -4649,12 +4649,17 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
 
                     catalogs = await GetCatalogsAsync();
 
-                    // The saved clip may receive its verified board while video OCR is running.
-                    // Use it for composition without restarting that OCR or replacing its traits.
+                    // The saved clip may receive its verified board while OCR is running.
+                    // Prefer it for the selected trait pass without running another scan.
                     if (finalBoard is null && composition is not null && clip.Metadata?.MatchStartedAtUtc is { } start &&
                         await _clipRepo.GetClipByIdAsync(id, ct) is { DeletedAtUtc: null, Metadata: { } latest } &&
                         latest.MatchStartedAtUtc == start)
+                    {
                         finalBoard = latest.TftFinalBoard;
+                        if (scope.IncludeTraits && finalBoard is not null &&
+                            composition.ReadBoardTraits(finalBoard, champions, traits, anchor) is { } derived)
+                            result = result with { FinalTraits = derived, TraitOverflowCount = null };
+                    }
 
                     result = composition is null ? HostTraitEvidence.RemoveLegacyEstimates(result)
                         : TftCompSources.WithCatalogRefresh(composition.Analyze(result, catalogs, traits, champions,

@@ -118,7 +118,7 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
         var shopSpan = runShop ? remaining - augSpan : 0;
         var cursor = 2;
 
-        // Pass 1 (Instant, ~1-2s): Scan final screenshot left trait bar FIRST so Final Traits appear immediately!
+        // Pass 1: prefer the verified postgame roster over reading video pixels.
         int? traitOverflow = null;
         IReadOnlyList<TftFinalTrait>? finalTraits = null;
 
@@ -127,9 +127,15 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
             onProgress?.Invoke(new TftAugmentReviewProgress(clip.Id, "AnalyzingTraits", cursor, null, 0, 0));
             try
             {
-                var (leftBarObs, overflowCount) = await TftTraitsReviewer.ScanFinalLeftBarAsync(clip, ffmpegPath, traits, ct);
-                finalTraits = TftTraitsReviewer.CombineFinalTraits(leftBarObs, traits);
-                traitOverflow = overflowCount;
+                ct.ThrowIfCancellationRequested();
+                finalTraits = TftFinalBoardTraits.Resolve(clip.Metadata?.TftFinalBoard, champions, traits,
+                    PluginTraitEvidence.FinalBoardAnchor(clip));
+                if (finalTraits is null)
+                {
+                    var (leftBarObs, overflowCount) = await TftTraitsReviewer.ScanFinalLeftBarAsync(clip, ffmpegPath, traits, ct);
+                    finalTraits = TftTraitsReviewer.CombineFinalTraits(leftBarObs, traits);
+                    traitOverflow = overflowCount;
+                }
             }
             catch (OperationCanceledException)
             {

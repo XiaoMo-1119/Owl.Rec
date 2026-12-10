@@ -687,15 +687,17 @@ public sealed class SqliteClipRepository
             try
             {
                 var items = JsonSerializer.Deserialize<TftFinalTrait[]>(json, OwlJsonOptions.Default) ?? [];
-                // A prior derived or mixed count must never appear as observed library evidence.
-                var visible = items.Where(t => t is { Source: "left_bar", Count: >= 1 and <= 15, ActiveStyle: >= 0 and <= 4 } &&
+                // Keep verified roster-derived rows distinct from measured sidebar rows.
+                // Legacy mixed/hidden estimates still do not belong in the Library.
+                var visible = items.Where(t => (t is { Source: "left_bar", Count: >= 1 and <= 15 } ||
+                        t is not null && HostTraitEvidence.IsBoardTrait(t)) && t.ActiveStyle is >= 0 and <= 4 &&
                         t.ApiName is { Length: > 0 and <= 160 } && t.Name is { Length: > 0 and <= 160 } &&
                         double.IsFinite(t.OffsetSeconds) && t.OffsetSeconds >= 0)
                     .DistinctBy(t => t.ApiName, StringComparer.OrdinalIgnoreCase).Take(32)
                     .Select(t =>
                     {
                         var row = new TftFinalTrait(t.ApiName, t.Name, t.Count, t.ActiveStyle,
-                            includeDetails ? t.NextBreakpoint : null, t.OffsetSeconds, "left_bar",
+                            includeDetails ? t.NextBreakpoint : null, t.OffsetSeconds, t.Source,
                             TftAugmentCatalog.IsSafeArtFile(t.IconFile) ? t.IconFile : null);
                         return includeDetails ? row with
                         {

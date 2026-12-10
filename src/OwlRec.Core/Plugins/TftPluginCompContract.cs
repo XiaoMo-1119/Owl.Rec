@@ -10,6 +10,10 @@ internal interface ITftPluginCompAnalysis
         double anchor, TftFinalBoard? finalBoard);
     string? TryBuildAutoTitle(ClipRecord clip, TftDetectedComp? comp, IReadOnlyList<TftFinalTrait>? evidence);
 
+    // This is data-only; null leaves the existing video evidence intact.
+    IReadOnlyList<TftFinalTrait>? ReadBoardTraits(TftFinalBoard board, IReadOnlyList<TftChampionInfo> champions,
+        IReadOnlyList<TftTraitCatalogItem> traits, double anchor) => null;
+
     // Independently updated older helpers don't authorize a speculative title.
     TftDetectedComp? MatchForAutoTitle(IReadOnlyList<TftFinalTrait> observed, IReadOnlyList<TftCompCatalogResult> catalogs,
         IReadOnlyList<TftTraitCatalogItem> traits, IReadOnlyList<TftChampionInfo> champions, TftFinalBoard finalBoard) => null;

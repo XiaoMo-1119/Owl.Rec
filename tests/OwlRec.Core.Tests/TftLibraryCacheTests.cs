@@ -87,6 +87,22 @@ public sealed class TftLibraryCacheTests : IDisposable
     }
 
     [Fact]
+    public async Task LibraryPreservesFinalBoardSourceAndKdaStarCount()
+    {
+        var repo = new SqliteClipRepository(Path.Combine(_tempDir, "clips.db"));
+        var clip = new ClipRecord { Id = "roster", GameId = "tft", FilePath = Path.Combine(_tempDir, "roster.mp4") };
+        await repo.InsertClipAsync(clip);
+        await repo.QueueTftAugmentReviewAsync(clip.Id);
+        var derived = new TftFinalTrait("DA_KDA19", "K/DA", 17, 4, 21, 48, "final_board");
+        await repo.SaveTftAugmentReviewAsync(clip.Id, new("Ready", [], FinalTraits:
+            [derived, derived with { Source = "deduced" }, derived with { ApiName = "DA_IonicSpark19" }]), default);
+        var row = Assert.Single((await repo.GetCachedTftLibraryTraitsAsync([clip.Id]))[clip.Id]);
+        Assert.Equal("final_board", row.Source);
+        Assert.Equal(17, row.Count);
+        Assert.Equal(21, Assert.Single(await repo.GetCachedTftLibraryTraitDetailsAsync(clip.Id, default)).NextBreakpoint);
+    }
+
+    [Fact]
     public void RouteRequiresInstalledPluginAndRejectsUnboundedOrMalformedRequests()
     {
         Assert.True(TftBridgePolicy.RequiresPlugin("tft-augments:libraryTraits"));

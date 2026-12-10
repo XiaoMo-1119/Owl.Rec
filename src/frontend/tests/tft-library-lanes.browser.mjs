@@ -210,6 +210,10 @@ try {
   }
   await load(false, '&content=exact');
   assert.deepEqual(await readLog(),[]);
+  await load(true, '&details=tier-effects&evidence=final-board&language=en');
+  await moveToFirstTrait();
+  await eventually(async () => (await tooltipText())?.includes('Derived from the final board'),
+    'roster-derived Library tooltip explicitly identifies its source');
   const reviewUrl = base+'/tests/tft-library-fixture.html?plugin=ready&content=exact&preview=contentReview&language=en';
   await cdp('Page.navigate',{url:reviewUrl});
   await eventually(() => evaluate(() => document.body.innerText.includes('Verified augment r1')), 'enriched augment in standalone review');

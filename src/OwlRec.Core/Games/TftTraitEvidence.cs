@@ -26,8 +26,12 @@ internal static class HostTraitEvidence
 #if !OWL_TFT_PLUGIN
     internal static bool HasConfirmedOverflow(int? hiddenCount) => hiddenCount is >= 1 and <= 15;
 
+    internal static bool IsBoardTrait(TftFinalTrait t) => t.Source == "final_board" && t.Count >= 1 &&
+        (t.Count <= 15 || t.Count <= 20 && string.Equals(t.ApiName, "DA_KDA19", StringComparison.OrdinalIgnoreCase));
+
     internal static TftFinalTrait[] VisibleTraits(IReadOnlyList<TftFinalTrait>? existing) => (existing ?? [])
         .Where(t => (t.Count is >= 1 and <= 15 && (t.Source is "left_bar" or "both")) ||
+                    IsBoardTrait(t) ||
                     (t.Count == 0 && t.Source == "left_bar_name"))
         .Select(t => t.Source == "both" // Old mixed counts cannot be unwound without rescanning the video.
             ? t with { Count = 0, ActiveStyle = 0, NextBreakpoint = null, Source = "left_bar_name" }

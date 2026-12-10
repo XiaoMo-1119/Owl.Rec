@@ -53,7 +53,7 @@ internal static class TftCompMatcher
         var observedVector = new Dictionary<string, (int Count, int ActiveStyle)>(StringComparer.OrdinalIgnoreCase);
         foreach (var ft in finalTraits ?? [])
         {
-            if (ft.Source != "left_bar") continue;
+            if (ft.Source != "left_bar" && (requireConfidentTitle || ft.Source != TftFinalBoardTraits.Source)) continue;
             if (ft.Count <= 0) continue;
             var key = CanonicalizeTrait(ft.ApiName, aliases)
                 ?? CanonicalizeTrait(ft.Name, aliases)
@@ -177,7 +177,7 @@ internal static class TftCompMatcher
 
         // Fallback: synthesize a readable comp label from top 2 active traits
         var topActive = (finalTraits ?? [])
-            .Where(t => t.Source == "left_bar" && t.Count > 0 && t.ActiveStyle > 0)
+            .Where(t => (t.Source is "left_bar" or TftFinalBoardTraits.Source) && t.Count > 0 && t.ActiveStyle > 0)
             .OrderByDescending(t => t.ActiveStyle)
             .ThenByDescending(t => t.Count)
             .Take(2)

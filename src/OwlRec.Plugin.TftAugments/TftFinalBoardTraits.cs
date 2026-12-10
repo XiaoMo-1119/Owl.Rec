@@ -1,0 +1,114 @@
+using System.Text.RegularExpressions;
+using OwlRec.Core.Models;
+using OwlRec.Core.Plugins;
+
+namespace OwlRec.Core.Games;
+
+internal static partial class TftFinalBoardTraits
+{
+    internal const string Source = "final_board";
+    private const string Kda = "DA_KDA19";
+
+    // Never use a display name or a cross-set fuzzy match for a deployed unit.
+    [GeneratedRegex(@"\ADA_(?:19_[A-Z][A-Z0-9_]*|[A-Z][A-Z_]*19(?:_[A-Z][A-Z0-9_]*)?)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Set19Id();
+
+    internal static TftFinalTrait[]? Resolve(TftFinalBoard? board, IReadOnlyList<TftChampionInfo> champions,
+        IReadOnlyList<TftTraitCatalogItem> traits, double offset)
+    {
+        // Local PC settlements do not always write a patch. An explicit newer patch
+        // must not inherit the 19.1 rules; patchless archives are labelled board-derived.
+        if (board?.Units is not { Count: > 0 and <= 40 } || TftCompBoardEvidence.SetNumber(board) != 19 ||
+            board.GamePatch is not (null or "19.1" or "16.24") || !double.IsFinite(offset) || offset <= 0)
+            return null;
+
+        var compare = StringComparer.OrdinalIgnoreCase;
+        var catalog = traits.Where(t => Set19Id().IsMatch(t.ApiName)).ToLookup(t => t.ApiName, compare);
+        var aliases = new Dictionary<string, string?>(compare);
+        var itemKeys = new Dictionary<string, string?>(compare);
+        foreach (var t in catalog.SelectMany(g => g))
+        {
+            Add(aliases, t.ApiName, t.ApiName);
+            Add(aliases, t.Name, t.ApiName);
+            foreach (var alias in PluginTraitEvidence.Aliases(t) ?? []) Add(aliases, alias, t.ApiName);
+            // Match Riot item API keys, not translated names (e.g. Virtuosos -> Classical).
+            Add(itemKeys, t.ApiName + "_Emblem", t.ApiName);
+        }
+
+        var byId = champions.Where(c => Set19Id().IsMatch(c.Id)).ToLookup(c => ChampionKey(c.Id), compare);
+        var members = new Dictionary<string, Dictionary<string, int>>(compare);
+        foreach (var unit in board.Units)
+        {
+            if (!Set19Id().IsMatch(unit.ChampionId) || unit.ItemIds is null || unit.Stars is < 1 or > 9) return null;
+            var key = ChampionKey(unit.ChampionId);
+            // This payload lacks Sona's chosen band and Seraphine's progression.
+            // Use the HUD rather than treating their base catalog row as the final state.
+            if (compare.Equals(key, "Sona19") || key.StartsWith("Seraphine19", StringComparison.OrdinalIgnoreCase) ||
+                (compare.Equals(key, "Rakan19") && unit.ItemIds.Any(i => i.Contains("Emblem", StringComparison.OrdinalIgnoreCase))))
+                return null;
+            HashSet<string>? inherent = null;
+            foreach (var candidate in byId[key].Where(c => c.Traits is { Count: > 0 }))
+            {
+                var list = new HashSet<string>(compare);
+                foreach (var raw in candidate.Traits!)
+                {
+                    if (aliases.GetValueOrDefault(TftAugmentText.Normalize(raw)) is not { } id) return null;
+                    list.Add(id);
+                }
+                if (inherent is not null && !inherent.SetEquals(list)) return null;
+                inherent = list;
+            }
+            if (inherent is null) return null;
+
+            foreach (var item in unit.ItemIds)
+            {
+                if (!item.Contains("Emblem", StringComparison.OrdinalIgnoreCase)) continue;
+                if (itemKeys.GetValueOrDefault(TftAugmentText.Normalize(item)) is not { } traitId) return null;
+                inherent.Add(traitId); // Multiple copies on the same champion are not extra unique members.
+            }
+
+            foreach (var traitId in inherent)
+            {
+                if (!members.TryGetValue(traitId, out var roster)) members[traitId] = roster = new(compare);
+                roster[key] = Math.Max(roster.GetValueOrDefault(key), unit.Stars);
+            }
+        }
+
+        var result = new List<TftFinalTrait>();
+        foreach (var (id, roster) in members)
+        {
+            var rows = catalog[id].Where(t => t.Breakpoints is { Count: > 0 }).ToArray();
+            if (rows.Length == 0) return null; // No guessed thresholds for unknown/special traits.
+            var trait = rows[0]; // Host supplies the preferred locale first.
+            var tiers = trait.Breakpoints!.OrderBy(b => b.MinUnits).ToArray();
+            if (tiers.Any(b => b.MinUnits <= 0) || rows.Any(t => !t.Breakpoints!.OrderBy(b => b.MinUnits).SequenceEqual(tiers)))
+                return null;
+            // K/DA thresholds use total stars of the distinct fielded members,
+            // including champions who gained membership via an equipped emblem.
+            var isKda = compare.Equals(id, Kda);
+            var count = isKda ? roster.Values.Sum() : roster.Count;
+            // These high breakpoints additionally depend on quest completion,
+            // which the roster does not prove. Use the sidebar for those boards.
+            if (isKda ? count >= 21 : count > 15 || (compare.Equals(id, "DA_IonicSpark19") && count >= 10))
+                return null;
+            var (style, next) = PluginTraitEvidence.Breakpoint(trait, count);
+            if (style > 0)
+                result.Add(new(id, trait.Name, count, style, next, Math.Round(offset, 1), Source, trait.IconFile)
+                { Breakpoints = tiers.Select(t => t.MinUnits).ToArray() });
+        }
+        return result.OrderByDescending(t => t.ActiveStyle).ThenByDescending(t => t.Count)
+            .ThenBy(t => t.ApiName, compare).ToArray();
+
+        static void Add(Dictionary<string, string?> map, string alias, string id)
+        {
+            var normalized = TftAugmentText.Normalize(alias);
+            if (normalized.Length > 0 && !map.TryAdd(normalized, id) &&
+                !string.Equals(map[normalized], id, StringComparison.OrdinalIgnoreCase))
+                map[normalized] = null;
+        }
+    }
+
+    private static string ChampionKey(string id) => id.StartsWith("DA_19_", StringComparison.OrdinalIgnoreCase)
+        ? id[6..] + "19" : id[3..];
+}

@@ -11,7 +11,8 @@ const singleTierUniqueTraits = new Set([
 ]);
 
 export function tftTraitBadgeCount(trait: TftFinalTrait): number | '?' | null {
-  const exactObservedTrait = trait.source === 'left_bar' || trait.source === 'left_bar_name' || trait.source === 'both';
+  const exactObservedTrait = trait.source === 'left_bar' || trait.source === 'left_bar_name' ||
+    trait.source === 'both' || trait.source === 'final_board';
   const singleTier = trait.breakpoints == null || (trait.breakpoints.length === 1 && trait.breakpoints[0] === 1);
   const noConflictingNextTier = trait.nextBreakpoint == null || trait.nextBreakpoint === 0 || trait.nextBreakpoint === 1;
   if (exactObservedTrait && singleTier && noConflictingNextTier && (trait.count === 0 || trait.count === 1) &&

@@ -17,6 +17,7 @@ test('verified canonical solo traits are unnumbered without changing observed ev
     assert.equal(tftTraitBadgeCount(row), null);
     assert.equal(row.count, 0);
     assert.equal(tftTraitBadgeCount(rail(id.toUpperCase(), 1, { source: 'left_bar' })), null);
+    assert.equal(tftTraitBadgeCount(rail(id, 1, { source: 'final_board' })), null);
     // Existing compact Library rows carry approved canonical IDs but strip optional catalog fields.
     assert.equal(tftTraitBadgeCount(rail(id, 1, { source: 'left_bar', breakpoints: null })), null);
   }

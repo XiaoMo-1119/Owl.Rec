@@ -229,6 +229,7 @@ export function TftTraitInfoBadge({ trait, recordedSet, content, className, chil
             {count !== null && basis === undefined && (trait.nextBreakpoint ?? 0) > 0 &&
               <li>{t('tftTraits.tooltipNextBreakpoint', { n: trait.nextBreakpoint! })}</li>}
             {trait.source === 'deduced' && <li>{t('tftTraits.sourceDeduced')}</li>}
+            {trait.source === 'final_board' && <li>{t('tftTraits.sourceFinalBoard')}</li>}
           </ul>
           {reference && <p className="mt-1 text-[10px] text-[#A8AFBE]">{source ?? t(effects ? 'tftTraits.effectReference'
             : breakpoints.length > 1 ? 'tftTraits.effectNumbersNotVerified' : 'tftTraits.referenceSource')}</p>}
