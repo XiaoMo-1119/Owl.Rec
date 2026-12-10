@@ -930,7 +930,7 @@ function MainApp() {
           </main>
         </div>
 
-        <TftReviewToolUpdateNotice status={tftUpdates.status} pluginStatus={tftPluginStatus}
+        <TftReviewToolUpdateNotice status={tftUpdates.status} pluginStatus={tftPluginStatus} onRestart={() => void tftUpdates.restart()} restartState={tftUpdates.restartState}
           showInstalled={settings.tftAugmentReviewEnabled === true && status?.state === 'Idle' && !status.activeGameId &&
             !status.activeGameName && !status.isManualRecording && !status.isSavingReplay && !selectedClip && !selectedSessionKey}
           visible={tab !== 'settings-tft' && settings.disclaimerAccepted && !disclaimerViewOpen && !closeModalOpen &&

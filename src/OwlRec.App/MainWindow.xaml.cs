@@ -1515,8 +1515,20 @@ public partial class MainWindow : Window
         base.OnClosing(e);
     }
 
+    internal string RequestTftHelperRestart()
+    {
+        if (_isExiting || _desktopPlannerPluginOperations != 0) return "busy";
+        return _orchestrator.RequestTftHelperRestart(() =>
+        {
+            if (System.Windows.Application.Current is not App app || !app.TryQueueRestart()) return false;
+            _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle, (Action)ExitApplication);
+            return true;
+        });
+    }
+
     private async void ExitApplication()
     {
+        if (_isExiting) return;
         PersistWindowBoundsNow();
         _isExiting = true;
         EndDesktopPlannerShortcutCapture();

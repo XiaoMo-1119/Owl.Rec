@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createTftReviewToolUpdates } from '../src/utils/tftReviewToolUpdates.ts';
+import { createTftReviewToolUpdates, localizedTftReleaseNotes } from '../src/utils/tftReviewToolUpdates.ts';
 import { createTftUpdateNoticeHistory, tftNativeUpdateNotice } from '../src/utils/tftUpdateNoticeHistory.ts';
 
 const status = (state, availableVersion = null) => ({
@@ -188,6 +188,15 @@ test('only a different exact-host verified version or confirmed restart is actio
   assert.equal(tftNativeUpdateNotice(status('restartRequired','1.0.0-beta'),'ready').kind,'restartOwl');
   assert.equal(tftNativeUpdateNotice(status('restartTftRequired'),'updateRequired'),null);
   assert.equal(tftNativeUpdateNotice(status('restartTftRequired'),'ready'),null);
+});
+
+test('legacy bilingual release notes use the interface language without rewriting ordinary slashes', () => {
+  const signed = '羈絆效果修正。 / Show trait effects.';
+  assert.equal(localizedTftReleaseNotes(signed,'zh-TW'),'羈絆效果修正。');
+  assert.equal(localizedTftReleaseNotes(signed,'zh-CN'),'羈絆效果修正。');
+  assert.equal(localizedTftReleaseNotes(signed,'en'),'Show trait effects.');
+  assert.equal(localizedTftReleaseNotes('改善玩家 / 錄影資料','zh-TW'),'改善玩家 / 錄影資料');
+  assert.equal(localizedTftReleaseNotes('Open / close the app','en'),'Open / close the app');
 });
 
 test('release summaries follow verified compatible candidates, not host repairs or stale notes', () => {

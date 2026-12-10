@@ -20,6 +20,15 @@ export function tftReleaseNotes(value: unknown): string | undefined {
     !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value) ? value : undefined;
 }
 
+/** Old signed bilingual notes use one spaced delimiter; do not change the signed text. */
+export function localizedTftReleaseNotes(notes: string | undefined, language: string): string | undefined {
+  if (!notes) return undefined;
+  const parts = notes.split(' / ');
+  if (parts.length !== 2 || !/\p{Script=Han}/u.test(parts[0]) ||
+      /\p{Script=Han}/u.test(parts[1]) || !/[A-Za-z]/.test(parts[1])) return notes;
+  return language === 'en' ? parts[1] : parts[0];
+}
+
 function parseUpdate(encoded: unknown): TftReviewToolUpdateStatus | null {
   if (!encoded || typeof encoded !== 'object') return null;
   const { state, installedVersion, availableVersion, hostVersion, compatibleHostVersion, installedSource,

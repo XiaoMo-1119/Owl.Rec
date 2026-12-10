@@ -262,9 +262,9 @@ try {
   assert.equal(await js(requests + '.filter(m=>m.endsWith("check-update")||m.endsWith("apply-update")).length'), 0);
   await js(updateControl + '.click()');
   await until(() => js(updateControl + '.textContent.includes("更新輔助工具")'), 'signed beta available for exact host');
-  assert.equal(await js(updateControl + '.parentElement.querySelector("[role=status]").textContent.includes("1.0.0-beta")'), true);
+  assert.equal(await js(updateControl + '.closest("[data-testid=tft-helper-update-row]").querySelector("[data-testid=tft-helper-update-status]").textContent.includes("1.0.0-beta")'), true);
   await js(updateControl + '.click()');
-  await until(() => js(updateControl + '.disabled && document.body.innerText.includes("從系統匣完全結束 Owl.Rec")'),
+  await until(() => js(updateControl + '.textContent.includes("立即重啟") && document.body.innerText.includes("從系統匣完全結束 Owl.Rec")'),
     'independent update waits for real Owl.Rec restart');
   assert.equal(await js('document.body.innerText.includes("主程式相容版")'), true, 'staging is not activation');
   assert.deepEqual(await js(requests + '.filter(m=>m.endsWith("check-update")||m.endsWith("apply-update"))'),
@@ -341,7 +341,7 @@ try {
   await until(() => js(`${dataVersion}?.endsWith('r2') && ${dataText}?.includes('No restart needed for the data')`),
     'data revision advances without making a native restart claim');
   await js(updateControl + '.click()');
-  await until(() => js(`(${updateControl}).textContent.trim()==='Ready for next launch' &&
+  await until(() => js(`(${updateControl}).textContent.trim()==='Restart now' &&
     ${dataText}?.includes('when the game or recorder is idle')`), 'shared Apply separates staged executable from deferred reference data');
   assert.equal(await js(`${dataVersion}`), 'Set 19 · 19.1 · r2');
   assert.deepEqual(await js(`${requests}.filter(m=>m.endsWith('check-update')||m.endsWith('apply-update'))`),
@@ -364,7 +364,7 @@ try {
 
   const notice = 'document.querySelector("[data-testid=tft-update-notice]")';
   const announcement = 'document.querySelector("[data-testid=tft-update-announcement]")';
-  const nativeLine = `(${updateControl}).parentElement.querySelector('[role=status]')`;
+  const nativeLine = `(${updateControl}).closest('[data-testid=tft-helper-update-row]').querySelector('[data-testid=tft-helper-update-status]')`;
   const mainReady = '!!document.querySelector("main .library-search input")';
   const globalPage = 'tft-settings-fixture.html?mainApp&language=en&hostVersion=2.10.22';
   const emit = (name, detail) => js(`window.dispatchEvent(new CustomEvent(${JSON.stringify('fixture:' + name)},{detail:${JSON.stringify(detail ?? null)}}));true`);
@@ -424,7 +424,7 @@ try {
   await js(`(${updateControl}).click();true`);
   assert.equal(await js(`(${updateControl}).disabled && (${updateControl}).getAttribute('aria-busy')==='true' &&
     (${updateControl}).textContent.trim()==='Update TFT Helper'`),true);
-  await until(() => js(`(${updateControl}).textContent.trim()==='Ready for next launch'`), 'real staged terminal');
+  await until(() => js(`(${updateControl}).textContent.trim()==='Restart now'`), 'real staged terminal');
   await until(() => js(`${dataVersion}?.endsWith('r3')`), 'data completion is separate while staying in Plugins');
   assert.deepEqual(await js('window.__updateCopy.length'),3);
   assert.match((await js('window.__updateCopy'))[1], /Downloading and verifying/);
@@ -433,7 +433,8 @@ try {
   assert.equal(await js(`!(${notice})`),true,'no duplicate global or data notification in Plugins');
   await emit('nav','library');
   await until(() => js(`(${notice})?.dataset.kind==='restartOwl'`), 'staged native action follows the user to Library');
-  await js(`(${notice}).querySelector('button[aria-label]').click();true`);
+  assert.equal(await js(`${requests}.includes('tft-augments:restart-app')`),false,'staging never restarts automatically');
+  await js(`[...(${notice}).querySelectorAll('button')].find(b=>b.textContent.trim()==='Later').click();true`);
   await nativePush('checking');
   await nativePush('restartRequired');
   await delay(220);
@@ -444,7 +445,7 @@ try {
   await delay(120);
   assert.equal(await quiet(),true,'the same staged package does not pop up after a true App reopen');
   await emit('nav','settings-tft');
-  await until(() => js(`(${updateControl})?.textContent.trim()==='Ready for next launch'`),'staged status remains accurate in Settings');
+  await until(() => js(`(${updateControl})?.textContent.trim()==='Restart now'`),'staged status remains accurate in Settings');
   await load(globalPage + '&plugin=ready&signedChannel&update=available',
     `${mainReady} && ${requests}.includes('tft-augments:update-status')`);
   await delay(120);
@@ -523,6 +524,18 @@ try {
   await reloadMain();
   await delay(180);
   assert.equal(await quiet(),true,'the installed version is shown once after real Helper activation');
+
+  await load('tft-settings-fixture.html?language=zh-TW&plugin=ready&signedChannel&update=restartRequired&restartResult=busy&activeHelper=1.0.0-beta&installedNotes=' + encodeURIComponent('改善規劃器。 / Improve planner.'),
+    `(${updateControl})?.textContent.trim()==='立即重啟'`);
+  await js(`(${whatsNew}).click();true`);
+  assert.equal(await js(`(${whatsNewPanel}).querySelector('[data-testid=tft-update-notes]').textContent`),'改善規劃器。');
+  await js(`(${updateControl}).click();true`);
+  await until(() => js("document.body.innerText.includes('請稍後再重啟。')"),'native busy blocks restart and explains why');
+  await load('tft-settings-fixture.html?language=en&plugin=ready&signedChannel&update=restartRequired',
+    `(${updateControl})?.textContent.trim()==='Restart now'`);
+  await js(`(${updateControl}).click();(${updateControl}).click();true`);
+  await until(() => js(`(${updateControl}).textContent.includes('Restarting')`),'verified reset accepted');
+  assert.equal(await js(`${requests}.filter(m=>m==='tft-augments:restart-app').length`),1,'repeated click cannot dispatch multiple restarts');
 
   await load(globalPage + '&plugin=ready&signedChannel&update=restartRequired&wrongHost',
     `${mainReady} && ${requests}.includes('tft-augments:update-status')`);

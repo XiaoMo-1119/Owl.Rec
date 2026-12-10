@@ -34,6 +34,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
     private readonly TftReviewToolUpdater _tftReviewToolUpdater;
     private readonly Func<ActiveGameProcess?, TftStandaloneLobbyEvidence.RefreshObservation> _observeTftRefreshPhase;
     private TftStandaloneLobbyEvidence.ClientInstance? _pendingTftClientRestart;
+    private volatile bool _tftRestartReserved;
     private const string TftClientRestartRequired = "restartTftRequired";
     private TftReviewToolUpdater.TrustedModule? _startupReviewToolModule;
     private Task? _tftUpdateCheckTask;
@@ -1157,6 +1158,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         await _opGate.WaitAsync(ct);
         try
         {
+            if (_tftRestartReserved) return;
             if (!_settings.DisclaimerAccepted)
             {
                 ToastRequested?.Invoke(new ToastNotificationEvent("請先同意免責聲明", "開啟 Owl.Rec 視窗並同意條款後即可開始錄影", "error"));
@@ -1252,6 +1254,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         await _opGate.WaitAsync(ct);
         try
         {
+            if (_tftRestartReserved) return;
             if (_isManualRecording && _recorder.IsRunning)
             {
                 var returnMode = _manualReturnMode;
@@ -1407,6 +1410,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         var acceptedReplay = false;
         try
         {
+            if (_tftRestartReserved) return null;
             if (_recorder.IsRunning && (_isManualRecording ||
                 _recorder.CurrentMode is RecordingMode.FullMatch or RecordingMode.FullGame))
             {
@@ -1415,6 +1419,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             }
             if (Interlocked.CompareExchange(ref _replayOrBookmarkPending, 1, 0) != 0) return null;
             acceptedReplay = true;
+            if (_tftRestartReserved) return null;
             PublishStatus();
             return await TriggerReplayOrBookmarkCoreAsync(ct);
         }
@@ -2166,6 +2171,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         await _opGate.WaitAsync();
         try
         {
+            if (_tftRestartReserved) return;
             _lastError = null;
             _isStandbyMode = false;
 
@@ -4343,6 +4349,36 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             && string.Equals(host, compatible, StringComparison.Ordinal))
             StartReferenceDiscovery(shutdown, manual: true);
         return VisibleTftUpdateStatus(await _tftReviewToolUpdater.ApplyAsync(_opGate, _tftPackageGate, GetSignedTftUpdateBlocker, shutdown));
+    }
+
+    public string RequestTftHelperRestart(Func<bool> queueRestart)
+    {
+        if (!_opGate.Wait(0)) return "busy";
+        try
+        {
+            if (!_tftPackageGate.Wait(0)) return "busy";
+            try
+            {
+                if (_tftRestartReserved) return "accepted";
+                var staged = GetTftReviewToolUpdateStatus();
+                if (staged.State != "restartRequired" || !staged.IndependentUpdatesSupported ||
+                    string.IsNullOrEmpty(staged.AvailableVersion) || string.IsNullOrEmpty(staged.HostVersion) ||
+                    staged.HostVersion != staged.CompatibleHostVersion)
+                    return "notReady";
+                _tftRestartReserved = true;
+                var accepted = false;
+                try
+                {
+                    if (_isManualRecording || _recorder.IsRunning || GetSignedTftUpdateBlocker() is not null)
+                        return "busy";
+                    accepted = queueRestart();
+                    return accepted ? "accepted" : "error";
+                }
+                finally { if (!accepted) _tftRestartReserved = false; }
+            }
+            finally { _tftPackageGate.Release(); }
+        }
+        finally { _opGate.Release(); }
     }
 
     // Shares the closed/verified-lobby and recorder guard of host repair, but

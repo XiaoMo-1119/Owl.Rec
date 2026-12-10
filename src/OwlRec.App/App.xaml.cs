@@ -10,6 +10,7 @@ public partial class App : System.Windows.Application
 {
     private static readonly IntPtr HWND_BROADCAST = new(0xffff);
     private Mutex? _instanceMutex;
+    private string? _restartExecutable;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -71,11 +72,35 @@ public partial class App : System.Windows.Application
         }
     }
 
+    internal bool TryQueueRestart()
+    {
+        // Only relaunch this apphost, never a path or argument from the WebView.
+        var executable = Environment.ProcessPath;
+        if (executable is null || !System.IO.File.Exists(executable) ||
+            !string.Equals(System.IO.Path.GetFileName(executable), "OwlRec.exe", StringComparison.OrdinalIgnoreCase))
+            return false;
+        _restartExecutable = executable;
+        return true;
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
         try { _instanceMutex?.ReleaseMutex(); } catch { }
         _instanceMutex?.Dispose();
         base.OnExit(e);
+
+        if (_restartExecutable is not { } executable) return;
+        try
+        {
+            // New process takes the single-instance mutex only after cleanup.
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = executable,
+                WorkingDirectory = AppContext.BaseDirectory,
+                UseShellExecute = false
+            });
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
     }
 
     [DllImport("user32.dll")]

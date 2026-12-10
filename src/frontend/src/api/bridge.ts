@@ -265,6 +265,7 @@ export const api = {
   getTftReferenceDataStatus: () => bridge.invoke('tft-content:update-status'),
   checkTftReviewToolUpdate: () => bridge.invoke<TftReviewToolUpdateStatus>('tft-augments:check-update'),
   applyTftReviewToolUpdate: () => bridge.invoke<TftReviewToolUpdateStatus>('tft-augments:apply-update'),
+  restartForTftHelper: () => bridge.invoke<unknown>('tft-augments:restart-app'),
   getTftFeatureIntro: () => bridge.invoke<string | null>('tft-augments:featureIntro'),
   installTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:install'),
   removeTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:remove'),

@@ -35,6 +35,8 @@ public sealed class WebBridgeService
     private (string DownloadedPath, bool IsInstaller, bool IsPatch, string Version)? _pendingUpdate;
     private CoreWebView2? _webView;
     private string? _previousInstalledVersion;
+    private int _activeExports;
+    private bool _tftRestartRequested;
 
     public WebBridgeService(
         OwlRecOrchestrator orchestrator,
@@ -310,8 +312,22 @@ public sealed class WebBridgeService
                 SendResponse(senderWindow, targetWebView, requestId, new { ok = false }, null);
                 return;
             }
-            var result = await DispatchAsync(method, hasParams ? paramsEl : default, senderWindow);
-            SendResponse(senderWindow, targetWebView, requestId, result, null);
+            if (method == "tft-augments:restart-app" &&
+                (!ReferenceEquals(targetWebView, _webView) || !IsTrustedDesktopPlannerPage(e.Source)))
+            {
+                SendResponse(senderWindow, targetWebView, requestId, "notReady", null);
+                return;
+            }
+            var exporting = method is "clips:exportSelection" or "editor:exportMontage";
+            if (exporting && _tftRestartRequested)
+                throw new InvalidOperationException("Owl.Rec is restarting.");
+            if (exporting) _activeExports++;
+            try
+            {
+                var result = await DispatchAsync(method, hasParams ? paramsEl : default, senderWindow);
+                SendResponse(senderWindow, targetWebView, requestId, result, null);
+            }
+            finally { if (exporting) _activeExports--; }
         }
         catch (Exception ex)
         {
@@ -608,6 +624,15 @@ public sealed class WebBridgeService
 
             case "tft-augments:apply-update":
                 return await _orchestrator.ApplyTftReviewToolUpdateAsync();
+
+            case "tft-augments:restart-app":
+            {
+                if (!ReferenceEquals(senderWindow, _window) || _window is not MainWindow restartHost) return "notReady";
+                if (_activeExports != 0) return "busy";
+                var restart = restartHost.RequestTftHelperRestart();
+                if (restart == "accepted") _tftRestartRequested = true;
+                return restart;
+            }
 
             case "tft-augments:status":
                 return _orchestrator.TftAugmentCatalogInstalled;

@@ -7,6 +7,8 @@ import { createTftReviewToolUpdates } from './tftReviewToolUpdates';
 export function useTftReviewToolUpdates(pluginStatus: TftPluginStatus) {
   const installed = isTftPluginInstalled(pluginStatus);
   const [status, setStatus] = useState<TftReviewToolUpdateStatus | null>(null);
+  const [restartState, setRestartState] = useState<'idle' | 'busy' | 'error' | 'notReady' | 'restarting'>('idle');
+  const restartInFlight = useRef(false);
   const ref = useRef<ReturnType<typeof createTftReviewToolUpdates> | null>(null);
 
   useEffect(() => {
@@ -28,7 +30,24 @@ export function useTftReviewToolUpdates(pluginStatus: TftPluginStatus) {
   }, [installed]);
 
   const invoke = useCallback((action: 'check' | 'apply') => { void ref.current?.invoke(action); }, []);
-  return { status: installed ? status : null, invoke };
+  useEffect(() => {
+    if (!installed || status?.state !== 'restartRequired') setRestartState('idle');
+  }, [installed, status?.state]);
+  const restart = useCallback(async () => {
+    if (!installed || status?.state !== 'restartRequired' || restartInFlight.current) return;
+    restartInFlight.current = true;
+    setRestartState('restarting');
+    try {
+      const result = await api.restartForTftHelper();
+      if (result === 'accepted') return; // the native process is exiting
+      setRestartState(result === 'busy' || result === 'notReady' ? result : 'error');
+      restartInFlight.current = false;
+    } catch {
+      setRestartState('error');
+      restartInFlight.current = false;
+    }
+  }, [installed, status?.state]);
+  return { status: installed ? status : null, invoke, restart, restartState };
 }
 
 export type TftReviewToolUpdates = ReturnType<typeof useTftReviewToolUpdates>;

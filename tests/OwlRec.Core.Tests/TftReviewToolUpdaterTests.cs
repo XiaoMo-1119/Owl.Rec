@@ -126,10 +126,14 @@ public sealed class TftReviewToolUpdaterTests
         File.WriteAllBytes(paths.TftAugmentPluginDllPath, loaded);
         File.WriteAllBytes(paths.TftAugmentPluginManifestPath, JsonSerializer.SerializeToUtf8Bytes(
             new TftPluginManifest(Fixtures.Host, Path.GetFileName(paths.TftAugmentPluginDllPath), loaded.Length, sha, null), OwlJsonOptions.Default));
-        await using var host = new OwlRecOrchestrator(paths, area.Catalog, area.Updater(helperHttp), _ => true,
+        var idle = true;
+        await using var host = new OwlRecOrchestrator(paths, area.Catalog, area.Updater(helperHttp), _ => idle,
             referenceFeed: dataHttp, referenceTestPublicKey: dataFeed.Key);
         host.ActivateInstalledTftPlugin();
         Assert.True(host.TftPluginFeaturesAvailable);
+        var restarts = 0;
+        bool QueueRestart() { restarts++; return true; }
+        Assert.Equal("notReady", host.RequestTftHelperRestart(QueueRestart));
         Assert.Equal("noScope", (await host.GetTftReferenceDataStatusAsync())!.State);
         Assert.Empty(dataFeed.Requests);
         await host.Repository.InsertClipAsync(new ClipRecord
@@ -165,6 +169,14 @@ public sealed class TftReviewToolUpdaterTests
         Assert.Equal("updated", refreshed.State);
         Assert.Equal(new(19, "16.24", 2), Assert.Single(refreshed.Revisions));
         Assert.Equal("restartRequired", host.GetTftReviewToolUpdateStatus().State);
+        idle = false;
+        Assert.Equal("busy", host.RequestTftHelperRestart(QueueRestart));
+        Assert.Equal(0, restarts);
+        idle = true;
+        Assert.Equal("error", host.RequestTftHelperRestart(() => false));
+        Assert.Equal("accepted", host.RequestTftHelperRestart(QueueRestart));
+        Assert.Equal("accepted", host.RequestTftHelperRestart(QueueRestart));
+        Assert.Equal(1, restarts);
         Assert.Equal(sha, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(paths.TftAugmentPluginDllPath))));
         Assert.All(dataFeed.Requests, request => Assert.StartsWith(TftReferenceStore.Feed + "sets/19/patches/16.24/", request));
     }

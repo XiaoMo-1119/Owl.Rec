@@ -120,6 +120,9 @@ window.chrome.webview = {
           return;
         }
         break;
+      case 'tft-augments:restart-app':
+        result = params.get('restartResult') ?? 'accepted';
+        break;
       case 'tft-augments:check-update':
       case 'tft-augments:apply-update': {
         const applying = method === 'tft-augments:apply-update';

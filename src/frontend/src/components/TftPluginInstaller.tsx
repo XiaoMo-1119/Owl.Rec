@@ -6,7 +6,7 @@ import { api, bridge } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { TftPluginInstallProgress, TftPluginStatus, TftReviewToolUpdateStatus } from '../types/models';
 import { canUseTftFeatures, isTftPluginInstalled } from '../utils/tftPluginAvailability';
-import { isTftReviewToolUpdateBusy } from '../utils/tftReviewToolUpdates';
+import { isTftReviewToolUpdateBusy, localizedTftReleaseNotes } from '../utils/tftReviewToolUpdates';
 import { useReadableUpdateStatus, type TftReviewToolUpdates } from '../utils/useTftReviewToolUpdates';
 import { parseTftReferenceDataStatus, type TftReferenceDataStatus } from '../utils/tftReferenceDataStatus';
 
@@ -57,14 +57,16 @@ function TftReferenceDataRow() {
   );
 }
 
-function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceStatus, onAction }: {
+function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceStatus, onAction, restart, restartState }: {
   status: TftReviewToolUpdateStatus | null;
   verifiedReady: boolean;
   blocked: boolean;
   showReferenceStatus: boolean;
   onAction: (action: 'check' | 'apply') => void;
+  restart: TftReviewToolUpdates['restart'];
+  restartState: TftReviewToolUpdates['restartState'];
 }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const state = status?.state;
   const busy = isTftReviewToolUpdateBusy(state);
   const displayed = useReadableUpdateStatus(status, busy);
@@ -72,11 +74,14 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
   const [notesOpen, setNotesOpen] = useState(false);
   const notesId = useId();
   const candidate = verifiedReady && displayed?.releaseNotes && displayed.availableVersion
-    ? { version: displayed.availableVersion, text: displayed.releaseNotes } : null;
+    ? { version: displayed.availableVersion, text: localizedTftReleaseNotes(displayed.releaseNotes, language) } : null;
   const installed = verifiedReady && displayed?.installedReleaseNotes && displayed.installedVersion
-    ? { version: displayed.installedVersion, text: displayed.installedReleaseNotes } : null;
+    ? { version: displayed.installedVersion, text: localizedTftReleaseNotes(displayed.installedReleaseNotes, language) } : null;
   const available = state === 'available';
   const staged = state === 'restartRequired' || state === 'restartTftRequired';
+  const canRestart = verifiedReady && state === 'restartRequired' && status?.independentUpdatesSupported === true &&
+    !!status.hostVersion && status.compatibleHostVersion === status.hostVersion && !!status.availableVersion;
+  const restartMessage = canRestart && restartState !== 'idle' && restartState !== 'restarting' ? t(`settings.tftUpdate.restart.${restartState}`) : '';
   const waiting = state === 'notInstalled';
   const action = available || state === 'installing' ? 'apply'
     : state === 'restartTftRequired' ? 'restartTft' : staged ? 'staged' : 'check';
@@ -85,7 +90,7 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
       ? 'requiresExactHost' : shownState;
   const Icon = busy ? Loader2 : available ? Download : RefreshCw;
   return (
-    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2.5 border-t border-white/10 pt-3">
+    <div data-testid="tft-helper-update-row" className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2.5 border-t border-white/10 pt-3">
       <div className={`min-w-0 flex-1 basis-60 ${showReferenceStatus ? 'space-y-3' : ''}`}>
         <div className="space-y-1">
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
@@ -106,7 +111,7 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
               <ChevronDown aria-hidden="true" className={`size-3 ${notesOpen ? 'rotate-180' : ''}`} />
             </button>
           </div>
-          <p className={`text-[11px] leading-relaxed ${shownState === 'error' || shownState === 'updateRejected' || shownState === 'repairRequired' || shownState === 'hostUpdateRequired' || shownState === 'standardLaunchRequired' || shownState === 'restartTftRequired'
+          <p data-testid="tft-helper-update-status" className={`text-[11px] leading-relaxed ${shownState === 'error' || shownState === 'updateRejected' || shownState === 'repairRequired' || shownState === 'hostUpdateRequired' || shownState === 'standardLaunchRequired' || shownState === 'restartTftRequired'
             ? 'text-[#FFD47D]' : shownState === 'available' ? 'text-[#82DBF7]' : 'text-[#CDCECF]'}`} role="status" aria-atomic="true">
             {t(`settings.tftUpdate.status.${statusKey}`, { version: displayed?.availableVersion ?? '', host: displayed?.compatibleHostVersion ?? '' })}
           </p>
@@ -127,19 +132,23 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
         </div>
         {showReferenceStatus && <TftReferenceDataRow />}
       </div>
+      <div className="flex max-w-48 flex-col items-start gap-1">
       <button
         type="button"
         data-testid="tft-review-tool-update"
-        aria-busy={busy}
+        aria-busy={busy || restartState === 'restarting'}
         className={`btn-press ${buttonClass} inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5
           focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#82DBF7] disabled:cursor-default
-          ${available ? accentButton : neutralButton}`}
-        disabled={blocked || busy || staged || waiting}
-        onClick={() => onAction(available ? 'apply' : 'check')}
+          ${available || canRestart ? accentButton : neutralButton}`}
+        disabled={blocked || busy || staged && !canRestart || waiting || restartState === 'restarting'}
+        onClick={() => canRestart ? void restart() : onAction(available ? 'apply' : 'check')}
       >
+        {canRestart && <RefreshCw aria-hidden="true" className="size-3.5" />}
         {!staged && <Icon aria-hidden="true" className={`size-3.5 ${busy ? 'motion-safe:animate-spin' : ''}`} />}
-        {t(`settings.tftUpdate.action.${action}`)}
+        {canRestart ? t(restartState === 'restarting' ? 'settings.tftUpdate.restart.pending' : 'settings.tftUpdate.restart.now') : t(`settings.tftUpdate.action.${action}`)}
       </button>
+      {restartMessage && <p role="status" className="text-[11px] text-[#FFD47D]">{restartMessage}</p>}
+      </div>
     </div>
   );
 }
@@ -247,7 +256,7 @@ export function TftPluginManager({ pluginStatus, onRefreshPluginStatus, tftUpdat
             )}
           </div>
         </div>
-        {installed && <TftReviewToolUpdateRow status={update} verifiedReady={pluginStatus === 'ready'} blocked={operation !== null}
+        {installed && <TftReviewToolUpdateRow status={update} restart={tftUpdates.restart} restartState={tftUpdates.restartState} verifiedReady={pluginStatus === 'ready'} blocked={operation !== null}
           showReferenceStatus={pluginStatus === 'ready' && operation !== 'remove'}
           onAction={action => { if (!operation) invoke(action); }} />}
         {operation === 'install' && installProgress && (
