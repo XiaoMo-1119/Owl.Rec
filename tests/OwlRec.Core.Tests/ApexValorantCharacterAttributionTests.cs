@@ -80,6 +80,42 @@ public sealed class ApexValorantCharacterAttributionTests
     }
 
     [Fact]
+    public async Task ValorantSavedRecordingKeepsOnlyTheConfirmedAgentInTheLibrary()
+    {
+        var root = Directory.CreateTempSubdirectory("owlrec-valorant-library-");
+        try
+        {
+            var paths = new OwlRec.Core.Storage.AppPaths(root.FullName);
+            paths.EnsureDirectories();
+            var repo = new OwlRec.Core.Storage.SqliteClipRepository(paths.DatabasePath);
+            var parser = new ValorantEventParser();
+            var now = DateTimeOffset.UtcNow;
+            parser.ObserveAgentLock("POST /pregame/v1/matches/3a65129a-1111-2222-3333-1e10f565aabb/lock/add6443a-41bd-e414-f6ad-e58d267f4e95 status: 204");
+            parser.StartMatchFromLog("Ascent", now);
+            var known = new OwlRec.Core.Models.ClipRecord
+            {
+                GameId = "riot_valorant", GameName = "VALORANT", FilePath = Path.Combine(root.FullName, "known.mp4"),
+                Metadata = parser.EndMatch(now.AddMinutes(1))!.Metadata
+            };
+            await repo.InsertClipAsync(known);
+            parser.StartMatchFromLog("Ascent", now.AddMinutes(2));
+            var unknown = new OwlRec.Core.Models.ClipRecord
+            {
+                GameId = "riot_valorant", GameName = "VALORANT", FilePath = Path.Combine(root.FullName, "unknown.mp4"),
+                Metadata = parser.EndMatch(now.AddMinutes(3))!.Metadata
+            };
+            await repo.InsertClipAsync(unknown);
+            Assert.Equal("Jett", (await repo.GetClipByIdAsync(known.Id))?.Metadata?.CharacterName);
+            Assert.Null((await repo.GetClipByIdAsync(unknown.Id))?.Metadata?.CharacterName);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void ApexOnlyPromotesAnOwnedStartAndDoesNotEndOnOcrAfterPromotion()
     {
         var parser = new ApexEventParser();

@@ -56,6 +56,13 @@ if (params.has('leagueProof')) {
     id: 'multi-' + i, label, eventType: 'Multikill' as const, offsetSeconds: 2 + i, timestampUtc: createdAtUtc,
   })));
 }
+if (params.has('valorantPortraitProof')) {
+  const val = { ...base, gameId: 'riot_valorant', gameName: 'VALORANT', events: [] };
+  clips.push(
+    { ...val, id: 'val-confirmed', title: 'Confirmed VALORANT fixture', metadata: { characterName: 'Jett' } },
+    { ...val, id: 'val-unknown', title: 'Unconfirmed VALORANT fixture', metadata: {} },
+  );
+}
 if (params.get('content') === 'split') {
   const match = { gameSessionId: 'synthetic-split', matchStartedAtUtc: createdAtUtc };
   clips.push({ ...base, id: 'tft-content-board', clipType: 'FullMatch', metadata: { ...base.metadata, ...match } });

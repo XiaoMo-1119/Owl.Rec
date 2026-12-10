@@ -687,6 +687,27 @@ try {
     const { data } = await cdp('Page.captureScreenshot',{format:'png'});
     await writeFile(join(screenshots,'Owl.Rec-影片庫-未安裝TFT輔助-示意.png'),Buffer.from(data,'base64'));
   }
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1450,height:980,deviceScaleFactor:1,mobile:false});
+  await load(false,'&valorantPortraitProof=1&language=zh-TW');
+  const valCards = await eventually(() => evaluate(async () => {
+    const rows = [...document.querySelectorAll('.match-row')];
+    const match = title => rows.find(row=>row.textContent.includes(title));
+    const confirmed = match('Confirmed VALORANT fixture');
+    const unknown = match('Unconfirmed VALORANT fixture');
+    if (!confirmed || !unknown) return null;
+    const img = confirmed.querySelector('.match-character img');
+    return {
+      name: confirmed.querySelector('[data-testid=library-character-label]')?.textContent ?? null,
+      alt: img?.alt ?? null, src: img?.getAttribute('src') ?? null,
+      unknownName: unknown.querySelector('[data-testid=library-character-label]')?.textContent ?? null,
+      unknownGame: unknown.querySelector('.match-character [role=img]')?.getAttribute('aria-label') ?? null,
+    };
+  }),'VALORANT portrait/name fixture and unknown fallback');
+  assert.deepEqual(valCards, {
+    name: 'Jett', alt: 'Jett', src: 'https://media.valorant-api.com/agents/add6443a-41bd-e414-f6ad-e58d267f4e95/displayicon.png',
+    unknownName: null, unknownGame: 'VALORANT',
+  });
+  console.log('PASS: VALORANT saved agent renders an exact portrait and name; unknown identity uses only the game icon.');
   console.log('PASS: canonical current and grouped TFT rank in the LoL column, distinct localized ordinal, no rank guessed from custom titles/results/conflicts, narrow and absent Helper, no change in LoL outcome/KDA.');
   console.log('PASS: shared mixed-game column geometry, long/empty/dense evidence, always-visible size below the same three actions, overflow, keyboard activation and trash controls.');
   console.log('PASS: full Library selection, filtering and search; responsive title/evidence/actions; mixed, single-lane, empty, non-TFT, no Helper; adjacent overflow, exact counts, icon-only, hover/focus/Tab/Escape, verified tier tables and expanded labels.');

@@ -199,6 +199,8 @@ function MatchRow({
     clip.gameId === 'lol' && sample.eventType === 'Multikill'
       ? leagueMultikillBadge(sample.label, language, count)
       : formatEventLabel(sample.label, language, clip.gameId) + (count > 1 ? ' x' + count : ''));
+  const needsWiderMultikills = clip.gameId === 'lol' && groupedEvents.some(({ sample }, index) =>
+    sample.eventType === 'Multikill' && eventLabels[index].length > 6);
   const eventSummary = eventLabels.join('\n');
   const fileSize = formatBytes(clip.fileSizeBytes);
   // Grouped TFT entries represent one recorded match. Use one saved trait
@@ -314,7 +316,7 @@ function MatchRow({
                 traitGamePatch={traitClip?.metadata?.tftFinalBoard?.gamePatch} gamePatch={finalBoard?.gamePatch}
                 mediaServerBaseUrl={mediaServerBaseUrl} boardClipId={finalBoardSource?.id} />
             </Suspense>
-          )) : <div className={clip.gameId === 'lol' ? 'match-events match-events--league' : 'match-events'}>
+          )) : <div className={needsWiderMultikills ? 'match-events match-events--league' : 'match-events'}>
           {groupedEvents.slice(0, maxEventPreview).map(({ sample, count }, index) => {
             const visual = getEventVisual(sample.eventType, sample.label, clip.gameId);
             if (clip.gameId === 'lol' && sample.eventType === 'Multikill') {
