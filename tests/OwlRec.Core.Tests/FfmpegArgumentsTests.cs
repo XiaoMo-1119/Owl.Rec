@@ -177,6 +177,8 @@ public sealed class FfmpegArgumentsTests : IDisposable
             null, null, _tempDir);
 
         Assert.Contains("-f rawvideo", rawArgs);
+        Assert.Contains("-framerate 60 -use_wallclock_as_timestamps 1 -i", rawArgs);
+        Assert.Contains("-fps_mode cfr -r 60", rawArgs);
         Assert.DoesNotContain("ddagrab", rawArgs);
         Assert.DoesNotContain("gdigrab", rawArgs);
 
@@ -191,10 +193,17 @@ public sealed class FfmpegArgumentsTests : IDisposable
         })!;
 
         var singleFrame = new byte[1280 * 720 * 4];
-        for (var i = 0; i < 65; i++)
+        // Feed only ~30 frames/sec to a 60 FPS recording, like a saturated capture pipe.
+        // Under the old input clock, 65 frames always represented ~1.08s, even with this pacing.
+        await proc.StandardInput.BaseStream.WriteAsync(singleFrame);
+        var captureClock = Stopwatch.StartNew();
+        for (var i = 1; i < 65; i++)
         {
+            var delay = TimeSpan.FromSeconds(i / 30d) - captureClock.Elapsed;
+            if (delay > TimeSpan.Zero) await Task.Delay(delay);
             await proc.StandardInput.BaseStream.WriteAsync(singleFrame);
         }
+        var capturedSeconds = captureClock.Elapsed.TotalSeconds;
         await proc.StandardInput.BaseStream.FlushAsync();
         proc.StandardInput.Close();
 
@@ -210,7 +219,8 @@ public sealed class FfmpegArgumentsTests : IDisposable
         var partMp4 = Path.Combine(_tempDir, "part_nofaststart.mp4");
         await exporter.ConcatSegmentsToMp4Async(segments, partMp4, fastStart: false);
         Assert.True(File.Exists(partMp4) && new FileInfo(partMp4).Length > 0);
-        Assert.True(await exporter.ProbeDurationSecondsAsync(partMp4) > 0.5);
+        var duration = await exporter.ProbeDurationSecondsAsync(partMp4);
+        Assert.InRange(duration, Math.Max(1.8, capturedSeconds - 0.4), capturedSeconds + 0.4);
     }
 
     [Fact]
