@@ -6,7 +6,7 @@
 
 **轻量、本地优先的 Windows 游戏录制与精华剪辑软件**
 
-**[下载 Windows 安装程序 · v1.0.2 (x64)](https://github.com/XiaoMo-1119/Owl.Rec/releases/download/v1.0.2/Owl.Rec-v1.0.2-Setup.exe)** · [版本说明](https://github.com/XiaoMo-1119/Owl.Rec/releases/tag/v1.0.2)
+**[下载 Windows 安装程序 (x64) · 版本说明](https://github.com/XiaoMo-1119/Owl.Rec/releases/latest)**
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/xiaomo1119)
 

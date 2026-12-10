@@ -81,6 +81,18 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $ver = $tag.Substring(1)
+          $stableTagPattern = '^v1\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          $promoteLatest = $tag -cmatch $stableTagPattern
+          if (-not $promoteLatest) { throw "Only 1.x stable tags may publish to the current stable updater." }
+          if ($promoteLatest) {
+            $previous = gh api "repos/$env:GITHUB_REPOSITORY/contents/manifest.json?ref=owlrec-stable-updates"
+            if ($LASTEXITCODE -ne 0) { throw "Could not read the current stable update manifest." }
+            $previousContent = ($previous | ConvertFrom-Json).content
+            $previousManifest = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($previousContent)) | ConvertFrom-Json
+            if ([version]$previousManifest.version -gt [version]$ver) {
+              throw "Refusing to replace stable v$($previousManifest.version) with older $tag."
+            }
+          }
           $notesPath = Join-Path "docs/release-notes" "$tag.md"
           if (Test-Path -LiteralPath $notesPath -PathType Leaf) {
             if ([string]::IsNullOrWhiteSpace((Get-Content -LiteralPath $notesPath -Raw -Encoding UTF8))) {
@@ -102,12 +114,39 @@ jobs:
           gh release create $tag @assets --verify-tag --draft @notesArgs
           if ($LASTEXITCODE -ne 0) { throw "Could not stage the release and its assets." }
 
+
+          if ($promoteLatest) {
+            $staged = gh release view $tag --json isDraft,assets
+            if ($LASTEXITCODE -ne 0) { throw "Could not verify the staged release assets." }
+            $staged = $staged | ConvertFrom-Json
+            if (-not $staged.isDraft) { throw "Expected a draft release for $tag." }
+            foreach ($file in $assets) {
+              $item = Get-Item -LiteralPath $file
+              $matching = @($staged.assets | Where-Object {
+                $_.name -ceq $item.Name -and $_.state -eq 'uploaded' -and $_.size -eq $item.Length
+              })
+              if ($matching.Count -ne 1) { throw "Missing or incomplete release asset: $($item.Name)." }
+            }
+          }
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           gh auth setup-git --hostname github.com
           if ($LASTEXITCODE -ne 0) { throw "Could not configure authentication for updates branch." }
           ./scripts/publish-delta-branch.ps1 -CommitMessage "chore(updates): publish $tag from $env:GITHUB_SHA"
 
-          # Keep GitHub Latest on the compatibility entry; current stable clients read their channel manifest.
-          gh release edit $tag --draft=false --prerelease=false --latest=false
-          if ($LASTEXITCODE -ne 0) { throw "The verified updates branch was published, but the GitHub release remains a draft." }
+          # Only the current 1.x stable series may become Latest. Historical 2.x betas stay separate.
+          if ($promoteLatest) {
+            $published = gh api "repos/$env:GITHUB_REPOSITORY/contents/manifest.json?ref=owlrec-stable-updates"
+            if ($LASTEXITCODE -ne 0) { throw "Could not verify the published stable update manifest." }
+            $publishedContent = ($published | ConvertFrom-Json).content
+            $publishedManifest = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($publishedContent)) | ConvertFrom-Json
+            if ($publishedManifest.version -cne $ver) { throw "The published stable manifest does not match $tag." }
+          }
+          $latest = if ($promoteLatest) { 'true' } else { 'false' }
+          gh release edit $tag --draft=false --prerelease=false "--latest=$latest"
+          if ($LASTEXITCODE -ne 0) { throw "Could not publish the staged release." }
+          if ($promoteLatest) {
+            $currentLatest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq '.tag_name'
+            if ($LASTEXITCODE -ne 0 -or $currentLatest -cne $tag) { throw "GitHub Latest does not match $tag." }
+          }
