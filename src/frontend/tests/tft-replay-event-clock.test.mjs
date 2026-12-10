@@ -138,7 +138,7 @@ test('settled HUD evidence joins the previous stage without conflating red with 
   const lost = row('lost','Stage 3-5',40,'TftRoundLoss');
   const draw = row('draw','Stage 3-5',42,'TftRoundDraw');
   const annotate = (...extra) => focusTftTimeline([...stages,...extra]).map(({event})=>[event.id,event.roundOutcome]);
-  assert.deepEqual(annotate(red), [['prior','nonWin'],['next',undefined]]);
+  assert.deepEqual(annotate(red), [['prior',undefined],['next',undefined]]);
   assert.deepEqual(annotate(blue), [['prior','win'],['next',undefined]]);
   assert.deepEqual(annotate(red,lost), [['prior','loss'],['next',undefined]]);
   assert.deepEqual(annotate(red,draw), [['prior','draw'],['next',undefined]]);
@@ -148,6 +148,22 @@ test('settled HUD evidence joins the previous stage without conflating red with 
   assert.deepEqual(annotate(red,blue), [['prior',undefined],['next',undefined]]);
   assert.deepEqual(annotate(row('late','Stage 3-5',61,'TftRoundNonWin')), [['prior',undefined],['next',undefined]]);
   assert.deepEqual(focusTftTimeline([stages[1],red]).map(({event})=>event.id), ['next']);
+});
+
+test('known Standard queues label witnessed PvE stages, never encounters or carousels', () => {
+  const row = (id,offsetSeconds,eventType='Objective') => ({event:{id,label:`Stage ${id}`,offsetSeconds,eventType}});
+  const rounds = [row('1-1',1),row('1-2',2),row('1-3',3),row('1-4',4),
+    row('2-4',21),row('2-7',25),row('2-7',26,'TftRoundLoss'),row('3-1',30),
+    row('4-7',50),row('8-7',80),row('7-7',87,'TftRoundWin')];
+  for (const mode of ['normal','ranked']) {
+    const timeline = focusTftTimeline(rounds, mode).map(({event})=>event);
+    const pve = timeline.filter(event=>event.roundKind==='pve');
+    assert.deepEqual(pve.map(event=>event.id), ['1-2','1-3','1-4','2-7','4-7','8-7']);
+    assert.ok(pve.every(event=>!event.roundOutcome));
+    assert.ok(timeline.every(event=>event.id!=='7-7'), 'do not manufacture a recorded PvE stage');
+    assert.equal(pve.find(event=>event.id==='2-7').offsetSeconds,25);
+  }
+  assert.ok(focusTftTimeline(rounds).every(({event})=>!event.roundKind), 'unknown modes stay unclassified');
 });
 
 test('only one icon can follow playback and the clicked icon wins in a same-frame cluster', () => {

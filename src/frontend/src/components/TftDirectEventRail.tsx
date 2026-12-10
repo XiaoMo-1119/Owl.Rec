@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, X, Minus, Equal, ListChecks, RefreshCw, RotateCcw, Sparkles, Star, Store } from 'lucide-react';
+import { Check, X, Equal, ListChecks, RefreshCw, RotateCcw, Sparkles, Star, Store } from 'lucide-react';
 import { formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import { formatEventLabel } from '../utils/eventLabels';
@@ -149,7 +149,10 @@ export function TftDirectEventRail({ markers, slots, activeEventId, disabled, ga
       augment.kind === 'replacement' ? 'clip.eventAugmentChanged' : 'clip.eventAugmentOffered',
       { stage: augment.stage, name: augment.name ?? '' }) : shop ? `${shop.stage ? `${shop.stage} ` : ''}${shopLabel}` : upgrade
       ? t('clip.eventUnitUpgrade', { name: upgrade.name, n: upgrade.stars }) : formatEventLabel(event.label, language, gameId);
-    const title = stage && event.roundOutcome ? `${stage} · ${t(event.roundOutcome === 'win' ? 'clip.tftRoundWin' : event.roundOutcome === 'loss' ? 'clip.tftRoundLoss' : event.roundOutcome === 'draw' ? 'clip.tftRoundDraw' : 'clip.tftRoundNonWin')}` : name;
+    const roundLabel = event.roundKind === 'pve' ? 'clip.tftRoundPve'
+      : event.roundOutcome === 'win' ? 'clip.tftRoundWin' : event.roundOutcome === 'loss' ? 'clip.tftRoundLoss'
+        : event.roundOutcome === 'draw' ? 'clip.tftRoundDraw' : null;
+    const title = stage && roundLabel ? `${stage} · ${t(roundLabel)}` : name;
     const Icon = augment ? (augment.kind === 'selected' ? ListChecks : augment.kind === 'replacement' ? RefreshCw : Sparkles)
       : shop ? (shop.kind === 'freeReroll' ? RotateCcw : Store) : upgrade ? Star : null;
     const tone = augment ? 'border-violet-400/35 bg-violet-500/15 text-violet-200'
@@ -195,6 +198,7 @@ export function TftDirectEventRail({ markers, slots, activeEventId, disabled, ga
         return <button key={event.id} type="button" aria-label={t('clip.eventJump', { name })}
           aria-describedby={open ? tooltipId : undefined} aria-description={open ? undefined : clockDescription(clocks)}
           disabled={disabled} data-event-jump={event.id} data-event-kind={kind} data-round-outcome={event.roundOutcome}
+          data-round-kind={event.roundKind}
           aria-current={activeEventId === event.id ? 'time' : undefined}
           data-near-playhead={activeEventId === event.id ? 'true' : undefined}
           style={{ left: slots[index].x, top: slots[index].row * tftEventRowHeight }}
@@ -228,7 +232,9 @@ export function TftDirectEventRail({ markers, slots, activeEventId, disabled, ga
           }}>
           <span aria-hidden="true" className={`tft-event-rail__icon ${tone}`}>
             {stage ? <><span className="font-mono-stats">{stage}</span>
-              {event.roundOutcome === 'win' ? <Check size={8} /> : event.roundOutcome === 'loss' ? <X size={8} /> : event.roundOutcome === 'draw' ? <Equal size={8} /> : event.roundOutcome === 'nonWin' ? <Minus size={8} /> : null}</> : Icon ? <Icon size={12} fill={event.upgrade?.stars === 3 ? 'currentColor' : 'none'} />
+              {event.roundKind === 'pve' ? <span className="tft-event-rail__round-mode">PvE</span>
+                : event.roundOutcome === 'win' ? <Check size={8} /> : event.roundOutcome === 'loss' ? <X size={8} />
+                  : event.roundOutcome === 'draw' ? <Equal size={8} /> : null}</> : Icon ? <Icon size={12} fill={event.upgrade?.stars === 3 ? 'currentColor' : 'none'} />
               : <EventIcon eventType={event.eventType} label={event.label} gameId={gameId} size={12} />}
           </span>
         </button>;

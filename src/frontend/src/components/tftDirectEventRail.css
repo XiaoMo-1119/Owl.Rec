@@ -126,8 +126,15 @@
 
 .tft-event-rail__button[data-round-outcome='win'] .tft-event-rail__icon { color: #a6e6c4; border-color: #5f9c7d; }
 .tft-event-rail__button[data-round-outcome='draw'] .tft-event-rail__icon { color: #c3d8f4; border-color: #768db1; }
-.tft-event-rail__button[data-round-outcome='nonWin'] .tft-event-rail__icon { color: #e6c297; border-color: #9e7e5c; }
 .tft-event-rail__button[data-round-outcome='loss'] .tft-event-rail__icon { color: #ffb8c1; border-color: #ad6574; }
+.tft-event-rail__button[data-round-kind='pve'] .tft-event-rail__icon {
+  flex-direction: column;
+  gap: 0;
+  block-size: 20px;
+  color: #9ce9ee;
+  border-color: #527d88;
+}
+.tft-event-rail__round-mode { font-size: 8px; font-weight: 700; }
 
 .tft-event-rail__button:not(:disabled):hover .tft-event-rail__icon { border-color: currentColor; }
 .tft-event-rail__button[data-near-playhead='true'] .tft-event-rail__icon {

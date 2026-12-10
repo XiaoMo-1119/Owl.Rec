@@ -2,7 +2,8 @@ import type { TftAugmentChoice, TftAugmentReview, TftShopRound, TftStarHit, Time
 
 export type ReplayMarker = Pick<TimelineEvent, 'id' | 'label' | 'eventType' | 'offsetSeconds' | 'gameTimeSeconds'> & {
   sourceOffsetSeconds?: number;
-  roundOutcome?: 'win' | 'loss' | 'draw' | 'nonWin';
+  roundOutcome?: 'win' | 'loss' | 'draw';
+  roundKind?: 'pve';
   augment?: { stage: string; kind: 'offered' | 'replacement' | 'selected'; name?: string };
   shop?: { stage?: string; kind: 'snapshot' | 'freeReroll' };
   upgrade?: { name: string; stars: 2 | 3 };

@@ -214,6 +214,7 @@ export function ClipDetailPage({
   const activeSegment = matchSegment ?? reel?.playback;
   const timelineMarkers = timelineReview?.clipId === clip.id ? timelineReview.markers : null;
   const replaySlices = reel?.playback.slices;
+  const tftQueueMode = clip.metadata?.tftQueueMode;
   const recordedTimelineOffset = useCallback((offset: number) => offset >= 0 && offset < duration &&
     (!replaySlices || replaySlices.some(part => offset >= part.videoStart && offset < part.videoEnd)), [duration, replaySlices]);
   const tftReplayEvents = useMemo(() => {
@@ -223,17 +224,17 @@ export function ClipDetailPage({
       events.filter(event => recordedTimelineOffset(event.offsetSeconds)).map(event => ({ event, sourceOffset: event.offsetSeconds }));
     const mapped = focusTftTimeline([...map(clip.events), ...map(reviewed)].map(({ event, sourceOffset }) => ({
       event: { ...event, sourceOffsetSeconds: sourceOffset }, sourceOffset,
-    })));
+    })), tftQueueMode);
     return {
       events: mapped.map(({ event }) => event),
       sourceOffsets: new Map(mapped.map(({ event, sourceOffset }) => [event.id, sourceOffset])),
     };
-  }, [tftReviewLayout, trimEnabled, replaySlices, clip.events, timelineMarkers, recordedTimelineOffset]);
+  }, [tftReviewLayout, trimEnabled, replaySlices, clip.events, timelineMarkers, recordedTimelineOffset, tftQueueMode]);
   const sourceTimelineEvents = session?.events ?? (visibleMatchTimeline ? clip.events : reel?.events ?? clip.events);
   const timelineEvents = useMemo(() => tftReplayEvents?.events ?? (clip.gameId === 'tft'
-    ? (tftReviewLayout ? focusTftTimeline(sourceTimelineEvents.map(event => ({event}))).map(({event}) => event)
+    ? (tftReviewLayout ? focusTftTimeline(sourceTimelineEvents.map(event => ({event})), tftQueueMode).map(({event}) => event)
       : withoutDuplicateTftStages<ReplayMarker>(sourceTimelineEvents)) : sourceTimelineEvents),
-  [clip.gameId, sourceTimelineEvents, tftReplayEvents, tftReviewLayout]);
+  [clip.gameId, sourceTimelineEvents, tftReplayEvents, tftReviewLayout, tftQueueMode]);
   const activeSlice = activeSegment?.slices[playbackSliceRef.current] ?? activeSegment?.slices[0];
   const playerDuration = session?.playerDuration ?? activeSegment?.duration ?? duration;
   const playerTime = session?.playerTime ?? (activeSlice

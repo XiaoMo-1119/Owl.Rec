@@ -1,11 +1,13 @@
 import type { ReplayMarker } from '../components/tftAugmentReplayEvents';
+import type { TftQueueMode } from '../types/models';
 
 type RoundOutcome = NonNullable<ReplayMarker['roundOutcome']>;
-function displayOutcome(values: Set<RoundOutcome> | undefined): RoundOutcome | undefined {
+type RoundEvidence = RoundOutcome | 'nonWin';
+function displayOutcome(values: Set<RoundEvidence> | undefined): RoundOutcome | undefined {
   if (!values?.size) return undefined;
   const exact = [...values].filter(value => value !== 'nonWin');
   if (exact.length > 1 || exact[0] === 'win' && values.has('nonWin')) return undefined;
-  return exact[0] ?? 'nonWin';
+  return exact[0];
 }
 
 const stageLabel = /^(?:(?:Stage\s+)?([1-8]-[1-7])|(?:增幅裝置|增幅装置|選秀|选秀|Augment|Carousel)\s*\(Stage\s+([1-8]-[1-7])\))$/i;
@@ -17,8 +19,15 @@ export function tftTimelineStage(event: ReplayMarker) {
   return stage && !/^1-[5-7]$/.test(stage) ? stage : undefined;
 }
 
+// Riot Data Dragon Standard stage data: 1-1 is an encounter, the next three
+// are opening mobs, and -7 is the neutral fight from stage 2 onward.
+function isStandardPve(stage: string | undefined, queueMode?: TftQueueMode | null) {
+  return (queueMode === 'normal' || queueMode === 'ranked') &&
+    stage !== undefined && /^(?:1-[2-4]|[2-8]-7)$/.test(stage);
+}
+
 /** Change the playback shelf without removing evidence from review, exports or storage. */
-export function focusTftTimeline<T extends { event: ReplayMarker }>(markers: T[]) {
+export function focusTftTimeline<T extends { event: ReplayMarker }>(markers: T[], queueMode?: TftQueueMode | null) {
   const chosen = new Set(markers.flatMap(({event}) =>
     event.augment?.kind === 'selected' ? [event.augment.stage] : []));
   const previous = new Map<string, number>();
@@ -37,10 +46,10 @@ export function focusTftTimeline<T extends { event: ReplayMarker }>(markers: T[]
     const stage = tftTimelineStage(event);
     return stage ? [{event, stage}] : [];
   }).sort((a,b) => a.event.offsetSeconds - b.event.offsetSeconds);
-  const evidence = new Map<string, Set<RoundOutcome>>();
+  const evidence = new Map<string, Set<RoundEvidence>>();
   const newestFirst = [...stages].reverse();
-  const fallback = new Map<string, { marker: T; outcome: Exclude<RoundOutcome, 'nonWin'>; conflict?: boolean }>();
-  const absentEvidence = new Map<string, Set<RoundOutcome>>();
+  const fallback = new Map<string, { marker: T; outcome: RoundOutcome; conflict?: boolean }>();
+  const absentEvidence = new Map<string, Set<RoundEvidence>>();
   for (const marker of markers) {
     const {event} = marker;
     const fromHud = event.eventType === 'TftRoundHudWin' || event.eventType === 'TftRoundNonWin';
@@ -48,13 +57,13 @@ export function focusTftTimeline<T extends { event: ReplayMarker }>(markers: T[]
       : event.eventType === 'TftRoundLoss' ? 'loss' : event.eventType === 'TftRoundDraw' ? 'draw'
         : event.eventType === 'TftRoundNonWin' ? 'nonWin' : null;
     const exact = /^Stage ([1-8]-[1-7])$/.exec(event.label)?.[1];
-    if (!outcome || !exact || !Number.isFinite(event.offsetSeconds)) continue;
+    if (!outcome || !exact || isStandardPve(exact, queueMode) || !Number.isFinite(event.offsetSeconds)) continue;
     if (!stages.some(stage => stage.stage === exact)) {
       // A highlight can omit the round's opening but keep a verified result.
       // The HUD read is during the next round, not a seek point for the previous one.
       // It can still contradict explicit evidence whose stage opening was clipped out.
       const first = fallback.get(exact);
-      const values = absentEvidence.get(exact) ?? new Set<RoundOutcome>();
+      const values = absentEvidence.get(exact) ?? new Set<RoundEvidence>();
       values.add(outcome);
       absentEvidence.set(exact, values);
       if (fromHud || outcome === 'nonWin') continue;
@@ -75,11 +84,13 @@ export function focusTftTimeline<T extends { event: ReplayMarker }>(markers: T[]
       if (beforeResult[1] !== observed || next?.stage !== `${stageNumber}-${roundNumber + 1}` ||
           result - (next.event.sourceOffsetSeconds ?? next.event.offsetSeconds) > 15) continue;
     } else if (beforeResult[0] !== observed) continue;
-    const values = evidence.get(observed.event.id) ?? new Set<RoundOutcome>();
+    const values = evidence.get(observed.event.id) ?? new Set<RoundEvidence>();
     values.add(outcome);
     evidence.set(observed.event.id, values);
   }
   const annotated = visible.map(item => {
+    if (isStandardPve(tftTimelineStage(item.event), queueMode))
+      return {...item, event: {...item.event, roundKind: 'pve' as const}};
     const values = evidence.get(item.event.id);
     const roundOutcome = displayOutcome(values);
     return roundOutcome ? {...item, event: {...item.event, roundOutcome}} : item;

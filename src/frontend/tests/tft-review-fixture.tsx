@@ -20,6 +20,7 @@ const clip: ClipRecord = {
     { id: 'stage-three', eventType: 'Objective', label: 'Stage 3-2', offsetSeconds: 10, gameTimeSeconds: 150, timestampUtc: '2026-12-01T00:02:30Z' },
   ] : [],
   metadata: gameId === 'tft' ? { matchDurationSeconds: 210,
+    tftQueueMode: params.has('timelineEvidence') ? 'ranked' : undefined,
     tftFinalBoard: params.get('board') === 'empty' ? undefined : {
       setNumber: params.get('art') === 'wrongset' ? 18 : params.get('art') === 'missingSet' ? undefined : 19, units: [
       { championId: 'DA_19_Ahri', stars: 2, itemIds: ['DA_JeweledGauntlet', 'DA_SpearOfShojin'] },

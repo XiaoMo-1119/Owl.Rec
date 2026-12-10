@@ -388,15 +388,19 @@ try {
         b.width>=18 && b.height>=20 && boxes.slice(0,i).every(a=>a.right<=b.left+1 || a.bottom<=b.top+1 || b.bottom<=a.top+1)) &&
       buttons.every(b=>!b.title && (b.dataset.eventKind==='stage'
         ? (() => {
-            if (!/^[1-8]-[1-7]$/.test(b.textContent.trim())) return false;
             const pill = b.firstElementChild, digits = pill.firstElementChild;
+            if (!/^[1-8]-[1-7]$/.test(digits.textContent.trim())) return false;
             const range = document.createRange(); range.selectNodeContents(digits);
             const bounds = pill.getBoundingClientRect();
             const text = range.getBoundingClientRect();
             const icon = pill.querySelector('svg')?.getBoundingClientRect();
+            const mode = pill.querySelector('.tft-event-rail__round-mode');
+            const badge = mode?.getBoundingClientRect();
             return bounds.width === b.getBoundingClientRect().width && range.getClientRects().length === 1 &&
               text.left >= bounds.left && text.right <= bounds.right &&
-              (!icon || (icon.width >= 7 && icon.left >= text.right && icon.right <= bounds.right));
+              (!icon || (icon.width >= 7 && icon.left >= text.right && icon.right <= bounds.right)) &&
+              (b.dataset.roundKind === 'pve' ? mode?.textContent === 'PvE' && badge.top >= text.bottom - 1 &&
+                badge.bottom <= bounds.bottom + 1 && badge.left >= bounds.left && badge.right <= bounds.right : !mode);
           })()
         : !!b.querySelector('svg') && b.firstElementChild.getBoundingClientRect().width===16));
   })()`);
@@ -740,10 +744,14 @@ try {
   assert.equal(await js(`document.querySelector('[data-event-jump=stage-two]').dataset.roundOutcome`),'win');
   assert.match(reviewed.get('stage-two'),/2-1.*Round won/);
   assert.equal(await js(`document.querySelector('[data-event-jump=near-stage-three]').dataset.roundOutcome`),'loss');
+  assert.match(reviewed.get('near-stage-three'),/3-4.*Round lost/);
   assert.equal(await js(`document.querySelector('[data-event-jump=same-frame]').dataset.roundOutcome`),'draw');
   assert.match(reviewed.get('same-frame'),/3-3.*Round drawn/);
-  assert.equal(await js(`document.querySelector('[data-event-jump=offset-only]').dataset.roundOutcome`),'nonWin');
-  assert.match(reviewed.get('offset-only'),/3-5.*Round not won \(loss or draw\)/);
+  assert.equal(await js(`document.querySelector('[data-event-jump=offset-only]').hasAttribute('data-round-outcome')`),false);
+  assert.doesNotMatch(reviewed.get('offset-only'),/Round (?:not won|lost|drawn)/);
+  assert.equal(await js(`document.querySelector('[data-event-jump=near-stage-two]').dataset.roundKind`),'pve');
+  assert.match(reviewed.get('near-stage-two'),/1-4.*PvE monster round/);
+  assert.equal(await js(`document.querySelector('[data-event-jump=near-stage-two] .tft-event-rail__round-mode').textContent`),'PvE');
   assert.ok(!reviewed.has('settled-hud-nonwin'), 'outcome decorates the earlier round, not a new jump target');
   assert.equal(await js(`document.querySelector('[data-event-jump=stage-three]').hasAttribute('data-round-outcome')`),false);
   for (const [id, label, at] of [
