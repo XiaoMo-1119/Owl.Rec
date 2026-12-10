@@ -533,6 +533,8 @@ try {
   await until(() => js("document.body.innerText.includes('請稍後再重啟。')"),'native busy blocks restart and explains why');
   await load('tft-settings-fixture.html?language=en&plugin=ready&signedChannel&update=restartRequired',
     `(${updateControl})?.textContent.trim()==='Restart now'`);
+  await js(`[...(${updateControl}).parentElement.querySelectorAll('button')].find(b=>b.textContent.trim()==='Later').click();true`);
+  assert.equal(await js(`${requests}.includes('tft-augments:restart-app')`),false,'Later does not restart');
   await js(`(${updateControl}).click();(${updateControl}).click();true`);
   await until(() => js(`(${updateControl}).textContent.includes('Restarting')`),'verified reset accepted');
   assert.equal(await js(`${requests}.filter(m=>m==='tft-augments:restart-app').length`),1,'repeated click cannot dispatch multiple restarts');

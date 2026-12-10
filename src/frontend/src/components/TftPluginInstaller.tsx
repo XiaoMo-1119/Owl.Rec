@@ -72,6 +72,7 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
   const displayed = useReadableUpdateStatus(status, busy);
   const shownState = displayed?.state;
   const [notesOpen, setNotesOpen] = useState(false);
+  const [deferredVersion, setDeferredVersion] = useState<string | null>(null);
   const notesId = useId();
   const candidate = verifiedReady && displayed?.releaseNotes && displayed.availableVersion
     ? { version: displayed.availableVersion, text: localizedTftReleaseNotes(displayed.releaseNotes, language) } : null;
@@ -147,6 +148,9 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
         {!staged && <Icon aria-hidden="true" className={`size-3.5 ${busy ? 'motion-safe:animate-spin' : ''}`} />}
         {canRestart ? t(restartState === 'restarting' ? 'settings.tftUpdate.restart.pending' : 'settings.tftUpdate.restart.now') : t(`settings.tftUpdate.action.${action}`)}
       </button>
+      {canRestart && restartState !== 'restarting' && deferredVersion !== status.availableVersion && <button type="button"
+        className="btn-press min-h-7 rounded px-1.5 text-[11px] text-[#DFE9FE] hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[#82DBF7]"
+        onClick={() => setDeferredVersion(status.availableVersion)}>{t('settings.tftUpdate.restart.later')}</button>}
       {restartMessage && <p role="status" className="text-[11px] text-[#FFD47D]">{restartMessage}</p>}
       </div>
     </div>
