@@ -130,6 +130,21 @@ test('the focused rail keeps actual stages and one augment milestone, without tr
   assert.deepEqual(resultOnly.map(({event})=>[event.label,event.offsetSeconds,event.roundOutcome]),[['Stage 6-2',6,'loss']]);
 });
 
+test('settled HUD evidence joins the previous stage without conflating red with loss', () => {
+  const row = (id,label,offsetSeconds,eventType='Objective') => ({event:{id,label,offsetSeconds,eventType}});
+  const stages = [row('prior','Stage 3-5',10), row('next','Stage 3-6',45)];
+  const red = row('red','Stage 3-5',48,'TftRoundNonWin');
+  const blue = row('blue','Stage 3-5',49,'TftRoundHudWin');
+  const lost = row('lost','Stage 3-5',40,'TftRoundLoss');
+  const annotate = (...extra) => focusTftTimeline([...stages,...extra]).map(({event})=>[event.id,event.roundOutcome]);
+  assert.deepEqual(annotate(red), [['prior','nonWin'],['next',undefined]]);
+  assert.deepEqual(annotate(blue), [['prior','win'],['next',undefined]]);
+  assert.deepEqual(annotate(red,lost), [['prior','loss'],['next',undefined]]);
+  assert.deepEqual(annotate(red,blue), [['prior',undefined],['next',undefined]]);
+  assert.deepEqual(annotate(row('late','Stage 3-5',61,'TftRoundNonWin')), [['prior',undefined],['next',undefined]]);
+  assert.deepEqual(focusTftTimeline([stages[1],red]).map(({event})=>event.id), ['next']);
+});
+
 test('only one icon can follow playback and the clicked icon wins in a same-frame cluster', () => {
   const times = [3, 3, 3.03, 11];
   assert.equal(activeTftEventIndex(times, 3), 0);

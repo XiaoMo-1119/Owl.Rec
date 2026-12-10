@@ -138,7 +138,7 @@ public sealed class TftBaseRecordingTests
 
                 // A marker outside the recorded window must not clamp to the
                 // end of the stitched chapter merely because it is in memory.
-                recorder.RecordTimelineEvent(TimelineEventType.TftRoundLoss, "Stage 2-2", at.AddSeconds(9), 129);
+                recorder.RecordTimelineEvent(TimelineEventType.TftRoundNonWin, "Stage 2-2", at.AddSeconds(9), 129);
                 Assert.True(capture.ProcessStandaloneStatsSnapshot("""
                     {"gameId":12345,"queueId":1100,"statsBlock":{"players":[{"PUUID":"fixture-self","health":0,"ffaStanding":6}]}}
                     """, at.AddSeconds(4)));

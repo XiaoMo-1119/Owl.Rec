@@ -81,7 +81,9 @@ public enum TimelineEventType
     Custom,
     Victory,
     TftRoundWin,
-    TftRoundLoss
+    TftRoundLoss,
+    TftRoundHudWin,
+    TftRoundNonWin
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

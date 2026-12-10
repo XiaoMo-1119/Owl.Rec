@@ -16,7 +16,8 @@ internal sealed class TftRoundOutcomeTracker
     private readonly HashSet<(string Round, TimelineEventType Outcome)> _reported = [];
 
     internal static bool IsMarker(TimelineEventType kind) =>
-        kind is TimelineEventType.TftRoundWin or TimelineEventType.TftRoundLoss;
+        kind is TimelineEventType.TftRoundWin or TimelineEventType.TftRoundLoss or
+            TimelineEventType.TftRoundHudWin or TimelineEventType.TftRoundNonWin;
 
     internal void Reset()
     {

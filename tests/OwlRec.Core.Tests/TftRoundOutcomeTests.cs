@@ -127,6 +127,32 @@ public sealed class TftRoundOutcomeTests
             loss => { Assert.Equal("Stage 3-2", loss.Label); Assert.Equal(TimelineEventType.TftRoundLoss, loss.EventType); });
     }
 
+    [Theory]
+    [InlineData(1100, false, true)]
+    [InlineData(1090, false, true)]
+    [InlineData(1130, false, false)]
+    [InlineData(1100, true, false)]
+    public async Task HudIconEvidenceUsesThePreviousLocalStageAndDoesNotTriggerHighlights(int queue, bool spectator, bool accepted)
+    {
+        await using var integration = new TeamfightTacticsIntegration();
+        var events = Capture(integration);
+        Enter(integration, queue, spectator);
+        Scan(integration, 176, "3-5");
+        Scan(integration, 177, "3-5");
+        var next = new List<(int, string, bool)> { (TftEventParser.RegionStage, "3-6", false) };
+        var frame = TftRoundHudIconsTests.Sample(1080, 32, 6, TimelineEventType.TftRoundNonWin);
+        integration.ProcessHudScan(next, Start.AddSeconds(215), frame);
+        integration.ProcessHudScan(next, Start.AddSeconds(216), frame);
+        Assert.DoesNotContain(events, e => TftRoundOutcomeTracker.IsMarker(e.EventType));
+        integration.ProcessHudScan(next, Start.AddSeconds(217), frame);
+        var outcomes = events.Where(e => TftRoundOutcomeTracker.IsMarker(e.EventType)).ToList();
+        if (!accepted) { Assert.Empty(outcomes); return; }
+        var result = Assert.Single(outcomes);
+        Assert.Equal("Stage 3-5", result.Label);
+        Assert.Equal(TimelineEventType.TftRoundNonWin, result.EventType);
+        Assert.True(result.SuppressNotification);
+    }
+
     private static List<DetectedGameEvent> Capture(TeamfightTacticsIntegration integration)
     {
         var events = new List<DetectedGameEvent>();

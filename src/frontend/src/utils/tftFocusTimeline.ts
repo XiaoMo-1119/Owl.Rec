@@ -1,5 +1,11 @@
 import type { ReplayMarker } from '../components/tftAugmentReplayEvents';
 
+type RoundOutcome = NonNullable<ReplayMarker['roundOutcome']>;
+function displayOutcome(values: Set<RoundOutcome> | undefined): RoundOutcome | undefined {
+  if (!values?.size || values.has('win') && (values.has('loss') || values.has('nonWin'))) return undefined;
+  return values.has('win') ? 'win' : values.has('loss') ? 'loss' : 'nonWin';
+}
+
 const stageLabel = /^(?:(?:Stage\s+)?([1-8]-[1-7])|(?:增幅裝置|增幅装置|選秀|选秀|Augment|Carousel)\s*\(Stage\s+([1-8]-[1-7])\))$/i;
 
 export function tftTimelineStage(event: ReplayMarker) {
@@ -29,37 +35,55 @@ export function focusTftTimeline<T extends { event: ReplayMarker }>(markers: T[]
     const stage = tftTimelineStage(event);
     return stage ? [{event, stage}] : [];
   }).sort((a,b) => a.event.offsetSeconds - b.event.offsetSeconds);
-  const evidence = new Map<string, Set<'win' | 'loss'>>();
+  const evidence = new Map<string, Set<RoundOutcome>>();
   const newestFirst = [...stages].reverse();
   const fallback = new Map<string, { marker: T; outcome: 'win' | 'loss'; conflict?: boolean }>();
+  const absentEvidence = new Map<string, Set<RoundOutcome>>();
   for (const marker of markers) {
     const {event} = marker;
-    const outcome = event.eventType === 'TftRoundWin' ? 'win' : event.eventType === 'TftRoundLoss' ? 'loss' : null;
+    const fromHud = event.eventType === 'TftRoundHudWin' || event.eventType === 'TftRoundNonWin';
+    const outcome = event.eventType === 'TftRoundWin' || event.eventType === 'TftRoundHudWin' ? 'win'
+      : event.eventType === 'TftRoundLoss' ? 'loss' : event.eventType === 'TftRoundNonWin' ? 'nonWin' : null;
     const exact = /^Stage ([1-8]-[1-7])$/.exec(event.label)?.[1];
     if (!outcome || !exact || !Number.isFinite(event.offsetSeconds)) continue;
     if (!stages.some(stage => stage.stage === exact)) {
       // A highlight can omit the round's opening but keep a verified result.
+      // The HUD read is during the next round, not a seek point for the previous one.
+      // It can still contradict explicit evidence whose stage opening was clipped out.
       const first = fallback.get(exact);
+      const values = absentEvidence.get(exact) ?? new Set<RoundOutcome>();
+      values.add(outcome);
+      absentEvidence.set(exact, values);
+      if (fromHud || outcome === 'nonWin') continue;
       if (!first) fallback.set(exact, {marker, outcome});
       else if (first.outcome !== outcome) first.conflict = true;
       continue;
     }
-    const observed = newestFirst.find(({event: start}) => start.offsetSeconds <= event.offsetSeconds);
-    if (observed?.stage !== exact) continue;
-    // Do not attach to a stale stage before an omitted/unrecorded transition.
+    const [stageNumber, roundNumber] = exact.split('-').map(Number);
+    const beforeResult = newestFirst.filter(({event: start}) => start.offsetSeconds <= event.offsetSeconds);
+    const observed = beforeResult.find(({stage}) => stage === exact);
+    if (!observed) continue;
     const start = observed.event.sourceOffsetSeconds ?? observed.event.offsetSeconds;
     const result = event.sourceOffsetSeconds ?? event.offsetSeconds;
     if (result < start || result - start > 120) continue;
-    const values = evidence.get(observed.event.id) ?? new Set<'win' | 'loss'>();
+    if (fromHud) {
+      // Allow the confirmed next-round slot only, for a short interval after its opening.
+      const next = beforeResult[0];
+      if (beforeResult[1] !== observed || next?.stage !== `${stageNumber}-${roundNumber + 1}` ||
+          result - (next.event.sourceOffsetSeconds ?? next.event.offsetSeconds) > 15) continue;
+    } else if (beforeResult[0] !== observed) continue;
+    const values = evidence.get(observed.event.id) ?? new Set<RoundOutcome>();
     values.add(outcome);
     evidence.set(observed.event.id, values);
   }
   const annotated = visible.map(item => {
     const values = evidence.get(item.event.id);
-    return values?.size === 1 ? {...item, event: {...item.event, roundOutcome: [...values][0]}} : item;
+    const roundOutcome = displayOutcome(values);
+    return roundOutcome ? {...item, event: {...item.event, roundOutcome}} : item;
   });
-  for (const {marker, outcome, conflict} of fallback.values()) {
-    if (!conflict) annotated.push({...marker, event: {...marker.event, eventType: 'Objective', roundOutcome: outcome}});
+  for (const [stage, {marker, outcome, conflict}] of fallback) {
+    if (!conflict && displayOutcome(absentEvidence.get(stage)) === outcome)
+      annotated.push({...marker, event: {...marker.event, eventType: 'Objective', roundOutcome: outcome}});
   }
   return annotated;
 }

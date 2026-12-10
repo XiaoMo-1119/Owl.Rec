@@ -478,6 +478,16 @@ public sealed class TftEventParser
             ? $"Stage {confirmed.Stage}-{confirmed.Round}" : null;
     }
 
+    internal (int Stage, int Round)? VerifiedActiveHudStage(string? text, DateTimeOffset now)
+    {
+        if (text is null || _lastConfirmedStage is not { Stage: >= 2 } confirmed ||
+            _lastStageConfirmedUtc is not { } at || now < at || now - at > TimeSpan.FromSeconds(12))
+            return null;
+        var matches = HudStage.Matches(text);
+        return matches.Count == 1 && matches[0].Groups[1].Value[0] - '0' == confirmed.Stage &&
+            matches[0].Groups[2].Value[0] - '0' == confirmed.Round ? (confirmed.Stage, confirmed.Round) : null;
+    }
+
     private static bool IsCarouselRound(int stage, int round) =>
         (stage == 1 && round == 1) || (stage >= 2 && round == 4);
 
@@ -804,6 +814,8 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
     private readonly RiotMonitoringTask _monitor = new();
     private readonly ScreenHudOcrScanner _ocr = new(regionCount: 6);
     private readonly TftRoundOutcomeTracker _roundOutcomes = new();
+    private readonly TftRoundHudOutcomeTracker _roundIcons = new();
+    private static readonly NormalizedRect RoundIconRail = new(0.32, 0, 0.36, 0.045);
     private TftEventParser _parser;
     private ITftCaptureExtras? _captureExtras;
     private readonly bool _automaticHighlights;
@@ -1029,8 +1041,13 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
                 if ((_automaticHighlights || GetCaptureExtras() is not null) && !_matchEnded &&
                     (standaloneLog is null || _inStandaloneMatch))
                 {
-                    var hudRegions = await _ocr.ScanProcessRegionsIndexedAsync(processId, HudRegions, ct);
-                    ProcessHudScan(hudRegions, now);
+                    TftRoundHudIcons.Frame? rail = null;
+                    var scanRoundIcons = CanReadLocalRoundResult;
+                    var hudRegions = await _ocr.ScanProcessRegionsIndexedAsync(processId, HudRegions, ct,
+                        scanRoundIcons ? RoundIconRail : null,
+                        scanRoundIcons ? (pixels, width, height, clientHeight) =>
+                            rail = new TftRoundHudIcons.Frame(pixels, width, height, clientHeight) : null);
+                    ProcessHudScan(hudRegions, now, rail);
                 }
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
@@ -1371,7 +1388,11 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
         EmitDetectedEvent(detected);
     }
 
-    internal void ProcessHudScan(IReadOnlyList<(int RegionIndex, string Text, bool Unchanged)> regions, DateTimeOffset now)
+    private bool CanReadLocalRoundResult => !_matchEnded && _inStandaloneMatch && _matchStartUtc is not null &&
+        _activeStandaloneMatch is { HasExplicitLocalSlot: true, QueueId: 1090 or 1100 };
+
+    internal void ProcessHudScan(IReadOnlyList<(int RegionIndex, string Text, bool Unchanged)> regions, DateTimeOffset now,
+        TftRoundHudIcons.Frame? rail = null)
     {
         foreach (var (regionIndex, text, unchanged) in regions)
         {
@@ -1381,13 +1402,23 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
 
         // A normal/ranked local player's verified standalone session is the
         // only mode for which the PvP stage pattern is admitted here.
-        if (_matchEnded || !_inStandaloneMatch || _matchStartUtc is null ||
-            _activeStandaloneMatch is not { HasExplicitLocalSlot: true, QueueId: 1090 or 1100 }) return;
+        if (!CanReadLocalRoundResult) return;
         var stage = regions.FirstOrDefault(region => region.RegionIndex == TftEventParser.RegionStage).Text;
         var (_, banner, cached) = regions.FirstOrDefault(region => region.RegionIndex == TftEventParser.RegionCenterBanner);
         var round = stage is not null ? _parser.VerifiedPvpRound(stage, now) : null;
         if (_roundOutcomes.Observe(round, hasStageSample: round is not null, banner, freshlyRead: !cached, now) is { } result)
             EmitDetectedEvent(new DetectedGameEvent(GameId, result, round!, now, SuppressNotification: true));
+
+        var current = _parser.VerifiedActiveHudStage(stage, now);
+        if (current is { } active && rail is { } pixels)
+        {
+            var read = TftRoundHudIcons.ReadPrevious(pixels, active.Stage, active.Round);
+            if (_roundIcons.Observe(active.Stage, active.Round, read, now) is { } icon)
+                EmitDetectedEvent(new DetectedGameEvent(GameId, icon, $"Stage {active.Stage}-{active.Round - 1}", now,
+                    SuppressNotification: true));
+        }
+        else
+            _roundIcons.Observe(0, 0, null, now);
     }
 
     internal void ProcessHudObservation(int regionIndex, string hudText, DateTimeOffset now, bool unchanged = false)
@@ -1502,6 +1533,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
 
         _ocr.Reset();
         _roundOutcomes.Reset();
+        _roundIcons.Reset();
         ResetExtras();
         _matchEnded = false;
         LastMatchResult = null;

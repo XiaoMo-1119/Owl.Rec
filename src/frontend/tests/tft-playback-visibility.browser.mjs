@@ -730,6 +730,9 @@ try {
   assert.equal(await js(`document.querySelector('[data-event-jump=stage-two]').dataset.roundOutcome`),'win');
   assert.match(reviewed.get('stage-two'),/2-1.*Round won/);
   assert.equal(await js(`document.querySelector('[data-event-jump=near-stage-three]').dataset.roundOutcome`),'loss');
+  assert.equal(await js(`document.querySelector('[data-event-jump=offset-only]').dataset.roundOutcome`),'nonWin');
+  assert.match(reviewed.get('offset-only'),/3-5.*Round not won \(loss or draw\)/);
+  assert.ok(!reviewed.has('settled-hud-nonwin'), 'outcome decorates the earlier round, not a new jump target');
   assert.equal(await js(`document.querySelector('[data-event-jump=stage-three]').hasAttribute('data-round-outcome')`),false);
   for (const [id, label, at] of [
     ['tft-review-augment:3-2:selected', /Augment picked: Golden Fixture · Video 00:10\.6 · Match 02:30\.6 · Source file 00:12\.6$/, 12.6],

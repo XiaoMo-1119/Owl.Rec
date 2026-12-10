@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, X, ListChecks, RefreshCw, RotateCcw, Sparkles, Star, Store } from 'lucide-react';
+import { Check, X, Minus, ListChecks, RefreshCw, RotateCcw, Sparkles, Star, Store } from 'lucide-react';
 import { formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import { formatEventLabel } from '../utils/eventLabels';
@@ -149,7 +149,7 @@ export function TftDirectEventRail({ markers, slots, activeEventId, disabled, ga
       augment.kind === 'replacement' ? 'clip.eventAugmentChanged' : 'clip.eventAugmentOffered',
       { stage: augment.stage, name: augment.name ?? '' }) : shop ? `${shop.stage ? `${shop.stage} ` : ''}${shopLabel}` : upgrade
       ? t('clip.eventUnitUpgrade', { name: upgrade.name, n: upgrade.stars }) : formatEventLabel(event.label, language, gameId);
-    const title = stage && event.roundOutcome ? `${stage} · ${t(event.roundOutcome === 'win' ? 'clip.tftRoundWin' : 'clip.tftRoundLoss')}` : name;
+    const title = stage && event.roundOutcome ? `${stage} · ${t(event.roundOutcome === 'win' ? 'clip.tftRoundWin' : event.roundOutcome === 'loss' ? 'clip.tftRoundLoss' : 'clip.tftRoundNonWin')}` : name;
     const Icon = augment ? (augment.kind === 'selected' ? ListChecks : augment.kind === 'replacement' ? RefreshCw : Sparkles)
       : shop ? (shop.kind === 'freeReroll' ? RotateCcw : Store) : upgrade ? Star : null;
     const tone = augment ? 'border-violet-400/35 bg-violet-500/15 text-violet-200'
@@ -228,7 +228,7 @@ export function TftDirectEventRail({ markers, slots, activeEventId, disabled, ga
           }}>
           <span aria-hidden="true" className={`tft-event-rail__icon ${tone}`}>
             {stage ? <><span className="font-mono-stats">{stage}</span>
-              {event.roundOutcome === 'win' ? <Check size={8} /> : event.roundOutcome === 'loss' ? <X size={8} /> : null}</> : Icon ? <Icon size={12} fill={event.upgrade?.stars === 3 ? 'currentColor' : 'none'} />
+              {event.roundOutcome === 'win' ? <Check size={8} /> : event.roundOutcome === 'loss' ? <X size={8} /> : event.roundOutcome === 'nonWin' ? <Minus size={8} /> : null}</> : Icon ? <Icon size={12} fill={event.upgrade?.stars === 3 ? 'currentColor' : 'none'} />
               : <EventIcon eventType={event.eventType} label={event.label} gameId={gameId} size={12} />}
           </span>
         </button>;

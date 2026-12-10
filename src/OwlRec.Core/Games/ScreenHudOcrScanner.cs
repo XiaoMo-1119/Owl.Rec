@@ -80,7 +80,9 @@ internal sealed class ScreenHudOcrScanner : IDisposable
     public async Task<IReadOnlyList<(int RegionIndex, string Text, bool Unchanged)>> ScanProcessRegionsIndexedAsync(
         int processId,
         IReadOnlyList<NormalizedRect> regions,
-        CancellationToken ct)
+        CancellationToken ct,
+        NormalizedRect? visualRegion = null,
+        Action<byte[], int, int, int>? onVisualRegion = null)
     {
         if (processId <= 0 || regions.Count == 0) return [];
 
@@ -103,7 +105,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
         var count = Math.Min(regions.Count, _lastRegionHashes.Length);
         var acquiredDxgiForFrame = false;
 
-        for (var i = 0; i < count; i++)
+        for (var i = visualRegion.HasValue && onVisualRegion is not null ? -1 : 0; i < count; i++)
         {
             ct.ThrowIfCancellationRequested();
 
@@ -121,7 +123,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
                 return [];
             }
 
-            var region = regions[i];
+            var region = i < 0 ? visualRegion!.Value : regions[i];
             var x = clientRect.Left + (int)Math.Round(region.X * clientWidth);
             var y = clientRect.Top + (int)Math.Round(region.Y * clientHeight);
             var w = Math.Clamp((int)Math.Round(region.Width * clientWidth), 32, 3840);
@@ -155,6 +157,12 @@ internal sealed class ScreenHudOcrScanner : IDisposable
 
             if (!nonUniform)
             {
+                continue;
+            }
+
+            if (i < 0)
+            {
+                onVisualRegion!(bgra, w, h, clientHeight);
                 continue;
             }
 
