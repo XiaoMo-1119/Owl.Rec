@@ -9,6 +9,8 @@
   "TftAugmentTools.tsx",
   "TftBoardVisuals.tsx",
   "tftBoardAssetPaths.ts",
+  "tftSet19Equipment.ts",
+  "tftEquipmentAtlas.css",
   "TftDesktopCompanionSettings.tsx",
   "tftDesktopPlannerShortcut.ts",
   "TftLibrarySummary.tsx",

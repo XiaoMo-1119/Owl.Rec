@@ -1,0 +1,9 @@
+/* Pinned artwork lives in the optional TFT CSS, not the common host or a remote URL. */
+.owl-tft-equipment-tile {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-image: url("./tft-set19-equipment.png?inline");
+  background-size: 1600% 1100%;
+  background-repeat: no-repeat;
+}

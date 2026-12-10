@@ -1,3 +1,5 @@
+import { set19Equipment } from './tftSet19Equipment.ts';
+
 // Set 19 names by exact Riot champion ID. Snapshot from Data Dragon 16.24.1,
 // in zh_TW, zh_CN, en_US order; no catalog or image is downloaded by the view:
 // https://ddragon.leagueoflegends.com/cdn/16.24.1/data/zh_TW/tft-champion.json
@@ -147,4 +149,14 @@ export function cachedTftTraitIcon(base: string, file?: string | null) {
 export function cachedTftBoardItemIcon(base: string, itemId: string, setNumber?: number | null) {
   if (!base || setNumber !== 19 || itemId.length > 160 || !/^(?:TFT\d*|DA)_[A-Za-z0-9_]+$/.test(itemId)) return null;
   return `${base.replace(/\/$/, '')}/tft-item-icon/by-id/${encodeURIComponent(itemId)}?set=19`;
+}
+
+/** Archived boards sometimes store the set but no patch. Use static Set 19 labels and artwork
+ * only, not gameplay stats. A different recorded patch must never pick up this 19.1 snapshot. */
+export function exactBoardEquipment(id: string, setNumber: number | null | undefined, gamePatch: string | null | undefined, language: string) {
+  if (setNumber !== 19 || (gamePatch != null && gamePatch !== '19.1') || !Object.hasOwn(set19Equipment, id)) return null;
+  const [slot, zhTW, zhCN, en] = set19Equipment[id];
+  const name = language === 'zh-TW' ? zhTW : language === 'zh-CN' ? zhCN : en;
+  // Atlas is 16 columns by 11 rows. CSS percentages are relative to the *remaining* span.
+  return { name, position: `${(slot % 16) * 100 / 15}% ${Math.floor(slot / 16) * 100 / 10}%` };
 }

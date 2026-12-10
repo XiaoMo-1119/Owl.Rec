@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
+import './tftEquipmentAtlas.css';
 import { Layers3, Star } from 'lucide-react';
 import { api, bridge } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { TftBoardUnit, TftFinalTrait } from '../types/models';
-import { cachedTftBoardItemIcon, cachedTftBoardPortrait, cachedTftTraitIcon, readableTftId, tftBoardEquipmentSet, tftBoardUnitName } from './tftBoardAssetPaths';
+import { cachedTftBoardItemIcon, cachedTftBoardPortrait, cachedTftTraitIcon, exactBoardEquipment, readableTftId, tftBoardEquipmentSet, tftBoardUnitName } from './tftBoardAssetPaths';
 import { tftTraitBadgeCount } from './tftReviewPresentation';
 import type { TftContentReference } from './tftContentReference';
 import { useTftContentReference } from './useTftContentReference';
@@ -109,14 +110,15 @@ function ItemGlyph({ kind }: { kind: 'item' | 'unknown' | 'none' }) {
   </svg>;
 }
 
-function TftItemIcon({ item, source, artRevision }: { item: string; source: string | null; artRevision: number }) {
+function TftItemIcon({ item, source, artRevision, equipment }: { item: string; source: string | null; artRevision: number; equipment: ReturnType<typeof exactBoardEquipment> }) {
   const [attempt, setAttempt] = useState<{ source: string; revision: number; loaded: boolean } | null>(null);
   const current = source === attempt?.source ? attempt : null;
   const revision = current?.loaded ? current.revision : artRevision;
-  const name = readableTftId(item);
+  const name = equipment?.name ?? readableTftId(item);
   return <span role="img" aria-label={name} data-owl-tip={name}
     className="grid size-[18px] shrink-0 place-items-center overflow-hidden rounded-[3px] border border-[#7781A6]/45 bg-[#111725] text-[#B7C4DD]">
-    {source && !(current && current.revision === revision && !current.loaded)
+    {equipment ? <span aria-hidden="true" className="owl-tft-equipment-tile" style={{ backgroundPosition: equipment.position }} />
+      : source && !(current && current.revision === revision && !current.loaded)
       ? <img key={`${source}:${revision}`} src={revision ? `${source}&warm=${revision}` : source} alt="" draggable={false} loading="lazy" decoding="async" className="size-full object-contain"
           onLoad={() => setAttempt({ source, revision, loaded: true })}
           onError={() => setAttempt({ source, revision, loaded: false })} />
@@ -124,10 +126,10 @@ function TftItemIcon({ item, source, artRevision }: { item: string; source: stri
   </span>;
 }
 
-function TftBoardItems({ items, setNumber, mediaServerBaseUrl, artRevision, readyItems }: {
-  items: TftBoardUnit['itemIds']; setNumber?: number | null; mediaServerBaseUrl: string; artRevision: number; readyItems: ReadonlySet<string>;
+function TftBoardItems({ items, setNumber, gamePatch, mediaServerBaseUrl, artRevision, readyItems }: {
+  items: TftBoardUnit['itemIds']; setNumber?: number | null; gamePatch?: string | null; mediaServerBaseUrl: string; artRevision: number; readyItems: ReadonlySet<string>;
 }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   if (!items?.length) {
     const state = t(items == null ? 'library.tftFinalBoardUnknownItems' : 'library.tftFinalBoardNoItems');
     return <span role="img" aria-label={state} data-owl-tip={state} className="grid h-[18px] place-items-center text-[#AAB5CB]">
@@ -137,7 +139,8 @@ function TftBoardItems({ items, setNumber, mediaServerBaseUrl, artRevision, read
 
   return <ul aria-label={t('library.tftFinalBoardItems')} className="flex min-h-[18px] w-full flex-wrap justify-center gap-0.5">
     {items.map((item, i) => <li key={`${item}:${i}`}>
-      <TftItemIcon item={item} source={cachedTftBoardItemIcon(mediaServerBaseUrl, item, setNumber)} artRevision={artRevision + (readyItems.has(item) ? 1 : 0)} />
+      <TftItemIcon item={item} equipment={exactBoardEquipment(item, setNumber, gamePatch, language)}
+        source={gamePatch == null || gamePatch === '19.1' ? cachedTftBoardItemIcon(mediaServerBaseUrl, item, setNumber) : null} artRevision={artRevision + (readyItems.has(item) ? 1 : 0)} />
     </li>)}
   </ul>;
 }
@@ -184,7 +187,7 @@ export function TftBoardGrid({ units, setNumber, gamePatch, mediaServerBaseUrl, 
         </span>
         <TftPortrait name={name} championId={unit.championId} source={cachedTftBoardPortrait(mediaServerBaseUrl, unit.championId, setNumber)} />
         <span className="w-full break-words text-[11px] font-semibold leading-tight text-[#E8E8E8]" data-owl-tip={row?.description || name}>{name}</span>
-        <TftBoardItems items={unit.itemIds} setNumber={tftBoardEquipmentSet(unit.championId, setNumber)}
+        <TftBoardItems items={unit.itemIds} gamePatch={gamePatch} setNumber={tftBoardEquipmentSet(unit.championId, setNumber)}
           mediaServerBaseUrl={mediaServerBaseUrl} artRevision={artRevision} readyItems={readyItems} />
       </li>;
     })}

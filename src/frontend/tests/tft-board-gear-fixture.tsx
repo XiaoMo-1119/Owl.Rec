@@ -16,7 +16,12 @@ const slowItems = ['DA_ArchangelsStaff', 'DA_SpearOfShojin', 'DA_SteadfastHeart'
   'DA_GargoyleStoneplate_Radiant', 'DA_ThiefsGloves', 'DA_Quicksilver', 'DA_ProtectorsVow', 'DA_SpiritVisage'];
 const equipped = slowCase ? [...items.slice(5), ...slowItems] : items;
 const slots = slowCase ? 3 : 2;
-const units: TftBoardUnit[] = champions.map((championId, i) => ({ championId, stars: i % 3 + 1, itemIds: equipped.slice(i * slots, i * slots + slots) }));
+const archiveItems = [
+  { championId: 'DA_Mel19', stars: 1, itemIds: ['DA_RabadonsDeathcap', 'DA_IllBeats19_Emblem', 'DA_HextechGunblade'] },
+  { championId: 'DA_Yuumi19', stars: 2, itemIds: ['DA_SpearOfShojin', 'DA_RabadonsDeathcap', 'DA_Morellonomicon'] },
+  { championId: 'DA_Leona19', stars: 2, itemIds: ['DA_GargoyleStoneplate_Radiant'] },
+];
+const units: TftBoardUnit[] = params.get('scenario') === 'offline-equipment' ? archiveItems : champions.map((championId, i) => ({ championId, stars: i % 3 + 1, itemIds: equipped.slice(i * slots, i * slots + slots) }));
 const library = params.get('view') === 'library';
 const setNumber = params.get('set') === 'archive' ? 18 : params.get('set') === 'missing' ? undefined : 19;
 let fromHost: ((event: { data: unknown }) => void) | undefined;
