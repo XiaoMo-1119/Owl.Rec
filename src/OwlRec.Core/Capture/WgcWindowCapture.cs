@@ -19,6 +19,8 @@ namespace OwlRec.Core.Capture;
 /// </summary>
 public sealed class WgcWindowCapture : IAsyncDisposable
 {
+    internal const string BorderlessUnavailable = "WGC_BORDERLESS_UNAVAILABLE";
+
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
 
@@ -38,6 +40,9 @@ public sealed class WgcWindowCapture : IAsyncDisposable
     private bool _stagingReadReady;
     private int _stagingPrevCopyW;
     private int _stagingPrevCopyH;
+    // WGC reports the native window size, which need not be even. Only the FFmpeg
+    // output and CPU staging buffers use even geometry.
+    private Windows.Graphics.SizeInt32 _poolSize;
     private int _stagingWidth;
     private int _stagingHeight;
     private IDirect3DDevice? _winrtDevice;
@@ -79,28 +84,63 @@ public sealed class WgcWindowCapture : IAsyncDisposable
         bool hasPrimedFrame) =>
         hasPrimedFrame && (nowTicks - lastCapturedTicks) < minIntervalTicks;
 
+    internal static bool NeedsFramePoolResize(int poolWidth, int poolHeight, int frameWidth, int frameHeight)
+        => frameWidth > 0 && frameHeight > 0 && (poolWidth != frameWidth || poolHeight != frameHeight);
+
+    internal static async Task<bool> HasBorderlessAccessAsync(
+        Func<Task<AppCapabilityAccessStatus>> request, Action<string> log, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            var access = await request().ConfigureAwait(false);
+            if (access == AppCapabilityAccessStatus.Allowed) return true;
+            log($"WGC borderless capture unavailable: {access}");
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            log($"WGC borderless access request failed: {ex.Message}");
+        }
+        return false;
+    }
+
+    internal static bool TryStartBorderlessSession(
+        Action disableBorder, Func<bool> isBorderRequired, Action startCapture, Action<string> log)
+    {
+        try
+        {
+            disableBorder();
+            if (isBorderRequired())
+            {
+                log("WGC capture border is still required by Windows.");
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            log($"WGC could not disable the capture border: {ex.Message}");
+            return false;
+        }
+
+        startCapture();
+        return true;
+    }
+
     public static async Task<(WgcWindowCapture? Capture, string? Error)> TryStartAsync(
         IntPtr hwnd, int processId, int fps, Action<string> log, CancellationToken ct = default)
     {
         if (!GraphicsCaptureSession.IsSupported())
             return (null, "目前 Windows 環境不支援 Windows.Graphics.Capture。");
 
-        var borderless = false;
-        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348) &&
-            ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "IsBorderRequired"))
-        {
-            try
-            {
-                var access = await GraphicsCaptureAccess.RequestAccessAsync(GraphicsCaptureAccessKind.Borderless)
-                    .AsTask(ct).ConfigureAwait(false);
-                borderless = access == AppCapabilityAccessStatus.Allowed;
-                if (!borderless) log($"WGC borderless capture unavailable: {access}");
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
-            {
-                log($"WGC borderless access request failed: {ex.Message}");
-            }
-        }
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348) ||
+            !ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "IsBorderRequired"))
+            return (null, BorderlessUnavailable);
+
+        // A successful setter is not sufficient: Windows ignores it when consent was denied.
+        if (!await HasBorderlessAccessAsync(
+                () => GraphicsCaptureAccess.RequestAccessAsync(GraphicsCaptureAccessKind.Borderless).AsTask(ct),
+                log, ct).ConfigureAwait(false))
+            return (null, BorderlessUnavailable);
 
         // The game may have exited or recreated its window during the consent prompt.
         ct.ThrowIfCancellationRequested();
@@ -108,7 +148,7 @@ public sealed class WgcWindowCapture : IAsyncDisposable
             return (null, "找不到目標遊戲視窗。");
 
         var instance = new WgcWindowCapture(hwnd, fps);
-        if (instance.Initialize(borderless, log, out var error))
+        if (instance.Initialize(log, out var error))
         {
             return (instance, null);
         }
@@ -182,7 +222,7 @@ public sealed class WgcWindowCapture : IAsyncDisposable
         return (rect.Right - rect.Left) >= 200 && (rect.Bottom - rect.Top) >= 150;
     }
 
-    private bool Initialize(bool borderless, Action<string> log, out string? error)
+    private bool Initialize(Action<string> log, out string? error)
     {
         error = null;
         try
@@ -239,12 +279,14 @@ public sealed class WgcWindowCapture : IAsyncDisposable
                 return false;
             }
 
-            _width = Math.Max(2, item.Size.Width & ~1);
-            _height = Math.Max(2, item.Size.Height & ~1);
+            _poolSize = item.Size;
+            _width = Math.Max(2, _poolSize.Width & ~1);
+            _height = Math.Max(2, _poolSize.Height & ~1);
             if (_width < 64 || _height < 64)
             {
                 _width = initialW;
                 _height = initialH;
+                _poolSize = new Windows.Graphics.SizeInt32(initialW, initialH);
             }
 
             _stagingWidth = _width;
@@ -277,30 +319,26 @@ public sealed class WgcWindowCapture : IAsyncDisposable
                 _winrtDevice,
                 DirectXPixelFormat.B8G8R8A8UIntNormalized,
                 3,
-                new Windows.Graphics.SizeInt32(_width, _height));
+                _poolSize);
 
             _framePool.FrameArrived += OnFrameArrived;
             _session = _framePool.CreateCaptureSession(item);
-
-            if (borderless && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
-            {
-                try
-                {
-                    _session.IsBorderRequired = false;
-                    if (_session.IsBorderRequired) log("WGC capture border is still required by Windows.");
-                }
-                catch (Exception ex)
-                {
-                    log($"WGC could not disable the capture border: {ex.Message}");
-                }
-            }
 
             if (ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "IsCursorCaptureEnabled"))
             {
                 try { _session.IsCursorCaptureEnabled = true; } catch { }
             }
 
-            _session.StartCapture();
+            if (!TryStartBorderlessSession(
+                    () => _session.IsBorderRequired = false,
+                    () => _session.IsBorderRequired,
+                    _session.StartCapture,
+                    log))
+            {
+                error = BorderlessUnavailable;
+                return false;
+            }
+
             _pumpTask = Task.Factory.StartNew(
                 () => PumpLoopAsync().GetAwaiter().GetResult(),
                 CancellationToken.None,
@@ -351,27 +389,29 @@ public sealed class WgcWindowCapture : IAsyncDisposable
             _lastCapturedTicks = nowTicks;
 
             var contentSize = frame.ContentSize;
-            if (contentSize.Width > 0 && contentSize.Height > 0 &&
-                (contentSize.Width != _stagingWidth || contentSize.Height != _stagingHeight))
+            if (NeedsFramePoolResize(_poolSize.Width, _poolSize.Height, contentSize.Width, contentSize.Height))
             {
                 var nextW = Math.Max(2, contentSize.Width & ~1);
                 var nextH = Math.Max(2, contentSize.Height & ~1);
-                _stagingWidth = nextW;
-                _stagingHeight = nextH;
-                _stagingTextures[0]?.Dispose();
-                _stagingTextures[1]?.Dispose();
-                _stagingTextures[0] = CreateStagingTexture(nextW, nextH);
-                _stagingTextures[1] = CreateStagingTexture(nextW, nextH);
+                if (_winrtDevice is null) return;
+                sender.Recreate(_winrtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 3, contentSize);
+                if (nextW != _stagingWidth || nextH != _stagingHeight)
+                {
+                    var next0 = CreateStagingTexture(nextW, nextH);
+                    ID3D11Texture2D next1;
+                    try { next1 = CreateStagingTexture(nextW, nextH); }
+                    catch { next0.Dispose(); throw; }
+                    _stagingTextures[0]?.Dispose();
+                    _stagingTextures[1]?.Dispose();
+                    _stagingTextures[0] = next0;
+                    _stagingTextures[1] = next1;
+                    _stagingWidth = nextW;
+                    _stagingHeight = nextH;
+                }
+                _poolSize = contentSize;
                 _stagingWriteIndex = 0;
                 _stagingReadReady = false;
-                if (_winrtDevice is not null)
-                {
-                    _framePool?.Recreate(
-                        _winrtDevice,
-                        DirectXPixelFormat.B8G8R8A8UIntNormalized,
-                        3,
-                        new Windows.Graphics.SizeInt32(nextW, nextH));
-                }
+                return; // The acquired frame still belongs to the old pool geometry.
             }
 
             using var srcTex = TryGetD3D11TextureFromSurface(frame.Surface);

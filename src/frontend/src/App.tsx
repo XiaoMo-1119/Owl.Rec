@@ -795,6 +795,7 @@ function MainApp() {
               <div className="shrink-0 mx-6 mt-3 px-3.5 py-2 rounded-md dpm-glass neon-edge-left neon-edge-left--loss flex items-center gap-2 text-xs text-[#FCA5A5]">
                 <AlertTriangle className="w-4 h-4 text-[#F03A38] shrink-0" />
                 <span className="truncate">{status.lastError === 'WGC_WINDOW_UNAVAILABLE' || status.lastError === 'WGC_CAPTURE_FAILED'
+                  || status.lastError === 'WGC_BORDERLESS_UNAVAILABLE'
                   ? labelsFor(settings.language)[status.lastError] : status.lastError}</span>
               </div>
             )}

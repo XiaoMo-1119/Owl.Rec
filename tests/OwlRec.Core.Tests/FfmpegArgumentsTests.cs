@@ -245,6 +245,17 @@ public sealed class FfmpegArgumentsTests : IDisposable
             useZeroCopyGpu: false, useGdigrabFallback: false,
             null, null, _tempDir);
         Assert.Contains("-filter_threads 2 -threads 2", wgcNvenc);
+        Assert.DoesNotContain("-filter_complex_threads", wgcNvenc);
+
+        wgcSettings.Audio.TrackMode = AudioTrackMode.SingleMixed;
+        string Mixed(string encoder) => UnifiedSegmentRecorder.BuildFfmpegArguments(
+            wgcSettings, encoder, 0, 2560, 1440,
+            new UnifiedSegmentRecorder.WindowInput(2560, 1440, 60, @"\\.\pipe\wgc"),
+            false, false, "sys", "mic", _tempDir);
+        Assert.Contains("-filter_complex_threads 2", Mixed("h264_nvenc"));
+        Assert.DoesNotContain("-filter_complex_threads", Mixed("libx264"));
+        wgcSettings.Audio.TrackMode = AudioTrackMode.DualTrack;
+        Assert.DoesNotContain("-filter_complex_threads", Mixed("h264_nvenc"));
 
         var dxgiZeroCopySettings = new AppSettings
         {

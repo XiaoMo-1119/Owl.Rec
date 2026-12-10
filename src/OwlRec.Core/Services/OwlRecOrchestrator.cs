@@ -1109,7 +1109,8 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
     }
 
     private static bool IsWindowError(string? message) =>
-        message is UnifiedSegmentRecorder.WindowUnavailable or UnifiedSegmentRecorder.WindowCaptureFailed;
+        message is UnifiedSegmentRecorder.WindowUnavailable or UnifiedSegmentRecorder.WindowCaptureFailed
+            or UnifiedSegmentRecorder.WindowBorderlessUnavailable;
 
     private void ReportWindowError(string message)
     {
@@ -1140,6 +1141,12 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
 
         var (title, detail) = (_settings.Language, exception.Message) switch
         {
+            ("en", UnifiedSegmentRecorder.WindowBorderlessUnavailable)
+                => ("Recording did not start", "Allow borderless capture in Windows, or select DXGI to record the entire display."),
+            ("zh-CN", UnifiedSegmentRecorder.WindowBorderlessUnavailable)
+                => ("未开始录制", "请在 Windows 允许无边框捕获，或选择 DXGI 录制整个屏幕。"),
+            (_, UnifiedSegmentRecorder.WindowBorderlessUnavailable)
+                => ("未開始錄影", "請在 Windows 允許無框擷取，或選擇 DXGI 錄製整個螢幕。"),
             ("en", UnifiedSegmentRecorder.WindowUnavailable or UnifiedSegmentRecorder.WindowCaptureFailed)
                 => ("Recording unavailable", "Make sure the game window is visible and try again."),
             ("zh-CN", UnifiedSegmentRecorder.WindowUnavailable or UnifiedSegmentRecorder.WindowCaptureFailed)

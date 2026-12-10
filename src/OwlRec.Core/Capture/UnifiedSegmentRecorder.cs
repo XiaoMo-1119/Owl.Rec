@@ -44,6 +44,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     internal bool IsWindowCapture => _wgcCapture is not null;
     internal const string WindowUnavailable = "WGC_WINDOW_UNAVAILABLE";
     internal const string WindowCaptureFailed = "WGC_CAPTURE_FAILED";
+    internal const string WindowBorderlessUnavailable = WgcWindowCapture.BorderlessUnavailable;
     public string ActiveEncoder => _activeEncoder;
     public RecordingMode CurrentMode => _currentMode;
     public string CurrentSessionId => _sessionId;
@@ -200,6 +201,8 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
                 resolvedHwnd, resolvedPid.Value, settings.Fps, WriteDiagnosticLog, ct);
             if (_wgcCapture is null)
             {
+                if (wgcError == WindowBorderlessUnavailable)
+                    throw new InvalidOperationException(WindowBorderlessUnavailable);
                 WriteDiagnosticLog($"WGC window capture failed: {wgcError}");
                 throw new InvalidOperationException(WindowCaptureFailed);
             }
@@ -1030,6 +1033,9 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         {
             // Prevent CPU swscale/format conversion from spawning all cores during gameplay when using a GPU encoder.
             args.Add("-filter_threads 2 -threads 2");
+            // FFmpeg schedules a complex graph independently of the simple -vf thread cap.
+            if (audioInputs.Count == 2 && settings.Audio.TrackMode == AudioTrackMode.SingleMixed)
+                args.Add("-filter_complex_threads 2");
         }
 
         var encoderExtra = encoder switch
