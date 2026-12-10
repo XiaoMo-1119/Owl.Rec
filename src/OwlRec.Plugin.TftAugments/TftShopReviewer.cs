@@ -96,7 +96,8 @@ internal static partial class TftShopReviewer
         IReadOnlyList<ObservedSlot>? RecoveredDisplaySlots = null,
         double? LastMatchingVisualOffset = null,
         double? FirstMatchingVisualOffset = null,
-        bool StartsNewShopObservation = false);
+        bool StartsNewShopObservation = false,
+        bool HasFocusedRerollFrames = false);
 
     internal sealed record ShopAnalysis(IReadOnlyList<TftShopRound> Rounds, TftShopLuckAnalyzer.Result? Luck);
 
@@ -115,6 +116,7 @@ internal static partial class TftShopReviewer
         public double? FirstMatchingVisualOffset { get; init; }
         public bool[]? InitialOccupancy { get; init; }
         public bool StartsNewShopObservation { get; init; }
+        public bool HasFocusedRerollFrames { get; init; }
         public bool NeedsOpeningShopConfirmation { get; set; }
         public bool HasVerifiedShopNames { get; init; }
         public IReadOnlyList<ObservedSlot>? RecoveredDisplaySlots { get; set; }
@@ -175,6 +177,7 @@ internal static partial class TftShopReviewer
             collectLuck,
             ShopRereadBoundaries(clip, includeTriggers: true),
             new ShopObservationBoundaries(clip),
+            new ShopRerollSampling(clip),
             priceProbe);
         ct.ThrowIfCancellationRequested();
         await RecoverShopSlotsAsync(clip, ffmpegPath, baseline, engines, catalogs, ct);
@@ -221,9 +224,10 @@ internal static partial class TftShopReviewer
         bool collectLuck,
         IReadOnlyList<double> rereadBoundaries,
         ShopObservationBoundaries observationBoundaries,
+        ShopRerollSampling sampling,
         RerollPriceProbe? priceProbe)
     {
-        var vf = $"fps={SampleRate},{ShopCropFilter}";
+        var vf = $"{sampling.Filter},{ShopCropFilter}";
 
         var args = string.Join(" ",
             "-nostdin",
@@ -234,6 +238,8 @@ internal static partial class TftShopReviewer
             "-map", "0:v:0",
             "-filter_threads", "1",
             "-vf", $"\"{vf}\"",
+            // FFmpeg must not refill the frames that select intentionally removed.
+            "-fps_mode", "passthrough",
             "-an", "-sn",
             "-threads", "1",
             "-f", "rawvideo",
@@ -284,6 +290,7 @@ internal static partial class TftShopReviewer
             byte[][]? pendingSigs = null;
             bool[]? pendingOccupied = null;
             double pendingVisualOffset = 0;
+            bool pendingFocused = false;
             var needShopAnchor = observationBoundaries.HasStartingStage;
             var brightStageProbe = new BrightShopOpeningProbe();
             brightStageProbe.Reset(observationBoundaries.HasStartingStage, 0);
@@ -299,8 +306,15 @@ internal static partial class TftShopReviewer
                     return frames;
                 }
 
-                var offsetSeconds = frameIndex / (double)SampleRate;
+                var (offsetSeconds, focused, crossedInput) = sampling.Next();
                 frameIndex++;
+                if (crossedInput)
+                {
+                    // Never use a frame on each side of another D as the two
+                    // observations of the same newly rolled shop.
+                    pendingSigs = null;
+                    pendingOccupied = null;
+                }
 
                 // Gentle background CPU yield so OCR/decoding never stutters a live game
                 if (frameIndex % 6 == 0)
@@ -504,6 +518,7 @@ internal static partial class TftShopReviewer
                         pendingSigs = sigs;
                         pendingOccupied = occupied;
                         pendingVisualOffset = offsetSeconds;
+                        pendingFocused = focused;
                         continue;
                     }
                 }
@@ -521,10 +536,13 @@ internal static partial class TftShopReviewer
                     pendingSigs = sigs;
                     pendingOccupied = occupied;
                     pendingVisualOffset = offsetSeconds;
+                    pendingFocused = focused;
                     continue;
                 }
 
                 var firstMatchingVisualOffset = pendingSigs is null ? offsetSeconds : pendingVisualOffset;
+                var confirmedWithFocusedFrames = pendingSigs is not null && pendingFocused && focused &&
+                    offsetSeconds - pendingVisualOffset is > 0 and <= .21;
                 pendingSigs = null;
                 pendingOccupied = null;
 
@@ -662,6 +680,7 @@ internal static partial class TftShopReviewer
                     ShopLocale = shopLocale,
                     InitialOccupancy = occupied,
                     StartsNewShopObservation = needShopAnchor,
+                    HasFocusedRerollFrames = confirmedWithFocusedFrames,
                     NeedsOpeningShopConfirmation = quickAnchor,
                     HasVerifiedShopNames = parsedSlots.Count(card => card?.ExactChampionId is not null) >= 2
                 };
@@ -770,7 +789,8 @@ internal static partial class TftShopReviewer
                 f.RecoveredDisplaySlots?.Where(slot => f.Occupied[slot.Slot - 1]).ToArray(),
                 f.LastMatchingVisualOffset,
                 f.FirstMatchingVisualOffset,
-                f.StartsNewShopObservation))
+                f.StartsNewShopObservation,
+                f.HasFocusedRerollFrames))
             .ToList();
 
     private static bool IsDuplicateShop(MutableShopFrame prev, ObservedSlot?[] nextSlots, bool[] nextOccupied) =>

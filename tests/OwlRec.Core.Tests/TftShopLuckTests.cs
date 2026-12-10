@@ -55,6 +55,20 @@ public sealed class TftShopLuckTests
         new(10d, 20, level, cards, LastMatchingVisualOffset: 11d, FirstMatchingVisualOffset: 9.5d);
 
     [Fact]
+    public void DenseFrameEvidenceSeparatesTwoInputsWithoutCountingUnseenRerolls()
+    {
+        var oldShop = Before with { LastMatchingVisualOffset = 10 };
+        var after = After(CompleteSlots) with { OffsetSeconds = 10.2, FirstMatchingVisualOffset = 10.1,
+            LastMatchingVisualOffset = 10.3 };
+        var clip = Clip([10.02, 10.4]);
+        Assert.Equal(0, TftShopLuckAnalyzer.Analyze(clip, [oldShop, after], Catalog).ConfirmedRerolls);
+        Assert.Equal(1, TftShopLuckAnalyzer.Analyze(clip,
+            [oldShop, after with { HasFocusedRerollFrames = true }], Catalog).ConfirmedRerolls);
+        Assert.Equal(0, TftShopLuckAnalyzer.Analyze(Clip([10.02, 10.25]),
+            [oldShop, after with { HasFocusedRerollFrames = true }], Catalog).ConfirmedRerolls);
+    }
+
+    [Fact]
     public void ExactSameBatchOffersAndConditionalReferenceDoNotInventFreeRollsOrPurchases()
     {
         var next = new TftShopReviewer.ObservedShopFrame(12, 19, 8, [Read(1, "DA_Ziggs19")],

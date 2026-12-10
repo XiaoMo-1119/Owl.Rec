@@ -445,15 +445,18 @@ internal static class TftShopLuckAnalyzer
             end - lastBefore > MaxGapBetweenVisualsSeconds || stages.Length == 0)
             return null;
 
-        // Clip frame times are 2 fps. Reject ambiguous inputs near either side of
-        // the old/new boundary, including repeated D presses in a single sampled draw.
-        var start = Math.Max(before.OffsetSeconds, lastBefore - FpsWindowTolerance);
+        // A denser timestamp window can separate nearby inputs only if both
+        // changed-shop frames were actually sampled inside it, with a nearby
+        // stable pre-input observation. Fall back to the ordinary 2-fps guard.
+        var tolerance = after.HasFocusedRerollFrames && firstAfter - lastBefore <= .35
+            ? TftShopReviewer.ShopRerollSampling.FocusTolerance : FpsWindowTolerance;
+        var start = Math.Max(before.OffsetSeconds, lastBefore - tolerance);
         var i = LowerBound(buttons, start);
         if (i >= buttons.Count) return null;
         var candidate = buttons[i];
         if (candidate.Offset <= before.OffsetSeconds || candidate.Offset > firstAfter ||
             end - candidate.Offset > MaxInputToVisualSeconds ||
-            i + 1 < buttons.Count && buttons[i + 1].Offset <= end + FpsWindowTolerance)
+            i + 1 < buttons.Count && buttons[i + 1].Offset <= end + tolerance)
             return null;
 
         // A new round can mimic a manual refresh. Live stage markers may arrive
