@@ -464,6 +464,20 @@ public sealed class TftEventParser
         return events;
     }
 
+    internal string? VerifiedPvpRound(string currentStageText, DateTimeOffset now)
+    {
+        if (_lastConfirmedStage is not { Stage: >= 2, Round: 1 or 2 or 3 or 5 or 6 } confirmed ||
+            _lastStageConfirmedUtc is not { } confirmedAt || now - confirmedAt < TimeSpan.FromSeconds(2))
+            return null;
+        // Match the two-frame-confirmed stage to this scan's one unambiguous
+        // stage badge. A second badge or fast rollover cannot anchor a result.
+        var matches = HudStage.Matches(currentStageText);
+        return matches.Count == 1 &&
+            matches[0].Groups[1].Value[0] - '0' == confirmed.Stage &&
+            matches[0].Groups[2].Value[0] - '0' == confirmed.Round
+            ? $"Stage {confirmed.Stage}-{confirmed.Round}" : null;
+    }
+
     private static bool IsCarouselRound(int stage, int round) =>
         (stage == 1 && round == 1) || (stage >= 2 && round == 4);
 
@@ -789,6 +803,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
     private readonly HttpClient _http = RiotLocalClient.CreateHttpClient();
     private readonly RiotMonitoringTask _monitor = new();
     private readonly ScreenHudOcrScanner _ocr = new(regionCount: 6);
+    private readonly TftRoundOutcomeTracker _roundOutcomes = new();
     private TftEventParser _parser;
     private ITftCaptureExtras? _captureExtras;
     private readonly bool _automaticHighlights;
@@ -1015,11 +1030,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
                     (standaloneLog is null || _inStandaloneMatch))
                 {
                     var hudRegions = await _ocr.ScanProcessRegionsIndexedAsync(processId, HudRegions, ct);
-                    foreach (var (regionIndex, hudText, unchanged) in hudRegions)
-                    {
-                        if (_matchEnded) break;
-                        ProcessHudObservation(regionIndex, hudText, now, unchanged);
-                    }
+                    ProcessHudScan(hudRegions, now);
                 }
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
@@ -1360,6 +1371,25 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
         EmitDetectedEvent(detected);
     }
 
+    internal void ProcessHudScan(IReadOnlyList<(int RegionIndex, string Text, bool Unchanged)> regions, DateTimeOffset now)
+    {
+        foreach (var (regionIndex, text, unchanged) in regions)
+        {
+            if (_matchEnded) break;
+            ProcessHudObservation(regionIndex, text, now, unchanged);
+        }
+
+        // A normal/ranked local player's verified standalone session is the
+        // only mode for which the PvP stage pattern is admitted here.
+        if (_matchEnded || !_inStandaloneMatch || _matchStartUtc is null ||
+            _activeStandaloneMatch is not { HasExplicitLocalSlot: true, QueueId: 1090 or 1100 }) return;
+        var stage = regions.FirstOrDefault(region => region.RegionIndex == TftEventParser.RegionStage).Text;
+        var (_, banner, cached) = regions.FirstOrDefault(region => region.RegionIndex == TftEventParser.RegionCenterBanner);
+        var round = stage is not null ? _parser.VerifiedPvpRound(stage, now) : null;
+        if (_roundOutcomes.Observe(round, hasStageSample: round is not null, banner, freshlyRead: !cached, now) is { } result)
+            EmitDetectedEvent(new DetectedGameEvent(GameId, result, round!, now, SuppressNotification: true));
+    }
+
     internal void ProcessHudObservation(int regionIndex, string hudText, DateTimeOffset now, bool unchanged = false)
     {
         if (_matchEnded) return;
@@ -1471,6 +1501,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
         }
 
         _ocr.Reset();
+        _roundOutcomes.Reset();
         ResetExtras();
         _matchEnded = false;
         LastMatchResult = null;

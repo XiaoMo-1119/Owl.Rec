@@ -79,7 +79,9 @@ public enum TimelineEventType
     MissionStart,
     MissionEnd,
     Custom,
-    Victory
+    Victory,
+    TftRoundWin,
+    TftRoundLoss
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

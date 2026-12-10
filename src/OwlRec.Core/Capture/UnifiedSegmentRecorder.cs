@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using OwlRec.Core.Games;
 using OwlRec.Core.Models;
 using OwlRec.Core.Storage;
 
@@ -416,9 +417,9 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         var actualEnd = actualStart.AddSeconds(duration);
 
         List<TimelineEvent> eventsToAttach;
-        if (explicitEvents is not null)
+        lock (_eventsGate)
         {
-            eventsToAttach = explicitEvents
+            eventsToAttach = IncludeTftRoundMarkers(explicitEvents, _sessionEvents, gameId, startUtc, endUtc, actualStart, duration)
                 .Where(e => e.TimestampUtc >= actualStart && e.TimestampUtc <= actualEnd)
                 .Select(e => e with
                 {
@@ -428,24 +429,10 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
                 .OrderBy(e => e.OffsetSeconds)
                 .ToList();
         }
-        else
-        {
-            lock (_eventsGate)
-            {
-                eventsToAttach = _sessionEvents
-                    .Where(e => e.TimestampUtc >= actualStart && e.TimestampUtc <= actualEnd)
-                    .Select(e => e with
-                    {
-                        ClipId = clipId,
-                        OffsetSeconds = Math.Max(0, (e.TimestampUtc - actualStart).TotalSeconds)
-                    })
-                    .OrderBy(e => e.OffsetSeconds)
-                    .ToList();
-            }
-        }
 
-        var thumbSeek = eventsToAttach.Count > 0
-            ? Math.Max(0.5, eventsToAttach[0].OffsetSeconds)
+        var thumbnailAnchor = eventsToAttach.FirstOrDefault(e => !TftRoundOutcomeTracker.IsMarker(e.EventType));
+        var thumbSeek = thumbnailAnchor is not null
+            ? Math.Max(0.5, thumbnailAnchor.OffsetSeconds)
             : Math.Max(0.5, probedDuration * 0.25);
 
         await exporter.GenerateThumbnailAsync(mp4Path, thumbPath, thumbSeek, ct);
@@ -532,26 +519,45 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         var duration = probedDuration > 0 ? probedDuration : Math.Max(1, (endUtc - actualStart).TotalSeconds);
 
         List<TimelineEvent> events;
-        if (explicitEvents is not null)
+        lock (_eventsGate)
         {
-            events = explicitEvents
+            var recorded = IncludeTftRoundMarkers(explicitEvents, _sessionEvents, _currentGameId, startUtc, endUtc, actualStart, duration);
+            events = recorded
+                .Where(e => explicitEvents is not null || e.TimestampUtc >= actualStart && e.TimestampUtc <= endUtc.AddSeconds(2))
                 .Select(e => e with { OffsetSeconds = Math.Clamp((e.TimestampUtc - actualStart).TotalSeconds, 0, duration) })
                 .OrderBy(e => e.OffsetSeconds)
                 .ToList();
         }
-        else
-        {
-            lock (_eventsGate)
-            {
-                events = _sessionEvents
-                    .Where(e => e.TimestampUtc >= actualStart && e.TimestampUtc <= endUtc.AddSeconds(2))
-                    .Select(e => e with { OffsetSeconds = Math.Clamp((e.TimestampUtc - actualStart).TotalSeconds, 0, duration) })
-                    .OrderBy(e => e.OffsetSeconds)
-                    .ToList();
-            }
-        }
 
         return (actualStart, duration, events);
+    }
+
+    // Explicit highlight windows keep their existing trigger events. Add passive
+    // TFT annotations only when the result is inside the requested AND encoded
+    // range; never clamp an out-of-range result onto a chapter boundary.
+    private static IEnumerable<TimelineEvent> IncludeTftRoundMarkers(IReadOnlyList<TimelineEvent>? explicitEvents,
+        List<TimelineEvent> sessionEvents, string? gameId, DateTimeOffset requestedStart, DateTimeOffset requestedEnd,
+        DateTimeOffset actualStart, double duration)
+    {
+        var first = requestedStart > actualStart ? requestedStart : actualStart;
+        var actualEnd = actualStart.AddSeconds(duration);
+        var last = requestedEnd < actualEnd ? requestedEnd : actualEnd;
+        if (explicitEvents is not null)
+        {
+            foreach (var ev in explicitEvents)
+                if (!TftRoundOutcomeTracker.IsMarker(ev.EventType))
+                    yield return ev;
+            if (gameId != "tft") yield break;
+        }
+        foreach (var ev in sessionEvents)
+        {
+            if (TftRoundOutcomeTracker.IsMarker(ev.EventType))
+            {
+                if (gameId == "tft" && ev.TimestampUtc >= first && ev.TimestampUtc < last)
+                    yield return ev;
+            }
+            else if (explicitEvents is null) yield return ev;
+        }
     }
 
     internal IDisposable PinBufferFrom(DateTimeOffset startUtc) => _ringBuffer.PinFrom(startUtc);

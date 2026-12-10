@@ -124,11 +124,25 @@ public sealed class TftBaseRecordingTests
             capture.ProcessHudObservation(TftEventParser.RegionStage, "2-1", at);
             capture.ProcessHudObservation(TftEventParser.RegionStage, "2-1", at.AddSeconds(1));
             if (verifiedQueue)
-                // The fixture ends at +5s. An actual stitched buffer may
-                // retain at most one two-second segment beyond the result.
+            {
+                var toasts = 0;
+                host.ToastRequested += _ => Interlocked.Increment(ref toasts);
+                var scan = new[] { (TftEventParser.RegionStage, "2-1", false),
+                    (TftEventParser.RegionCenterBanner, "YOU WON THE ROUND", false) };
+                capture.ProcessHudScan(scan, at.AddSeconds(3.1));
+                capture.ProcessHudScan(scan, at.AddSeconds(3.5));
+                await gate.WaitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                gate.Release();
+                Assert.Empty(created); // Evidence did not open its own highlight.
+                Assert.Equal(0, toasts);
+
+                // A marker outside the recorded window must not clamp to the
+                // end of the stitched chapter merely because it is in memory.
+                recorder.RecordTimelineEvent(TimelineEventType.TftRoundLoss, "Stage 2-2", at.AddSeconds(9), 129);
                 Assert.True(capture.ProcessStandaloneStatsSnapshot("""
                     {"gameId":12345,"queueId":1100,"statsBlock":{"players":[{"PUUID":"fixture-self","health":0,"ffaStanding":6}]}}
-                    """, at.AddSeconds(3)));
+                    """, at.AddSeconds(4)));
+            }
             else capture.ProcessStandaloneLogLine(
                 "TFT: [Standalone] TFTLobbySubsystem_12: Entering LobbyState[ETFTLobbyState::EndOfGameSummary]", at.AddSeconds(2));
             await gate.WaitAsync().WaitAsync(TimeSpan.FromSeconds(20));
@@ -140,6 +154,15 @@ public sealed class TftBaseRecordingTests
             var stored = Assert.IsType<ClipRecord>(await host.Repository.GetClipByIdAsync(clip.Id));
             Assert.Contains(stored.Events, ev => ev.EventType == TimelineEventType.Objective && ev.Label.Contains("2-1"));
             Assert.Contains(stored.Events, ev => ev.EventType == TimelineEventType.MissionEnd);
+            if (verifiedQueue)
+            {
+                var outcome = Assert.Single(stored.Events, ev => TftRoundOutcomeTracker.IsMarker(ev.EventType));
+                Assert.Equal(TimelineEventType.TftRoundWin, outcome.EventType);
+                Assert.Equal("Stage 2-1", outcome.Label);
+                Assert.Equal(123.5, outcome.GameTimeSeconds!.Value, precision: 2);
+                Assert.InRange(outcome.OffsetSeconds, 0, stored.DurationSeconds);
+            }
+            else Assert.DoesNotContain(stored.Events, ev => TftRoundOutcomeTracker.IsMarker(ev.EventType));
             Assert.Null(stored.Metadata?.TftFinalBoard);
             Assert.Null(stored.Metadata?.TftShopActionHints);
             Assert.Equal(verifiedQueue ? "ranked" : null, stored.Metadata?.TftQueueMode);
