@@ -255,8 +255,10 @@ try {
   await until(() => js('document.body.innerText.includes("compatible with this version of Owl.Rec")'), 'compatible after idle');
   assert.equal(await js('document.body.innerText.includes("Independent updates are not enabled.")'), true);
   await resize(390);
+  const installedVersion = 'document.querySelector("[data-testid=tft-update-installed-version]")?.textContent';
   await load('tft-settings-fixture.html?language=zh-TW&plugin=ready&signedChannel&check=available',
     'document.querySelector("[data-testid=tft-update-host]")?.textContent.includes("2.10.17")');
+  assert.equal(await js(installedVersion), '主程式相容版 2.10.17');
   assert.equal(await js('document.body.innerText.includes("主程式相容版")'), true);
   const requests = 'JSON.parse(document.documentElement?.dataset.requests ?? "[]")';
   assert.equal(await js(requests + '.filter(m=>m.endsWith("check-update")||m.endsWith("apply-update")).length'), 0);
@@ -266,11 +268,13 @@ try {
   await js(updateControl + '.click()');
   await until(() => js(updateControl + '.textContent.includes("立即重啟") && document.body.innerText.includes("從系統匣完全結束 Owl.Rec")'),
     'independent update waits for real Owl.Rec restart');
+  assert.equal(await js(installedVersion), '主程式相容版 2.10.17', 'pending Helper must not replace the active version');
   assert.equal(await js('document.body.innerText.includes("主程式相容版")'), true, 'staging is not activation');
   assert.deepEqual(await js(requests + '.filter(m=>m.endsWith("check-update")||m.endsWith("apply-update"))'),
     ['tft-augments:check-update','tft-augments:apply-update']);
   await load('tft-settings-fixture.html?language=en&plugin=ready&signedChannel&activeHelper=1.0.0-beta&update=hostUpdateRequired',
     'document.body.innerText.includes("matches only Owl.Rec 2.10.19")');
+  assert.equal(await js(installedVersion), 'Helper 1.0.0-beta');
   assert.equal(await js('document.body.innerText.includes("Helper 1.0.0-beta") && document.querySelector("[data-testid=tft-update-host]").textContent.includes("2.10.17")'), true);
   assert.equal(await js(updateControl + '.textContent.includes("Check for updates")'), true);
   await load('tft-settings-fixture.html?language=en&plugin=missing&signedChannel',

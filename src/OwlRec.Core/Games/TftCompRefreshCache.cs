@@ -24,7 +24,8 @@ internal sealed class TftCompRefreshCache(HttpClient http, Func<DateTimeOffset>?
 
     private sealed record Snapshot(string Provider, int Set, TftCompCatalogEntry[] Entries,
         DateTimeOffset? CheckedAtUtc = null, DateTimeOffset? VerifiedAtUtc = null, DateTimeOffset? RetryAtUtc = null,
-        string? ETag = null, DateTimeOffset? LastModifiedUtc = null, bool Failed = false, int FailureCount = 0);
+        string? ETag = null, DateTimeOffset? LastModifiedUtc = null, bool Failed = false, int FailureCount = 0,
+        DateTimeOffset? PublishedAtUtc = null);
 
     private DateTimeOffset Now => clock?.Invoke() ?? DateTimeOffset.UtcNow;
 
@@ -95,26 +96,34 @@ internal sealed class TftCompRefreshCache(HttpClient http, Func<DateTimeOffset>?
                 else if (response.StatusCode == HttpStatusCode.OK && response.Content.Headers.ContentRange is null)
                 {
                     var json = await ReadBoundedAsync(response.Content, timeout.Token);
-                    if (!DeclaresPartialResult(json))
+                    using var document = JsonDocument.Parse(json);
+                    var payload = document.RootElement;
+                    if (!DeclaresPartialResult(payload))
                     {
                         var freshEntries = TftCompSources.Valid(parse(json), provider)
                             .DistinctBy(e => e.Id, StringComparer.OrdinalIgnoreCase).ToArray();
-                        // A valid-looking truncated response or a schema regression must not erase a healthy catalog.
-                        // An unexpectedly large decrease is treated conservatively as suspect until the feed recovers.
+                        DateTimeOffset? publishedAt = null;
+                        // Choko publishes a versioned, self-contained bundle. Check that bundle instead of
+                        // comparing its size to the old meta. Academy does not have the same contract.
                         if (freshEntries.Length > 0 &&
-                            (previous is null || freshEntries.Length * 4 >= previous.Entries.Length * 3))
+                            (provider == TftCompSources.Choko
+                                ? IsCompleteChokoBundle(payload, freshEntries, out publishedAt) &&
+                                  (previous?.PublishedAtUtc is not { } priorPublication ||
+                                   publishedAt > priorPublication ||
+                                   (publishedAt == priorPublication && freshEntries.Length >= previous.Entries.Length))
+                                : previous is null || freshEntries.Length * 4 >= previous.Entries.Length * 3))
                         {
                             checkedAt = Now;
                             var fresh = new Snapshot(provider, TftCompSources.Set, freshEntries,
                                 checkedAt, checkedAt, checkedAt + ManualInterval, response.Headers.ETag?.ToString(),
-                                response.Content.Headers.LastModified);
+                                response.Content.Headers.LastModified, PublishedAtUtc: publishedAt);
                             return await SaveResultAsync(fresh, live: true);
                         }
                     }
                 }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested && ex is
-                HttpRequestException or OperationCanceledException or IOException or JsonException or
+                HttpRequestException or OperationCanceledException or IOException or InvalidDataException or JsonException or
                 InvalidOperationException or FormatException or ArgumentException)
             {
                 // Departure from the expected feed shape is an offline result, not a valid refresh.
@@ -207,17 +216,81 @@ internal sealed class TftCompRefreshCache(HttpClient http, Func<DateTimeOffset>?
             if (buffer.Length + n > MaxBodyBytes) throw new InvalidDataException("Catalog too large.");
             buffer.Write(chunk, 0, n);
         }
+        if (content.Headers.ContentEncoding.Count == 0 && content.Headers.ContentLength is long declared &&
+            buffer.Length != declared)
+            throw new InvalidDataException("Incomplete catalog body.");
         return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
     }
 
-    private static bool DeclaresPartialResult(string json)
+    private static bool IsCompleteChokoBundle(JsonElement root, TftCompCatalogEntry[] entries, out DateTimeOffset? publishedAt)
     {
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-        return root.ValueKind != JsonValueKind.Object ||
+        publishedAt = null;
+        if (String(root, "schema") != "choko-lab/site@1" ||
+            !Property(root, "patch", JsonValueKind.Object, out var patch) ||
+            !Property(patch, "set", JsonValueKind.Number, out var set) || !set.TryGetInt32(out var setNumber) ||
+            setNumber != TftCompSources.Set ||
+            !Property(root, "times", JsonValueKind.Object, out var times) ||
+            !Property(times, "publishedAt", JsonValueKind.String, out var stamp) ||
+            !stamp.TryGetDateTimeOffset(out var publication) ||
+            !Property(root, "gamedata", JsonValueKind.Object, out var gameData) ||
+            !Property(gameData, "champions", JsonValueKind.Array, out var champions) ||
+            !Property(gameData, "traits", JsonValueKind.Array, out var traits) ||
+            !Property(root, "comps", JsonValueKind.Array, out var comps) ||
+            comps.GetArrayLength() != entries.Length)
+            return false;
+
+        var traitKeys = traits.EnumerateArray().Select(t => String(t, "key")).OfType<string>()
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var championKeys = champions.EnumerateArray().Where(c =>
+                Property(c, "traits", JsonValueKind.Array, out var unitTraits) && unitTraits.GetArrayLength() > 0 &&
+                unitTraits.EnumerateArray().All(t => t.ValueKind == JsonValueKind.String && traitKeys.Contains(t.GetString()!)))
+            .Select(c => String(c, "key")).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var remaining = entries.Select(e => e.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var comp in comps.EnumerateArray())
+        {
+            if (String(comp, "id") is not { } id || !remaining.Remove(id) ||
+                !Property(comp, "boards", JsonValueKind.Object, out var boards))
+                return false;
+            var hasBoard = false;
+            foreach (var board in boards.EnumerateObject())
+            {
+                if (!Property(board.Value, "units", JsonValueKind.Array, out var units))
+                    return false;
+                var hasChampion = false;
+                foreach (var unit in units.EnumerateArray())
+                {
+                    if (String(unit, "key") is { } key && championKeys.Contains(key))
+                        hasChampion = true;
+                    // Choko includes non-champion plant tiles without a key in these boards.
+                    else if (unit.ValueKind != JsonValueKind.Object || unit.TryGetProperty("key", out _) ||
+                             String(unit, "plant") is null)
+                        return false;
+                }
+                if (!hasChampion) return false;
+                hasBoard = true;
+            }
+            if (!hasBoard) return false;
+        }
+        if (remaining.Count != 0) return false;
+        publishedAt = publication.ToUniversalTime();
+        return true;
+
+        static string? String(JsonElement element, string name) =>
+            Property(element, name, JsonValueKind.String, out var value) &&
+            value.GetString()?.Trim() is { Length: > 0 } text ? text : null;
+
+        static bool Property(JsonElement element, string name, JsonValueKind kind, out JsonElement value)
+        {
+            value = default;
+            return element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out value) &&
+                value.ValueKind == kind;
+        }
+    }
+
+    private static bool DeclaresPartialResult(JsonElement root) =>
+        root.ValueKind != JsonValueKind.Object ||
             (root.TryGetProperty("partial", out var partial) && partial.ValueKind == JsonValueKind.True) ||
             (root.TryGetProperty("hasMore", out var more) && more.ValueKind == JsonValueKind.True) ||
             (root.TryGetProperty("nextCursor", out var cursor) && cursor.ValueKind == JsonValueKind.String &&
                 !string.IsNullOrWhiteSpace(cursor.GetString()));
-    }
 }

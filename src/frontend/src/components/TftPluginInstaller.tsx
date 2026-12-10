@@ -97,8 +97,8 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
             <h3 className="font-semibold text-[#E8E8E8]">{t('settings.tftUpdate.title')}</h3>
             {verifiedReady && status?.installedVersion && (
-              <span className="font-mono-stats text-[11px] text-[#9B9C9E]">
-                {status.installedSource === 'hostPinned' ? t('settings.tftUpdate.hostPinned')
+              <span className="font-mono-stats text-[11px] text-[#9B9C9E]" data-testid="tft-update-installed-version">
+                {status.installedSource === 'hostPinned' ? t('settings.tftUpdate.hostPinned', { version: status.installedVersion })
                   : t('settings.tftUpdate.version', { version: status.installedVersion })}
               </span>
             )}

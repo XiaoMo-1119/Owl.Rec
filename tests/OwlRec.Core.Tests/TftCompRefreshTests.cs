@@ -68,19 +68,86 @@ public sealed class TftCompRefreshTests : IDisposable
         using var http = new HttpClient(new ScriptedHandler((_, n, _) => Task.FromResult(Body(n == 1
             ? """{"ids":["one","two","three","four"]}""" : badPayload))));
         var cache = new TftCompRefreshCache(http, () => _now);
-        var live = await Load(cache, TftCompSources.Choko);
+        var live = await Load(cache, TftCompSources.Academy);
         _now += TimeSpan.FromMinutes(2);
-        var failed = await Load(cache, TftCompSources.Choko);
+        var failed = await Load(cache, TftCompSources.Academy);
 
         Assert.Equal("stale", failed.Status);
         Assert.Equal(live.Entries.Select(e => e.Id), failed.Entries.Select(e => e.Id));
         Assert.Equal(_now, failed.CheckedAtUtc);
         Assert.Equal(live.VerifiedAtUtc, failed.VerifiedAtUtc);
 
-        var restarted = await Load(new TftCompRefreshCache(http, () => _now), TftCompSources.Choko);
+        var restarted = await Load(new TftCompRefreshCache(http, () => _now), TftCompSources.Academy);
         Assert.Equal("stale", restarted.Status);
         Assert.Equal(live.VerifiedAtUtc, restarted.VerifiedAtUtc);
         Assert.Equal(4, restarted.Entries.Length);
+    }
+
+    [Fact]
+    public async Task CompleteChokoPublicationMayReplaceLargerLegacySnapshot()
+    {
+        var v3 = Path.Combine(_root.FullName, "comps-s19-chokomkp-v3.json");
+        var old = ParseChoko(ChokoBundle(177));
+        // Existing v1.0.10 snapshots have no provider publication timestamp.
+        await File.WriteAllTextAsync(v3, JsonSerializer.Serialize(new
+        {
+            provider = TftCompSources.Choko, set = 19, entries = old,
+            verifiedAtUtc = _now.AddMinutes(-20), failed = true
+        }, OwlJsonOptions.Default));
+        using var http = new HttpClient(new ScriptedHandler((_, _, _) => Task.FromResult(Body(ChokoBundle(130)))));
+        var refreshed = await Load(new TftCompRefreshCache(http, () => _now), TftCompSources.Choko);
+        Assert.Equal("live", refreshed.Status);
+        Assert.Equal(130, refreshed.Entries.Length);
+        Assert.Equal(_now, refreshed.VerifiedAtUtc);
+
+        var restarted = await Load(new TftCompRefreshCache(http, () => _now), TftCompSources.Choko);
+        Assert.Equal("cached", restarted.Status);
+        Assert.Equal(130, restarted.Entries.Length);
+    }
+
+    [Theory]
+    [InlineData("partial")]
+    [InlineData("cursor")]
+    [InlineData("schema")]
+    [InlineData("wrong-set")]
+    [InlineData("broken-board")]
+    [InlineData("duplicate")]
+    [InlineData("same-publication")]
+    [InlineData("older-publication")]
+    [InlineData("short-body")]
+    [InlineData("bad-json")]
+    [InlineData("empty")]
+    public async Task ChokoRejectsIncompleteInvalidOrOlderPublications(string variant)
+    {
+        using var http = new HttpClient(new ScriptedHandler((_, n, _) =>
+        {
+            if (n == 1) return Task.FromResult(Body(ChokoBundle(4)));
+            var complete = ChokoBundle(2, publishedAt: "2026-12-09T05:00:00+00:00");
+            var response = Body(variant switch
+            {
+                "partial" => complete.Insert(1, "\"partial\":true,"),
+                "cursor" => complete.Insert(1, "\"nextCursor\":\"more\","),
+                "schema" => complete.Replace("site@1", "site@2"),
+                "wrong-set" => complete.Replace("\"set\":19", "\"set\":18"),
+                "broken-board" => complete.Replace("\"plant\":\"idol\"", "\"key\":\"unknown\""),
+                "duplicate" => complete.Replace("s19_fixture_1", "s19_fixture_0"),
+                "same-publication" => ChokoBundle(2),
+                "older-publication" => ChokoBundle(2, publishedAt: "2026-12-09T03:00:00+00:00"),
+                "bad-json" => complete[..^1],
+                "empty" => ChokoBundle(0),
+                _ => complete
+            });
+            if (variant == "short-body") response.Content.Headers.ContentLength += 10;
+            return Task.FromResult(response);
+        }));
+        var live = await Load(new TftCompRefreshCache(http, () => _now), TftCompSources.Choko);
+        Assert.Equal("live", live.Status);
+        _now += TimeSpan.FromMinutes(2);
+        // The publication timestamp must survive a restart.
+        var fallback = await Load(new TftCompRefreshCache(http, () => _now), TftCompSources.Choko);
+        Assert.Equal("stale", fallback.Status);
+        Assert.Equal(live.Entries.Select(e => e.Id), fallback.Entries.Select(e => e.Id));
+        Assert.Equal(live.VerifiedAtUtc, fallback.VerifiedAtUtc);
     }
 
     [Fact]
@@ -95,7 +162,8 @@ public sealed class TftCompRefreshTests : IDisposable
                 res.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(10));
                 return Task.FromResult(res);
             }
-            return Task.FromResult(Body("""{"ids":["valid"]}"""));
+            return Task.FromResult(Body(r.RequestUri!.Host == "tftacademy.com"
+                ? """{"ids":["valid"]}""" : ChokoBundle(1)));
         }));
         var cache = new TftCompRefreshCache(http, () => _now);
         var denied = await Load(cache, TftCompSources.Academy);
@@ -117,16 +185,16 @@ public sealed class TftCompRefreshTests : IDisposable
         using var http = new HttpClient(new ScriptedHandler((r, n, _) => Task.FromResult(Body(
             r.RequestUri!.Host == "tftacademy.com"
                 ? n == 1 ? """{"ids":["academy-old"]}""" : """{"ids":["academy-new"]}"""
-                : """{"ids":["choko"]}"""))));
+                : ChokoBundle(1)))));
         var cache = new TftCompRefreshCache(http, () => _now);
         Assert.Equal("academy-old", Assert.Single((await Load(cache, TftCompSources.Academy)).Entries).Id);
-        Assert.Equal("choko", Assert.Single((await Load(cache, TftCompSources.Choko)).Entries).Id);
+        Assert.Equal("s19_fixture_0", Assert.Single((await Load(cache, TftCompSources.Choko)).Entries).Id);
         _now += TimeSpan.FromMinutes(1);
         var updated = await Load(cache, TftCompSources.Academy);
         Assert.Equal("live", updated.Status);
         Assert.Equal("academy-new", Assert.Single(updated.Entries).Id);
         var restart = new TftCompRefreshCache(http, () => _now);
-        Assert.Equal("choko", Assert.Single((await Load(restart, TftCompSources.Choko, manual: false)).Entries).Id);
+        Assert.Equal("s19_fixture_0", Assert.Single((await Load(restart, TftCompSources.Choko, manual: false)).Entries).Id);
         Assert.Equal("academy-new", Assert.Single((await Load(restart, TftCompSources.Academy, manual: false)).Entries).Id);
     }
 
@@ -174,7 +242,23 @@ public sealed class TftCompRefreshTests : IDisposable
     }
 
     private Task<TftCompCatalogResult> Load(TftCompRefreshCache cache, string provider, bool manual = true) =>
-        cache.LoadAsync(_root.FullName, provider, json => Parse(provider, json), manual, default);
+        cache.LoadAsync(_root.FullName, provider,
+            json => provider == TftCompSources.Choko ? ParseChoko(json) : Parse(provider, json), manual, default);
+
+    private static TftCompCatalogEntry[] ParseChoko(string json) =>
+        TftAugmentCatalog.ParseChokoMkpSiteDataJson(json)?.Comps.ToArray() ?? [];
+
+    private static string ChokoBundle(int count, string publishedAt = "2026-12-09T04:00:00+00:00")
+    {
+        var comps = string.Join(",", Enumerable.Range(0, count).Select(i => $$$$"""
+            {"id":"s19_fixture_{{{{i}}}}","name":"Fixture {{{{i}}}}","boards":{"lv8":{"units":[{"key":"Jax"},{"plant":"idol"}]}}}
+            """));
+        return $$"""
+            {"schema":"choko-lab/site@1","patch":{"set":19},"times":{"publishedAt":"{{publishedAt}}"},
+             "gamedata":{"champions":[{"key":"Jax","traits":["Bodyguard"]}],"traits":[{"key":"Bodyguard"}]},
+             "comps":[{{comps}}]}
+            """;
+    }
 
     private static HttpResponseMessage Body(string json) => new(HttpStatusCode.OK)
     {
