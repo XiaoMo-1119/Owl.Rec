@@ -295,7 +295,33 @@ try {
     assert.equal(await js(`${requests}.filter(m=>m==='tft-content:update-status').length`),1);
     assert.equal(await js(`${requests}.some(m=>m.endsWith('check-update')||m.endsWith('apply-update'))`),false);
   }
+  const whatsNew = "document.querySelector('[data-testid=tft-whats-new]')";
+  const whatsNewPanel = "document.querySelector('[data-testid=tft-whats-new-panel]')";
   const screenshotDir = process.env.OWLREC_TFT_SETTINGS_PROOF;
+  for (const width of [1115, 420]) {
+    await resize(width);
+    await load('tft-settings-fixture.html?language=en&plugin=ready&signedChannel&update=available&activeHelper=1.0.0-beta&notes=Fix%20Duplicate%20recognition&installedNotes=Improve%20Smeech%20portraits',
+      `!!(${whatsNew}) && (${whatsNew}).closest('div').innerText.includes('1.0.0-beta')`);
+    assert.equal(await js(`(${whatsNewPanel}).hidden && (${whatsNew}).getAttribute('aria-expanded')==='false'`),true);
+    await js(`(${whatsNew}).focus();true`);
+    await sendKey(' ', 'Space', 32);
+    await until(() => js(`!(${whatsNewPanel}).hidden`),'keyboard opens release notes');
+    assert.match(await js(`(${whatsNewPanel}).querySelector('[data-release=candidate]').innerText`),/Update 1\.0\.0-beta\.1[\s\S]*Fix Duplicate recognition/);
+    assert.match(await js(`(${whatsNewPanel}).querySelector('[data-release=installed]').innerText`),/Installed version 1\.0\.0-beta[\s\S]*Improve Smeech portraits/);
+    assert.equal(await js(`(${whatsNewPanel}).scrollWidth <= (${whatsNewPanel}).clientWidth+1 && document.activeElement===(${whatsNew})`),true);
+    assert.equal(await js(`${requests}.some(m=>m.endsWith('check-update')||m.endsWith('apply-update'))`),false);
+    if (screenshotDir) {
+      await mkdir(screenshotDir,{recursive:true});
+      const shot = await cdp('Page.captureScreenshot',{format:'png'});
+      await writeFile(join(screenshotDir,`tft-whats-new-${width}.png`),Buffer.from(shot.data,'base64'));
+    }
+    await js(`(${whatsNew}).click();true`);
+    assert.equal(await js(`(${whatsNewPanel}).hidden && (${whatsNew}).getAttribute('aria-expanded')==='false'`),true);
+  }
+  await load('tft-settings-fixture.html?language=en&plugin=ready&update=hostCompatible',`!!(${whatsNew})`);
+  await js(`(${whatsNew}).click();true`);
+  assert.equal(await js(`(${whatsNewPanel}).innerText.trim()`),'No TFT Helper release notes are available yet.');
+  console.log("PASS: What's new reopens exact versioned notes across widths, with keyboard access and no update requests.");
   if (screenshotDir) {
     await mkdir(screenshotDir,{recursive:true});
     for (const [width, sidebar] of [[1115,'&sidebar'],[480,'']]) {
@@ -392,7 +418,8 @@ try {
   await emit('nav','settings-tft');
   await until(() => js(`(${updateControl})?.textContent.trim()==='Update TFT Helper'`),
     'silent global notice does not hide the still-available Settings action');
-  assert.equal(await js("document.querySelector('[data-testid=tft-update-notes]').textContent"),'Improved Smeech planner');
+  await js(`(${whatsNew}).click();true`);
+  assert.equal(await js(`(${whatsNewPanel}).querySelector('[data-testid=tft-update-notes]').textContent`),'Improved Smeech planner');
   await watchText();
   await js(`(${updateControl}).click();true`);
   assert.equal(await js(`(${updateControl}).disabled && (${updateControl}).getAttribute('aria-busy')==='true' &&

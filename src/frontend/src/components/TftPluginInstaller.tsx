@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Download, Loader2, RefreshCw } from 'lucide-react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { ChevronDown, Download, Loader2, RefreshCw } from 'lucide-react';
 import { TftGameMark } from './GameIcon';
 import { PluginSettingsControl } from './PluginSettingsControl';
 import { api, bridge } from '../api/bridge';
@@ -69,7 +69,12 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
   const busy = isTftReviewToolUpdateBusy(state);
   const displayed = useReadableUpdateStatus(status, busy);
   const shownState = displayed?.state;
-  const notes = displayed?.releaseNotes ?? (verifiedReady ? displayed?.installedReleaseNotes : undefined);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const notesId = useId();
+  const candidate = verifiedReady && displayed?.releaseNotes && displayed.availableVersion
+    ? { version: displayed.availableVersion, text: displayed.releaseNotes } : null;
+  const installed = verifiedReady && displayed?.installedReleaseNotes && displayed.installedVersion
+    ? { version: displayed.installedVersion, text: displayed.installedReleaseNotes } : null;
   const available = state === 'available';
   const staged = state === 'restartRequired' || state === 'restartTftRequired';
   const waiting = state === 'notInstalled';
@@ -94,12 +99,29 @@ function TftReviewToolUpdateRow({ status, verifiedReady, blocked, showReferenceS
             {status?.hostVersion && <span className="font-mono-stats text-[11px] text-[#B6C1D2]" data-testid="tft-update-host">
               Owl.Rec {status.hostVersion}
             </span>}
+            <button type="button" data-testid="tft-whats-new" aria-expanded={notesOpen} aria-controls={notesId}
+              onClick={() => setNotesOpen(open => !open)}
+              className="btn-press inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md border border-white/15 px-2 text-xs font-medium text-[#DFE9FE] hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[#82DBF7]">
+              {t('settings.tftUpdate.whatsNew')}
+              <ChevronDown aria-hidden="true" className={`size-3 ${notesOpen ? 'rotate-180' : ''}`} />
+            </button>
           </div>
           <p className={`text-[11px] leading-relaxed ${shownState === 'error' || shownState === 'updateRejected' || shownState === 'repairRequired' || shownState === 'hostUpdateRequired' || shownState === 'standardLaunchRequired' || shownState === 'restartTftRequired'
             ? 'text-[#FFD47D]' : shownState === 'available' ? 'text-[#82DBF7]' : 'text-[#CDCECF]'}`} role="status" aria-atomic="true">
             {t(`settings.tftUpdate.status.${statusKey}`, { version: displayed?.availableVersion ?? '', host: displayed?.compatibleHostVersion ?? '' })}
           </p>
-          {notes && <p dir="auto" data-testid="tft-update-notes" className="break-words text-xs leading-relaxed text-[#DFE9FE]">{notes}</p>}
+          <div id={notesId} data-testid="tft-whats-new-panel" hidden={!notesOpen}
+            className="my-2 space-y-2 border-y border-white/10 py-2 text-xs leading-relaxed text-[#DFE9FE]">
+            {candidate && <div data-release="candidate">
+              <p className="font-semibold">{t('settings.tftUpdate.notesCandidate', { version: candidate.version })}</p>
+              <p dir="auto" data-testid="tft-update-notes" className="[overflow-wrap:anywhere]">{candidate.text}</p>
+            </div>}
+            {installed && installed.version !== candidate?.version && <div data-release="installed">
+              <p className="font-semibold">{t('settings.tftUpdate.notesInstalled', { version: installed.version })}</p>
+              <p dir="auto" data-testid="tft-update-notes" className="[overflow-wrap:anywhere]">{installed.text}</p>
+            </div>}
+            {!candidate && !installed && <p>{t('settings.tftUpdate.notesEmpty')}</p>}
+          </div>
           <p className="text-[11px] leading-relaxed text-[#9B9C9E]">{t(status?.independentUpdatesSupported === false
             ? 'settings.tftUpdate.hostOnlyNote' : 'settings.tftUpdate.note')}</p>
         </div>
