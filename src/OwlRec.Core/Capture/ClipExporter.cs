@@ -245,30 +245,29 @@ public sealed class ClipExporter
         ExportSelectionAsync(inputPath, outputPath, [new VideoRange(startSeconds, endSeconds)],
             targetSizeMb, encoder, progress, ct);
 
-    public async Task ExportSelectionAsync(string inputPath, string outputPath, IReadOnlyList<VideoRange> ranges,
-        double? targetSizeMb, string encoder, IProgress<double>? progress = null, CancellationToken ct = default)
+    public Task ExportSelectionAsync(string inputPath, string outputPath, IReadOnlyList<VideoRange> ranges,
+        double? targetSizeMb, string encoder, IProgress<double>? progress = null, CancellationToken ct = default) =>
+        DiscordExport.EncodeAsync(outputPath, targetSizeMb,
+            (path, budget) => ExportSelectionCoreAsync(inputPath, path, ranges, budget, encoder, progress, ct), ct);
+
+    private async Task ExportSelectionCoreAsync(string inputPath, string outputPath, IReadOnlyList<VideoRange> ranges,
+        long? budgetBytes, string encoder, IProgress<double>? progress, CancellationToken ct)
     {
         ClipSelection.Validate(ranges);
         var duration = ranges.Sum(r => r.Duration);
         var dir = Path.GetDirectoryName(outputPath);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
-        var audioKbps = 192;
-        var videoKbps = 16000;
-        var scale = "";
-        if (targetSizeMb is double limit)
-        {
-            var safeMb = limit <= 10.5 ? 9.2 : limit - 1.2;
-            audioKbps = duration <= 60 ? 128 : duration <= 180 ? 96 : 64;
-            videoKbps = (int)Math.Min(24000, Math.Floor(safeMb * 8388.608 / duration - audioKbps));
-            if (videoKbps < 100) throw new InvalidOperationException("片段過長，請縮短片段或提高容量上限。");
-            if (videoKbps < 1800) scale = ",scale=-2:'min(720,ih)'";
-        }
+        var share = budgetBytes.HasValue ? DiscordExport.Plan(budgetBytes.Value, duration) : null;
+        var audioKbps = share?.AudioKbps ?? 192;
+        var videoKbps = share?.VideoKbps ?? 16000;
+        var maxKbps = share?.VideoKbps ?? (int)(videoKbps * 1.15);
+        var scale = share is null ? "" : $",scale=-2:'max(2,trunc(min({share.MaxHeight},ih)/2)*2)'";
 
         // Decode only the selected windows. Rebase each stream before concatenating so no
         // duplicate frames or keyframe pre-roll from the source enter the shared file.
         var sourceAudioCount = await CountAudioStreamsAsync(inputPath, ct);
-        var mixAudio = targetSizeMb.HasValue && sourceAudioCount > 1;
+        var mixAudio = share is not null && sourceAudioCount > 1;
         var audioCount = mixAudio ? 1 : sourceAudioCount;
         var inputs = new StringBuilder();
         var filters = new StringBuilder();
@@ -302,15 +301,14 @@ public sealed class ClipExporter
             maps.Append($"-map \"[audio{a}]\" ");
         }
         filters.Append($";[v]null{scale}[out]");
-        var enc = string.IsNullOrWhiteSpace(encoder) ? "libx264" : encoder;
+        var enc = share is not null ? DiscordExport.Encoder : string.IsNullOrWhiteSpace(encoder) ? "libx264" : encoder;
+        var shareOptions = share is null ? "" : $"-threads 3 -fpsmax {share.MaxFps} -ac 2";
         var preset = enc is "libx264" or "libx265" ? "-preset veryfast" : "";
         var tag = EncoderProber.IsHevcEncoder(enc) ? "-tag:v hvc1" : "";
         var args = $"-y -hide_banner -loglevel error {inputs}-filter_complex \"{filters}\" {maps}" +
-            $"-c:v {enc} {preset} {tag} -b:v {videoKbps}k -maxrate {(int)(videoKbps * 1.15)}k -bufsize {videoKbps * 2}k " +
+            $"-c:v {enc} {preset} {tag} {shareOptions} -b:v {videoKbps}k -maxrate {maxKbps}k -bufsize {videoKbps * 2}k " +
             $"-pix_fmt yuv420p -c:a aac -b:a {audioKbps}k -movflags +faststart -progress pipe:1 \"{outputPath}\"";
         await RunFfmpegAsync(args, duration, progress, ct);
-        if (targetSizeMb.HasValue && new FileInfo(outputPath).Length > targetSizeMb.Value * 1024 * 1024)
-            throw new InvalidOperationException("超過容量上限，請縮短片段後重試。");
     }
 
     internal async Task<int> CountAudioStreamsAsync(string path, CancellationToken ct)
@@ -504,7 +502,7 @@ public sealed class ClipExporter
         }
     }
 
-    public async Task ExportMontageAsync(
+    public Task ExportMontageAsync(
         IReadOnlyList<EditorSegment> segments,
         string outputPath,
         int targetWidth,
@@ -514,7 +512,20 @@ public sealed class ClipExporter
         string encoder,
         IProgress<double>? progress = null,
         CancellationToken ct = default,
-        int? sessionAudioTracks = null)
+        int? sessionAudioTracks = null) =>
+        ExportMontageWithFormatAsync(segments, outputPath, targetWidth, targetHeight, fps, targetSizeMb,
+            encoder, progress, ct, sessionAudioTracks, null);
+
+    internal Task ExportMontageWithFormatAsync(IReadOnlyList<EditorSegment> segments, string outputPath,
+        int targetWidth, int targetHeight, int fps, double? targetSizeMb, string encoder, IProgress<double>? progress,
+        CancellationToken ct, int? sessionAudioTracks, Action<int, int>? renderedFormat) =>
+        DiscordExport.EncodeAsync(outputPath, targetSizeMb is > 0 ? targetSizeMb : null,
+            (path, budget) => ExportMontageCoreAsync(segments, path, targetWidth, targetHeight, fps,
+                budget, encoder, progress, ct, sessionAudioTracks, renderedFormat), ct);
+
+    private async Task ExportMontageCoreAsync(IReadOnlyList<EditorSegment> segments, string outputPath,
+        int targetWidth, int targetHeight, int fps, long? budgetBytes, string encoder, IProgress<double>? progress,
+        CancellationToken ct, int? sessionAudioTracks, Action<int, int>? renderedFormat)
     {
         if (segments.Count == 0)
         {
@@ -536,38 +547,27 @@ public sealed class ClipExporter
 
         var minimumDuration = sessionAudioTracks.HasValue ? 0 : 0.1;
         var totalDuration = validSegments.Sum(s => Math.Max(minimumDuration, s.TrimEndSeconds - s.TrimStartSeconds));
-        var audioKbps = targetSizeMb.HasValue && totalDuration > 90 ? 96 : 160;
-        var videoKbps = 12000;
-        if (targetSizeMb.HasValue && targetSizeMb.Value > 0)
+        var share = budgetBytes.HasValue ? DiscordExport.Plan(budgetBytes.Value, totalDuration) : null;
+        var audioKbps = share?.AudioKbps ?? 160;
+        var videoKbps = share?.VideoKbps ?? 12000;
+        var maxKbps = share?.VideoKbps ?? (int)(videoKbps * 1.15);
+        if (share is not null)
         {
-            var safeMb = targetSizeMb.Value <= 10.5 ? 8.8 : Math.Max(8.8, targetSizeMb.Value - 1.5);
-            var targetBits = safeMb * 1024.0 * 1024.0 * 8.0;
-            var totalKbps = targetBits / Math.Max(1.0, totalDuration) / 1000.0;
-            if (totalKbps < audioKbps + 220)
+            if (h > share.MaxHeight)
             {
-                audioKbps = 64;
+                w = Math.Max(2, (int)(w * (double)share.MaxHeight / h / 2) * 2);
+                h = share.MaxHeight;
             }
-            if (totalKbps < audioKbps + 160)
-            {
-                throw new InvalidOperationException(
-                    $"合輯總時長 ({totalDuration:F0}s) 過長，無法壓縮至 {targetSizeMb.Value}MB 以內，請減少片段或改用標準畫質匯出。");
-            }
-
-            videoKbps = Math.Max(160, (int)Math.Floor(totalKbps - audioKbps));
-            if (videoKbps < 1800 && w > 1280)
-            {
-                w = 1280;
-                h = 720;
-            }
+            normalizedFps = Math.Min(normalizedFps, share.MaxFps);
         }
-
-        var enc = string.IsNullOrWhiteSpace(encoder) ? "libx264" : encoder;
+        var enc = share is not null ? DiscordExport.Encoder : string.IsNullOrWhiteSpace(encoder) ? "libx264" : encoder;
         var encPreset = enc switch
         {
             "libx264" or "libx265" => "-preset veryfast",
             "h264_nvenc" or "hevc_nvenc" => "-preset p4",
             _ => string.Empty
         };
+        if (share is not null) encPreset += " -threads 3";
         var outIsHevc = EncoderProber.IsHevcEncoder(enc);
 
         var outDir = Path.GetDirectoryName(outputPath);
@@ -613,7 +613,7 @@ public sealed class ClipExporter
                     var audioMaps = string.Join(' ', Enumerable.Range(0, audioTracks).Select(track =>
                         track < inputTracks ? $"-map 0:a:{track}" : "-map 1:a:0"));
                     var audioFilter = "-af apad";
-                    if (targetSizeMb.HasValue && audioTracks == 1 && inputTracks > 1)
+                    if (share is not null && audioTracks == 1 && inputTracks > 1)
                     {
                         inputs += " -filter_complex \"[0:a:0][0:a:1]amix=inputs=2:duration=longest,apad[mix]\"";
                         audioMaps = "-map \"[mix]\"";
@@ -621,7 +621,7 @@ public sealed class ClipExporter
                     }
                     var audio = audioTracks == 0 ? "-an" : $"{audioFilter} -c:a aac -ar 48000 -ac 2 -b:a {audioKbps}k";
                     args = $"-y -hide_banner -loglevel error {inputs} -map 0:v:0 {audioMaps} " +
-                        $"-vf \"{vf}\" -c:v {enc} {encPreset} -b:v {videoKbps}k -maxrate {(int)(videoKbps * 1.15)}k -bufsize {videoKbps * 2}k " +
+                        $"-vf \"{vf}\" -c:v {enc} {encPreset} -b:v {videoKbps}k -maxrate {maxKbps}k -bufsize {videoKbps * 2}k " +
                         $"{audio} -t {durStr} -f mpegts -progress pipe:1 \"{partPath}\"";
                 }
                 else if (await audioPresence.GetAsync(seg.FilePath, ct))
@@ -629,7 +629,7 @@ public sealed class ClipExporter
                     var af = Math.Abs(seg.Volume - 1.0) > 0.02 ? $"-af \"volume={volStr}\"" : string.Empty;
                     args =
                         $"-y -hide_banner -loglevel error -ss {ss} -t {durStr} -i \"{seg.FilePath}\" " +
-                        $"-vf \"{vf}\" {af} -c:v {enc} {encPreset} -b:v {videoKbps}k -maxrate {(int)(videoKbps * 1.15)}k -bufsize {videoKbps * 2}k " +
+                        $"-vf \"{vf}\" {af} -c:v {enc} {encPreset} -b:v {videoKbps}k -maxrate {maxKbps}k -bufsize {videoKbps * 2}k " +
                         $"-c:a aac -ar 48000 -ac 2 -b:a {audioKbps}k -f mpegts -progress pipe:1 \"{partPath}\"";
                 }
                 else
@@ -637,7 +637,7 @@ public sealed class ClipExporter
                     args =
                         $"-y -hide_banner -loglevel error -ss {ss} -t {durStr} -i \"{seg.FilePath}\" " +
                         $"-f lavfi -t {durStr} -i anullsrc=channel_layout=stereo:sample_rate=48000 " +
-                        $"-map 0:v:0 -map 1:a:0 -vf \"{vf}\" -c:v {enc} {encPreset} -b:v {videoKbps}k -maxrate {(int)(videoKbps * 1.15)}k -bufsize {videoKbps * 2}k " +
+                        $"-map 0:v:0 -map 1:a:0 -vf \"{vf}\" -c:v {enc} {encPreset} -b:v {videoKbps}k -maxrate {maxKbps}k -bufsize {videoKbps * 2}k " +
                         $"-c:a aac -ar 48000 -ac 2 -b:a {audioKbps}k -shortest -f mpegts -progress pipe:1 \"{partPath}\"";
                 }
 
@@ -647,18 +647,7 @@ public sealed class ClipExporter
 
             progress?.Report(92);
             await ConcatFilesLosslessAsync(normalizedParts, outputPath, outIsHevc, ct);
-
-            if (targetSizeMb.HasValue && targetSizeMb.Value > 0 && File.Exists(outputPath))
-            {
-                var limitBytes = (long)(targetSizeMb.Value * 1024 * 1024);
-                var actualBytes = new FileInfo(outputPath).Length;
-                if (actualBytes > limitBytes)
-                {
-                    try { File.Delete(outputPath); } catch { }
-                    throw new InvalidOperationException(
-                        $"匯出檔案 ({actualBytes / (1024.0 * 1024.0):F1} MB) 超出 {targetSizeMb.Value}MB 上限，請縮短片段後重試。");
-                }
-            }
+            renderedFormat?.Invoke(h, normalizedFps);
 
             progress?.Report(100);
         }

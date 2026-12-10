@@ -1659,10 +1659,9 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
 
         var exporter = new ClipExporter(_ffmpegLocation.FfmpegPath, _ffmpegLocation.FfprobePath);
         var codec = targetSizeMb.HasValue || clipboardOnly ? VideoCodec.H264 : _settings.VideoCodec;
-        var encoder = EncoderProber.ResolveEncoder(_settings.EncoderPreference, codec, _availableEncoders);
+        var encoder = targetSizeMb.HasValue ? DiscordExport.Encoder : EncoderProber.ResolveEncoder(_settings.EncoderPreference, codec, _availableEncoders);
         var id = Guid.NewGuid().ToString("N");
         var dir = Path.GetDirectoryName(source.FilePath) ?? _settings.OutputDirectory;
-        var suffix = targetSizeMb.HasValue ? $"dc{targetSizeMb}mb" : "trim";
         var output = new ClipRecord
         {
             Id = id, GameId = source.GameId, GameName = source.GameName, ClipType = ClipType.TrimmedExport
@@ -1689,7 +1688,9 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                 ClipSelection.Rebase(source, output, ranges, names);
             var stem = SanitizeFileName(output.Title);
             if (stem.Length > 100) stem = stem[..(char.IsHighSurrogate(stem[99]) ? 99 : 100)];
-            name = $"{stem}_{suffix}_{id[..8]}.mp4";
+            name = targetSizeMb.HasValue
+                ? $"{stem}_{id[..8]}({(int)targetSizeMb.Value}mb).mp4"
+                : $"{stem}_trim_{id[..8]}.mp4";
         }
         var path = Path.Combine(dir, name);
         var thumb = Path.Combine(_paths.ThumbnailsDir, $"{id}.jpg");
@@ -1812,20 +1813,11 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             _ => (1920, 1080)
         };
         var actualRes = request.Resolution ?? "1080p";
-        if (request.TargetSizeMb is > 0 && targetH > 720)
-        {
-            var estTotalDur = resolvedSegments.Sum(s => Math.Max(0.1, s.TrimEndSeconds - s.TrimStartSeconds));
-            var safeBits = Math.Max(1.0, (request.TargetSizeMb.Value <= 10.5 ? 8.8 : request.TargetSizeMb.Value - 1.5)) * 1024.0 * 1024.0 * 8.0;
-            var estVideoKbps = (safeBits / Math.Max(1.0, estTotalDur) / 1000.0) - (estTotalDur > 90 ? 96 : 160);
-            if (estVideoKbps < 1800)
-            {
-                actualRes = "720p";
-            }
-        }
+        var actualFps = request.Fps > 0 ? request.Fps : _settings.Fps;
 
         var exporter = new ClipExporter(_ffmpegLocation.FfmpegPath, _ffmpegLocation.FfprobePath);
         var targetCodec = request.TargetSizeMb is > 0 ? VideoCodec.H264 : _settings.VideoCodec;
-        var encoder = EncoderProber.ResolveEncoder(_settings.EncoderPreference, targetCodec, _availableEncoders);
+        var encoder = request.TargetSizeMb is > 0 ? DiscordExport.Encoder : EncoderProber.ResolveEncoder(_settings.EncoderPreference, targetCodec, _availableEncoders);
 
         var outId = Guid.NewGuid().ToString("N");
         var montagesDir = Path.Combine(_settings.OutputDirectory, "Montages");
@@ -1834,7 +1826,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         var outPath = Path.Combine(montagesDir, $"{baseName}_{outId[..5]}.mp4");
         var thumbPath = Path.Combine(_paths.ThumbnailsDir, $"{outId}.jpg");
 
-        await exporter.ExportMontageAsync(
+        await exporter.ExportMontageWithFormatAsync(
             resolvedSegments,
             outPath,
             targetW,
@@ -1843,7 +1835,9 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             request.TargetSizeMb,
             encoder,
             progress,
-            ct);
+            ct,
+            sessionAudioTracks: null,
+            renderedFormat: (height, rate) => { actualRes = $"{height}p"; actualFps = rate; });
 
         var dur = await exporter.ProbeDurationSecondsAsync(outPath, ct);
         await exporter.GenerateThumbnailAsync(outPath, thumbPath, Math.Max(0.3, dur * 0.25), ct);
@@ -1869,7 +1863,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             {
                 EncoderUsed = encoder,
                 Resolution = actualRes,
-                Fps = request.Fps > 0 ? request.Fps : _settings.Fps
+                Fps = actualFps
             }
         };
 
