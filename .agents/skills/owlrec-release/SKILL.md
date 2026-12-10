@@ -11,6 +11,15 @@ description: >-
 - Always pass `git -c safe.directory=C:/Antigravity/game_clip_software` on Git commands.
 - `$ErrorActionPreference = 'Stop'` does **not** halt on non-zero exit codes from native binaries (`npm`, `dotnet`, `git`, `gh`, `powershell`). Check `if ($LASTEXITCODE -ne 0) { throw "..." }` after every native command.
 
+## Choose the update channel first
+
+Before bumping the version or creating a release tag, run the preflight in
+[the TFT release routing guide](../../../docs/tft-release-routing.md). Compare
+the current published host tag to the candidate before version stamping.
+Pure reference data or compatible native TFT work goes through its own signed
+feed; do not roll a new Owl.Rec installer for those changes alone.
+A path result never replaces compatibility checks or signature verification.
+
 ## Release Procedure
 
 1. **Pre-Release Build & Test Verification**
