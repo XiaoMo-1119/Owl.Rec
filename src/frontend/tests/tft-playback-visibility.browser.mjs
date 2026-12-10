@@ -386,8 +386,9 @@ try {
       r.left>=box.left-1 && r.right<=box.right+1 &&
       boxes.every((b,i)=>(${scroll} || b.left>=box.left-1 && b.right<=box.right+1) &&
         b.width>=18 && b.height>=20 && boxes.slice(0,i).every(a=>a.right<=b.left+1 || a.bottom<=b.top+1 || b.bottom<=a.top+1)) &&
-      buttons.every(b=>!b.textContent.trim() && !b.title && b.querySelector('svg') &&
-        b.firstElementChild.getBoundingClientRect().width === 16 && b.querySelector('svg').getBoundingClientRect().width > 0);
+      buttons.every(b=>!b.title && (b.dataset.eventKind==='stage'
+        ? /^[1-8]-[1-7]$/.test(b.textContent.trim()) && b.firstElementChild.getBoundingClientRect().width===28
+        : !!b.querySelector('svg') && b.firstElementChild.getBoundingClientRect().width===16));
   })()`);
   const hoverId = async id => {
     const target = selector('data-event-jump', id);
@@ -519,7 +520,7 @@ try {
       await cdp('Emulation.setTouchEmulationEnabled',{enabled:false});
     }
     await hoverId('near-stage-two');
-    assert.match(await js(`(${tooltip}).innerText`), /Shop refresh.*Video 00:01\.9/s);
+    assert.match(await js(`(${tooltip}).innerText`), /Stage 1-4.*Video 00:01\.9/s);
     const tipPoint = await js(`(() => {
       const r=(${tooltip}).getBoundingClientRect();
       return {x:r.left+r.width/2,y:r.top+r.height/2,
@@ -588,7 +589,7 @@ try {
   }
   // A tall window has room for the complete dense rail and facts. Verify
   // actual clipping, not merely that the inner scrollbar was styled away.
-  for (const [width, height] of [[1420, 900], [850, 800]]) {
+  for (const [width, height] of [[1420, 930], [850, 1040]]) {
     await resize(width, height);
     const tallDense = jumpPath + '&timelineOverflow';
     await cdp('Page.navigate', {url:tallDense});
@@ -598,7 +599,7 @@ try {
       const pane=${tools}, timeline=pane.querySelector('.tft-review-timeline-tools');
       const events=(${shelf}).getBoundingClientRect(), progress=(${scrubber}).getBoundingClientRect();
       const visible=pane.getBoundingClientRect(), facts=(${clipInfo}).getBoundingClientRect();
-      return Number((${shelf}).dataset.rows)>=4 && timeline.scrollTop===0 &&
+      return Number((${shelf}).dataset.rows)>=3 && timeline.scrollTop===0 &&
         pane.scrollTop===0 && pane.scrollHeight<=pane.clientHeight+1 &&
         progress.top >= visible.top-1 && events.bottom <= visible.bottom+1 &&
         facts.top >= events.bottom && facts.bottom <= visible.bottom+1;
@@ -719,24 +720,20 @@ try {
   await until(() => js(`location.href===${JSON.stringify(augmentPath)} && ${ready} && document.body.innerText.includes('93%')`),'decoded replay while analysis is queued');
   assert.equal(await js(`!!document.querySelector('[data-event-jump^="tft-review-"]')`),false);
   await js(`window.dispatchEvent(new CustomEvent('fixture:analysisReady')); true`);
-  await until(() => js(`!!document.querySelector('[data-event-jump="tft-review-shop:8.5"]') && !document.body.innerText.includes('93%')`), 'ready review hydrates existing replay');
+  await until(() => js(`!!document.querySelector('[data-event-jump="tft-review-augment:3-2:selected"]') && !document.body.innerText.includes('93%')`), 'ready review hydrates existing replay');
   const reviewed = new Map(await js(`${allButtons}.map(b=>[b.dataset.eventJump,(${eventLabel})(b)])`));
   assert.deepEqual([...reviewed.keys()].filter(id=>id.startsWith('tft-review-')).sort(), [
-    'tft-review-augment:2-1:offered','tft-review-augment:2-1:selected',
-    'tft-review-augment:3-2:offered','tft-review-augment:3-2:replacement:11.25','tft-review-augment:3-2:selected','tft-review-augment:4-2:offered',
-    'tft-review-shop:8.5','tft-review-shop:9.5','tft-review-shop:13',
-    'tft-review-upgrade:12.75:2:Ahri','tft-review-upgrade:15.5:3:Bard',
+    'tft-review-augment:2-1:selected','tft-review-augment:3-2:selected','tft-review-augment:4-2:offered',
   ].sort());
-  assert.ok(reviewed.has('stage-two') && !reviewed.has('raw-2-1-augment') && ![...reviewed.values()].some(label=>/No Recorded Pick|Unverified Hero/.test(label)));
+  assert.ok(reviewed.has('stage-two') && !reviewed.has('raw-2-1-augment') &&
+    ![...reviewed.values()].some(label=>/Shop snapshot|Free reroll|No Recorded Pick|Unverified Hero|offers changed/.test(label)));
+  assert.equal(await js(`document.querySelector('[data-event-jump=stage-two]').dataset.roundOutcome`),'win');
+  assert.match(reviewed.get('stage-two'),/2-1.*Round won/);
+  assert.equal(await js(`document.querySelector('[data-event-jump=near-stage-three]').dataset.roundOutcome`),'loss');
+  assert.equal(await js(`document.querySelector('[data-event-jump=stage-three]').hasAttribute('data-round-outcome')`),false);
   for (const [id, label, at] of [
-    ['tft-review-augment:3-2:offered', /Augment offers · Video 00:08\.1 · Match 02:28\.1 · Source file 00:10\.1$/, 10.1],
-    ['tft-review-augment:3-2:replacement:11.25', /offers changed.*Source file 00:11\.25$/, 11.25],
     ['tft-review-augment:3-2:selected', /Augment picked: Golden Fixture · Video 00:10\.6 · Match 02:30\.6 · Source file 00:12\.6$/, 12.6],
     ['tft-review-augment:4-2:offered', /Augment offers · Video 00:13\.1 · Match 02:33\.1 · Source file 00:15\.1$/, 15.1],
-    ['tft-review-shop:8.5', /Shop snapshot.*Source file 00:08\.5$/, 8.5],
-    ['tft-review-shop:9.5', /Free reroll.*Source file 00:09\.5$/, 9.5],
-    ['tft-review-upgrade:12.75:2:Ahri', /Ahri reached 2 stars.*Source file 00:12\.75$/, 12.75],
-    ['tft-review-upgrade:15.5:3:Bard', /Bard reached 3 stars.*Source file 00:15\.5$/, 15.5],
   ]) {
     assert.match(reviewed.get(id),label);
     await seekId(id);
@@ -753,9 +750,9 @@ try {
     await resize(1420,860);
     const screenshotPath = augmentPath.replace('language=en','language=zh-TW').replace('progress=busy','progress=ready');
     await cdp('Page.navigate',{url:screenshotPath});
-    await until(() => js(`location.href===${JSON.stringify(screenshotPath)}&&${ready}&&!!document.querySelector('[data-event-jump="tft-review-shop:9.5"]')`), 'localized screenshot with direct playback');
-    await seekId('tft-review-shop:9.5');
-    await sought(9.5,'illustrated shop frame for screenshot');
+    await until(() => js(`location.href===${JSON.stringify(screenshotPath)}&&${ready}&&!!document.querySelector('[data-event-jump="tft-review-augment:3-2:selected"]')`), 'localized screenshot with direct playback');
+    await seekId('tft-review-augment:3-2:selected');
+    await sought(12.6,'selected augment frame for screenshot');
     await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',x:5,y:5});
     await until(() => js(`!(${tooltip})`), 'wide preview shows only event icons');
     const shot = await cdp('Page.captureScreenshot',{format:'png'});
@@ -776,7 +773,7 @@ try {
   }
   await js(`window.dispatchEvent(new CustomEvent('fixture:helperAvailability',{detail:false})); true`);
   await until(() => js(`!(${shelf}) && ${ready}`), 'review-only markers disappear without the optional Helper');
-  console.log('PASS: Ready data hydrates once, direct changed/offered/chosen augment, shop/free reroll and verified upgrades reach separate source frames, while gaps/guesses/duplicate screens stay out.');
+  console.log('PASS: playback rail shows stages and selected augment times (with offer fallback); shops, replacements and upgrades no longer crowd the rail.');
 
   await resize(1420,860);
   const traitPath = `${fixture}?plugin=ready&progress=ready&language=en&board=wide&traits=official`;

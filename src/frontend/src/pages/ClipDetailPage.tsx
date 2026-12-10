@@ -30,8 +30,9 @@ import { getCharacterDisplayName } from '../utils/characterPortraits';
 import { ClipPortrait } from '../components/ClipPortrait';
 import { formatEventLabel, selectionNames, withoutDuplicateTftStages } from '../utils/eventLabels';
 import { useGameSessionPlayback } from '../utils/useGameSessionPlayback';
-import { buildHighlightReel, selectionRanges, buildMatchTimeline, gameTimeAt, hasNearbyRecordedAugmentOffer, mapTftReplayEvents, matchEventTime, segmentAt, videoTimeAt, type MatchSegment } from '../utils/matchTimeline';
+import { buildHighlightReel, selectionRanges, buildMatchTimeline, gameTimeAt, mapTftReplayEvents, matchEventTime, segmentAt, videoTimeAt, type MatchSegment } from '../utils/matchTimeline';
 import type { ReplayMarker } from '../components/tftAugmentReplayEvents';
+import { focusTftTimeline } from '../utils/tftFocusTimeline';
 
 const TftAugmentReviewPanel = lazy(() => import('../components/TftAugmentTools').then(m => ({ default: m.TftAugmentReviewPanel })));
 
@@ -220,17 +221,19 @@ export function ClipDetailPage({
     const reviewed = timelineMarkers?.filter(event => recordedTimelineOffset(event.offsetSeconds)) ?? [];
     const map = (events: ReplayMarker[]) => replaySlices ? mapTftReplayEvents(replaySlices, events) :
       events.filter(event => recordedTimelineOffset(event.offsetSeconds)).map(event => ({ event, sourceOffset: event.offsetSeconds }));
-    const recorded = map(clip.events).filter(({ event, sourceOffset }) => !hasNearbyRecordedAugmentOffer(event, sourceOffset, reviewed));
-    const mapped = [...recorded, ...map(reviewed)];
+    const mapped = focusTftTimeline([...map(clip.events), ...map(reviewed)].map(({ event, sourceOffset }) => ({
+      event: { ...event, sourceOffsetSeconds: sourceOffset }, sourceOffset,
+    })));
     return {
-      events: mapped.map(({ event, sourceOffset }) => ({ ...event, sourceOffsetSeconds: sourceOffset })),
+      events: mapped.map(({ event }) => event),
       sourceOffsets: new Map(mapped.map(({ event, sourceOffset }) => [event.id, sourceOffset])),
     };
   }, [tftReviewLayout, trimEnabled, replaySlices, clip.events, timelineMarkers, recordedTimelineOffset]);
   const sourceTimelineEvents = session?.events ?? (visibleMatchTimeline ? clip.events : reel?.events ?? clip.events);
   const timelineEvents = useMemo(() => tftReplayEvents?.events ?? (clip.gameId === 'tft'
-    ? withoutDuplicateTftStages<ReplayMarker>(sourceTimelineEvents) : sourceTimelineEvents),
-  [clip.gameId, sourceTimelineEvents, tftReplayEvents]);
+    ? (tftReviewLayout ? focusTftTimeline(sourceTimelineEvents.map(event => ({event}))).map(({event}) => event)
+      : withoutDuplicateTftStages<ReplayMarker>(sourceTimelineEvents)) : sourceTimelineEvents),
+  [clip.gameId, sourceTimelineEvents, tftReplayEvents, tftReviewLayout]);
   const activeSlice = activeSegment?.slices[playbackSliceRef.current] ?? activeSegment?.slices[0];
   const playerDuration = session?.playerDuration ?? activeSegment?.duration ?? duration;
   const playerTime = session?.playerTime ?? (activeSlice

@@ -1,5 +1,5 @@
-export const tftEventHitSize = 18;
-export const tftEventRowHeight = 20;
+export const tftEventHitSize = 30;
+export const tftEventRowHeight = 22;
 const pitch = tftEventHitSize + 1;
 
 export type TftEventSlot = { x: number; row: number };

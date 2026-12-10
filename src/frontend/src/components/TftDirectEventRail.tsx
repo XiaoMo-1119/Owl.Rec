@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { ListChecks, RefreshCw, RotateCcw, Sparkles, Star, Store } from 'lucide-react';
+import { Check, X, ListChecks, RefreshCw, RotateCcw, Sparkles, Star, Store } from 'lucide-react';
 import { formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import { formatEventLabel } from '../utils/eventLabels';
 import { EventIcon, getEventVisual } from './EventIcon';
 import type { ReplayMarker } from './tftAugmentReplayEvents';
+import { tftTimelineStage } from '../utils/tftFocusTimeline';
 import { tftEventHitSize, tftEventRowHeight, type TftEventSlot } from './tftDirectEventLayout';
 import './tftDirectEventRail.css';
 
@@ -142,11 +143,13 @@ export function TftDirectEventRail({ markers, slots, activeEventId, disabled, ga
     const { event, time } = marker;
     const visual = getEventVisual(event.eventType, event.label, gameId);
     const { augment, shop, upgrade } = event;
+    const stage = tftTimelineStage(event);
     const shopLabel = shop ? t(shop.kind === 'freeReroll' ? 'clip.eventFreeReroll' : 'clip.eventShopFrame') : '';
     const name = augment ? t(augment.kind === 'selected' ? 'clip.eventAugmentPicked' :
       augment.kind === 'replacement' ? 'clip.eventAugmentChanged' : 'clip.eventAugmentOffered',
       { stage: augment.stage, name: augment.name ?? '' }) : shop ? `${shop.stage ? `${shop.stage} ` : ''}${shopLabel}` : upgrade
       ? t('clip.eventUnitUpgrade', { name: upgrade.name, n: upgrade.stars }) : formatEventLabel(event.label, language, gameId);
+    const title = stage && event.roundOutcome ? `${stage} · ${t(event.roundOutcome === 'win' ? 'clip.tftRoundWin' : 'clip.tftRoundLoss')}` : name;
     const Icon = augment ? (augment.kind === 'selected' ? ListChecks : augment.kind === 'replacement' ? RefreshCw : Sparkles)
       : shop ? (shop.kind === 'freeReroll' ? RotateCcw : Store) : upgrade ? Star : null;
     const tone = augment ? 'border-violet-400/35 bg-violet-500/15 text-violet-200'
@@ -157,7 +160,7 @@ export function TftDirectEventRail({ markers, slots, activeEventId, disabled, ga
       clocks.push({ label: t('clip.matchLabel'), value: displayTime(event.gameTimeSeconds) });
     if (event.sourceOffsetSeconds != null && Math.abs(event.sourceOffsetSeconds - time) >= 0.005)
       clocks.push({ label: t('clip.eventSourceTime'), value: displayTime(event.sourceOffsetSeconds) });
-    return { marker, name, clocks, Icon, tone, kind: augment?.kind ?? shop?.kind ?? (upgrade ? 'upgrade' : visual.kind) };
+    return { marker, name: title, clocks, Icon, tone, stage, kind: stage ? 'stage' : augment?.kind ?? shop?.kind ?? (upgrade ? 'upgrade' : visual.kind) };
   }), [markers, gameId, language, t]);
 
   if (!markers.length) return null;
@@ -186,12 +189,12 @@ export function TftDirectEventRail({ markers, slots, activeEventId, disabled, ga
         }
       }}>
       {items.map((item, index) => {
-        const { marker, name, clocks, Icon, tone, kind } = item;
+        const { marker, name, clocks, Icon, tone, kind, stage } = item;
         const { event } = marker;
         const open = active === item;
         return <button key={event.id} type="button" aria-label={t('clip.eventJump', { name })}
           aria-describedby={open ? tooltipId : undefined} aria-description={open ? undefined : clockDescription(clocks)}
-          disabled={disabled} data-event-jump={event.id} data-event-kind={kind}
+          disabled={disabled} data-event-jump={event.id} data-event-kind={kind} data-round-outcome={event.roundOutcome}
           aria-current={activeEventId === event.id ? 'time' : undefined}
           data-near-playhead={activeEventId === event.id ? 'true' : undefined}
           style={{ left: slots[index].x, top: slots[index].row * tftEventRowHeight }}
@@ -224,7 +227,8 @@ export function TftDirectEventRail({ markers, slots, activeEventId, disabled, ga
             closeSoon();
           }}>
           <span aria-hidden="true" className={`tft-event-rail__icon ${tone}`}>
-            {Icon ? <Icon size={12} fill={event.upgrade?.stars === 3 ? 'currentColor' : 'none'} />
+            {stage ? <><span className="font-mono-stats">{stage}</span>
+              {event.roundOutcome === 'win' ? <Check size={8} /> : event.roundOutcome === 'loss' ? <X size={8} /> : null}</> : Icon ? <Icon size={12} fill={event.upgrade?.stars === 3 ? 'currentColor' : 'none'} />
               : <EventIcon eventType={event.eventType} label={event.label} gameId={gameId} size={12} />}
           </span>
         </button>;

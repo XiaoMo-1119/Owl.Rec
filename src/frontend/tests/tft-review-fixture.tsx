@@ -38,7 +38,7 @@ if (gameId === 'tft' && params.get('timeline') === 'dense') {
   const times = [60, 61, 63, 64, 145, 146, 148, 149, 151, 153, 155, 156];
   for (const [index, gameTimeSeconds] of times.entries()) {
     clip.events.push({
-      id: `dense-${index}`, eventType: 'Objective', label: `Dense timeline event ${index + 1}`,
+      id: `dense-${index}`, eventType: 'Objective', label: `Stage ${4 + Math.floor(index / 7)}-${index % 7 + 1}`,
       gameTimeSeconds, offsetSeconds: gameTimeSeconds < 100 ? gameTimeSeconds - 60 : gameTimeSeconds - 140,
       timestampUtc: new Date(Date.UTC(2026, 11, 1, 0, 0, gameTimeSeconds)).toISOString(),
     });
@@ -71,23 +71,33 @@ if (gameId === 'tft' && params.get('timeline') === 'jump') {
     secondChapter.gameEndSeconds = 155;
   }
   clip.events.push(...([
-    ['near-stage-two', 'Objective', 'Shop refresh', 1.9, 61.9],
-    ['same-frame', 'Bookmark', 'Same frame bookmark', 12, 150],
-    ['near-stage-three', 'Objective', 'Augment chosen', 12.2, 150.2],
+    ['near-stage-two', 'Objective', 'Stage 1-4', 1.9, 61.9],
+    ['same-frame', 'Objective', 'Stage 3-3', 12, 150],
+    ['near-stage-three', 'Objective', 'Stage 3-4', 12.2, 150.2],
     ['excluded-match-gap', 'Bookmark', 'Excluded match gap', 8, 100],
     ['excluded-end-of-slice', 'Bookmark', 'Excluded cut endpoint', 5, 65],
     ['excluded-file-gap', 'Bookmark', 'Excluded file gap', 5.5, null],
-    ['valid-start-of-slice', 'Bookmark', 'Included cut start', 7, 145],
-    ['offset-only', 'Bookmark', 'Offset-only bookmark', 13.2, null],
-    ['last-bookmark', 'Bookmark', 'Last bookmark', 16.8, 154.8],
-    ['last-augment', 'Objective', 'Late augment', 16.95, 154.95],
+    ['valid-start-of-slice', 'Objective', 'Stage 3-1', 7, 145],
+    ['offset-only', 'Objective', 'Stage 3-5', 13.2, null],
+    ['last-bookmark', 'Objective', 'Stage 3-6', 16.8, 154.8],
+    ['last-augment', 'Objective', 'Stage 4-2', 16.95, 154.95],
   ] as const).map(([id, eventType, label, offsetSeconds, gameTimeSeconds]) => ({
     id, eventType, label, offsetSeconds, ...(gameTimeSeconds == null ? {} : { gameTimeSeconds }), timestampUtc: clip.createdAtUtc,
   })));
-  if (params.has('timelineOverflow')) clip.events.push(...Array.from({ length: 42 }, (_, i) => ({
-    id: `dense-bookmark-${i}`, eventType: 'Bookmark' as const, label: `Dense bookmark ${i + 1}`,
+  if (params.has('timelineEvidence')) clip.events.push(
+    { id: 'stage-result-win', eventType: 'TftRoundWin', label: 'Stage 2-1', offsetSeconds: 2.2, gameTimeSeconds: 62.2, timestampUtc: clip.createdAtUtc },
+    { id: 'stage-result-loss', eventType: 'TftRoundLoss', label: 'Stage 3-4', offsetSeconds: 12.4, gameTimeSeconds: 150.4, timestampUtc: clip.createdAtUtc },
+    { id: 'legacy-unscoped-result', eventType: 'Kill', label: '回合勝利', offsetSeconds: 12.1, gameTimeSeconds: 150.1, timestampUtc: clip.createdAtUtc },
+  );
+  if (params.has('timelineOverflow')) {
+    const occupied = new Set(clip.events.map(event => event.label));
+    const labels = Array.from({length:8}, (_,s) => Array.from({length:s === 0 ? 4 : 7}, (_,r) => `Stage ${s+1}-${r+1}`))
+      .flat().filter(label => !occupied.has(label)).slice(0,42);
+    clip.events.push(...labels.map((label, i) => ({
+    id: `dense-bookmark-${i}`, eventType: 'Objective' as const, label,
     offsetSeconds: (745 + i * 10) / 100, gameTimeSeconds: (14545 + i * 10) / 100, timestampUtc: clip.createdAtUtc,
-  })));
+    })));
+  }
 }
 if (gameId === 'generic' && params.get('timeline') === 'jump') {
   clip.events.push({ id: 'ordinary-bookmark', eventType: 'Bookmark', label: 'Ordinary bookmark', offsetSeconds: 3, timestampUtc: clip.createdAtUtc });
@@ -125,7 +135,6 @@ if (gameId === 'tft' && params.get('timeline') === 'empty') {
   review.rounds = [];
 }
 if (gameId === 'tft' && params.has('augmentTimeline')) {
-  clip.events = clip.events.filter(event => event.id !== 'near-stage-three');
   clip.events.push({ id: 'raw-2-1-augment', clipId: clip.id, eventType: 'Objective', label: '增幅裝置 (Stage 2-1)',
     offsetSeconds: 1.25, gameTimeSeconds: 61.25, timestampUtc: clip.createdAtUtc });
   const choice = (name: string, offsetSeconds: number) => ({ name, offsetSeconds });

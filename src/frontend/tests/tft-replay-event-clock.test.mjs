@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hasNearbyRecordedAugmentOffer, mapTftReplayEvents } from '../src/utils/matchTimeline.ts';
 import { buildTftAugmentReplayEvents, buildTftShopReplayEvents } from '../src/components/tftAugmentReplayEvents.ts';
+import { focusTftTimeline } from '../src/utils/tftFocusTimeline.ts';
 import { activeTftEventIndex, layoutTftEvents, tftEventHitSize } from '../src/components/tftDirectEventLayout.ts';
 
 const slice = (gameStart, gameEnd, videoStart, videoEnd, playbackStart) => ({
@@ -103,6 +104,30 @@ test('shop evidence uses real frames and owned star upgrades, not roll/XP totals
   assert.deepEqual(mapTftReplayEvents(recorded, current).map(({event,sourceOffset})=>[event.offsetSeconds,sourceOffset]),
     [[6.5,8.5], [7.5,9.5], [10.75,12.75], [13.5,15.5]]);
   assert.ok(current.every(m=>!('gameTimeSeconds' in m) && !('timestampUtc' in m)));
+});
+
+test('the focused rail keeps actual stages and one augment milestone, without treating old highlights as round results', () => {
+  const row = (id, label, at, eventType = 'Objective', fields = {}) =>
+    ({event:{...event(id,at),label,eventType,...fields}});
+  const augment = (id, stage, kind, at) => row(id,stage,at,'Objective',{augment:{stage,kind}});
+  const rows = [
+    row('stage','Stage 3-2',2), row('duplicate','增幅裝置 (Stage 3-2)',2.1),
+    augment('offer','3-2','offered',3), augment('changed','3-2','replacement',4), augment('selected','3-2','selected',5),
+    row('shop','shop refresh',6), row('oldResult','回合勝利',6.5,'Kill'),
+    row('boundResult','Stage 3-2',7,'TftRoundWin'), row('otherStage','Stage 3-3',8),
+    row('lateResult','Stage 3-2',8.5,'TftRoundLoss'), augment('fallback','4-2','offered',10),
+    row('uncertain','Stage 3-4',11), row('uncertain-win','Stage 3-4',12,'TftRoundWin'),
+    row('uncertain-loss','Stage 3-4',13,'TftRoundLoss'),
+  ];
+  assert.deepEqual(focusTftTimeline(rows).map(x=>[x.event.id,x.event.roundOutcome]),[
+    ['stage','win'],['selected',undefined],['otherStage',undefined],['fallback',undefined],['uncertain',undefined],
+  ]);
+  assert.equal(rows[0].event.roundOutcome,undefined);
+  const gap = [row('before-gap','Stage 5-1',3,'Objective',{sourceOffsetSeconds:4}),
+    row('after-gap','Stage 5-1',4,'TftRoundWin',{sourceOffsetSeconds:130})];
+  assert.equal(focusTftTimeline(gap)[0].event.roundOutcome,undefined);
+  const resultOnly = focusTftTimeline([row('result-only','Stage 6-2',6,'TftRoundLoss')]);
+  assert.deepEqual(resultOnly.map(({event})=>[event.label,event.offsetSeconds,event.roundOutcome]),[['Stage 6-2',6,'loss']]);
 });
 
 test('only one icon can follow playback and the clicked icon wins in a same-frame cluster', () => {

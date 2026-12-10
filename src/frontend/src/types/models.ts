@@ -16,6 +16,8 @@ export type TimelineEventType =
   | 'MissionStart'
   | 'MissionEnd'
   | 'Victory'
+  | 'TftRoundWin'
+  | 'TftRoundLoss'
   | 'Custom';
 export type RecorderState = 'Idle' | 'Buffering' | 'RecordingMatch' | 'Error';
 export type CloseWindowBehavior = 'Ask' | 'HideToTray' | 'ExitApp';
