@@ -586,6 +586,25 @@ try {
       await until(() => js(`JSON.parse(document.documentElement.dataset.exportCalls ?? '[]').some(x=>x.args.ranges[0].startSeconds>0)`),'trim save keeps edited source ranges');
     }
   }
+  // A tall window has room for the complete dense rail and facts. Verify
+  // actual clipping, not merely that the inner scrollbar was styled away.
+  for (const [width, height] of [[1420, 900], [850, 800]]) {
+    await resize(width, height);
+    const tallDense = jumpPath + '&timelineOverflow';
+    await cdp('Page.navigate', {url:tallDense});
+    await until(() => js(`location.href===${JSON.stringify(tallDense)} && ${ready} && !!(${seekStage})`),
+      'tall replay with dense event stacks');
+    await until(() => js(`(() => {
+      const pane=${tools}, timeline=pane.querySelector('.tft-review-timeline-tools');
+      const events=(${shelf}).getBoundingClientRect(), progress=(${scrubber}).getBoundingClientRect();
+      const visible=pane.getBoundingClientRect(), facts=(${clipInfo}).getBoundingClientRect();
+      return Number((${shelf}).dataset.rows)>=4 && timeline.scrollTop===0 &&
+        pane.scrollTop===0 && pane.scrollHeight<=pane.clientHeight+1 &&
+        progress.top >= visible.top-1 && events.bottom <= visible.bottom+1 &&
+        facts.top >= events.bottom && facts.bottom <= visible.bottom+1;
+    })()`), 'the ruler, every stacked icon row and the clip facts fit without vertical scrolling');
+    await captureViewport('tft-dense-no-scroll-' + width);
+  }
   // A short viewport gives the real playback tools room to scroll vertically.
   // Trusted Chromium wheel input exercises native scroll chaining.
   await resize(510, 305);

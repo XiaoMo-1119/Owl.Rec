@@ -70,25 +70,21 @@
 }
 
 .tft-review-player-tools {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 5px;
-  max-block-size: min(11rem, 44cqh);
-}
-
-.tft-review-timeline-tools {
-  max-block-size: var(--tft-tools-band);
+  /* Spend the actual space under the video before scrolling. The timeline,
+     facts and highlights share one flow, not two independently clipped bands. */
+  display: block;
+  min-block-size: 0;
   overflow-y: auto;
-  overscroll-behavior-y: contain;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(155 167 203 / 0.45) transparent;
 }
 
 .tft-review-playback-details {
   display: grid;
   align-content: start;
   gap: 5px;
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-  scrollbar-width: thin;
+  margin-block-start: 5px;
 }
 
 .tft-review-dock[data-trimming='true'] {
@@ -104,28 +100,13 @@
 }
 
 .tft-review-dock[data-trimming='true'] .tft-review-player-tools {
-  /* At small restored heights this scrollport includes the whole editor and
-     then the facts, instead of clipping a short timeline row over the facts. */
-  display: block;
-  max-block-size: none;
-  overflow-y: auto;
-  overflow-x: hidden;
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(155 167 203 / 0.45) transparent;
 }
 
 .tft-review-dock[data-trimming='true'] .tft-review-player-tools:focus-visible {
   outline: 1px solid #82dbf7;
   outline-offset: -1px;
 }
-
-.tft-review-dock[data-trimming='true'] :is(.tft-review-timeline-tools, .tft-review-playback-details) {
-  max-block-size: none;
-  overflow: visible;
-}
-
-.tft-review-dock[data-trimming='true'] .tft-review-playback-details { margin-block-start: 5px; }
 
 .tft-playback-clip-info,
 .tft-playback-chapters {
@@ -198,15 +179,6 @@
   border: 1px solid rgb(255 255 255 / 0.08);
   border-radius: 5px;
   background: rgb(255 255 255 / 0.035);
-}
-
-/* In a very short viewport, one local tools scroller keeps the metadata and
-   highlight disclosure reachable without ever moving the video itself. */
-@container clip-body (height < 24rem) {
-  .tft-review-player-tools { display: block; overflow-y: auto; }
-  .tft-review-timeline-tools,
-  .tft-review-playback-details { max-block-size: none; overflow: visible; }
-  .tft-review-playback-details { margin-block-start: 5px; }
 }
 
 /* An inspector can be narrow even in a large native window. Base its rhythm
@@ -370,10 +342,6 @@
   .tft-review-playback-content {
     inline-size: min(100%, calc(var(--tft-review-video-height) * 16 / 9));
     block-size: 100%;
-    max-block-size: none;
-  }
-
-  .tft-review-player-tools {
     max-block-size: none;
   }
 
