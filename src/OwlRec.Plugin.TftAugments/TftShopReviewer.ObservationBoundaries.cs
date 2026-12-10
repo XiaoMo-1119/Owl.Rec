@@ -60,6 +60,9 @@ internal static partial class TftShopReviewer
             _nextAttempt = offset;
         }
 
+        internal bool HasStage => _verifiedStage;
+        internal bool CanContinue(bool verifiedActiveNames) => _verifiedStage && verifiedActiveNames;
+
         internal bool CanRead(double offset) =>
             _verifiedStage && _attempts < MaxAttempts && offset >= _nextAttempt;
         internal bool IsImmediate(double offset) => _attempts == 0 && offset - _firstAt <= 1.5;

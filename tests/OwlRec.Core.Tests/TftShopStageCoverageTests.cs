@@ -54,8 +54,12 @@ public sealed class TftShopStageCoverageTests
         probe.RecordAttempt(26);
         probe.RecordAttempt(29);
         Assert.False(probe.CanRead(67));
+        // The opening-attempt budget does not stop tracking a proven visible shop.
+        Assert.True(probe.CanContinue(verifiedActiveNames: true));
+        Assert.False(probe.CanContinue(verifiedActiveNames: false));
         probe.Reset(false, 70); // A cut without a stage cannot relax the geometry gate.
         Assert.False(probe.CanRead(80));
+        Assert.False(probe.CanContinue(verifiedActiveNames: true));
         probe.Reset(true, 90);
         Assert.True(probe.CanRead(91));
     }

@@ -116,6 +116,7 @@ internal static partial class TftShopReviewer
         public bool[]? InitialOccupancy { get; init; }
         public bool StartsNewShopObservation { get; init; }
         public bool NeedsOpeningShopConfirmation { get; set; }
+        public bool HasVerifiedShopNames { get; init; }
         public IReadOnlyList<ObservedSlot>? RecoveredDisplaySlots { get; set; }
         public HashSet<int>? RereadConflicts { get; set; }
         public ObservedSlot?[] Slots { get; } = new ObservedSlot?[5];
@@ -339,7 +340,12 @@ internal static partial class TftShopReviewer
                 var regularShopBar = IsShopBarLikelyOpen(buffer);
                 var brightOpeningShop = !regularShopBar && needShopAnchor && brightStageProbe.CanRead(offsetSeconds) &&
                     IsShopBarLikelyOpen(buffer, allowBrightOpeningHud: true);
-                if (!regularShopBar && !brightOpeningShop)
+                // The same bright HUD stays visible between rerolls. Do not
+                // turn off observation after accepting the first shop.
+                var brightTrackedShop = !regularShopBar && brightStageProbe.CanContinue(active?.HasVerifiedShopNames == true) &&
+                    IsShopBarLikelyOpen(buffer, allowBrightOpeningHud: true);
+                var brightShopBar = brightOpeningShop || brightTrackedShop;
+                if (!regularShopBar && !brightShopBar)
                 {
                     reread?.Complete();
                     reread = null;
@@ -371,7 +377,9 @@ internal static partial class TftShopReviewer
                 PerFrameEconomyRead<OcrEngine>? economy = null;
                 Task<FrameEconomy> ReadHud(OcrEngine engine, CancellationToken token) =>
                     ReadFrameEconomyAsync(buffer, engine, token, hudRecovery, offsetSeconds, numericEngine);
-                if (regularShopBar && occupiedCount >= 2 && priceProbe?.FindCandidate(offsetSeconds) is double priceButton)
+                var verifiedPreRollShop = regularShopBar || brightTrackedShop && active is { } bound &&
+                    MatchesRereadAnchor(bound.Occupied, bound.Signatures, occupied, sigs);
+                if (verifiedPreRollShop && occupiedCount >= 2 && priceProbe?.FindCandidate(offsetSeconds) is double priceButton)
                 {
                     economy = new(ReadHud);
                     await priceProbe.TryReadAsync(offsetSeconds, priceButton, buffer,
@@ -550,9 +558,9 @@ internal static partial class TftShopReviewer
                         var (champ, parsedCost) = catalog.Match(label);
                         if (champ is not null)
                         {
-                            var exact = collectLuck || brightOpeningShop ? catalog.MatchRecovery(label) : null;
+                            var exact = collectLuck || brightShopBar || brightStageProbe.HasStage ? catalog.MatchRecovery(label) : null;
                             // A relaxed geometry read can't borrow a fuzzy card match.
-                            if (brightOpeningShop && !string.Equals(exact?.Id, champ.Id, StringComparison.OrdinalIgnoreCase))
+                            if (brightShopBar && !string.Equals(exact?.Id, champ.Id, StringComparison.OrdinalIgnoreCase))
                                 continue;
                             attemptSlots[s] = new ObservedSlot(
                                 s + 1,
@@ -577,7 +585,7 @@ internal static partial class TftShopReviewer
                         }
                     }
 
-                    if (!brightOpeningShop && preferredLocale is not null && attemptMatched >= 1)
+                    if (!brightShopBar && preferredLocale is not null && attemptMatched >= 1)
                     {
                         break;
                     }
@@ -586,7 +594,7 @@ internal static partial class TftShopReviewer
                 await Task.Delay(15, ct);
 
                 // Require >= 2 recognized valid champions (or >= 1 when <= 2 slots occupied) to reject sell/combat overlays
-                var minRequired = brightOpeningShop || occupiedCount > 2 ? 2 : 1;
+                var minRequired = brightShopBar || occupiedCount > 2 ? 2 : 1;
                 if (matchedCount < minRequired)
                 {
                     continue;
@@ -649,12 +657,13 @@ internal static partial class TftShopReviewer
                     IsXpOnlyUpdate = false,
                     GoldIsFresh = !brightOpeningShop && gold.HasValue,
                     XpIsFresh = !brightOpeningShop && xp.HasValue,
-                    LastMatchingVisualOffset = collectLuck && !brightOpeningShop ? offsetSeconds : null,
-                    FirstMatchingVisualOffset = collectLuck && !brightOpeningShop ? firstMatchingVisualOffset : null,
+                    LastMatchingVisualOffset = collectLuck && !quickAnchor ? offsetSeconds : null,
+                    FirstMatchingVisualOffset = collectLuck && !quickAnchor ? firstMatchingVisualOffset : null,
                     ShopLocale = shopLocale,
                     InitialOccupancy = occupied,
                     StartsNewShopObservation = needShopAnchor,
-                    NeedsOpeningShopConfirmation = brightOpeningShop
+                    NeedsOpeningShopConfirmation = quickAnchor,
+                    HasVerifiedShopNames = parsedSlots.Count(card => card?.ExactChampionId is not null) >= 2
                 };
                 for (var s = 0; s < 5; s++)
                 {
@@ -817,8 +826,8 @@ internal static partial class TftShopReviewer
         return topCount > 0 && HasShopBarGeometry(darkDividers, (double)topSum / topCount, allowBrightOpeningHud);
     }
 
-    // Only a bounded first-shop recovery after a verified Stage may use the
-    // brighter geometry, and it also needs two exact card names.
+    // Brighter geometry is only admissible in a verified stage for a bounded
+    // opening read or continuation of an exact recognized shop.
     internal static bool HasShopBarGeometry(int darkDividers, double topMean, bool allowBrightOpeningHud) =>
         darkDividers >= 3 && topMean < 75.0 ||
         allowBrightOpeningHud && darkDividers == 4 && topMean < 92.0;
