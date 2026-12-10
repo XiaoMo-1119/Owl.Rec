@@ -12,6 +12,27 @@ namespace OwlRec.Core.Tests;
 public class SettingsAndAudioTests
 {
     [Fact]
+    public void SettingsStore_DefaultsToDualAudioAndPreservesExplicitSingleTrack()
+    {
+        var root = Directory.CreateTempSubdirectory("owlrec-track-default-");
+        try
+        {
+            var paths = new AppPaths(root.FullName);
+            var store = new SettingsStore(paths);
+            var settings = store.Load();
+            Assert.Equal(AudioTrackMode.DualTrack, settings.Audio.TrackMode);
+            settings.Audio.TrackMode = AudioTrackMode.SingleMixed;
+            store.Save(settings);
+
+            Assert.Equal(AudioTrackMode.SingleMixed, new SettingsStore(paths).Load().Audio.TrackMode);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void WasapiAudioSource_KeepsFramesContinuousAcrossBatchedCallbacks()
     {
         var capture = new TestAudioCapture();

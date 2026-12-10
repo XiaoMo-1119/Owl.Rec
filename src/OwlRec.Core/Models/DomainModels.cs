@@ -466,7 +466,7 @@ public sealed class AudioSettings
     public bool CaptureMicrophone { get; set; } = true;
     public string MicrophoneDeviceId { get; set; } = string.Empty;
     public double MicrophoneVolume { get; set; } = 1.0;
-    public AudioTrackMode TrackMode { get; set; } = AudioTrackMode.SingleMixed;
+    public AudioTrackMode TrackMode { get; set; } = AudioTrackMode.DualTrack;
 }
 
 public sealed class AppSettings

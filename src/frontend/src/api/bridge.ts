@@ -156,7 +156,7 @@ class OwlRecBridge {
             captureMicrophone: true,
             microphoneDeviceId: '',
             microphoneVolume: 1,
-            trackMode: 'SingleMixed',
+            trackMode: 'DualTrack',
           },
           hotkeys: {
             saveReplay: 'F8',
