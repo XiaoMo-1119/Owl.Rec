@@ -7,7 +7,7 @@
   "targets": {
     ".NETCoreApp,Version=v8.0": {},
     ".NETCoreApp,Version=v8.0/win-x64": {
-      "OwlRec/1.1.8": {
+      "OwlRec/1.1.9": {
         "dependencies": {
           "Microsoft.Web.WebView2": "1.0.2903.40",
           "OwlRec.Core": "1.0.0",
@@ -1244,7 +1244,7 @@
     }
   },
   "libraries": {
-    "OwlRec/1.1.8": {
+    "OwlRec/1.1.9": {
       "type": "project",
       "serviceable": false,
       "sha512": ""
