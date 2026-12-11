@@ -20,6 +20,7 @@ export type TimelineEventType =
   | 'TftRoundLoss'
   | 'TftRoundHudWin'
   | 'TftRoundNonWin'
+  | 'TftUnlockCue'
   | 'TftRoundDraw'
   | 'ValorantRoundWin'
   | 'ValorantRoundLoss'

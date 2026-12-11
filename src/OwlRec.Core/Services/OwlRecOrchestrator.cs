@@ -3063,11 +3063,11 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         try
         {
             var profile = _currentGame?.Profile;
-            var auxiliaryRoundOutcome = ev.GameId == "tft" && TftRoundOutcomeTracker.IsMarker(ev.EventType);
+            var passiveTftAnnotation = ev.GameId == "tft" && TftReplayAnnotations.IsPassive(ev.EventType);
             if (profile is null || !IsCurrentGame(ev.GameId) ||
                 profile.RecordingMode == RecordingMode.Disabled ||
-                (!auxiliaryRoundOutcome && profile.RecordingMode == RecordingMode.ManualOnly && ev.GameId is not ("lol" or "overwatch2")) ||
-                (!auxiliaryRoundOutcome && !profile.IsEventEnabled(ev.EventType)))
+                (!passiveTftAnnotation && profile.RecordingMode == RecordingMode.ManualOnly && ev.GameId is not ("lol" or "overwatch2")) ||
+                (!passiveTftAnnotation && !profile.IsEventEnabled(ev.EventType)))
             {
                 return;
             }
@@ -3077,7 +3077,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                 ? Math.Max(0, (ev.TimestampUtc - start.Value).TotalSeconds)
                 : (double?)null);
 
-            if (!auxiliaryRoundOutcome && _activeHighlightSession is not null && effectiveGameTime.HasValue)
+            if (!passiveTftAnnotation && _activeHighlightSession is not null && effectiveGameTime.HasValue)
             {
                 _activeHighlightSession.LatestGameTimeSeconds = Math.Max(
                     _activeHighlightSession.LatestGameTimeSeconds,
@@ -3087,7 +3087,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             if (!_recorder.IsRunning) return;
 
             _recorder.RecordTimelineEvent(ev.EventType, ev.Label, ev.TimestampUtc, effectiveGameTime, ev.TftOwnedUpgrade);
-            if (auxiliaryRoundOutcome) return; // Annotate footage, never create a highlight or toast.
+            if (passiveTftAnnotation) return; // Annotate footage, never create a highlight or toast.
             if (profile.RecordingMode == RecordingMode.ReplayBufferAndHighlights)
             {
                 var reviewAugment = ev.GameId == "tft" && ev.EventType == TimelineEventType.Objective &&
@@ -3301,7 +3301,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
 
         foreach (var ev in localEvents)
         {
-            if (TftRoundOutcomeTracker.IsMarker(ev.EventType) && session.AllEvents.Any(existing => existing.Id == ev.Id)) continue;
+            if (TftReplayAnnotations.IsPassive(ev.EventType) && session.AllEvents.Any(existing => existing.Id == ev.Id)) continue;
             var gTime = ev.GameTimeSeconds ?? (resolvedGameStart + ev.OffsetSeconds);
             session.AllEvents.Add(ev with
             {
@@ -3314,7 +3314,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         if (string.IsNullOrEmpty(session.ThumbnailPath))
         {
             session.ThumbnailPath = Path.Combine(_paths.ThumbnailsDir, $"{clipId}.jpg");
-            var thumbnailAnchor = session.AllEvents.FirstOrDefault(e => !TftRoundOutcomeTracker.IsMarker(e.EventType));
+            var thumbnailAnchor = session.AllEvents.FirstOrDefault(e => !TftReplayAnnotations.IsPassive(e.EventType));
             var thumbSeek = thumbnailAnchor is not null ? Math.Max(0.5, thumbnailAnchor.OffsetSeconds) : 1.0;
             try { await exporter.GenerateThumbnailAsync(finalMp4, session.ThumbnailPath, thumbSeek, ct); }
             catch (Exception ex) when (!ct.IsCancellationRequested)

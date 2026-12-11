@@ -86,7 +86,8 @@ public enum TimelineEventType
     TftRoundNonWin,
     TftRoundDraw,
     ValorantRoundWin,
-    ValorantRoundLoss
+    ValorantRoundLoss,
+    TftUnlockCue
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

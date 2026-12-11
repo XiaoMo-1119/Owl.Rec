@@ -1,8 +1,41 @@
+import { formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
-import type { TftFinalBoard, TftRecordedShopInput, TftShopLuck, TftShopRound } from '../types/models';
+import { exactTftBoardUnitName } from './tftBoardAssetPaths';
+import type { TftFinalBoard, TftRecordedShopInput, TftShopLuck, TftShopRound, TimelineEvent } from '../types/models';
 import { isVerifiedTftUpgrade } from './tftAugmentReplayEvents';
 
 import { countTftRecordedShopInputs } from './tftReviewPresentation';
+
+export function TftRecordedUnlocks({ events, isRecordedOffset, onSeek }: {
+  events?: readonly TimelineEvent[];
+  isRecordedOffset?: (seconds: number) => boolean;
+  onSeek?: (seconds: number) => void;
+}) {
+  const { t, language } = useI18n();
+  const cues = new Map<string, { name: string; at: number }>();
+  for (const event of events ?? []) {
+    if (event.eventType !== 'TftUnlockCue' || !Number.isFinite(event.offsetSeconds) || event.offsetSeconds < 0 ||
+      (isRecordedOffset && !isRecordedOffset(event.offsetSeconds))) continue;
+    const name = exactTftBoardUnitName(event.label, 19, language);
+    if (name && (!cues.has(event.label) || event.offsetSeconds < cues.get(event.label)!.at))
+      cues.set(event.label, { name, at: event.offsetSeconds });
+  }
+  if (cues.size === 0) return null;
+  return <section className="space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-2"
+    data-testid="tft-recorded-unlocks">
+    <h5 className="text-xs font-semibold text-[#D7DFF1]">{t('tftUnlock.title')}</h5>
+    <ul className="flex flex-wrap gap-1.5">
+      {[...cues.entries()].sort((a, b) => a[1].at - b[1].at).map(([id, { name, at }]) => {
+        const label = t('tftUnlock.item', { name, time: formatDuration(at) });
+        return <li key={id}>
+          {onSeek ? <button type="button" className="rounded border border-[#82DBF7]/20 px-1.5 py-1 text-[11px] text-[#BAE6F6] hover:bg-white/[0.06] focus-visible:outline focus-visible:outline-[#82DBF7]"
+            onClick={() => onSeek(at)}>{label}</button> : <span className="text-[11px] text-[#C2CBDF]">{label}</span>}
+        </li>;
+      })}
+    </ul>
+    <p className="text-[10px] text-[#9B9C9E]">{t('tftUnlock.scope')}</p>
+  </section>;
+}
 
 export function TftRecordedShopActions({ inputs }: { inputs?: TftRecordedShopInput[] | null }) {
   const { t } = useI18n();

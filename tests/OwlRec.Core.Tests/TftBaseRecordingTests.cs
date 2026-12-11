@@ -131,6 +131,8 @@ public sealed class TftBaseRecordingTests
                     (TftEventParser.RegionCenterBanner, "YOU WON THE ROUND", false) };
                 capture.ProcessHudScan(scan, at.AddSeconds(3.1));
                 capture.ProcessHudScan(scan, at.AddSeconds(3.5));
+                var unlock = at.AddSeconds(2);
+                capture.ProcessStandaloneLogLine($"[{unlock.UtcDateTime:yyyy.MM.dd-HH.mm.ss:fff}][37]TFT: [Client] TFTAudioEventSubsystem: Event[A_VO_Alune19_Unlock_Cue] Plays on Actor[None] with Interrupt Channel [AC_VO_Unlock19]", unlock.AddMilliseconds(25));
                 await gate.WaitAsync().WaitAsync(TimeSpan.FromSeconds(20));
                 gate.Release();
                 Assert.Empty(created); // Evidence did not open its own highlight.
@@ -139,6 +141,7 @@ public sealed class TftBaseRecordingTests
                 // A marker outside the recorded window must not clamp to the
                 // end of the stitched chapter merely because it is in memory.
                 recorder.RecordTimelineEvent(TimelineEventType.TftRoundNonWin, "Stage 2-2", at.AddSeconds(9), 129);
+                recorder.RecordTimelineEvent(TimelineEventType.TftUnlockCue, "DA_Jinx19", at.AddSeconds(9), 129);
                 Assert.True(capture.ProcessStandaloneStatsSnapshot("""
                     {"gameId":12345,"queueId":1100,"statsBlock":{"players":[{"PUUID":"fixture-self","health":0,"ffaStanding":6}]}}
                     """, at.AddSeconds(4)));
@@ -161,6 +164,10 @@ public sealed class TftBaseRecordingTests
                 Assert.Equal("Stage 2-1", outcome.Label);
                 Assert.Equal(123.5, outcome.GameTimeSeconds!.Value, precision: 2);
                 Assert.InRange(outcome.OffsetSeconds, 0, stored.DurationSeconds);
+                var unlock = Assert.Single(stored.Events, ev => ev.EventType == TimelineEventType.TftUnlockCue);
+                Assert.Equal("DA_Alune19", unlock.Label);
+                Assert.Equal(122, unlock.GameTimeSeconds!.Value, precision: 2);
+                Assert.InRange(unlock.OffsetSeconds, 0, stored.DurationSeconds);
             }
             else Assert.DoesNotContain(stored.Events, ev => TftRoundOutcomeTracker.IsMarker(ev.EventType));
             Assert.Null(stored.Metadata?.TftFinalBoard);

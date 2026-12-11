@@ -36,6 +36,15 @@ const clip: ClipRecord = {
     { id: 'midgame', label: 'Stage 3-2', startSeconds: 5, endSeconds: 17, gameStartSeconds: 145, gameEndSeconds: 157 },
   ] } : undefined,
 };
+if (gameId === 'tft' && params.has('unlockCueProof')) {
+  for (const [index, label] of ['DA_Alune19', 'DA_Jinx19'].entries()) {
+    clip.events.push({ id: 'unlock-' + index, eventType: 'TftUnlockCue', label,
+      offsetSeconds: 11.6, gameTimeSeconds: 149.6, timestampUtc: clip.createdAtUtc });
+  }
+  clip.events.push({ id:'unlock-unrecorded', eventType:'TftUnlockCue', label:'DA_Zac19',
+    offsetSeconds:6, timestampUtc:clip.createdAtUtc });
+}
+
 if (gameId === 'tft' && params.has('recordedAugmentPhase')) {
   clip.events.push({ id: 'recorded-augment-3-2', eventType: 'Objective', label: '增幅裝置 (Stage 3-2)',
     offsetSeconds: 11.6, gameTimeSeconds: 149.6, timestampUtc: clip.createdAtUtc });

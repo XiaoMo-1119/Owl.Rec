@@ -423,7 +423,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         List<TimelineEvent> eventsToAttach;
         lock (_eventsGate)
         {
-            eventsToAttach = IncludeTftRoundMarkers(explicitEvents, _sessionEvents, gameId, startUtc, endUtc, actualStart, duration)
+            eventsToAttach = IncludeTftPassiveMarkers(explicitEvents, _sessionEvents, gameId, startUtc, endUtc, actualStart, duration)
                 .Where(e => e.TimestampUtc >= actualStart && e.TimestampUtc <= actualEnd)
                 .Select(e => e with
                 {
@@ -434,7 +434,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
                 .ToList();
         }
 
-        var thumbnailAnchor = eventsToAttach.FirstOrDefault(e => !TftRoundOutcomeTracker.IsMarker(e.EventType));
+        var thumbnailAnchor = eventsToAttach.FirstOrDefault(e => !TftReplayAnnotations.IsPassive(e.EventType));
         var thumbSeek = thumbnailAnchor is not null
             ? Math.Max(0.5, thumbnailAnchor.OffsetSeconds)
             : Math.Max(0.5, probedDuration * 0.25);
@@ -525,7 +525,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         List<TimelineEvent> events;
         lock (_eventsGate)
         {
-            var recorded = IncludeTftRoundMarkers(explicitEvents, _sessionEvents, _currentGameId, startUtc, endUtc, actualStart, duration);
+            var recorded = IncludeTftPassiveMarkers(explicitEvents, _sessionEvents, _currentGameId, startUtc, endUtc, actualStart, duration);
             events = recorded
                 .Where(e => explicitEvents is not null || e.TimestampUtc >= actualStart && e.TimestampUtc <= endUtc.AddSeconds(2))
                 .Select(e => e with { OffsetSeconds = Math.Clamp((e.TimestampUtc - actualStart).TotalSeconds, 0, duration) })
@@ -539,7 +539,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     // Explicit highlight windows keep their existing trigger events. Add passive
     // TFT annotations only when the result is inside the requested AND encoded
     // range; never clamp an out-of-range result onto a chapter boundary.
-    private static IEnumerable<TimelineEvent> IncludeTftRoundMarkers(IReadOnlyList<TimelineEvent>? explicitEvents,
+    private static IEnumerable<TimelineEvent> IncludeTftPassiveMarkers(IReadOnlyList<TimelineEvent>? explicitEvents,
         List<TimelineEvent> sessionEvents, string? gameId, DateTimeOffset requestedStart, DateTimeOffset requestedEnd,
         DateTimeOffset actualStart, double duration)
     {
@@ -549,13 +549,13 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         if (explicitEvents is not null)
         {
             foreach (var ev in explicitEvents)
-                if (!TftRoundOutcomeTracker.IsMarker(ev.EventType))
+                if (!TftReplayAnnotations.IsPassive(ev.EventType))
                     yield return ev;
             if (gameId != "tft") yield break;
         }
         foreach (var ev in sessionEvents)
         {
-            if (TftRoundOutcomeTracker.IsMarker(ev.EventType))
+            if (TftReplayAnnotations.IsPassive(ev.EventType))
             {
                 if (gameId == "tft" && ev.TimestampUtc >= first && ev.TimestampUtc < last)
                     yield return ev;

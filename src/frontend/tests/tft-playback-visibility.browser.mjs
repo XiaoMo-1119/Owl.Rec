@@ -793,10 +793,16 @@ try {
   console.log('PASS: League timeline and library multikill labels, counts, borders, separate hitboxes and true seeks in three languages.');
   await resize(1020,710);
 
-  const augmentPath = `${jumpPath.replace('progress=ready','progress=busy')}&augmentTimeline&timelineEvidence&recordedAugmentPhase`;
+  const augmentPath = `${jumpPath.replace('progress=ready','progress=busy')}&augmentTimeline&timelineEvidence&recordedAugmentPhase&unlockCueProof`;
   await cdp('Page.navigate',{url:augmentPath});
   await until(() => js(`location.href===${JSON.stringify(augmentPath)} && ${ready} && document.body.innerText.includes('93%')`),'decoded replay while analysis is queued');
   assert.equal(await js(`!!document.querySelector('[data-event-jump^="tft-review-"]')`),false);
+  const unlocks = 'document.querySelector("[data-testid=tft-recorded-unlocks]")';
+  await until(() => js(unlocks + '?.querySelectorAll("button").length === 2'), 'unlock log cues visible without OCR');
+  assert.deepEqual(await js('[...' + unlocks + '.querySelectorAll("button")].map(b => b.textContent)'), ['Alune · 00:11', 'Jinx · 00:11']);
+  assert.equal(await js('!!document.querySelector("[data-event-jump=unlock-0]")'), false, 'unlock cues do not clutter the timeline');
+  await js(unlocks + '.querySelector("button").click()');
+  await sought(11.6, 'unlock cue seeks to the saved source frame');
   const recordedPhase = 'tft-recorded-augment:recorded-augment-3-2';
   assert.match(await js(`document.querySelector('[data-event-jump="${recordedPhase}"]').getAttribute('aria-label')`), /3-2 Augment round/);
   await seekId(recordedPhase);

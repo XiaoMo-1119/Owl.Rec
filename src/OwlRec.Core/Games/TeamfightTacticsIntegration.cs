@@ -852,6 +852,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
     private int _processId;
     private CancellationToken _captureToken;
     private DateTimeOffset? _matchStartUtc;
+    private readonly HashSet<string> _standaloneUnlockCues = new(StringComparer.Ordinal);
     private ClipMetadata? _metadata;
     private MatchResultInfo? _pendingEnd;
     private readonly PhaseMarker _carouselMarker = new("選秀", TimeSpan.FromSeconds(35));
@@ -1155,6 +1156,16 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
 
     internal void ProcessStandaloneLogLine(string line, DateTimeOffset now)
     {
+        if (line.Contains("_Unlock_Cue]", StringComparison.Ordinal))
+        {
+            if (CanReadLocalRoundResult && _matchStartUtc is { } start &&
+                ReadStandaloneLogTime(line) is { } stamp && stamp >= start && stamp <= now &&
+                now - stamp <= TimeSpan.FromSeconds(30) && TftReplayAnnotations.ReadUnlockCue(line) is { } unit &&
+                _standaloneUnlockCues.Add(unit))
+                GameEventDetected?.Invoke(new DetectedGameEvent(GameId, TimelineEventType.TftUnlockCue,
+                    unit, stamp, GameTimeSeconds: Elapsed(stamp), SuppressNotification: true));
+            return;
+        }
         if (ReadStandaloneMatchIdentity(line) is { } identity)
         {
             _queuedStandaloneMatch = identity;
@@ -1564,6 +1575,7 @@ internal sealed class TeamfightTacticsIntegration : ITftLiveGameIntegration
         _ocr.Reset();
         _roundOutcomes.Reset();
         _roundIcons.Reset();
+        _standaloneUnlockCues.Clear();
         ResetExtras();
         _matchEnded = false;
         LastMatchResult = null;

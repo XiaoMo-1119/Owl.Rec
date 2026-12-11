@@ -11,6 +11,37 @@ public sealed class TftRoundOutcomeTests
     private const string Entry = "LogGlobalStatus: UPendingNetGame::TravelCompleted Pending net game travel completed";
     private const string Leave = "TFT: [Standalone] TFTLobbySubsystem_123: Entering LobbyState[ETFTLobbyState::EndOfGameSummary]";
 
+    [Fact]
+    public async Task LocalUnlockAudioCuesCaptureOnlyFreshExactKnownCuesAndNeverStartHighlights()
+    {
+        await using var integration = new TeamfightTacticsIntegration();
+        var events = Capture(integration);
+        string Cue(string unit, DateTimeOffset time, string actor = "None") =>
+            $"[{time.UtcDateTime:yyyy.MM.dd-HH.mm.ss:fff}][ 37]TFT: [Client] TFTAudioEventSubsystem: Event[A_VO_{unit}_Unlock_Cue] Plays on Actor[{actor}] with Interrupt Channel [AC_VO_Unlock19]";
+        integration.ProcessStandaloneLogLine(Cue("Alune19", Start), Start);
+        Enter(integration, 1100);
+        var when = Start.AddMinutes(14);
+        integration.ProcessStandaloneLogLine(Cue("Alune19", Start.AddSeconds(-1)), when);
+        integration.ProcessStandaloneLogLine(Cue("Alune19", when.AddSeconds(-31)), when);
+        integration.ProcessStandaloneLogLine(Cue("Alune19", when.AddSeconds(1)), when);
+        integration.ProcessStandaloneLogLine(Cue("Alune19", when, "RemoteActor"), when);
+        integration.ProcessStandaloneLogLine(Cue("Garen19", when), when);
+        integration.ProcessStandaloneLogLine(Cue("Alune19", when), when.AddMilliseconds(60));
+        integration.ProcessStandaloneLogLine(Cue("Alune19", when), when.AddMilliseconds(90));
+        integration.ProcessStandaloneLogLine(Cue("Jinx19", when), when.AddMilliseconds(120));
+        integration.ProcessStandaloneLogLine(Leave, when.AddSeconds(2));
+        integration.ProcessStandaloneLogLine(Cue("Sona19", when.AddSeconds(3)), when.AddSeconds(3));
+        var cues = events.Where(e => e.EventType == TimelineEventType.TftUnlockCue).ToArray();
+        Assert.Equal(["DA_Alune19", "DA_Jinx19"], cues.Select(e => e.Label));
+        Assert.All(cues, e =>
+        {
+            Assert.Equal(when, e.TimestampUtc);
+            Assert.Equal(840d, e.GameTimeSeconds);
+            Assert.True(e.SuppressNotification);
+            Assert.True(TftReplayAnnotations.IsPassive(e.EventType));
+        });
+    }
+
     [Theory]
     [InlineData("", "", true, 0)]
     [InlineData("", "2", true, 2)]
