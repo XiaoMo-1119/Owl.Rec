@@ -147,6 +147,29 @@ public sealed class TftPostgameTitleTests : IDisposable
             ["DA_Jax19"], [new() { ["Jazz"] = 2 }], [["DA_Jax19", "DA_Bard19"]], false, null, source);
     }
 
+    [Theory]
+    [InlineData(false, "Clear guide")]
+    [InlineData(true, null)]
+    public void ConflictingProviderOnlyBlocksTitleIfItsGuideIsAlsoDistinct(bool distinctRival, string? expected)
+    {
+        string[] played = ["DA_Viego19", "DA_Zed19", "DA_Leona19", "DA_Yasuo19", "DA_Yone19", "DA_Ahri19", "DA_Bard19"];
+        string[] rivalRoster = [.. played.Skip(2), "DA_Poppy19", "DA_Nami19"];
+        TftFinalBoard board = new(played.Select(id => new TftBoardUnit(id, 2, [])).ToArray(), 19);
+        TftCompCatalogEntry clear = new("clear", "Clear guide", "B", 19, ["DA_Viego19"],
+            [new() { ["Jazz"] = 2 }], [played], false, null, TftCompSources.Academy);
+        TftCompCatalogEntry rival = new("rival", "Rival guide", "B", 19, ["DA_Yasuo19"],
+            [new() { ["Jazz"] = 2 }], [rivalRoster], false, null, TftCompSources.Choko);
+        TftCompCatalogEntry[] alternatives = distinctRival ? [rival] : [rival, rival with { Id = "rival-alt" }];
+        TftCompCatalogResult[] catalogs = [new(TftCompSources.Academy, "cached", [clear]),
+            new(TftCompSources.Choko, "cached", alternatives)];
+        var analysis = new TftPluginCompAnalysis();
+        var view = analysis.Analyze(new("Queued", [], FinalTraits: [Measured]), catalogs, Traits, [], 12, board);
+        Assert.Equal("Rival guide", view.CompProviderReviews![1].Match?.Name);
+        Assert.Equal(expected, view.DetectedComp?.CompId is null ? null : view.DetectedComp.Name);
+        Assert.Equal(expected, analysis.MatchForAutoTitle([Measured], catalogs, Traits, [], board)?.Name);
+        Assert.Equal("Queued", view.State);
+    }
+
     [Fact]
     public async Task AutoTitleCasDoesNotOverwriteManualTitlesEvenWhenTextIsTheDefaultOrClipWasDeleted()
     {

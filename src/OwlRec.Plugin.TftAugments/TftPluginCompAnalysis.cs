@@ -32,15 +32,38 @@ internal sealed class TftPluginCompAnalysis : ITftPluginCompAnalysis, ITftPlugin
         var proposals = catalogs.Select(catalog => new TftCompProviderReview(catalog.Provider, catalog.Status,
             TftCompMatcher.MatchBestComp(observed, null, null, catalog.Entries, traits, champions, finalBoard)))
             .Where(p => p.Match?.Source == p.Provider && p.Match is not null).ToArray();
-        if (HasCoreDisagreement(proposals, catalogs, champions, finalBoard) ||
-            proposals.MaxBy(proposal => proposal.Match!.Confidence) is not { Status: "live" or "cached" } chosen)
-            return null;
-        var selectedCatalog = catalogs.First(c => c.Provider == chosen.Provider);
-        // Don't title with another provider when the guide shown as the primary
-        // result is itself uncertain. Use the same tie-breaking order as display.
-        var strict = TftCompMatcher.MatchBestComp(observed, null, null, selectedCatalog.Entries,
-            traits, champions, finalBoard, requireConfidentTitle: true);
-        return strict?.CompId == chosen.Match?.CompId ? strict : null;
+        return SelectConfidentPrimary(proposals, observed, catalogs, traits, champions, finalBoard);
+    }
+
+    private static TftDetectedComp? SelectConfidentPrimary(
+        TftCompProviderReview[] proposals, IReadOnlyList<TftFinalTrait>? observed,
+        IReadOnlyList<TftCompCatalogResult> catalogs, IReadOnlyList<TftTraitCatalogItem> traits,
+        IReadOnlyList<TftChampionInfo> champions, TftFinalBoard? board)
+    {
+        if (board is null || proposals.MaxBy(p => p.Match!.Confidence) is not
+            { Status: "live" or "cached", Match: { } best } chosen) return null;
+
+        TftDetectedComp? StrictMatch(TftCompProviderReview proposal)
+        {
+            var catalog = catalogs.First(c => c.Provider == proposal.Provider);
+            var strict = TftCompMatcher.MatchBestComp(observed, null, null, catalog.Entries,
+                traits, champions, board, requireConfidentTitle: true);
+            return strict?.CompId == proposal.Match?.CompId ? strict : null;
+        }
+
+        if (StrictMatch(chosen) is not { } winner) return null;
+        foreach (var other in proposals)
+        {
+            if (other.Provider == chosen.Provider ||
+                !HasCoreDisagreement([chosen, other], catalogs, champions, board)) continue;
+
+            // A loose preview from another source cannot veto a very strong,
+            // unambiguous match. Keep the veto if either score is close or the
+            // conflicting guide also passes the independent title threshold.
+            if (best.Confidence < 0.90 || best.Confidence < other.Match!.Confidence + 0.10 ||
+                StrictMatch(other) is not null) return null;
+        }
+        return winner;
     }
 
     internal static TftAugmentReview MatchReview(
@@ -56,12 +79,17 @@ internal sealed class TftPluginCompAnalysis : ITftPluginCompAnalysis, ITftPlugin
             return new TftCompProviderReview(c.Provider, c.Status, matched?.Source == c.Provider ? matched : null);
         }).ToArray();
         // Guide names vary by provider. Compare their declared cores on the actual
-        // board, not names or cross-provider score scales. Keep both cards if
-        // incompatible, but don't designate either as the played composition.
+        // board, not names. Keep both cards when the cores disagree; only
+        // designate a primary if the stronger match meets the title safeguards.
         var candidates = providerResults.Where(r => r.Match is not null).ToArray();
-        var primary = HasCoreDisagreement(candidates, catalogs, champions, finalBoard)
-            ? null
-            : candidates.OrderByDescending(r => r.Match!.Confidence).FirstOrDefault();
+        var disagreement = HasCoreDisagreement(candidates, catalogs, champions, finalBoard);
+        var strongWinner = disagreement
+            ? SelectConfidentPrimary(candidates, review.FinalTraits, catalogs, traits, champions, finalBoard)
+            : null;
+        var primary = strongWinner is not null
+            ? candidates.First(r => r.Provider == strongWinner.Source)
+            : disagreement
+                ? null : candidates.MaxBy(r => r.Match!.Confidence);
         return review with
         {
             CompProviderReviews = providerResults,
