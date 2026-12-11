@@ -57,6 +57,7 @@ public sealed class WgcWindowCapture : IAsyncDisposable
     private byte[]? _sendFrame;
     private long _frontVersion;
     private long _sentVersion;
+    private long _outputStartedTicks;
     private double? _nextCaptureTicks;
     private int _width;
     private int _height;
@@ -66,6 +67,14 @@ public sealed class WgcWindowCapture : IAsyncDisposable
     public int Width => _width;
     public int Height => _height;
     public int Fps => _fps;
+
+    // FFmpeg opens/probes the video input before opening either raw PCM pipe. Their
+    // sample counts must include that interval, not start a separate clock on connection.
+    internal long GetOutputElapsedMilliseconds()
+    {
+        var start = Volatile.Read(ref _outputStartedTicks);
+        return start == 0 ? 0 : (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+    }
 
     public event Action<string>? CaptureStopped;
 
@@ -517,6 +526,7 @@ public sealed class WgcWindowCapture : IAsyncDisposable
         try
         {
             await _pipeServer.WaitForConnectionAsync(token);
+            Volatile.Write(ref _outputStartedTicks, Stopwatch.GetTimestamp());
         }
         catch
         {

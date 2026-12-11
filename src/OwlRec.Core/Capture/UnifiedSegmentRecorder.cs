@@ -211,7 +211,8 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
 
         _audioMixer = new WasapiAudioPipeMixer(WriteDiagnosticLog,
             () => AudioIsolationUnavailable?.Invoke(), () => MicrophoneUnavailable?.Invoke());
-        _audioMixer.Start(settings.Audio, resolvedPid);
+        Func<long>? windowClock = useWgc && _wgcCapture is { } window ? window.GetOutputElapsedMilliseconds : null;
+        _audioMixer.Start(settings.Audio, resolvedPid, windowClock);
 
         var monitorIndex = settings.CaptureSource == CaptureSourceMode.SpecificMonitorDxgi
             ? settings.MonitorIndex

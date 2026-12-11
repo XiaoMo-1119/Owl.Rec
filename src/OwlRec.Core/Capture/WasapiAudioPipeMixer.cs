@@ -20,6 +20,7 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
     public const int Channels = 2;
     public const int BytesPerSample = 2;
     private const int TickMilliseconds = 20;
+    private const int SourceBufferMilliseconds = 240;
     private const int SamplesPerFrame = SampleRate * Channels * TickMilliseconds / 1000; // 1920 floats
     private const int FrameBytes = SamplesPerFrame * BytesPerSample; // 3840 bytes
 
@@ -169,6 +170,9 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
     }
 
     public void Start(AudioSettings settings, int? targetProcessId = null)
+        => Start(settings, targetProcessId, windowClock: null);
+
+    internal void Start(AudioSettings settings, int? targetProcessId, Func<long>? windowClock)
     {
         if (!_timerPeriodAcquired)
         {
@@ -184,7 +188,7 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
             _systemSettings = settings;
             var pipeName = $"owlrec_sys_{Guid.NewGuid():N}";
             var mixed = settings.TrackMode == AudioTrackMode.SingleMixed;
-            _systemWriter = new PacedPipeWriter(pipeName, CreateSystemAudioSources(settings), mixed ? mic : null);
+            _systemWriter = new PacedPipeWriter(pipeName, CreateSystemAudioSources(settings), mixed ? mic : null, windowClock);
             _pipelines.Add(_systemWriter);
             _refreshTask = Task.Run(() => RefreshProcessSourcesAsync(_refreshCts.Token));
             SystemPipePath = $@"\\.\pipe\{pipeName}";
@@ -198,7 +202,7 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
         if (settings.CaptureMicrophone)
         {
             var pipeName = $"owlrec_mic_{Guid.NewGuid():N}";
-            _micWriter = new PacedPipeWriter(pipeName, [], mic);
+            _micWriter = new PacedPipeWriter(pipeName, [], mic, windowClock);
             _pipelines.Add(_micWriter);
             MicPipePath = $@"\\.\pipe\{pipeName}";
         }
@@ -392,7 +396,7 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
 
             var format = capture.WaveFormat;
             _prebufferBytes = format.ConvertLatencyToByteSize(80);
-            var maxBufferBytes = format.ConvertLatencyToByteSize(240);
+            var maxBufferBytes = format.ConvertLatencyToByteSize(SourceBufferMilliseconds);
             _discardBuffer = new byte[maxBufferBytes];
             _buffer = new BufferedWaveProvider(format)
             {
@@ -521,6 +525,45 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
         }
     }
 
+    // FFmpeg timestamps WGC video by wall time, but raw PCM by samples received. Silently
+    // advancing an audio tick without writing its samples makes FFmpeg throttle the live
+    // video input indefinitely; a single blocked write can turn 60 fps into a slideshow.
+    // Only silence older than the source buffer is irrecoverable. Drain retained samples
+    // normally and send skipped silence in bounded, cancellable chunks.
+    internal static long MissingPcmFrames(long elapsedMs, long writtenFrames)
+        => Math.Max(0, elapsedMs / TickMilliseconds - writtenFrames - SourceBufferMilliseconds / TickMilliseconds);
+
+    internal static async Task PumpPcmAsync(Stream output, Func<long>? windowClock, Action<byte[]> mixFrame, CancellationToken token)
+    {
+        const int maxPaddingFrames = 16;
+        var silence = windowClock is not null ? new byte[FrameBytes * maxPaddingFrames] : null;
+        var frame = new byte[FrameBytes];
+        var clock = Stopwatch.StartNew();
+        long writtenFrames = 0;
+        while (!token.IsCancellationRequested)
+        {
+            var elapsed = windowClock?.Invoke() ?? clock.ElapsedMilliseconds;
+            if (silence is not null)
+            {
+                var missing = Math.Min(MissingPcmFrames(elapsed, writtenFrames), maxPaddingFrames);
+                if (missing > 0)
+                {
+                    await output.WriteAsync(silence.AsMemory(0, (int)missing * FrameBytes), token).ConfigureAwait(false);
+                    writtenFrames += missing;
+                    continue;
+                }
+            }
+            var next = writtenFrames + 1;
+            var delay = next * TickMilliseconds - elapsed;
+            // Keep the legacy pacing on capture paths not using the WGC wall clock.
+            if (windowClock is null && delay < -4 * TickMilliseconds) next = elapsed / TickMilliseconds;
+            if (delay > 1) await Task.Delay((int)delay, token).ConfigureAwait(false);
+            mixFrame(frame);
+            await output.WriteAsync(frame.AsMemory(), token).ConfigureAwait(false);
+            writtenFrames = next;
+        }
+    }
+
     private sealed class PacedPipeWriter : IAsyncDisposable
     {
         private List<AudioSourceStream> _systemSources;
@@ -530,8 +573,11 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
         private readonly CancellationTokenSource _cts = new();
         private readonly Task _pumpTask;
 
-        public PacedPipeWriter(string pipeName, List<AudioSourceStream> systemSources, AudioSourceStream? micSource)
+        private readonly Func<long>? _windowClock;
+
+        public PacedPipeWriter(string pipeName, List<AudioSourceStream> systemSources, AudioSourceStream? micSource, Func<long>? windowClock)
         {
+            _windowClock = windowClock;
             _systemSources = systemSources;
             _micSource = micSource;
             _pipeServer = new NamedPipeServerStream(
@@ -583,32 +629,17 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
 
             var mixBuf = new float[SamplesPerFrame];
             var srcBuf = new float[SamplesPerFrame];
-            var pcmBytes = new byte[FrameBytes];
 
-            var sw = Stopwatch.StartNew();
-            long tickIndex = 0;
-
-            while (!token.IsCancellationRequested && _pipeServer.IsConnected)
+            try
             {
-                tickIndex++;
-                var targetMs = tickIndex * TickMilliseconds;
-                var elapsedMs = sw.ElapsedMilliseconds;
-                var delayMs = targetMs - elapsedMs;
-                // FFmpeg sometimes pauses reads while opening or flushing other inputs. Once it
-                // resumes, send current audio instead of generating a backlog of silence frames.
-                if (delayMs < -4 * TickMilliseconds) tickIndex = elapsedMs / TickMilliseconds;
-                if (delayMs > 1)
-                {
-                    try
-                    {
-                        await Task.Delay((int)delayMs, token);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        break;
-                    }
-                }
+                await PumpPcmAsync(_pipeServer, _windowClock, MixFrame, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (ObjectDisposedException) { }
+            catch (IOException) { } // FFmpeg closed the pipe.
 
+            void MixFrame(byte[] pcmBytes)
+            {
                 Array.Clear(mixBuf);
                 var maxRead = 0;
 
@@ -631,15 +662,6 @@ public sealed class WasapiAudioPipeMixer(Action<string>? trace = null, Action? o
                 else
                 {
                     Array.Clear(pcmBytes);
-                }
-
-                try
-                {
-                    await _pipeServer.WriteAsync(pcmBytes, token);
-                }
-                catch
-                {
-                    break;
                 }
 
                 void Mix(AudioSourceStream source)
