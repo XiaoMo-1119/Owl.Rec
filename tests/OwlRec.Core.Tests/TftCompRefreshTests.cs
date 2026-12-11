@@ -84,6 +84,37 @@ public sealed class TftCompRefreshTests : IDisposable
     }
 
     [Fact]
+    public async Task OldParsedAcademySnapshotNeedsFullBodyButStillWorksOffline()
+    {
+        var v3 = Path.Combine(_root.FullName, "comps-s19-tftacademy-v3.json");
+        await File.WriteAllTextAsync(v3, JsonSerializer.Serialize(new
+        {
+            provider = TftCompSources.Academy, set = 19,
+            entries = Parse(TftCompSources.Academy, """{"ids":["old"]}"""),
+            verifiedAtUtc = _now, retryAtUtc = _now.AddMinutes(1),
+            eTag = "\"old-parse\"", lastModifiedUtc = _now.AddHours(-1)
+        }, OwlJsonOptions.Default));
+        var handler = new ScriptedHandler((request, n, _) =>
+        {
+            Assert.Empty(request.Headers.IfNoneMatch);
+            Assert.Null(request.Headers.IfModifiedSince);
+            return Task.FromResult(n == 1 ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                : Body("""{"ids":["old","set-19-pentakayle"]}"""));
+        });
+        using var http = new HttpClient(handler);
+        var fallback = await Load(new TftCompRefreshCache(http, () => _now), TftCompSources.Academy, manual: false);
+        Assert.Equal("stale", fallback.Status);
+        Assert.Equal("old", Assert.Single(fallback.Entries).Id);
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal("stale", (await Load(new TftCompRefreshCache(http, () => _now), TftCompSources.Academy)).Status);
+        Assert.Equal(1, handler.Calls);
+        _now += TimeSpan.FromMinutes(3);
+        var refreshed = await Load(new TftCompRefreshCache(http, () => _now), TftCompSources.Academy);
+        Assert.Equal("live", refreshed.Status);
+        Assert.Contains(refreshed.Entries, e => e.Id == "set-19-pentakayle");
+    }
+
+    [Fact]
     public async Task CompleteChokoPublicationMayReplaceLargerLegacySnapshot()
     {
         var v3 = Path.Combine(_root.FullName, "comps-s19-chokomkp-v3.json");

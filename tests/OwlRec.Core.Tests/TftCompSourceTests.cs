@@ -33,6 +33,47 @@ public class TftCompSourceTests
     }
 
     [Fact]
+    public void AcademyUsesTheEightPentaKayleChampionsWithoutPositioningTokens()
+    {
+        string[] names = ["Olaf", "Karthus", "Swain", "Viego", "Locke", "Kayle", "Yorick", "Mordekaiser"];
+        string[][] roles =
+        [
+            ["Pentakill", "Rock", "Juggernaut"], ["Pentakill", "Arcanist"], ["Rock", "Arcanist", "Frontman"],
+            ["Pentakill", "Choreographer", "Slayer"], ["Rock", "Swiftstriker"], ["Pentakill", "Swiftstriker"],
+            ["Pentakill", "Juggernaut"], ["Pentakill"]
+        ];
+        var champions = names.Select((name, i) => new TftChampionInfo($"DA_{name}19", name, 4, "en_US", Traits: roles[i])).ToArray();
+        var emblem = "DA_Pentakill19_Emblem";
+        var units = champions.Select(c => new TftBoardUnit(c.Id, 2, c.Name == "Locke" ? [emblem] : [])).ToArray();
+        var json = JsonSerializer.Serialize(new
+        {
+            guides = new[] { new { title = "PentaKayle", compSlug = "set-19-pentakayle", set = 19, isPublic = true, tier = "B",
+                mainChampion = new { apiName = "DA_Kayle19" },
+                finalComp = units.Select(u => new { apiName = u.ChampionId, items = u.ItemIds })
+                    .Prepend(new { apiName = "TFT19_Demonvision_InfernalIdol", items = (IReadOnlyList<string>?)Array.Empty<string>() }) } }
+        });
+        var comp = Assert.Single(TftCompSources.ParseAcademy(json, champions));
+        Assert.Equal(8, Assert.Single(comp.BoardUnits).Count);
+        Assert.Equal(7, comp.BoardTraitMaps[0]["Pentakill"]);
+        Assert.Equal(3, comp.BoardTraitMaps[0]["Rock"]);
+        var observed = comp.BoardTraitMaps[0].Where(p => p.Value >= 2)
+            .Select(p => new TftFinalTrait(p.Key, p.Key, p.Value, 1, null, 5, "final_board")).ToArray();
+        Assert.Equal("PentaKayle", TftCompMatcher.MatchBestComp(observed, [], [], [comp], [], champions, new(units, 19),
+            requireConfidentTitle: true)?.Name);
+    }
+
+    [Theory]
+    [InlineData("TFT19_Demonvision_InfernalIdol")]
+    [InlineData("TFT19_Maracas")]
+    [InlineData("TFT19_Ukelele")]
+    public void AcademyIgnoresOnlyTheKnownNonChampionBoardObjects(string token)
+    {
+        var withToken = PublicGuide.Replace("\"finalComp\":[", "\"finalComp\":[{\"apiName\":\"" + token + "\"},");
+        Assert.Equal(2, Assert.Single(Parse(withToken)).BoardUnits[0].Count);
+        Assert.Empty(Parse(withToken.Replace(token, token + "_unknown")));
+    }
+
+    [Fact]
     public void AcademyBoardRequiresAFinalRosterEvenWhenHudTraitsMatchExactly()
     {
         var comp = Assert.Single(Parse(PublicGuide));

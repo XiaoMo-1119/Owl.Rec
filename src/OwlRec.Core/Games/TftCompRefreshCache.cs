@@ -10,6 +10,7 @@ namespace OwlRec.Core.Games;
 internal sealed class TftCompRefreshCache(HttpClient http, Func<DateTimeOffset>? clock = null)
 {
     private const int MaxBodyBytes = 8 * 1024 * 1024;
+    private const int AcademyParserRevision = 1;
     private static readonly TimeSpan ManualInterval = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan AutomaticInterval = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan FailureBackoff = TimeSpan.FromMinutes(2);
@@ -25,7 +26,7 @@ internal sealed class TftCompRefreshCache(HttpClient http, Func<DateTimeOffset>?
     private sealed record Snapshot(string Provider, int Set, TftCompCatalogEntry[] Entries,
         DateTimeOffset? CheckedAtUtc = null, DateTimeOffset? VerifiedAtUtc = null, DateTimeOffset? RetryAtUtc = null,
         string? ETag = null, DateTimeOffset? LastModifiedUtc = null, bool Failed = false, int FailureCount = 0,
-        DateTimeOffset? PublishedAtUtc = null);
+        DateTimeOffset? PublishedAtUtc = null, int ParserRevision = 0);
 
     private DateTimeOffset Now => clock?.Invoke() ?? DateTimeOffset.UtcNow;
 
@@ -42,6 +43,11 @@ internal sealed class TftCompRefreshCache(HttpClient http, Func<DateTimeOffset>?
             if (!slot.ByPath.TryGetValue(path, out var previous))
             {
                 previous = await LoadSnapshotAsync(path, provider, ct);
+                // Old parsed Academy boards may be missing guides. Keep their
+                // offline fallback, but fetch the body once, not another 304.
+                if (provider == TftCompSources.Academy && previous is { ParserRevision: < AcademyParserRevision })
+                    previous = previous with { ParserRevision = AcademyParserRevision, RetryAtUtc = null,
+                        ETag = null, LastModifiedUtc = null, Failed = true, FailureCount = 0 };
                 slot.ByPath[path] = previous;
             }
 
@@ -116,7 +122,8 @@ internal sealed class TftCompRefreshCache(HttpClient http, Func<DateTimeOffset>?
                             checkedAt = Now;
                             var fresh = new Snapshot(provider, TftCompSources.Set, freshEntries,
                                 checkedAt, checkedAt, checkedAt + ManualInterval, response.Headers.ETag?.ToString(),
-                                response.Content.Headers.LastModified, PublishedAtUtc: publishedAt);
+                                response.Content.Headers.LastModified, PublishedAtUtc: publishedAt,
+                                ParserRevision: provider == TftCompSources.Academy ? AcademyParserRevision : 0);
                             return await SaveResultAsync(fresh, live: true);
                         }
                     }
@@ -130,7 +137,8 @@ internal sealed class TftCompRefreshCache(HttpClient http, Func<DateTimeOffset>?
             }
 
             ct.ThrowIfCancellationRequested();
-            return await SaveResultAsync((previous ?? new Snapshot(provider, TftCompSources.Set, [])) with
+            return await SaveResultAsync((previous ?? new Snapshot(provider, TftCompSources.Set, [],
+                ParserRevision: provider == TftCompSources.Academy ? AcademyParserRevision : 0)) with
             {
                 CheckedAtUtc = Now, RetryAtUtc = retryAt, Failed = true, FailureCount = failures + 1
             }, live: false);

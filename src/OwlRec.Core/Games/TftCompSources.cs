@@ -149,6 +149,9 @@ internal static class TftCompSources
             {
                 var id = Str(unit, "apiName");
                 if (string.IsNullOrEmpty(id)) { resolved = false; break; }
+                // The published positioning diagram includes Set 19 Rock's idol
+                // and Beach Party instruments; none is a fielded champion.
+                if (id is "TFT19_Demonvision_InfernalIdol" or "TFT19_Maracas" or "TFT19_Ukelele") continue;
                 // First use the exact Riot ID. Choko-only champion metadata uses Choko_<set-key>.
                 if (!byId.TryGetValue(id, out var champ) &&
                     !byId.TryGetValue("Choko_" + ChokoUnitKey(id), out champ)) { resolved = false; break; }
