@@ -61,6 +61,12 @@ export interface TftFinalBoard {
   gamePatch?: string | null;
 }
 
+export interface TftRecordedShopInput {
+  action: string;
+  source: string;
+  offsetSeconds: number;
+}
+
 export interface ClipMetadata {
   recordingMode?: RecordingMode | null;
   championName?: string | null;
@@ -89,6 +95,7 @@ export interface ClipMetadata {
   shareTargetMb?: number | null;
   hasRebasedChapters?: boolean;
   tftFinalBoard?: TftFinalBoard | null;
+  tftShopActionHints?: TftRecordedShopInput[] | null;
   recordingStartGameSeconds?: number | null;
 }
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hasComparableTftBoard, tftProviderHasCatalog, tftTraitBadgeCount, tftActiveEffectTier } from '../src/components/tftReviewPresentation.ts';
+import { hasComparableTftBoard, tftProviderHasCatalog, tftTraitBadgeCount, tftActiveEffectTier, countTftRecordedShopInputs } from '../src/components/tftReviewPresentation.ts';
 import { getTftTraitReference } from '../src/components/tftOfficialTraitReference.ts';
 import { set19EffectDetails } from '../src/components/tftSet19EffectDetails.ts';
 import { readFileSync } from 'node:fs';
@@ -186,4 +186,14 @@ test('augment picked badges use the final offer identity, not the first same-nam
     rerolled.slots[2].replacements.push(item);
     assert.equal(picked(rerolled), 3);
   } finally { await vite.close(); }
+});
+
+test('recorded D, F and shop clicks are visible without review or OCR evidence', () => {
+  const d = { action: 'reroll', source: 'key', offsetSeconds: 12.32 };
+  const f = { action: 'buy_xp', source: 'key', offsetSeconds: 15.71 };
+  assert.deepEqual(countTftRecordedShopInputs([
+    d, d, { ...d, offsetSeconds: 12.64 }, { ...d, source: 'click' },
+    f, { ...f, source: 'click' }, { ...f, action: 'shop_slot_1' },
+    { ...d, source: 'ocr' }, { ...d, offsetSeconds: NaN }, { ...f, offsetSeconds: -1 },
+  ]), { reroll: { key: 2, click: 1 }, buy_xp: { key: 1, click: 1 } });
 });

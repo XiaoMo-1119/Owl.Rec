@@ -1,6 +1,35 @@
 import { useI18n } from '../i18n';
-import type { TftFinalBoard, TftShopLuck, TftShopRound } from '../types/models';
+import type { TftFinalBoard, TftRecordedShopInput, TftShopLuck, TftShopRound } from '../types/models';
 import { isVerifiedTftUpgrade } from './tftAugmentReplayEvents';
+
+import { countTftRecordedShopInputs } from './tftReviewPresentation';
+
+export function TftRecordedShopActions({ inputs }: { inputs?: TftRecordedShopInput[] | null }) {
+  const { t } = useI18n();
+  const counts = countTftRecordedShopInputs(inputs);
+  const rows = [
+    { action: 'reroll', label: 'tftShopProof.rerollInputs' },
+    { action: 'buy_xp', label: 'tftShopProof.xpInputs' },
+  ] as const;
+  const visible = rows.map(row => ({ ...row, keys: counts[row.action].key, clicks: counts[row.action].click }))
+    .filter(row => row.keys + row.clicks > 0);
+  if (visible.length === 0) return null;
+  return (
+    <section className="space-y-1.5" data-testid="tft-recorded-shop-actions">
+      <dl className="grid grid-cols-2 gap-1.5">
+        {visible.map(row => (
+          <div key={row.action} className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5">
+            <dt className="text-[10px] text-[#9B9C9E]">{t(row.label)}</dt>
+            <dd className="font-mono-stats text-xs font-bold text-[#D7DFF1]">
+              {t('tftShopProof.inputBreakdown', { keys: row.keys, clicks: row.clicks })}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <p className="text-[10px] text-[#9B9C9E]">{t('tftShopProof.inputScope')}</p>
+    </section>
+  );
+}
 
 export function TftShopEvidenceSummary({ rounds, luck, finalBoard, compact }: {
   rounds: TftShopRound[];

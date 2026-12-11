@@ -30,6 +30,7 @@ import { tftContentKey, type ContentKey } from './tftContentReference';
 import { hasComparableTftBoard, tftProviderHasCatalog, tftTraitBadgeCount } from './tftReviewPresentation';
 import type {
   ClipRecord,
+  TftRecordedShopInput,
   TftAugmentChoice,
   TftAugmentReview,
   TftAugmentReviewProgress,
@@ -45,7 +46,7 @@ import type {
 } from '../types/models';
 import { TftBoardGrid } from './TftBoardVisuals';
 import { TftShopLuckPanel } from './TftShopLuckPanel';
-import { TftShopEvidenceSummary } from './TftShopEvidenceSummary';
+import { TftRecordedShopActions, TftShopEvidenceSummary } from './TftShopEvidenceSummary';
 import { cachedTftTraitIcon } from './tftBoardAssetPaths';
 import { buildTftAugmentReplayEvents, buildTftShopReplayEvents, isVerifiedTftUpgrade, type ReplayMarker } from './tftAugmentReplayEvents';
 
@@ -1308,13 +1309,14 @@ function TftShopReviewView({
   );
 }
 
-export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canSeek, finalBoard, recordedTimelineOffset, onTimelineMarkers, spacious = false }: {
+export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canSeek, finalBoard, shopInputs, recordedTimelineOffset, onTimelineMarkers, spacious = false }: {
   spacious?: boolean;
   clipId: string;
   mediaServerBaseUrl: string;
   onSeek: (seconds: number) => void;
   canSeek: boolean;
   finalBoard?: TftFinalBoard | null;
+  shopInputs?: TftRecordedShopInput[] | null;
   recordedTimelineOffset?: (offset: number) => boolean;
   onTimelineMarkers?: (clipId: string, markers: ReplayMarker[] | null) => void;
 }) {
@@ -1347,9 +1349,10 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
   </section> : null;
 
   if (!review) {
-    if (!board && !spacious) return null;
+    if (!board && !spacious && !shopInputs?.length) return null;
     return <div className="space-y-2.5">
       {board}
+      <TftRecordedShopActions inputs={shopInputs} />
       {spacious && <p role="status" className="text-xs text-[#9B9C9E]">{t('clip.tftNoReview')}</p>}
     </div>;
   }
@@ -1454,6 +1457,8 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
 
       <TftCompositionPanel key={`composition:${clipId}`} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing}
         finalBoard={finalBoard} />
+
+      <TftRecordedShopActions inputs={shopInputs} />
 
       {(!isAnalyzing || review.rounds.length > 0 || shopRounds.length > 0) && <div className={spacious ? 'review-side-card review-rounds-card' : 'space-y-2'}>
         {spacious && <h5>{t('clip.roundRecords')}</h5>}
@@ -1682,7 +1687,7 @@ export function TftAugmentReviewStandaloneView({
   const { t } = useI18n();
   const titleBarGestures = useWindowTitleBarGestures();
   const [clipId, setClipId] = useState(initialClipId);
-  const [clipInfo, setClipInfo] = useState<{ id: string; title: string; finalBoard?: TftFinalBoard | null } | null>(null);
+  const [clipInfo, setClipInfo] = useState<{ id: string; title: string; finalBoard?: TftFinalBoard | null; shopInputs?: TftRecordedShopInput[] | null } | null>(null);
   const selectedClip = clipInfo?.id === clipId ? clipInfo : null;
   const [activeTab, setActiveTab] = useState<'augments' | 'shop'>('augments');
 
@@ -1696,13 +1701,13 @@ export function TftAugmentReviewStandaloneView({
   useEffect(() => {
     let cancelled = false;
     void api.getClip(clipId).then((clip) => {
-      if (!cancelled) setClipInfo(clip?.id === clipId ? { id: clipId, title: clip.title, finalBoard: clip.metadata?.tftFinalBoard } : null);
+      if (!cancelled) setClipInfo(clip?.id === clipId ? { id: clipId, title: clip.title, finalBoard: clip.metadata?.tftFinalBoard, shopInputs: clip.metadata?.tftShopActionHints } : null);
     }).catch(() => {
       if (!cancelled) setClipInfo(null);
     });
     const offClipUpdated = bridge.on<ClipRecord>('clip:updated', (updated) => {
       if (!cancelled && updated?.id === clipId) {
-        setClipInfo({ id: clipId, title: updated.title ?? '', finalBoard: updated.metadata?.tftFinalBoard });
+        setClipInfo({ id: clipId, title: updated.title ?? '', finalBoard: updated.metadata?.tftFinalBoard, shopInputs: updated.metadata?.tftShopActionHints });
       }
     });
     return () => {
@@ -1830,6 +1835,8 @@ export function TftAugmentReviewStandaloneView({
 
         {review && <TftCompositionPanel key={`composition:${clipId}`} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing}
           finalBoard={selectedClip?.finalBoard} boardKnown={Boolean(selectedClip)} />}
+
+        <TftRecordedShopActions inputs={selectedClip?.shopInputs} />
 
         {review && (!isAnalyzing || review.rounds.length > 0 || shopRounds.length > 0) && (
           <div className="inline-flex items-center gap-1 rounded-lg border border-white/[0.09] bg-white/[0.03] p-1 text-xs">

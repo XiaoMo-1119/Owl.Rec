@@ -16,7 +16,7 @@ public sealed class TftShopRerollSamplingTests
             [
                 new(2.55, basis, "reroll", "key"), new(2.55, basis, "reroll", "key"),
                 new(3.01, basis.AddSeconds(1), "reroll", "click"),
-                new(1, basis, "buy_xp", "click"), new(.1, basis, "reroll", "unverified")
+                new(1, basis, "shop_slot_1", "click"), new(.1, basis, "reroll", "unverified")
             ]
         }};
         var sampling = new TftShopReviewer.ShopRerollSampling(clip);
@@ -26,6 +26,30 @@ public sealed class TftShopRerollSamplingTests
         Assert.Equal(new[] {2.6,3.1},frames.Where(f=>f.CrossedInput).Select(f=>f.Offset));
         Assert.Equal(18,frames.Count(f=>f.Focused));
         Assert.Equal(new[] {4d,4.5},frames.Skip(23).Select(f=>f.Offset));
+    }
+
+    [Fact]
+    public void XpKeyAndButtonAddFramesOnBothSidesWithoutConfirmingRerolls()
+    {
+        var basis = DateTimeOffset.UnixEpoch;
+        var clip = new ClipRecord { DurationSeconds = 8, Metadata = new ClipMetadata
+        {
+            TftShopActionHints =
+            [
+                new(2.55, basis, "buy_xp", "key"),
+                new(5.25, basis.AddSeconds(3), "buy_xp", "click"),
+                new(7.0, basis.AddSeconds(4), "buy_xp", "unverified")
+            ]
+        }};
+        var sampling = new TftShopReviewer.ShopRerollSampling(clip);
+        Assert.True(sampling.HasFocusedWindows);
+        var frames = Enumerable.Range(0, 40).Select(_ => sampling.Next()).ToArray();
+        Assert.Contains(frames, x => x.Offset == 2.4);
+        Assert.Contains(frames, x => x.Offset == 2.7);
+        Assert.Contains(frames, x => x.Offset == 5.2);
+        Assert.Contains(frames, x => x.Offset == 5.4);
+        Assert.DoesNotContain(frames, x => x.Offset == 7.1);
+        Assert.DoesNotContain(frames, x => x.Focused || x.CrossedInput);
     }
 
     [Fact]

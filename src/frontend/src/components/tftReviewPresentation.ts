@@ -1,4 +1,4 @@
-import type { TftCompCatalogStatus, TftFinalBoard, TftFinalTrait } from '../types/models';
+import type { TftCompCatalogStatus, TftFinalBoard, TftFinalTrait, TftRecordedShopInput } from '../types/models';
 import type { TftReferenceEffects } from './tftOfficialTraitReference';
 
 export function tftActiveEffectTier(trait: TftFinalTrait, effects: TftReferenceEffects, matchingReference: boolean): number | null {
@@ -55,4 +55,19 @@ export function hasComparableTftBoard(board: TftFinalBoard | null | undefined): 
 
 export function tftProviderHasCatalog(status: TftCompCatalogStatus): boolean {
   return status === 'live' || status === 'cached' || status === 'stale';
+}
+
+export function countTftRecordedShopInputs(inputs?: readonly TftRecordedShopInput[] | null) {
+  const counts = { reroll: { key: 0, click: 0 }, buy_xp: { key: 0, click: 0 } };
+  const seen = new Set<string>();
+  for (const input of inputs ?? []) {
+    if (!input || !Number.isFinite(input.offsetSeconds) || input.offsetSeconds < 0) continue;
+    const { action, source, offsetSeconds } = input;
+    if ((action !== 'reroll' && action !== 'buy_xp') || (source !== 'key' && source !== 'click')) continue;
+    const identity = [action, source, offsetSeconds].join(':');
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    counts[action][source]++;
+  }
+  return counts;
 }

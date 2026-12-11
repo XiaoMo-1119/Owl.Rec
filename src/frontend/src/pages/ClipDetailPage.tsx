@@ -977,6 +977,7 @@ export function ClipDetailPage({
                 recordedTimelineOffset={recordedTimelineOffset}
                 onTimelineMarkers={reportTimelineMarkers}
                 finalBoard={clip.metadata?.tftFinalBoard}
+                shopInputs={clip.metadata?.tftShopActionHints}
                 spacious
               />
             </Suspense>
