@@ -70,7 +70,7 @@ internal static class TftCompMatcher
         {
             foreach (var item in finalBoard!.Units.SelectMany(u => u.ItemIds ?? []))
             {
-                if (TftCompBoardEvidence.ReadEmblemTrait(item) is not { } trait) continue;
+                if (TftCompBoardEvidence.ReadEmblemTrait(item, boardSet, finalBoard.GamePatch) is not { } trait) continue;
                 playerEmblems.Add(CanonicalizeTrait(trait, aliases) ?? TftAugmentText.Normalize(trait));
             }
         }

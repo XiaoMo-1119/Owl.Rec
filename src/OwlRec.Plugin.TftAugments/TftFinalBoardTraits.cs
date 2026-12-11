@@ -92,7 +92,9 @@ internal static partial class TftFinalBoardTraits
             foreach (var item in unit.ItemIds)
             {
                 if (!item.Contains("Emblem", StringComparison.OrdinalIgnoreCase)) continue;
-                if (itemKeys.GetValueOrDefault(TftAugmentText.Normalize(item)) is not { } traitId) return null;
+                var traitId = TftCompBoardEvidence.ReadSet19EmblemAlias(item, 19, board.GamePatch)
+                    ?? itemKeys.GetValueOrDefault(TftAugmentText.Normalize(item));
+                if (traitId is null || !catalog[traitId].Any()) return null;
                 inherent.Add(traitId); // Multiple copies on the same champion are not extra unique members.
             }
 

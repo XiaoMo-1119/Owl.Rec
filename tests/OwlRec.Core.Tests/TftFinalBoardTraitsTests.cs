@@ -126,6 +126,38 @@ public sealed class TftFinalBoardTraitsTests
     }
 
     [Fact]
+    public async Task ConfirmedProdigyEmblemAliasDoesNotBlockTheWholeBoardWhileReviewIsPaused()
+    {
+        const string riotItem = "TFT_Emblem_CHANGEME";
+        var board = new TftFinalBoard([new("DA_Neeko19", 3, []), new("DA_BaronNashor19", 1, [riotItem, riotItem])], 19);
+        TftChampionInfo[] champions = [new("DA_Neeko19", "Neeko", 2, "en_US", Traits: ["Prodigy"]),
+            new("DA_BaronNashor19", "Baron Nashor", 7, "en_US", Traits: ["OneMonsterBand"])];
+        TftTraitCatalogItem[] traits = [new("DA_Prodigy19", "Prodigy", "en_US", Breakpoints: [new(2, 1)]),
+            new("DA_BaronNashor19_UniqueTrait", "One Monster Band", "en_US", Breakpoints: [new(1, 3)])];
+        var analysis = new TftPluginCompAnalysis();
+        var display = analysis.ReadBoardTraits(board, champions, traits, 60);
+        Assert.NotNull(display);
+        var paused = OwlRecOrchestrator.ApplyTftBoardPreview(new("Paused", []), display, null, "Paused");
+        Assert.Equal("Paused", paused?.State);
+        Assert.Null(paused?.CompProviderReviews);
+        Check(Assert.Single(paused!.FinalTraits!, t => t.ApiName == "DA_Prodigy19"), "DA_Prodigy19", 2, null);
+        Assert.Contains(paused.FinalTraits!, t => t.ApiName == "DA_BaronNashor19_UniqueTrait");
+
+        var clip = new ClipRecord { GameId = "tft", FilePath = "missing.mp4", DurationSeconds = 60, Metadata = new() { TftFinalBoard = board } };
+        var phases = new List<string>();
+        var analyzed = await new TftAugmentPluginEntry().AnalyzeAsync(clip, "missing-ffmpeg", [], champions,
+            traits, null, new(false, false, true), null, CancellationToken.None, p => phases.Add(p.Phase));
+        Assert.Equal(["ReadingFinalBoard", "Done"], phases);
+        Assert.Equal(display.Select(t => (t.ApiName, t.Count)), analyzed.FinalTraits!.Select(t => (t.ApiName, t.Count)));
+
+        Assert.Null(analysis.ReadBoardTraits(board with { GamePatch = "19.2" }, champions, traits, 60));
+        Assert.Null(TftCompBoardEvidence.ReadEmblemTrait(riotItem, 18, null));
+        Assert.Null(TftCompBoardEvidence.ReadEmblemTrait(riotItem, 19, "19.2"));
+        Assert.Null(TftCompBoardEvidence.ReadEmblemTrait(riotItem + "_unknown", 19, "19.1"));
+        Assert.Equal("DA_Prodigy19", TftCompBoardEvidence.ReadEmblemTrait(riotItem, 19, "19.1"));
+    }
+
+    [Fact]
     public void ValidBoardCanHaveNoActiveTraitsWithoutInventingOne()
     {
         var board = Board with { Units = [new("DA_Annie19", 1, [])] };

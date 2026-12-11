@@ -51,8 +51,15 @@ internal static partial class TftCompBoardEvidence
         names.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => aliases.TryGetValue(TftAugmentText.Normalize(n), out var a)
             ? a : CanonicalId(n)).Where(s => s.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    internal static string? ReadEmblemTrait(string itemId)
+    // Riot's exact Set 19.1 equipment ID for the Prodigy Emblem does not
+    // include the trait name. Do not infer an alias for other sets or patches.
+    internal static string? ReadSet19EmblemAlias(string itemId, int? set, string? patch) =>
+        set == 19 && patch is (null or "19.1" or "16.24") &&
+        itemId.Equals("TFT_Emblem_CHANGEME", StringComparison.OrdinalIgnoreCase) ? "DA_Prodigy19" : null;
+
+    internal static string? ReadEmblemTrait(string itemId, int? set, string? patch)
     {
+        if (ReadSet19EmblemAlias(itemId, set, patch) is { } alias) return alias;
         var match = EmblemId().Match(itemId);
         return match.Success ? (match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value) : null;
     }
