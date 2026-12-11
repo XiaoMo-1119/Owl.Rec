@@ -146,7 +146,7 @@ export function TftDirectEventRail({ markers, slots, activeEventId, disabled, ga
     const stage = tftTimelineStage(event);
     const shopLabel = shop ? t(shop.kind === 'freeReroll' ? 'clip.eventFreeReroll' : 'clip.eventShopFrame') : '';
     const name = augment ? t(augment.kind === 'selected' ? 'clip.eventAugmentPicked' :
-      augment.kind === 'replacement' ? 'clip.eventAugmentChanged' : 'clip.eventAugmentOffered',
+      augment.kind === 'replacement' ? 'clip.eventAugmentChanged' : augment.kind === 'phase' ? 'clip.eventAugmentPhase' : 'clip.eventAugmentOffered',
       { stage: augment.stage, name: augment.name ?? '' }) : shop ? `${shop.stage ? `${shop.stage} ` : ''}${shopLabel}` : upgrade
       ? t('clip.eventUnitUpgrade', { name: upgrade.name, n: upgrade.stars }) : formatEventLabel(event.label, language, gameId);
     const roundLabel = event.roundKind === 'pve' ? 'clip.tftRoundPve'

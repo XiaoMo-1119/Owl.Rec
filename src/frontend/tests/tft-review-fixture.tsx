@@ -35,6 +35,10 @@ const clip: ClipRecord = {
     { id: 'midgame', label: 'Stage 3-2', startSeconds: 5, endSeconds: 17, gameStartSeconds: 145, gameEndSeconds: 157 },
   ] } : undefined,
 };
+if (gameId === 'tft' && params.has('recordedAugmentPhase')) {
+  clip.events.push({ id: 'recorded-augment-3-2', eventType: 'Objective', label: '增幅裝置 (Stage 3-2)',
+    offsetSeconds: 11.6, gameTimeSeconds: 149.6, timestampUtc: clip.createdAtUtc });
+}
 if (gameId === 'tft' && params.get('timeline') === 'dense') {
   const times = [60, 61, 63, 64, 145, 146, 148, 149, 151, 153, 155, 156];
   for (const [index, gameTimeSeconds] of times.entries()) {

@@ -793,12 +793,17 @@ try {
   console.log('PASS: League timeline and library multikill labels, counts, borders, separate hitboxes and true seeks in three languages.');
   await resize(1020,710);
 
-  const augmentPath = `${jumpPath.replace('progress=ready','progress=busy')}&augmentTimeline&timelineEvidence`;
+  const augmentPath = `${jumpPath.replace('progress=ready','progress=busy')}&augmentTimeline&timelineEvidence&recordedAugmentPhase`;
   await cdp('Page.navigate',{url:augmentPath});
   await until(() => js(`location.href===${JSON.stringify(augmentPath)} && ${ready} && document.body.innerText.includes('93%')`),'decoded replay while analysis is queued');
   assert.equal(await js(`!!document.querySelector('[data-event-jump^="tft-review-"]')`),false);
+  const recordedPhase = 'tft-recorded-augment:recorded-augment-3-2';
+  assert.match(await js(`document.querySelector('[data-event-jump="${recordedPhase}"]').getAttribute('aria-label')`), /3-2 Augment round/);
+  await seekId(recordedPhase);
+  await sought(11.6,'recorded augment is clickable at the kept file frame before OCR');
   await js(`window.dispatchEvent(new CustomEvent('fixture:analysisReady')); true`);
   await until(() => js(`!!document.querySelector('[data-event-jump="tft-review-augment:3-2:selected"]') && !document.body.innerText.includes('93%')`), 'ready review hydrates existing replay');
+  assert.equal(await js(`${allButtons}.some(b=>b.dataset.eventJump===${JSON.stringify(recordedPhase)})`),false,'confirmed pick replaces recorded phase');
   const reviewed = new Map(await js(`${allButtons}.map(b=>[b.dataset.eventJump,(${eventLabel})(b)])`));
   assert.deepEqual([...reviewed.keys()].filter(id=>id.startsWith('tft-review-')).sort(), [
     'tft-review-augment:2-1:selected','tft-review-augment:3-2:selected','tft-review-augment:4-2:offered',

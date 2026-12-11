@@ -30,6 +30,17 @@ function isStandardPve(stage: string | undefined, queueMode?: TftQueueMode | nul
 export function focusTftTimeline<T extends { event: ReplayMarker }>(markers: T[], queueMode?: TftQueueMode | null) {
   const chosen = new Set(markers.flatMap(({event}) =>
     event.augment?.kind === 'selected' ? [event.augment.stage] : []));
+  const reviewedAugments = new Set(markers.flatMap(({event}) =>
+    event.augment?.kind === 'offered' || event.augment?.kind === 'selected' ? [event.augment.stage] : []));
+  const recordedAugments = new Map<string, T>();
+  for (const marker of markers) {
+    const {event} = marker;
+    if (event.eventType !== 'Objective' || event.augment || !Number.isFinite(event.offsetSeconds) || event.offsetSeconds < 0) continue;
+    const stage = /^(?:增幅裝置|增幅装置|Augment)\s*\(Stage\s+(2-1|3-2|4-2)\)$/i.exec(event.label.trim())?.[1];
+    if (!stage || reviewedAugments.has(stage)) continue;
+    const existing = recordedAugments.get(stage);
+    if (!existing || event.offsetSeconds < existing.event.offsetSeconds) recordedAugments.set(stage, marker);
+  }
   const previous = new Map<string, number>();
   const visible = markers.filter(({ event }) => {
     if (event.augment) return event.augment.kind === 'selected' ||
@@ -98,6 +109,12 @@ export function focusTftTimeline<T extends { event: ReplayMarker }>(markers: T[]
   for (const [stage, {marker, outcome, conflict}] of fallback) {
     if (!conflict && displayOutcome(absentEvidence.get(stage)) === outcome)
       annotated.push({...marker, event: {...marker.event, eventType: 'Objective', roundOutcome: outcome}});
+  }
+  // Keep the recorded augment phase clickable while OCR is pending or missed.
+  // The unmodified objective above remains available as a round/result anchor.
+  for (const [stage, marker] of recordedAugments) {
+    annotated.push({ ...marker, event: { ...marker.event, id: `tft-recorded-augment:${marker.event.id}`,
+      augment: { stage, kind: 'phase' as const } } });
   }
   return annotated;
 }

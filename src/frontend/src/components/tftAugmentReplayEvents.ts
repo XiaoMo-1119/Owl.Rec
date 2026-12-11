@@ -4,7 +4,7 @@ export type ReplayMarker = Pick<TimelineEvent, 'id' | 'label' | 'eventType' | 'o
   sourceOffsetSeconds?: number;
   roundOutcome?: 'win' | 'loss' | 'draw';
   roundKind?: 'pve';
-  augment?: { stage: string; kind: 'offered' | 'replacement' | 'selected'; name?: string };
+  augment?: { stage: string; kind: 'phase' | 'offered' | 'replacement' | 'selected'; name?: string };
   shop?: { stage?: string; kind: 'snapshot' | 'freeReroll' };
   upgrade?: { name: string; stars: 2 | 3 };
 };

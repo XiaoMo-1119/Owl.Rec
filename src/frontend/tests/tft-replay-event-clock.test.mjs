@@ -130,6 +130,31 @@ test('the focused rail keeps actual stages and one augment milestone, without tr
   assert.deepEqual(resultOnly.map(({event})=>[event.label,event.offsetSeconds,event.roundOutcome]),[['Stage 6-2',6,'loss']]);
 });
 
+test('a recorded 3-2 augment phase survives missing OCR at the kept video frame', () => {
+  const slices = [slice(60, 65, 0, 5, 0), slice(145, 155, 7, 17, 5)];
+  const row = (id, stage, offsetSeconds, gameTimeSeconds) => ({
+    ...event(id, offsetSeconds, gameTimeSeconds), label: `增幅裝置 (Stage ${stage})`,
+  });
+  const base = [
+    row('missing-cut', '2-1', 6, 120),
+    row('3-2', '3-2', 9, 147),
+    row('3-2-repeat', '3-2', 10, 148),
+    {...event('result', 10.5, 148.5), label:'Stage 3-2', eventType:'TftRoundWin'},
+    {...event('stage-only', 11, 149), label:'Stage 4-2'},
+  ];
+  const replay = events => focusTftTimeline(mapTftReplayEvents(slices, events));
+  const fallback = replay(base);
+  assert.deepEqual(fallback.filter(({event}) => event.augment).map(({event,sourceOffset}) =>
+    [event.augment.stage,event.augment.kind,event.offsetSeconds,sourceOffset]), [['3-2','phase',7,9]]);
+  assert.equal(fallback.find(({event})=>event.id==='3-2').event.roundOutcome,'win');
+  for (const kind of ['offered','selected']) {
+    const reviewed = {...event('reviewed',12),augment:{stage:'3-2',kind}};
+    assert.deepEqual(replay([...base,reviewed]).filter(({event})=>event.augment).map(({event})=>event.id), ['reviewed']);
+  }
+  const outside = {...event('unrecorded-review', 6),augment:{stage:'3-2',kind:'selected'}};
+  assert.deepEqual(replay([...base,outside]).filter(({event})=>event.augment).map(({event})=>event.augment.kind), ['phase']);
+});
+
 test('settled HUD evidence joins the previous stage without conflating red with loss', () => {
   const row = (id,label,offsetSeconds,eventType='Objective') => ({event:{id,label,offsetSeconds,eventType}});
   const stages = [row('prior','Stage 3-5',10), row('next','Stage 3-6',45)];
