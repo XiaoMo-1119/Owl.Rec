@@ -871,6 +871,12 @@ try {
   }
   await js(`window.dispatchEvent(new CustomEvent('fixture:helperAvailability',{detail:false})); true`);
   await until(() => js(`!(${shelf}) && ${ready}`), 'review-only markers disappear without the optional Helper');
+  const lossPath = augmentPath.replace('progress=busy','progress=ready') + '&replayLossProof';
+  await cdp('Page.navigate',{url:lossPath});
+  await until(() => js(`location.href===${JSON.stringify(lossPath)} && ${ready} && document.querySelector('[data-event-jump=offset-only]')?.dataset.roundOutcome === 'loss'`),
+    'saved paired loss is shown on the stage rail after review');
+  assert.match(await js(`document.querySelector('[data-event-jump=offset-only]').getAttribute('aria-label')`), /3-5.*Round lost/);
+  assert.equal(await js(`!!document.querySelector('[data-event-jump^=tft-replay-loss]')`),false,'evidence does not add a second visual marker');
   console.log('PASS: playback rail shows stages and selected augment times (with offer fallback); shops, replacements and upgrades no longer crowd the rail.');
 
   await resize(1420,860);

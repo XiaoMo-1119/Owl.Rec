@@ -416,6 +416,7 @@ export interface TftDetectedComp {
 }
 
 export interface TftAugmentReview {
+  replayLosses?: { stage: string; offsetSeconds: number }[] | null;
   state: 'Queued' | 'Paused' | 'Ready' | 'Failed' | 'OcrUnavailable';
   rounds: {
     stage: string;

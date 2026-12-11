@@ -222,10 +222,11 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
             }
         }
 
+        var replayLosses = runAugments ? await TftReplayLossReviewer.AnalyzeAsync(clip, ffmpegPath, ct) : null;
         onProgress?.Invoke(new TftAugmentReviewProgress(clip.Id, "Done", 100, null, 0, 0));
 
         var finalState = runAugments && augmentReview.State == "OcrUnavailable" &&
-                         (shopRounds is null or { Count: 0 }) && (finalTraits is null or { Count: 0 })
+                         (shopRounds is null or { Count: 0 }) && (finalTraits is null or { Count: 0 }) && (replayLosses is null or { Length: 0 })
             ? "OcrUnavailable"
             : "Ready";
 
@@ -233,6 +234,6 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
             finalState,
             augmentReview.Rounds,
             runShop ? shopRounds : null,
-            runTraits ? finalTraits : null), traitOverflow), shopLuck);
+            runTraits ? finalTraits : null) { ReplayLosses = replayLosses }, traitOverflow), shopLuck);
     }
 }

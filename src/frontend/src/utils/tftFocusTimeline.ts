@@ -66,7 +66,7 @@ export function focusTftTimeline<T extends { event: ReplayMarker }>(markers: T[]
     const fromHud = event.eventType === 'TftRoundHudWin' || event.eventType === 'TftRoundNonWin';
     const outcome = event.eventType === 'TftRoundWin' || event.eventType === 'TftRoundHudWin' ? 'win'
       : event.eventType === 'TftRoundLoss' ? 'loss' : event.eventType === 'TftRoundDraw' ? 'draw'
-        : event.eventType === 'TftRoundNonWin' ? 'nonWin' : null;
+        : event.eventType === 'TftRoundNonWin' ? (event.verifiedReplayLoss ? 'loss' : 'nonWin') : null;
     const exact = /^Stage ([1-8]-[1-7])$/.exec(event.label)?.[1];
     if (!outcome || !exact || isStandardPve(exact, queueMode) || !Number.isFinite(event.offsetSeconds)) continue;
     if (!stages.some(stage => stage.stage === exact)) {

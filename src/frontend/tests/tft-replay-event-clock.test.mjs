@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hasNearbyRecordedAugmentOffer, mapTftReplayEvents } from '../src/utils/matchTimeline.ts';
-import { buildTftAugmentReplayEvents, buildTftShopReplayEvents } from '../src/components/tftAugmentReplayEvents.ts';
+import { buildTftAugmentReplayEvents, buildTftReplayLossMarkers, buildTftShopReplayEvents } from '../src/components/tftAugmentReplayEvents.ts';
 import { focusTftTimeline } from '../src/utils/tftFocusTimeline.ts';
 import { activeTftEventIndex, layoutTftEvents, tftEventHitSize } from '../src/components/tftDirectEventLayout.ts';
 
@@ -173,6 +173,21 @@ test('settled HUD evidence joins the previous stage without conflating red with 
   assert.deepEqual(annotate(red,blue), [['prior',undefined],['next',undefined]]);
   assert.deepEqual(annotate(row('late','Stage 3-5',61,'TftRoundNonWin')), [['prior',undefined],['next',undefined]]);
   assert.deepEqual(focusTftTimeline([stages[1],red]).map(({event})=>event.id), ['next']);
+});
+
+test('replay loss needs the original recorded red anchor plus a matching settlement', () => {
+  const row = (id,label,offsetSeconds,eventType='Objective') => ({id,label,offsetSeconds,eventType});
+  const raw=[row('prior','Stage 2-6',10), row('next','Stage 2-7',30),row('red','Stage 2-6',32,'TftRoundNonWin')];
+  const tail = [{stage:'2-6',offsetSeconds:32}];
+  const display = rows => focusTftTimeline(rows.map(event=>({event})), 'ranked')[0].event.roundOutcome;
+  assert.equal(display(raw),undefined);
+  assert.deepEqual(buildTftReplayLossMarkers(tail,raw,()=>false),[]);
+  assert.deepEqual(buildTftReplayLossMarkers([{stage:'2-6',offsetSeconds:36}],raw,()=>true),[]);
+  const evidence=buildTftReplayLossMarkers(tail,raw,()=>true);
+  assert.equal(evidence.length,1);
+  assert.equal(display([...raw,...evidence]),'loss');
+  assert.equal(display([...raw,...evidence,row('draw','Stage 2-6',29,'TftRoundDraw')]),undefined);
+  assert.equal(display([...raw,...evidence,row('blue','Stage 2-6',32,'TftRoundHudWin')]),undefined);
 });
 
 test('known Standard queues label witnessed PvE stages, never encounters or carousels', () => {

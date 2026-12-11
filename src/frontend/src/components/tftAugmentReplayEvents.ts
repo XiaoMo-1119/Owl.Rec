@@ -3,6 +3,7 @@ import type { TftAugmentChoice, TftAugmentReview, TftShopRound, TftStarHit, Time
 export type ReplayMarker = Pick<TimelineEvent, 'id' | 'label' | 'eventType' | 'offsetSeconds' | 'gameTimeSeconds'> & {
   sourceOffsetSeconds?: number;
   roundOutcome?: 'win' | 'loss' | 'draw';
+  verifiedReplayLoss?: boolean;
   roundKind?: 'pve';
   augment?: { stage: string; kind: 'phase' | 'offered' | 'replacement' | 'selected'; name?: string };
   shop?: { stage?: string; kind: 'snapshot' | 'freeReroll' };
@@ -53,6 +54,17 @@ export function buildTftAugmentReplayEvents(
     }
   }
   return [...events.values()];
+}
+
+/** A saved replay proof is bound to the independent red HUD event, not a new jump target. */
+export function buildTftReplayLossMarkers(losses: TftAugmentReview['replayLosses'],
+  raw: readonly TimelineEvent[] | undefined, isRecordedOffset: (offset: number) => boolean): ReplayMarker[] {
+  return (losses ?? []).flatMap(({stage, offsetSeconds}) => {
+    if (!/^[2-8]-[12356]$/.test(stage) || !Number.isFinite(offsetSeconds) || offsetSeconds < 0 || !isRecordedOffset(offsetSeconds)) return [];
+    const anchor = raw?.find(e => e.eventType === 'TftRoundNonWin' && e.label === `Stage ${stage}` &&
+      Math.abs(e.offsetSeconds - offsetSeconds) < 0.01);
+    return anchor ? [{ ...anchor, id: `tft-replay-loss:${anchor.id}`, verifiedReplayLoss: true }] : [];
+  });
 }
 
 /** Only frame-timed saved observations are eligible. Roll/XP totals are not timestamps. */

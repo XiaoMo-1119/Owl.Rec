@@ -978,7 +978,7 @@ export function ClipDetailPage({
                 onTimelineMarkers={reportTimelineMarkers}
                 finalBoard={clip.metadata?.tftFinalBoard}
                 shopInputs={clip.metadata?.tftShopActionHints}
-                unlockEvents={clip.events}
+                recordedEvents={clip.events}
                 queueMode={tftQueueMode}
                 spacious
               />

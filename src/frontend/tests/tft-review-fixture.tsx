@@ -141,6 +141,10 @@ const review: TftAugmentReview = {
     { provider: 'tftacademy', status: 'cached', match: { name: '海灘流行樂・彈性雙核心轉型路線（介面測試資料）', tier: 'S', confidence: 0.91, source: 'tftacademy', url: 'https://tftacademy.com/' } },
   ],
 };
+if (gameId === 'tft' && params.has('replayLossProof')) {
+  review.replayLosses = [{ stage: '3-5', offsetSeconds: 16.90 }];
+}
+
 if (gameId === 'lol' && params.has('leagueProof')) {
   ['雙殺', '三殺', '四殺', '五殺 PENTA', '6 連殺'].forEach((label, i) => clip.events.push({
     id: 'lol-multi-' + i, label, eventType: 'Multikill', offsetSeconds: [1, 1.6, 2.2, 9, 17][i], timestampUtc: clip.createdAtUtc,

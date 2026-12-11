@@ -4220,6 +4220,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             ? incoming.DetectedComp
             : (incoming.DetectedComp ?? existing.DetectedComp);
         return incoming with { Rounds = rounds, ShopRounds = shopRounds, ShopLuck = shopLuck, FinalTraits = finalTraits,
+            ReplayLosses = scope.IncludeAugments ? incoming.ReplayLosses : existing.ReplayLosses,
             TraitOverflowCount = traitOverflow, DetectedComp = detectedComp };
     }
 

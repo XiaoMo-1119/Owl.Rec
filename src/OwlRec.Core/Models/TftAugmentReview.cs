@@ -228,8 +228,12 @@ public sealed record TftShopLuckReview(
     public IReadOnlyList<int>? CompleteShopLevels { get; init; }
 }
 
+public sealed record TftReplayLoss(string Stage, double OffsetSeconds);
+
 public sealed record TftAugmentReview
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TftReplayLoss>? ReplayLosses { get; init; }
     [JsonConstructor]
     public TftAugmentReview(
         string State,
