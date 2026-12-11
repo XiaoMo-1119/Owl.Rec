@@ -290,6 +290,8 @@ public sealed class TftTwoStarRerollTests
     [InlineData("重抽\n２", 2)]
     [InlineData("免費重抽", 0)]
     [InlineData("重 抽 , 2", 2)] // Real WinRT zh-Hant-TW shop button.
+    [InlineData("重 抽 ・ 2", 2)] // Same button read with the installed alternate OCR.
+    [InlineData("重 抽 · 2 0", null)]
     [InlineData("重 抽 ， ０", 0)]
     [InlineData("免 費 重 抽", 0)]
     [InlineData("刷 新 商 店 2", 2)]

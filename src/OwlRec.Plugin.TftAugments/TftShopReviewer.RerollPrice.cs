@@ -14,12 +14,12 @@ internal static partial class TftShopReviewer
     private const string RefreshText = @"(?:refresh|reroll|刷新商店|刷新|重抽|重新抽牌|重新整理|重骰)";
     private const string HotkeySuffix = @"(?:\s*\([A-Za-z]\)|\s*\[[A-Za-z]\])?";
     // WinRT separates Chinese OCR words (e.g. "重 抽") and can emit a
-    // comma for the small coin next to the amount. Accept it only at that
+    // comma or middle dot for the coin next to the amount. Accept it only at that
     // exact position; never strip arbitrary characters from a numeric price.
     private static readonly Regex BetweenHan = new(@"(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])",
         RegexOptions.CultureInvariant);
     private static readonly Regex RerollPriceText = new(
-        "^" + RefreshText + HotkeySuffix + @"\s*,?\s*(?<price>[02]|free|免費|免费)$",
+        "^" + RefreshText + HotkeySuffix + @"\s*[,·・]?\s*(?<price>[02]|free|免費|免费)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex FreeRerollText = new(
         @"^(?:free\s+|免費\s*|免费\s*)" + RefreshText + HotkeySuffix + "$",
@@ -42,7 +42,13 @@ internal static partial class TftShopReviewer
     {
         var gold = await OcrGoldAsync(frame, engine, ct);
         var level = await OcrLevelAsync(frame, engine, ct);
-        var xp = await OcrXpAsync(frame, engine, ct);
+        // The XP counter is digits and a slash in every locale. The localized
+        // shop-name recognizer often turns that slash into a CJK character.
+        // Read the isolated numeric field with the installed English engine
+        // before falling back to the localized or wider HUD reading.
+        var xp = numericEngine is not null
+            ? ParseStandaloneXp(await OcrCropUpscaled2xAsync(frame, XpX, XpY, XpW, XpH, numericEngine, ct)) : null;
+        xp ??= await OcrXpAsync(frame, engine, ct, skipIsolated: ReferenceEquals(engine, numericEngine));
         // Do not borrow the last known balance or guess a missing slash. Retry only
         // the exact same decoded frame; successful first-pass readings are untouched.
         try
@@ -101,13 +107,17 @@ internal static partial class TftShopReviewer
         }
 
         internal async Task TryReadAsync(double offset, double button, byte[] frame, OcrEngine engine,
-            PerFrameEconomyRead<OcrEngine> economy, CancellationToken ct)
+            OcrEngine? alternate, PerFrameEconomyRead<OcrEngine> economy, CancellationToken ct)
         {
             _attempts++;
             try
             {
-                var text = await OcrCropUpscaled2xAsync(frame, RerollPriceX, RerollPriceY, RerollPriceW, RerollPriceH, engine, ct);
-                if (DecodeRerollButtonPrice(text) is int gold)
+                async Task<int?> ReadPriceAsync(OcrEngine reader) => DecodeRerollButtonPrice(
+                    await OcrCropUpscaled2xAsync(frame, RerollPriceX, RerollPriceY, RerollPriceW, RerollPriceH, reader, ct));
+                var price = await ReadPriceAsync(engine);
+                if (price is null && alternate is not null && !ReferenceEquals(alternate, engine))
+                    price = await ReadPriceAsync(alternate);
+                if (price is int gold)
                 {
                     // Read the economy HUD from the same frame as the exact button.
                     // An ordinary HUD poll here can reuse it without borrowing data from another frame.

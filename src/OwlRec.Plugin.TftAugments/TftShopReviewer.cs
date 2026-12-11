@@ -283,6 +283,11 @@ internal static partial class TftShopReviewer
             var rereadBudget = new InlineOcrBudget(InlineRereadBudgetLimit);
             var hudRecovery = new HudRecoveryBudget(durationSeconds, rereadBoundaries);
             var numericEngine = engines.FirstOrDefault(pair => pair.Locale == "en_US").Engine;
+            // Some installed WinRT readers resolve the CJK button and coin
+            // more reliably, without advertising a second shop-name locale.
+            var alternatePriceLanguage = priceProbe is null ? null : OcrEngine.AvailableRecognizerLanguages
+                .FirstOrDefault(language => language.LanguageTag.StartsWith("ja", StringComparison.OrdinalIgnoreCase));
+            var alternatePriceEngine = alternatePriceLanguage is null ? null : OcrEngine.TryCreateFromLanguage(alternatePriceLanguage);
             int? lastHudGold = null;
             int? lastHudLevel = null;
             int? lastHudXpCur = null;
@@ -401,7 +406,7 @@ internal static partial class TftShopReviewer
                 {
                     economy = new(ReadHud);
                     await priceProbe.TryReadAsync(offsetSeconds, priceButton, buffer,
-                        PickEngine(engines, preferredLocale).Engine, economy, ct);
+                        PickEngine(engines, preferredLocale).Engine, alternatePriceEngine, economy, ct);
                 }
 
                 if (reread is not null && !await reread.ObserveAsync(offsetSeconds, buffer, occupied, sigs, rereadBudget, ct))
@@ -783,19 +788,20 @@ internal static partial class TftShopReviewer
         return compared == 0 || (diffSum / compared) < 14.0;
     }
 
-    private static byte[] SampleGoldXpSignature(byte[] frame)
+    internal static byte[] SampleGoldXpSignature(byte[] frame)
     {
-        // Sample 48-byte signature densely across Level/XP (x=20..222) and Gold (x=645..765) at y=16..40
-        var sig = new byte[48];
+        // Sample within the digits. The old sparse array included padding
+        // and could leave a real 8g/8 XP change below the OCR poll threshold.
+        var sig = new byte[95]; // Five rows of nine XP and ten gold pixels.
         var idx = 0;
-        for (var y = 16; y <= 38; y += 7)
+        for (var y = 16; y <= 32; y += 4)
         {
             var row = y * CropWidth;
-            for (var x = 132; x <= 218 && idx < 32; x += 12)
+            for (var x = 146; x <= 187; x += 5)
             {
                 sig[idx++] = frame[row + x];
             }
-            for (var x = 655; x <= 755 && idx < 48; x += 24)
+            for (var x = 684; x <= 732; x += 5)
             {
                 sig[idx++] = frame[row + x];
             }
@@ -872,7 +878,28 @@ internal static partial class TftShopReviewer
                 topCount++;
             }
         }
-        return topCount > 0 && HasShopBarGeometry(darkDividers, (double)topSum / topCount, allowBrightOpeningHud);
+        var topMean = (double)topSum / topCount;
+        if (HasShopBarGeometry(darkDividers, topMean, allowBrightOpeningHud)) return true;
+
+        // Some shop skins expose the bright arena above the sloped gold
+        // counter. Check both empty flanks inside the actual HUD instead.
+        // This is still the strict-name bright-shop path; never use it in
+        // ordinary geometry or when a divider is covered.
+        return allowBrightOpeningHud && HasBrightGoldPlate(darkDividers, topMean,
+            RegionMean(648, 670), RegionMean(729, 755));
+
+        double RegionMean(int left, int right)
+        {
+            var sum = 0;
+            var count = 0;
+            for (var y = 15; y <= 30; y += 2)
+            for (var x = left; x <= right; x += 4)
+            {
+                sum += frame[y * CropWidth + x];
+                count++;
+            }
+            return (double)sum / count;
+        }
     }
 
     // Brighter geometry is only admissible in a verified stage for a bounded
@@ -880,6 +907,10 @@ internal static partial class TftShopReviewer
     internal static bool HasShopBarGeometry(int darkDividers, double topMean, bool allowBrightOpeningHud) =>
         darkDividers >= 3 && topMean < 75.0 ||
         allowBrightOpeningHud && darkDividers == 4 && topMean < 92.0;
+
+    internal static bool HasBrightGoldPlate(int darkDividers, double topMean, double left, double right) =>
+        darkDividers == 4 && topMean is >= 92 and < 125 &&
+        left is >= 18 and < 42 && right is >= 18 and < 42 && Math.Abs(left - right) < 12;
 
     private static (bool IsOccupied, byte[] Signature) InspectSlotPortrait(byte[] frame, int slotIndex)
     {
@@ -950,10 +981,10 @@ internal static partial class TftShopReviewer
             : null;
     }
 
-    private static async Task<(int Cur, int Max)?> OcrXpAsync(byte[] frame, OcrEngine engine, CancellationToken ct)
+    private static async Task<(int Cur, int Max)?> OcrXpAsync(byte[] frame, OcrEngine engine, CancellationToken ct,
+        bool skipIsolated = false)
     {
-        var text = await OcrCropUpscaled2xAsync(frame, XpX, XpY, XpW, XpH, engine, ct);
-        if (TryParseXpCounter(text, out var parsed))
+        if (!skipIsolated && TryParseXpCounter(await OcrCropUpscaled2xAsync(frame, XpX, XpY, XpW, XpH, engine, ct), out var parsed))
         {
             return parsed;
         }

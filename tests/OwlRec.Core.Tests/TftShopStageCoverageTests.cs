@@ -93,6 +93,29 @@ public sealed class TftShopStageCoverageTests
         int dividers, double topMean, bool opening, bool expected) =>
         Assert.Equal(expected, TftShopReviewer.HasShopBarGeometry(dividers, topMean, opening));
 
+    [Theory]
+    [InlineData(4, 99.12, 29.1, 33.1, true)]
+    [InlineData(3, 99.12, 29.1, 33.1, false)]
+    [InlineData(4, 112, 30, 46, false)]
+    [InlineData(4, 130, 30, 31, false)]
+    [InlineData(4, 99, 6, 7, false)]
+    public void BrightSkinNeedsBothDarkGoldFlanks(int dividers, double top, double left, double right, bool expected) =>
+        Assert.Equal(expected, TftShopReviewer.HasBrightGoldPlate(dividers, top, left, right));
+
+    [Fact]
+    public void EconomyPollingSamplesEachDigitRegionWithoutPadding()
+    {
+        var frame = Enumerable.Repeat((byte)100, 1260 * 208).ToArray();
+        var before = TftShopReviewer.SampleGoldXpSignature(frame);
+        Assert.Equal(95, before.Length);
+        Assert.All(before, value => Assert.Equal(100, value));
+        frame[20 * 1260 + 151] = 210;
+        frame[24 * 1260 + 704] = 205;
+        var changed = TftShopReviewer.SampleGoldXpSignature(frame);
+        Assert.Contains((byte)210, changed);
+        Assert.Contains((byte)205, changed);
+    }
+
     [Fact]
     public void DuplicateGuardKeepsADistinctShopWithTwoRepeatedSlots()
     {
