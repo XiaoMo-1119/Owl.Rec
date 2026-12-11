@@ -1,6 +1,8 @@
 using OwlRec.Core.Games;
 using OwlRec.Core.Models;
 using OwlRec.Core.Plugins;
+using OwlRec.Core.Services;
+using OwlRec.Core.Storage;
 using OwlRec.Plugin.TftAugments;
 using Xunit;
 
@@ -54,6 +56,61 @@ public sealed class TftFinalBoardTraitsTests
             t => Check(t, "DA_Garen19_UniqueTrait", 1, null));
         // Board counts are not independent visual evidence for changing a user's title.
         Assert.Empty(TftPostgameTitlePhase.MeasuredTraits(result.FinalTraits));
+    }
+
+    [Fact]
+    public async Task LibraryUsesOnlyPersistedFinalBoardWhileAnalysisIsQueuedOrUnavailable()
+    {
+        var root = Directory.CreateTempSubdirectory("owl-library-final-board-");
+        try
+        {
+            var repo = new SqliteClipRepository(Path.Combine(root.FullName, "clips.db"));
+            var start = DateTimeOffset.UnixEpoch.AddDays(20700);
+            var valid = new ClipRecord { Id = "late", GameId = "tft", FilePath = "missing.mp4", ClipType = ClipType.AutoHighlight,
+                DurationSeconds = 77, Metadata = new() { MatchStartedAtUtc = start,
+                    TftShopActionHints = Enumerable.Range(0, 800)
+                        .Select(i => new TftShopActionHint(i / 12.0, start.AddMilliseconds(i * 83.0), "Reroll", "Keyboard")).ToList() } };
+            Assert.True(System.Text.Json.JsonSerializer.Serialize(valid.Metadata, OwlJsonOptions.Default).Length > 65_536);
+            var ids = new[] { valid.Id, "other-patch", "wrong-set", "empty", "no-board", "deleted" };
+            await repo.InsertClipAsync(valid);
+            await repo.QueueTftAugmentReviewAsync(valid.Id);
+            await repo.InsertClipAsync(new ClipRecord { Id = "other-patch", GameId = "tft", FilePath = "missing2.mp4",
+                DurationSeconds = 77, Metadata = new() { TftFinalBoard = Board with { GamePatch = "19.2" } } });
+            await repo.InsertClipAsync(new ClipRecord { Id = "wrong-set", GameId = "tft", FilePath = "wrongset.mp4",
+                DurationSeconds = 77, Metadata = new() { TftFinalBoard = Board with { SetNumber = 18, GamePatch = "16.24" } } });
+            await repo.InsertClipAsync(new ClipRecord { Id = "empty", GameId = "tft", FilePath = "missing3.mp4",
+                DurationSeconds = 77, Metadata = new() { TftFinalBoard = Board with { Units = [new("DA_Annie19", 1, [])] } } });
+            await repo.InsertClipAsync(new ClipRecord { Id = "no-board", GameId = "tft", FilePath = "missing4.mp4",
+                DurationSeconds = 77 });
+            await repo.InsertClipAsync(new ClipRecord { Id = "deleted", GameId = "tft", FilePath = "missing5.mp4",
+                DurationSeconds = 77, Metadata = new() { TftFinalBoard = Board } });
+            Assert.True(await repo.SoftDeleteClipAsync("deleted", DateTimeOffset.UtcNow));
+            var oldRows = new TftFinalTrait[] { new("DA_Arcanist19", "Measured", 2, 1, null, 30, "left_bar") };
+            var saved = new Dictionary<string, TftFinalTrait[]> { ["empty"] = oldRows, ["other-patch"] = oldRows };
+            Assert.Empty(await repo.GetCachedTftLibraryTraitsAsync(ids));
+            Assert.Empty(await repo.GetTftLibraryFinalBoardsAsync([valid.Id], default));
+            var evidence = new TftLateFinalBoard(start, start.AddSeconds(77), Board with { GamePatch = "16.24" },
+                new TftLocalMatchLink(18382, 1100, null, 19));
+            Assert.Empty(await repo.SaveLateTftFinalBoardAsync([valid.Id], evidence with { StartedAtUtc = start.AddDays(-1) }));
+            Assert.Empty(await repo.GetTftLibraryFinalBoardsAsync([valid.Id], default));
+            Assert.Equal([valid.Id], await repo.SaveLateTftFinalBoardAsync([valid.Id], evidence));
+            var boards = await repo.GetTftLibraryFinalBoardsAsync(ids, default);
+            Assert.Equal(4, boards.Count);
+            var early = OwlRecOrchestrator.ResolveEarlyTftLibraryTraits(saved, boards,
+                new TftPluginCompAnalysis(), Champions, Traits);
+            Assert.Contains(early[valid.Id], row => row is { ApiName: "DA_Virtuosos19", Count: 2, Source: "final_board", OffsetSeconds: 77 });
+            Assert.Empty(early["empty"]); // An authoritative empty roster-derived result clears earlier OCR.
+            Assert.Same(oldRows, early["other-patch"]); // Never reinterpret a newer recorded patch as 19.1.
+            Assert.False(early.ContainsKey("wrong-set"));
+            Assert.False(early.ContainsKey("no-board"));
+            Assert.False(early.ContainsKey("deleted"));
+            Assert.Equal("Queued", (await repo.GetTftAugmentReviewAsync(valid.Id))?.State);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            root.Delete(recursive: true);
+        }
     }
 
     [Fact]

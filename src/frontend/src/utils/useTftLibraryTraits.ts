@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, bridge } from '../api/bridge';
-import type { TftFinalTrait } from '../types/models';
+import type { ClipRecord, TftFinalTrait } from '../types/models';
 
 const none: Record<string, TftFinalTrait[]> = {};
 const batchSize = 100;
@@ -28,13 +28,19 @@ export function useTftLibraryTraits(clipIds: string[], enabled: boolean) {
       } catch { /* Keep any saved results already read; no analysis as a fallback. */ }
       if (alive && work === request) setSnapshot({ key, traits });
     };
-    const off = bridge.on<{ clipId: string }>('tft-augments:updated', event => {
-      if (!event || (event.clipId !== '*' && !activeIds.has(event.clipId))) return;
+    const scheduleLoad = () => {
       window.clearTimeout(refreshTimer);
       refreshTimer = window.setTimeout(() => void load(), 130);
+    };
+    const off = bridge.on<{ clipId: string }>('tft-augments:updated', event => {
+      if (!event || (event.clipId !== '*' && !activeIds.has(event.clipId))) return;
+      scheduleLoad();
+    });
+    const offBoard = bridge.on<ClipRecord>('clip:updated', clip => {
+      if (clip?.gameId === 'tft' && activeIds.has(clip.id) && clip.metadata?.tftFinalBoard?.units?.length) scheduleLoad();
     });
     void load();
-    return () => { alive = false; window.clearTimeout(refreshTimer); off(); };
+    return () => { alive = false; window.clearTimeout(refreshTimer); off(); offBoard(); };
   }, [key]);
   return key && snapshot?.key === key ? snapshot.traits : none;
 }

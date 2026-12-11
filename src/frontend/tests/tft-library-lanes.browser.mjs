@@ -40,7 +40,7 @@ function illustrativeThumb(kind) {
   <circle cx="56" cy="52" r="5" fill="${accent}"/><circle cx="95" cy="45" r="3" fill="${accent}" opacity=".65"/>
   </svg>`;
 }
-const vite = await createServer({ root: cwd, logLevel: 'error', server: { host: '127.0.0.1', port: 0, strictPort: true },
+const vite = await createServer({ root: cwd, logLevel: 'error', server: { host: '127.0.0.1', port: Number(process.env.OWLREC_LIBRARY_FIXTURE_PORT || 0), strictPort: true },
   plugins: [{ name: 'offline-library-art', configureServer(server) {
     // One absent asset guarantees the normal fallback, even with staged art.
     // This fixture never reads a real library or downloads images.
@@ -187,6 +187,15 @@ try {
   const championTitle = () => evaluate(() => document.querySelector('[data-testid=tft-visible-units] [data-testid=tft-library-champion]')?.dataset.owlTip);
   const readLog = () => evaluate(() => JSON.parse(document.documentElement.dataset.contentReads ?? '[]'));
   const publishedScope = {setNumber:19,gamePatch:'16.24'};
+  await load(true, '&immediateTraits=1&language=en');
+  const traitAppeared = () => evaluate(() =>
+    !!document.querySelector('[data-testid=tft-visible-traits] button[aria-label^="Late Board Trait"]'));
+  assert.equal(await traitAppeared(), false);
+  assert.equal(await evaluate(() => document.documentElement.dataset.tftRequests), '1');
+  await evaluate(() => window.dispatchEvent(new Event('fixture:boardArrived')));
+  await eventually(traitAppeared, 'a late clip:updated board refreshes the Library without any OCR completion event');
+  assert.equal(await evaluate(() => document.documentElement.dataset.tftRequests), '2');
+  assert.equal(await evaluate(() => document.documentElement.dataset.unexpectedAnalysis), undefined);
   await load(true, '&content=exact&language=en');
   await eventually(async () => (await championTitle())?.includes('Reference Nunu r1'), 'localized champion from exact pack');
   assert.match(await championTitle(), /Synthetic ability/);

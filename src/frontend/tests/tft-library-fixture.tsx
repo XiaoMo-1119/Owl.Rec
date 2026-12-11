@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nProvider } from '../src/i18n';
 import { Sidebar } from '../src/components/Sidebar';
@@ -217,6 +217,16 @@ if (params.get('traits') === 'unique') {
 }
 let fromHost: ((event: { data: unknown }) => void) | undefined;
 let contentRevision = 1;
+let lateBoard: ClipRecord | undefined;
+const immediateTraits = params.has('immediateTraits');
+window.addEventListener('fixture:boardArrived', () => {
+  if (!immediateTraits) return;
+  lateBoard = { ...clips.find(clip => clip.id === 'tft-empty')!,
+    metadata: { tftFinalBoard: { setNumber: 19, gamePatch: '16.24', units: [
+      { championId: 'DA_Nunu19', stars: 2, itemIds: [] }, { championId: 'DA_Rell19', stars: 2, itemIds: [] },
+    ] } } };
+  fromHost?.({ data: { event: 'clip:updated', payload: lateBoard } });
+});
 // Synthetic native replies only. This fixture never contacts the real feed or reads an installed Helper.
 window.addEventListener('fixture:nextContent', () => {
   contentRevision++;
@@ -268,10 +278,17 @@ window.chrome.webview = {
       window.setTimeout(() => fromHost?.({ data: { id, result } }), 100);
       return;
     }
-    if (method !== 'tft-augments:libraryTraits') return;
+    if (method !== 'tft-augments:libraryTraits') {
+      if (immediateTraits && (method.startsWith('tft-augments:') || method === 'clips:get'))
+        document.documentElement.dataset.unexpectedAnalysis = method;
+      return;
+    }
     document.documentElement.dataset.tftRequests = String(Number(document.documentElement.dataset.tftRequests ?? 0) + 1);
     document.documentElement.dataset.tftRequestArgs = JSON.stringify(args);
-    queueMicrotask(() => fromHost?.({ data: { id, result: { traitsByClip: { 'tft-one': traits, 'tft-trait-only': params.has('lanes') ? traits.slice(0, 6) : [traits[0]] } } } }));
+    const traitsByClip = { 'tft-one': traits, 'tft-trait-only': params.has('lanes') ? traits.slice(0, 6) : [traits[0]],
+      ...(lateBoard ? { [lateBoard.id]: [{ apiName: 'DA_LateBoardFixture19', name: 'Late Board Trait', count: 9, activeStyle: 1,
+        offsetSeconds: 72, source: 'final_board' }] } : {}) };
+    queueMicrotask(() => fromHost?.({ data: { id, result: { traitsByClip } } }));
   },
 };
 
@@ -281,14 +298,22 @@ const rememberAction = (kind: string, clip: ClipRecord) => { document.documentEl
 function Fixture() {
   const [game, setGame] = useState('all');
   const [search, setSearch] = useState('');
-  const filtered = clips.filter(clip => (game === 'all' || clip.gameId === game) &&
+  const [knownClips, setKnownClips] = useState(clips);
+  useEffect(() => {
+    const update = () => queueMicrotask(() => {
+      if (lateBoard) setKnownClips(prev => prev.map(clip => clip.id === lateBoard!.id ? lateBoard! : clip));
+    });
+    window.addEventListener('fixture:boardArrived', update);
+    return () => window.removeEventListener('fixture:boardArrived', update);
+  }, []);
+  const filtered = knownClips.filter(clip => (game === 'all' || clip.gameId === game) &&
     (!search.trim() || (clip.title ?? '').toLowerCase().includes(search.trim().toLowerCase())));
   return <div className="dpm-ambient-bg h-screen flex">
     {(presentation || (uniformExample && !params.has('compact'))) && <Sidebar appVersion="2.10.17" isLocalTestBuild updateInfo={null} activeTab="library"
       collapsed={false} status={{ availableEncoders: [], activeEncoder:'NVENC' } as RecorderStatusSnapshot}
       onSelectTab={nothing} settings={{ maxStorageGb: 100 } as AppSettings} usedStorageBytes={1200000000} />}
     <div className="min-w-0 min-h-0 flex-1">
-    <LibraryPage clips={filtered} allKnownClips={clips} tftSummariesEnabled={enabled} trashedClipsCount={trashExample ? clips.length : 0}
+    <LibraryPage clips={filtered} allKnownClips={knownClips} tftSummariesEnabled={enabled} trashedClipsCount={trashExample ? clips.length : 0}
       trashRetentionDays={7} gameProfiles={[]} status={{ state: 'Idle', ffmpegReady: true } as RecorderStatusSnapshot}
       mediaServerBaseUrl={window.location.origin} selectedGame={game} selectedType={trashExample ? 'TRASH' : 'ALL'} searchQuery={search} ffmpegDownloading={null}
       onSelectGame={setGame} onSelectType={nothing} onSearchChange={setSearch}

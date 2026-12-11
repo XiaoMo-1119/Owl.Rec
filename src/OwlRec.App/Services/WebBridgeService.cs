@@ -684,7 +684,7 @@ public sealed class WebBridgeService
             case "tft-augments:libraryTraits":
             {
                 if (!TftBridgePolicy.TryReadTftLibraryClipIds(p, out var clipIds)) return null;
-                var traitsByClip = await _orchestrator.Repository.GetCachedTftLibraryTraitsAsync(clipIds);
+                var traitsByClip = await _orchestrator.GetTftLibraryTraitsAsync(clipIds);
                 return _orchestrator.TftPluginFeaturesAvailable ? new { traitsByClip } : null;
             }
 

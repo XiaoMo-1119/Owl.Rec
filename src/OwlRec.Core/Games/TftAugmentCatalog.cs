@@ -611,6 +611,37 @@ internal sealed partial class TftAugmentCatalog(
         return cards;
     }
 
+    // The Library's final-board path must not install data, fetch guide sites,
+    // or wait for the analyzer. Normal catalog warm-up remains independent.
+    internal async Task<(TftChampionInfo[] Champions, TftTraitCatalogItem[] Traits)> ReadLocalBoardTraitCatalogsAsync(
+        CancellationToken ct)
+    {
+        var champions = await ReadLocalAsync<TftChampionInfo>(CacheChampionsPath);
+        if (!champions.Any(c => c.Traits is { Count: > 0 }))
+            champions = await ReadLocalAsync<TftChampionInfo>(ChampionsPath);
+        var traits = await ReadLocalAsync<TftTraitCatalogItem>(CacheTraitsPath);
+        // Cache rows can outlive an interrupted update. Malformed entries must
+        // not turn the library fallback into a failed bridge call.
+        return (champions.Where(c => c.Id is { Length: > 0 and <= 160 }).ToArray(),
+            traits.Where(t => t.ApiName is { Length: > 0 and <= 160 } && t.Name is { Length: > 0 and <= 160 } &&
+                t.Breakpoints is { Count: > 0 and <= 16 } && t.Breakpoints.All(b => b is { MinUnits: > 0 })).ToArray());
+
+        async Task<T[]> ReadLocalAsync<T>(string path) where T : class
+        {
+            try
+            {
+                var file = new FileInfo(path);
+                if (!file.Exists || file.Length is 0 or > 8_388_608) return [];
+                return (JsonSerializer.Deserialize<T[]>(await File.ReadAllTextAsync(path, ct), OwlJsonOptions.Default) ?? [])
+                    .Where(row => row is not null).ToArray();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                return [];
+            }
+        }
+    }
+
     public async Task<TftChampionInfo[]> LoadChampionsAsync(CancellationToken ct)
     {
         if (File.Exists(CacheChampionsPath))

@@ -649,6 +649,45 @@ public sealed class SqliteClipRepository
         return (champions.ToArray(), items.ToArray());
     }
 
+    internal async Task<Dictionary<string, (TftFinalBoard Board, double Duration)>> GetTftLibraryFinalBoardsAsync(
+        IReadOnlyList<string> clipIds, CancellationToken ct)
+    {
+        var result = new Dictionary<string, (TftFinalBoard, double)>(StringComparer.Ordinal);
+        if (clipIds.Count is 0 or > TftLibraryTraitsBatchLimit) return result;
+        var ids = clipIds.Where(id => id is { Length: <= 128 } && !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal).ToArray();
+        if (ids.Length == 0) return result;
+
+        // Read only the verified board stored on this clip; a missing/queued
+        // analysis row must never block the library from using it.
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, duration_seconds,
+                CASE WHEN length(metadata_json) <= 4194304 AND json_valid(metadata_json)
+                     THEN json_extract(metadata_json, '$.tftFinalBoard') END
+            FROM clips
+            WHERE game_id = 'tft' AND deleted_at_utc IS NULL AND id IN (SELECT value FROM json_each($ids));
+            """;
+        cmd.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(ids));
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            if (reader.IsDBNull(2)) continue;
+            var boardJson = reader.GetString(2);
+            if (boardJson.Length > 65_536) continue;
+            try
+            {
+                if (JsonSerializer.Deserialize<TftFinalBoard>(boardJson, OwlJsonOptions.Default)
+                    is { Units: { Count: > 0 and <= 40 } } board && board.Units.All(unit => unit is
+                    { ChampionId: { Length: > 0 and <= 160 } } && (unit.ItemIds?.All(item => item is { Length: > 0 and <= 160 }) ?? true)))
+                    result.Add(reader.GetString(0), (board, reader.GetDouble(1)));
+            }
+            catch (JsonException) { } // Ignore a malformed entry, not the batch.
+        }
+        return result;
+    }
+
     public Task<IReadOnlyDictionary<string, TftFinalTrait[]>> GetCachedTftLibraryTraitsAsync(
         IReadOnlyList<string> clipIds, CancellationToken ct = default) =>
         ReadCachedTftLibraryTraitsAsync(clipIds, includeDetails: false, ct);

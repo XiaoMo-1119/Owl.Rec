@@ -3901,6 +3901,50 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         });
     }
 
+    public async Task<IReadOnlyDictionary<string, TftFinalTrait[]>> GetTftLibraryTraitsAsync(
+        IReadOnlyList<string> clipIds, CancellationToken ct = default)
+    {
+        var saved = await _clipRepo.GetCachedTftLibraryTraitsAsync(clipIds, ct);
+        if (GetTftPluginLifetime() is not { Composition: { } composition } plugin ||
+            plugin.TryAcquire() is not { } work) return saved;
+        using (work)
+        using (var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, plugin.Token))
+        {
+            ct = lifetime.Token;
+            // Already-projected board traits came from the same persisted board;
+            // only incomplete or older OCR-only rows need the local resolver.
+            var missing = clipIds.Where(id => !saved.TryGetValue(id, out var cachedRows) ||
+                !cachedRows.Any(HostTraitEvidence.IsBoardTrait)).ToArray();
+            var boards = await _clipRepo.GetTftLibraryFinalBoardsAsync(missing, ct);
+            if (boards.Count == 0) return saved;
+            var (champions, traits) = await _tftAugmentCatalog.ReadLocalBoardTraitCatalogsAsync(ct);
+            return ResolveEarlyTftLibraryTraits(saved, boards, composition, champions, traits);
+        }
+    }
+
+    internal static IReadOnlyDictionary<string, TftFinalTrait[]> ResolveEarlyTftLibraryTraits(
+        IReadOnlyDictionary<string, TftFinalTrait[]> saved,
+        IReadOnlyDictionary<string, (TftFinalBoard Board, double Duration)> boards,
+        ITftPluginCompAnalysis composition, TftChampionInfo[] champions, TftTraitCatalogItem[] traits)
+    {
+        if (boards.Count == 0 || champions.Length == 0 || traits.Length == 0) return saved;
+        var merged = new Dictionary<string, TftFinalTrait[]>(saved, StringComparer.Ordinal);
+        foreach (var (id, (board, duration)) in boards)
+        {
+            if (composition.ReadBoardTraits(board, champions, traits, duration) is not { } verified) continue;
+            // As in analysis, a complete board supersedes the earlier sidebar;
+            // unknown/special boards leave existing measured evidence untouched.
+            merged[id] = verified.Where(t => t is not null && HostTraitEvidence.IsBoardTrait(t) &&
+                t.ActiveStyle is >= 1 and <= 4 && t.ApiName is { Length: > 0 and <= 160 } &&
+                t.Name is { Length: > 0 and <= 160 } && double.IsFinite(t.OffsetSeconds) && t.OffsetSeconds >= 0)
+                .DistinctBy(t => t.ApiName, StringComparer.OrdinalIgnoreCase).Take(32)
+                .Select(t => new TftFinalTrait(t.ApiName, t.Name, t.Count, t.ActiveStyle, null, t.OffsetSeconds,
+                    t.Source, TftAugmentCatalog.IsSafeArtFile(t.IconFile) ? t.IconFile : null))
+                .ToArray();
+        }
+        return merged;
+    }
+
     public async Task<IReadOnlyList<TftFinalTrait>> GetTftLibraryTraitDetailsAsync(string clipId, CancellationToken ct = default)
     {
         if (!_settings.TftAugmentReviewEnabled || GetTftPluginLifetime() is not { } plugin) return [];

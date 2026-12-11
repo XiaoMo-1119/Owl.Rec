@@ -206,15 +206,21 @@ function MatchRow({
   const fileSize = formatBytes(clip.fileSizeBytes);
   // Grouped TFT entries represent one recorded match. Use one saved trait
   // observation and one actual final report from that same recorded match.
-  const traitClip = showTft
-    ? tftTraitsByClip[clip.id]?.length ? clip : members.find(member => tftTraitsByClip[member.id]?.length)
-    : undefined;
-  const tftTraits = traitClip ? tftTraitsByClip[traitClip.id] ?? [] : [];
   const finalBoardSource = showTft
     ? (clip.metadata?.tftFinalBoard?.units?.length ? clip
       : members.find(member => member.metadata?.tftFinalBoard?.units?.length))
     : null;
   const finalBoard = finalBoardSource?.metadata?.tftFinalBoard;
+  // A verified terminal result wins over an earlier clip's sidebar within
+  // this match. An explicit empty array says there are no active traits.
+  const terminalTraits = finalBoardSource ? tftTraitsByClip[finalBoardSource.id] : undefined;
+  const preferTerminalTraits = terminalTraits !== undefined &&
+    (terminalTraits.length === 0 || terminalTraits.some(trait => trait.source === 'final_board'));
+  const traitClip = showTft
+    ? (preferTerminalTraits ? finalBoardSource
+      : tftTraitsByClip[clip.id]?.length ? clip : members.find(member => tftTraitsByClip[member.id]?.length))
+    : undefined;
+  const tftTraits = traitClip ? tftTraitsByClip[traitClip.id] ?? [] : [];
   const hasTftSummary = tftTraits.length > 0 || Boolean(finalBoard?.units?.length);
 
   const typeText = getClipTypeLabel(clip, t, members);
