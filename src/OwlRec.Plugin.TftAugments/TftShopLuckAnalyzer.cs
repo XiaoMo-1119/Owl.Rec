@@ -12,7 +12,7 @@ internal static partial class TftShopReviewer
 }
 
 /// <summary>Postgame comparison, not live odds or an estimate of unrecorded offers/buys.</summary>
-internal static class TftShopLuckAnalyzer
+internal static partial class TftShopLuckAnalyzer
 {
     private const int SlotsPerShop = 5;
     private const double FpsWindowTolerance = 0.26;
@@ -28,10 +28,13 @@ internal static class TftShopLuckAnalyzer
         int ConfirmedRerolls, int ConfirmedPaidRerolls, int ConfirmedFreeRerolls, int UnknownPriceRerolls,
         int UnmatchedInputRerolls, int ConfirmedPaidGold, int SampledRerolls, int SampledSlots,
         int? OfferedCopies, EqualTierReference? EqualTierReference);
+    internal sealed record EarlierOffer(double FirstObservedAtSeconds, int EarlierConfirmedRerolls,
+        int EarlierCompleteRerolls, int EarlierUnmatchedInputs, string Scope, EqualTierReference? EqualTierReference);
     internal sealed record Target(string ChampionId, string Name, IReadOnlyDictionary<string, string> Names, int Cost,
         int? OfferedCopies, int? AcquiredCopies = null, double? ExpectedCopies = null, EqualTierReference? EqualTierReference = null)
     {
         public TwoStarReroll? TwoStarReroll { get; init; }
+        public EarlierOffer? EarlierOffer { get; init; }
     }
     internal sealed record RerollPriceCoverage(int ConfirmedPaidRerolls, int ConfirmedFreeRerolls,
         int UnknownPriceRerolls, int UnmatchedInputRerolls, int ConfirmedPaidGold);
@@ -41,6 +44,7 @@ internal static class TftShopLuckAnalyzer
         public IReadOnlyList<string>? PlayedChampionIds { get; init; }
         public int? TwoStarAnalysisVersion { get; init; }
         public RerollPriceCoverage? PriceCoverage { get; init; }
+        public string? EarlierOfferStatus { get; init; }
     }
 
     internal readonly record struct ButtonPrice(double ObservedAtSeconds, int Gold, int? GoldBalance = null,
@@ -48,7 +52,7 @@ internal static class TftShopLuckAnalyzer
     private sealed record MatchedRoll(ButtonEvidence Button, double ConfirmedAt, int? Price,
         IReadOnlyList<TftShopReviewer.ObservedSlot> Sample);
 
-    private readonly record struct ButtonEvidence(int Index, double Offset, DateTimeOffset CapturedAt);
+    private readonly record struct ButtonEvidence(int Index, double Offset, DateTimeOffset CapturedAt, double? GameSeconds);
     private sealed record Milestone(TimelineEvent Event, double Start);
 
     internal static Result Analyze(ClipRecord clip,
@@ -67,7 +71,7 @@ internal static class TftShopLuckAnalyzer
             .Where(value => string.Equals(value.hint.Action, "reroll", StringComparison.OrdinalIgnoreCase) &&
                 (string.Equals(value.hint.Source, "click", StringComparison.OrdinalIgnoreCase) ||
                  string.Equals(value.hint.Source, "key", StringComparison.OrdinalIgnoreCase)))
-            .Select(value => new ButtonEvidence(value.index, value.hint.OffsetSeconds, value.hint.TimestampUtc))
+            .Select(value => new ButtonEvidence(value.index, value.hint.OffsetSeconds, value.hint.TimestampUtc, value.hint.GameTimeSeconds))
             .Where(button => double.IsFinite(button.Offset) && button.Offset >= 0 && button.Offset <= clip.DurationSeconds)
             .OrderBy(button => button.Offset).ToArray();
         var units = BuildIdentities(catalog);
@@ -97,6 +101,9 @@ internal static class TftShopLuckAnalyzer
              mode.Contains("SPECIAL", StringComparison.OrdinalIgnoreCase) ||
              mode.Contains("REVIVAL", StringComparison.OrdinalIgnoreCase));
 
+        var earlierOfferStatus = unsupportedMode ? "unsupportedRules" :
+            clip.Metadata?.HasRebasedChapters == true ? "editedClip" : "analyzed";
+        var earlierOfferRolls = earlierOfferStatus == "analyzed" ? new List<EarlierOfferRoll>() : null;
         var canTrackPrices = !unsupportedMode && clip.Metadata?.HasRebasedChapters != true && buttons.Length > 0;
         // Native chapter copies retain the original input timestamp. Count one physical input
         // for the clip summary, even if overlapping highlight segments show it twice.
@@ -139,6 +146,7 @@ internal static class TftShopLuckAnalyzer
                                 matches.OrderBy(s => s.Slot).Select(s => s.ExactChampionId), StringComparer.OrdinalIgnoreCase))
                             distinctSamples[actionKey] = null; // A conflicting replay copy cannot provide a clean draw.
                     }
+                    earlierOfferRolls?.Add(new(input, after.OffsetSeconds, matches, sample.Length == SlotsPerShop));
                 }
                 if (!unsupportedMode && (canTrackPrices || milestones.Count > 0))
                 {
@@ -182,12 +190,16 @@ internal static class TftShopLuckAnalyzer
                 buys[unit.ChampionId] = buys.GetValueOrDefault(unit.ChampionId) + 1;
             }
         }
+        var earlierOffers = earlierOfferRolls is not null
+            ? BuildEarlierOffers(clip, earlierOfferRolls, buttons, units, BuildEqualTierReference)
+            : null;
         var result = shownTargets.Select(id => units[id])
             .Select(target => target with
             {
                 OfferedCopies = sampled > 0 ? offers.GetValueOrDefault(target.ChampionId) : null,
                 AcquiredCopies = buys.TryGetValue(target.ChampionId, out var n) ? n : null,
                 EqualTierReference = BuildEqualTierReference(target, sampled, ordinaryTierSlots),
+                EarlierOffer = earlierOffers?.GetValueOrDefault(target.ChampionId),
                 TwoStarReroll = !unsupportedMode && milestones.TryGetValue(target.ChampionId, out var milestone)
                     ? SummarizeBefore(milestone, target) : null
             })
@@ -211,7 +223,8 @@ internal static class TftShopLuckAnalyzer
         {
             PlayedChampionIds = played is { Length: > 0 } ? played : null,
             TwoStarAnalysisVersion = 1,
-            PriceCoverage = coverage
+            PriceCoverage = coverage,
+            EarlierOfferStatus = earlierOfferStatus
         };
 
         void AddCompleteSample(TftShopReviewer.ObservedSlot[] slots)

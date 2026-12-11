@@ -250,6 +250,91 @@ public sealed class TftShopLuckTests
     }
 
     [Fact]
+    public void EarlierOfferExcludesHitLaterShopsAndUnreadAttempts()
+    {
+        var clip = Clip([5.0, 9.18, 11.2, 13.2, 15.2]);
+        var noAhri = new[] { Read(1, "DA_Mel19"), Read(2, "DA_Leona19"), Read(3, "DA_Ziggs19"),
+            Read(4, "DA_Kayle19"), Read(5, "DA_Bard19") };
+        var result = TftShopLuckAnalyzer.Analyze(clip, [
+            Before, After(noAhri), At(12, [Read(1, "DA_Ziggs19")]), At(14, [Read(5, "DA_19_Ahri")]),
+            At(16, CompleteSlots)
+        ], Catalog);
+        var ahri = Assert.Single(result.Targets, t => t.ChampionId == "DA_19_Ahri");
+        var earlier = Assert.IsType<TftShopLuckAnalyzer.EarlierOffer>(ahri.EarlierOffer);
+        Assert.Equal("analyzed", result.EarlierOfferStatus);
+        Assert.Equal("continuous", earlier.Scope);
+        Assert.Equal(14, earlier.FirstObservedAtSeconds);
+        Assert.Equal(2, earlier.EarlierConfirmedRerolls);
+        Assert.Equal(1, earlier.EarlierCompleteRerolls);
+        Assert.Equal(1, earlier.EarlierUnmatchedInputs);
+        Assert.Equal(2, earlier.EqualTierReference!.SameTierSlots); // Not Kayle, the hit, or later Ahri/Mel.
+        Assert.Equal(13, earlier.EqualTierReference.OrdinaryChampionCount);
+        Assert.Equal(2, ahri.OfferedCopies); // Aggregate is from complete shops only, unlike known hit time.
+        Assert.Null(Assert.Single(result.Targets, t => t.ChampionId == "DA_Mel19").EarlierOffer!.EqualTierReference);
+
+        var review = TftAugmentPluginEntry.WithShopLuck(new TftAugmentReview("Ready", []), result);
+        var merged = OwlRecOrchestrator.MergeTftReviewWithScope(review, new TftAugmentReview("Ready", []),
+            new TftReviewScope(IncludeShop: false));
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var cached = JsonSerializer.Deserialize<TftAugmentReview>(JsonSerializer.Serialize(merged, json), json)!;
+        var persisted = Assert.Single(cached.ShopLuck!.Targets, t => t.ChampionId == "DA_19_Ahri").EarlierOffer;
+        Assert.NotNull(persisted);
+        Assert.Equal(14, persisted.FirstObservedAtSeconds);
+        Assert.Equal(2, persisted.EqualTierReference!.SameTierSlots);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void ConfirmedChapterClocksDeduplicateRepeatedRerollsAndRejectConflictingEvidence(bool clockConflict, bool readConflict)
+    {
+        var clip = Clip([]);
+        var epoch = DateTimeOffset.UnixEpoch.AddDays(1);
+        clip.Metadata!.Chapters = [
+            new("a", "", 0, 13, 100, 113, epoch),
+            new("b", "", 13.05, 24, 107.05, 118, epoch.AddSeconds(clockConflict ? 8.05 : 7.05))
+        ];
+        clip.Metadata.TftShopActionHints = [
+            Input(5, 5), Input(7.2, 7.2), Input(9.2, 9.2), Input(15.2, 9.2), Input(17.2, 11.2)
+        ];
+        TftShopActionHint Input(double file, double recorded) =>
+            new(file, epoch.AddSeconds(recorded), "reroll", "key", 100 + recorded);
+        var noAhri = new[] { Read(1, "DA_Mel19"), Read(2, "DA_Leona19"), Read(3, "DA_Ziggs19"),
+            Read(4, "DA_Kayle19"), Read(5, "DA_Bard19") };
+        var duplicate = noAhri.ToArray();
+        if (readConflict) duplicate[2] = Read(3, "DA_Bard19");
+        var result = TftShopLuckAnalyzer.Analyze(clip, [
+            At(6, []), At(8, noAhri), At(10, noAhri), At(14, []), At(16, duplicate), At(18, CompleteSlots)
+        ], Catalog);
+        var ahri = Assert.Single(result.Targets, t => t.ChampionId == "DA_19_Ahri");
+        var earlier = Assert.IsType<TftShopLuckAnalyzer.EarlierOffer>(ahri.EarlierOffer);
+        Assert.Equal(18, earlier.FirstObservedAtSeconds);
+        Assert.Equal(clockConflict ? "segment" : "stitched", earlier.Scope);
+        Assert.Equal(clockConflict ? 1 : 2, earlier.EarlierConfirmedRerolls);
+        Assert.Equal(clockConflict || readConflict ? 1 : 2, earlier.EarlierCompleteRerolls);
+        Assert.Equal(clockConflict ? 0 : 1, earlier.EarlierUnmatchedInputs);
+        Assert.Equal(clockConflict || readConflict ? 2 : 4, earlier.EqualTierReference?.SameTierSlots);
+    }
+
+    [Fact]
+    public void EditedRecordingOrUnseenTargetDoesNotInventAFirstOffer()
+    {
+        var clip = Clip([9.18]);
+        clip.Metadata!.HasRebasedChapters = true;
+        var edited = TftShopLuckAnalyzer.Analyze(clip, [Before, After(CompleteSlots)], Catalog);
+        Assert.Equal("editedClip", edited.EarlierOfferStatus);
+        Assert.All(edited.Targets, target => Assert.Null(target.EarlierOffer));
+        var unseen = TftShopLuckAnalyzer.Analyze(Clip([9.18]), [Before, After(CompleteSlots)], Catalog);
+        Assert.Null(Assert.Single(unseen.Targets, t => t.ChampionId == "DA_Leona19").EarlierOffer);
+        Assert.Null(Assert.Single(unseen.Targets, t => t.ChampionId == "DA_19_Ahri").EarlierOffer!.EqualTierReference);
+    }
+
+    private static TftShopReviewer.ObservedShopFrame At(double seconds, TftShopReviewer.ObservedSlot[] slots) =>
+        After(slots) with { OffsetSeconds = seconds, LastMatchingVisualOffset = seconds + 1,
+            FirstMatchingVisualOffset = seconds - .5 };
+
+    [Fact]
     public void PinnedOfficialRosterCountsOnlyInitiallyAvailableChampionsByTier()
     {
         Assert.Equal(new[] { 14, 13, 14, 13, 8 }, Enumerable.Range(1, 5).Select(TftShopSet19Reference.OrdinaryChampionCount));

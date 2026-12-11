@@ -1,8 +1,18 @@
-import type { TftShopLuckTarget } from '../types/models';
+import type { TftShopEarlierOffer, TftShopLuckTarget } from '../types/models';
 
 type EqualTierReference = NonNullable<TftShopLuckTarget['equalTierReference']>;
 
 const slotsPerShop = 5;
+
+export function validatedEarlierShopOffer(offer: TftShopEarlierOffer | null | undefined, total: number) {
+  if (!offer || !Number.isFinite(offer.firstObservedAtSeconds) || offer.firstObservedAtSeconds <= 0 ||
+    !Number.isSafeInteger(total) || !Number.isSafeInteger(offer.earlierConfirmedRerolls) ||
+    !Number.isSafeInteger(offer.earlierCompleteRerolls) || !Number.isSafeInteger(offer.earlierUnmatchedInputs) ||
+    offer.earlierConfirmedRerolls < 0 || offer.earlierConfirmedRerolls >= total ||
+    offer.earlierCompleteRerolls < 0 || offer.earlierCompleteRerolls > offer.earlierConfirmedRerolls ||
+    offer.earlierUnmatchedInputs < 0 || !['continuous', 'stitched', 'segment'].includes(offer.scope)) return null;
+  return offer;
+}
 
 export function verifiedShopSampleSlots(sampledShops: number, confirmedRerolls: number, slots: number): number | null {
   return Number.isSafeInteger(sampledShops) && Number.isSafeInteger(confirmedRerolls) && Number.isSafeInteger(slots)

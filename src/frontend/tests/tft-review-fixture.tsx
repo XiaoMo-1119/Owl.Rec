@@ -268,6 +268,16 @@ if (luckFixture) {
     };
   }
 }
+if (params.has('chronology') && review.shopLuck?.targets.length) {
+  const noPrior = params.get('chronology') === 'noPrior';
+  review.shopLuck.earlierOfferStatus = 'analyzed';
+  review.shopLuck.targets = review.shopLuck.targets.map(target => target.championId === 'DA_19_Ahri' ? {
+    ...target,
+    earlierOffer: { firstObservedAtSeconds: 12.2, earlierConfirmedRerolls: 3,
+      earlierCompleteRerolls: noPrior ? 0 : 2, earlierUnmatchedInputs: 2, scope: 'stitched',
+      equalTierReference: noPrior ? null : { expectedCopies: 3 / 11, sameTierSlots: 3, ordinaryChampionCount: 11, catalogVersion: '16.24.1' } },
+  } : target);
+}
 if (luckFixture === 'shopProofOld' || luckFixture === 'shopProofNew') {
   const hasProof = luckFixture === 'shopProofNew';
   if (fixtureBoard) {

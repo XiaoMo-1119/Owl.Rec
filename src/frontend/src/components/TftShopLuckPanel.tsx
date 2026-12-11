@@ -1,13 +1,13 @@
 import { useId, useState } from 'react';
 import { formatDuration } from '../api/bridge';
 import { useI18n, type TranslationKey } from '../i18n';
-import type { TftFinalBoard, TftShopLuck, TftShopLuckTarget, TftShopTwoStarReroll } from '../types/models';
+import type { TftFinalBoard, TftShopEarlierOffer, TftShopLuck, TftShopLuckTarget, TftShopTwoStarReroll } from '../types/models';
 import { TftPortrait } from './TftBoardVisuals';
 import { cachedTftBoardPortrait, exactTftBoardUnitName } from './tftBoardAssetPaths';
 import {
   getTftPlayedRoster, summarizeTftRosterOffers, supportsTftTwoStarAnalysis, tftTwoStarOfferComparison, tftTwoStarWindow, toggleTftRosterFocus,
 } from './tftShopTwoStar';
-import { modelEqualTierShopSample, modelShopSample, parseShopSlotRate, verifiedShopSampleSlots } from './tftShopSampleOdds';
+import { modelEqualTierShopSample, modelShopSample, parseShopSlotRate, validatedEarlierShopOffer, verifiedShopSampleSlots } from './tftShopSampleOdds';
 
 function TwoStarRerollSummary({ window, name, onSeek }: {
   window: TftShopTwoStarReroll;
@@ -82,6 +82,48 @@ function TwoStarRerollSummary({ window, name, onSeek }: {
   );
 }
 
+function EarlierShopOfferSummary({ offer, usingScenario, rate, onSeek }: {
+  offer: TftShopEarlierOffer;
+  usingScenario: boolean;
+  rate: number | null;
+  onSeek?: (seconds: number) => void;
+}) {
+  const { t, language } = useI18n();
+  const priorSlots = offer.earlierCompleteRerolls * 5;
+  const reference = offer.equalTierReference;
+  const model = usingScenario ? rate === null ? null : modelShopSample(priorSlots, rate)
+    : modelEqualTierShopSample(reference, priorSlots);
+  const time = formatDuration(offer.firstObservedAtSeconds);
+  const scope: TranslationKey = offer.scope === 'stitched' ? 'tftShopEarlier.stitched'
+    : offer.scope === 'segment' ? 'tftShopEarlier.segment' : 'tftShopEarlier.scope';
+  return (
+    <div data-testid="tft-shop-earlier-offer" className="space-y-1 rounded-md border border-[#82DBF7]/20 bg-[#121A28] px-2.5 py-2 text-[11px] leading-relaxed text-[#C2CDDF]" aria-live="polite">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+        <p className="text-xs font-semibold text-white">{t('tftShopEarlier.title')}</p>
+        {onSeek ? <button type="button" className="rounded text-[#C2E9F5] underline decoration-[#82DBF7]/45 underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-[#82DBF7]"
+          aria-label={t('tftShopEarlier.seek', { time })} data-testid="tft-shop-earlier-seek" onClick={() => onSeek(offer.firstObservedAtSeconds)}>
+          {t('tftShopEarlier.videoTime', { time })}
+        </button> : <span>{t('tftShopEarlier.videoTime', { time })}</span>}
+      </div>
+      {model ? (
+        <>
+          <p className="text-xs font-bold text-[#82DBF7]" data-testid="tft-shop-earlier-probability">
+            {t('tftShopEarlier.probability', { chance: new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 1 }).format(model.atLeastOne) })}
+          </p>
+          {usingScenario ? <p>{t('tftShopEarlier.manualAssumption', { slots: priorSlots })}</p>
+            : reference && <p>{t('tftShopLuck.equalTierAssumption', {
+              slots: reference.sameTierSlots, n: reference.ordinaryChampionCount, version: reference.catalogVersion,
+            })}</p>}
+        </>
+      ) : <p data-testid="tft-shop-earlier-no-estimate">{t(offer.earlierCompleteRerolls === 0 ? 'tftShopEarlier.noSamples' : 'tftShopEarlier.noModel')}</p>}
+      <p data-testid="tft-shop-earlier-coverage">{t('tftShopEarlier.coverage', {
+        sampled: offer.earlierCompleteRerolls, confirmed: offer.earlierConfirmedRerolls,
+      })} {t('tftShopEarlier.unmatched', { n: offer.earlierUnmatchedInputs })}</p>
+      <p>{t(scope)}</p>
+    </div>
+  );
+}
+
 export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBaseUrl, finalBoard }: {
   luck: TftShopLuck;
   compact?: boolean;
@@ -138,6 +180,11 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBas
   const expected = baselineExpected ?? model?.expectedCopies;
   const hitChance = model ? new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 1 })
     .format(model.atLeastOne) : null;
+  const earlierOffer = luck.earlierOfferStatus === 'analyzed'
+    ? validatedEarlierShopOffer(target?.earlierOffer, luck.confirmedRerolls) : null;
+  const earlierUnavailable: TranslationKey = luck.earlierOfferStatus === 'analyzed' ? 'tftShopEarlier.noOffer'
+    : luck.earlierOfferStatus === 'editedClip' ? 'tftShopEarlier.editedClip'
+      : luck.earlierOfferStatus === 'unsupportedRules' ? 'tftShopLuck.unsupportedRules' : 'tftShopEarlier.oldCache';
   const baselineWhy: TranslationKey = luck.baselineStatus === 'unknownPatch' ? 'tftShopLuck.unknownPatch'
     : luck.baselineStatus === 'unsupportedRules' ? 'tftShopLuck.unsupportedRules'
     : luck.baselineStatus === 'noCompleteSamples' ? 'tftShopLuck.noSamples' : 'tftShopLuck.referenceUnavailable';
@@ -284,6 +331,11 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBas
           {targetPicker}
         </div>
       ))}
+      {chosenName && (earlierOffer
+        ? <EarlierShopOfferSummary offer={earlierOffer} usingScenario={usingScenario} rate={rate} onSeek={onSeek} />
+        : <p data-testid="tft-shop-earlier-unavailable" className="text-[11px] leading-relaxed text-[#B9C5DB]">
+          {t(earlierUnavailable)}
+        </p>)}
       {chosenName && hasTwoStarAnalysis && (twoStar
         ? <TwoStarRerollSummary window={twoStar} name={chosenName} onSeek={onSeek} />
         : <p data-testid="tft-shop-luck-two-star-unverified" className="text-[11px] leading-relaxed text-[#C2CDDF]" role="status">

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getTftPlayedRoster, summarizeTftRosterOffers, supportsTftTwoStarAnalysis, tftTwoStarOfferComparison, tftTwoStarWindow, toggleTftRosterFocus } from '../src/components/tftShopTwoStar.ts';
 
-import { modelEqualTierShopSample, modelShopSample, parseShopSlotRate, verifiedShopSampleSlots } from '../src/components/tftShopSampleOdds.ts';
+import { modelEqualTierShopSample, modelShopSample, parseShopSlotRate, validatedEarlierShopOffer, verifiedShopSampleSlots } from '../src/components/tftShopSampleOdds.ts';
 
 test('conditional equal-tier expectation and first-hit probability apply only to the matching sample slots', () => {
   const sampleSlots = verifiedShopSampleSlots(4, 18, 20);
@@ -26,6 +26,16 @@ test('manual scenario separates expected copies from chance and preserves valid 
   for (const rate of ['', 'NaN', '-5', '101', 'Infinity', '1e2', '100.5']) assert.equal(parseShopSlotRate(rate), null);
   assert.equal(modelShopSample(0, .1), null);
   assert.equal(modelShopSample(20, null), null);
+});
+
+test('audited earlier-offer data cannot invent coverage or use nonexistent later evidence', () => {
+  const audited = { firstObservedAtSeconds: 15, earlierConfirmedRerolls: 3, earlierCompleteRerolls: 2, earlierUnmatchedInputs: 1, scope: 'stitched' };
+  assert.equal(validatedEarlierShopOffer(audited, 5), audited);
+  assert.equal(validatedEarlierShopOffer(undefined, 5), null);
+  assert.equal(validatedEarlierShopOffer(audited, 3), null);
+  assert.equal(validatedEarlierShopOffer({ ...audited, earlierCompleteRerolls: 4 }, 5), null);
+  assert.equal(validatedEarlierShopOffer({ ...audited, firstObservedAtSeconds: -1 }, 5), null);
+  assert.equal(validatedEarlierShopOffer({ ...audited, scope: 'unverified' }, 5), null);
 });
 
 const reference = { expectedCopies: 8 / 11, sameTierSlots: 8, ordinaryChampionCount: 11, catalogVersion: '16.24.1' };

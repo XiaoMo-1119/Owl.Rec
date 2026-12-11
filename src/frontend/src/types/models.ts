@@ -301,6 +301,15 @@ export interface TftShopTwoStarReroll {
   equalTierReference?: TftShopEqualTierReference | null;
 }
 
+export interface TftShopEarlierOffer {
+  firstObservedAtSeconds: number;
+  earlierConfirmedRerolls: number;
+  earlierCompleteRerolls: number;
+  earlierUnmatchedInputs: number;
+  scope: 'continuous' | 'stitched' | 'segment';
+  equalTierReference?: TftShopEqualTierReference | null;
+}
+
 export interface TftShopLuckTarget {
   championId: string;
   name: string;
@@ -311,6 +320,7 @@ export interface TftShopLuckTarget {
   expectedCopies: number | null;
   equalTierReference?: TftShopEqualTierReference | null;
   twoStarReroll?: TftShopTwoStarReroll | null;
+  earlierOffer?: TftShopEarlierOffer | null;
 }
 
 export interface TftShopRerollPriceCoverage {
@@ -322,6 +332,7 @@ export interface TftShopRerollPriceCoverage {
 }
 
 export interface TftShopLuck {
+  earlierOfferStatus?: 'analyzed' | 'unsupportedRules' | 'editedClip' | null;
   priceCoverage?: TftShopRerollPriceCoverage | null;
   confirmedRerolls: number;
   confirmedFreeRerolls?: number | null;

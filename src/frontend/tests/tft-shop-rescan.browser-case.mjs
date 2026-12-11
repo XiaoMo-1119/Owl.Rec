@@ -5,7 +5,7 @@ export async function verifyShopOdds({ cdp, js, until, button, fixture, resize }
   const expected = proof('tft-shop-luck-expected'), firstHit = proof('tft-shop-luck-first-hit');
   const observed = proof('tft-shop-luck-offers'), panel = proof('tft-shop-luck');
   await resize(1200, 800);
-  const url = fixture + '?plugin=ready&language=en&luck=equalTier';
+  const url = fixture + '?plugin=ready&language=en&luck=equalTier&chronology';
   await cdp('Page.navigate', { url });
   await until(() => js(`location.href===${JSON.stringify(url)} && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Shop / Roll-Down (1)')`),'shop odds fixture');
   await button('Shop / Roll-Down (1)');
@@ -15,13 +15,25 @@ export async function verifyShopOdds({ cdp, js, until, button, fixture, resize }
   await until(() => js(`${expected}?.textContent==='0.727 copies' && ${firstHit}?.textContent.includes(${JSON.stringify(conditionalChance)})`), 'conditional same-tier expected copies and first-hit');
   assert.equal(await js(`${observed}.textContent`), '3 copies');
   assert.match(await js(`${panel}.innerText`), /4 complete shops \(20 slots\) out of 8 confirmed rerolls/);
+  const earlier = proof('tft-shop-earlier-probability');
+  await until(() => js(`${earlier}?.textContent.includes('24.9%')`), 'uses only 3 equal-tier slots strictly before the hit');
+  assert.match(await js(`${proof('tft-shop-earlier-coverage')}.textContent`), /2 of 3 earlier confirmed rerolls\. 2 other earlier inputs/);
+  await js(`${proof('tft-shop-earlier-seek')}.click();true`);
+  await until(() => js(`Math.abs(document.querySelector('video').currentTime-12.2)<0.2`), 'jump to first verifiable reroll offer');
   await js(`${panel}.querySelector('input').focus();true`);
   await cdp('Input.insertText', { text: '10' });
-  await until(() => js(`${expected}?.textContent==='2 copies' && ${firstHit}?.textContent.includes('87.8%')`), 'manual scenario expected copies and chance');
+  await until(() => js(`${expected}?.textContent==='2 copies' && ${firstHit}?.textContent.includes('87.8%') && ${earlier}?.textContent.includes('65.1%')`), '20 whole-sample slots versus only 10 earlier slots in the manual scenario');
   assert.equal(await js(`${observed}.textContent`), '3 copies');
   await cdp('Input.insertText', { text: '1' });
   await until(() => js(`${expected}?.textContent==='—' && !${firstHit} && ${panel}.querySelector('input').getAttribute('aria-invalid')==='true'`), 'invalid scenario cannot show modeled odds');
-  console.log('PASS: the real Review → Shop panel separately renders observed offers, model expected copies, and model odds for a first offer.');
+  const noPrior = url + '=noPrior';
+  await cdp('Page.navigate', { url: noPrior });
+  await until(() => js(`location.href===${JSON.stringify(noPrior)} && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Shop / Roll-Down (1)')`),'same panel with unread earlier rerolls');
+  await button('Shop / Roll-Down (1)');
+  await until(() => js(`!!${panel}?.querySelector('select')`), 'shop champion selector without earlier evidence');
+  await js(`(() => { const control=${panel}.querySelector('select'); control.value='DA_19_Ahri'; control.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+  await until(() => js(`!${earlier} && !!${proof('tft-shop-earlier-no-estimate')}`), 'missing all earlier complete shops never shows 0%');
+  console.log('PASS: real Review → Shop distinguishes earlier-hit odds from whole-sample odds, seeks to first verified offer, and suppresses estimates for unread earlier shops.');
 }
 
 export async function verifyShopRescan({ cdp, js, until, button, fixture, resize }) {
