@@ -17,6 +17,32 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
     // imposing a new type reference on their existing analyzer entry point.
     public object CreateCompositionAnalysis() => new TftPluginCompAnalysis();
 
+    // Bound separately by newer hosts so older DLLs cannot accidentally run a full scan.
+    public async Task<TftAugmentReview> RefineShopWaveAsync(ClipRecord clip, string ffmpeg,
+        IReadOnlyList<TftChampionInfo> champions, TftAugmentReview previous, double start, double end,
+        CancellationToken ct, Action<int> progress)
+    {
+        var value = ShopLuckProperty?.GetValue(previous) ?? throw new InvalidOperationException();
+        var prior = JsonSerializer.SerializeToElement(value, ShopLuckJson)
+            .Deserialize<TftShopLuckAnalyzer.Result>(ShopLuckJson);
+        if (prior?.Draws is not { Length: > 0 } || clip.Metadata?.HasRebasedChapters == true)
+            throw new InvalidOperationException();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        var scan = await TftShopReviewer.AnalyzeAsync(clip, ffmpeg, champions, timeout.Token,
+            progress, true, prior, start, end);
+        timeout.Token.ThrowIfCancellationRequested();
+        if (scan.Luck is not { Draws: { } refined } updated ||
+            updated.SampledRerolls < prior.SampledRerolls || updated.ConfirmedRerolls < prior.ConfirmedRerolls ||
+            prior.Targets.Any(t => (t.OfferedCopies > 0 || t.AcquiredCopies > 0) &&
+                !updated.Targets.Any(n => n.ChampionId == t.ChampionId &&
+                    (n.OfferedCopies ?? 0) >= (t.OfferedCopies ?? 0) && (n.AcquiredCopies ?? 0) >= (t.AcquiredCopies ?? 0))))
+            throw new InvalidOperationException("A wave scan cannot discard previously verified evidence.");
+        if (!refined.Any(d => d.Input >= start && d.Input <= end && !prior.Draws.Contains(d)))
+            return previous;
+        return WithShopLuck(previous with { }, updated);
+    }
+
     // Plugin DLLs update independently. A host without the optional property can
     // still run the plugin and receive OCR-visible traits, with no new ABI reference.
     private static readonly System.Reflection.PropertyInfo? TraitOverflowProperty =

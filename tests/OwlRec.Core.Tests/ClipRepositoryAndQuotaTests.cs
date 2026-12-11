@@ -1,5 +1,7 @@
 using Microsoft.Data.Sqlite;
 using OwlRec.Core.Models;
+using OwlRec.Core.Plugins;
+using OwlRec.Core.Services;
 using OwlRec.Core.Storage;
 using Xunit;
 
@@ -31,6 +33,122 @@ public sealed class ClipRepositoryAndQuotaTests : IDisposable
         Assert.False(await _repo.AttachLibraryThumbnailAsync(saved, "stale-source.jpg", CancellationToken.None));
         await _repo.DeleteClipAsync(saved.Id);
         Assert.False(await _repo.AttachLibraryThumbnailAsync(clip, "gone.jpg", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task WaveGoalsAreClipScopedAndCannotRaceAQueuedReview()
+    {
+        var clip = new ClipRecord { GameId = "tft", FilePath = Path.Combine(_tempDir, "wave.mp4") };
+        await _repo.InsertClipAsync(clip);
+        await _repo.QueueTftAugmentReviewAsync(clip.Id);
+        var luck = new TftShopLuckReview(6, null, 0, 0, "noCompleteSamples", null,
+            [new("mel", "Mel", new Dictionary<string,string>(), 4, null, null, null)])
+        {
+            Draws = [new(9.18, 9.5, "4-2", 0, 8, null, new string?[5], "focused"),
+                new(11, 11.5, "4-2", 0, 8, null, new string?[5], "focused"),
+                new(12, 12.5, "4-2", 0, 8, null, new string?[5], "focused"),
+                new(13, 13.5, "4-2", 0, 9, null, new string?[5], "focused"),
+                new(14, 14.5, "4-2", 0, 9, null, new string?[5], "focused"),
+                new(15, 15.5, "4-2", 0, 9, null, new string?[5], "focused")]
+        };
+        await _repo.SaveTftAugmentReviewAsync(clip.Id, new("Ready", []) { ShopLuck = luck }, default);
+        TftWaveGoal mel = new("mel", 3, 7);
+        Assert.False(await _repo.SetWaveGoalsAsync(clip.Id, 9181, [mel]));
+        Assert.False(await _repo.SetWaveGoalsAsync(clip.Id, 9180, [mel, mel]));
+        Assert.False(await _repo.SetWaveGoalsAsync(clip.Id, 9180, [mel with { Stars = 2 }]));
+        Assert.False(await _repo.SetWaveGoalsAsync(clip.Id, 9180, [mel with { ChampionId = "other" }]));
+        Assert.True(await _repo.SetWaveGoalsAsync(clip.Id, 9180, [mel]));
+        var reopened = new SqliteClipRepository(Path.Combine(_tempDir, "test.db"));
+        Assert.Equal(mel, Assert.Single((await reopened.GetWaveGoalsAsync(clip.Id))[9180]));
+        Assert.Empty(await reopened.GetWaveGoalsAsync("other"));
+        var scope = new TftReviewScope(false, true, false) { WaveStart = 9.18, WaveEnd = 12 };
+        Assert.False(await reopened.SetWaveGoalsAsync(clip.Id, 11000, [mel]));
+        Assert.False(await reopened.RequeueTftAugmentReviewAsync(clip.Id, scope: scope with { WaveStart = 11 }));
+        Assert.False(await reopened.RequeueTftAugmentReviewAsync(clip.Id, scope: scope with { WaveEnd = 15 }));
+        Assert.False(await reopened.RequeueTftAugmentReviewAsync(clip.Id, scope: scope with { WaveEnd = null }));
+        Assert.False(await reopened.RequeueTftAugmentReviewAsync(clip.Id, scope: scope with { IncludeTraits = true }));
+        Assert.True(await reopened.RequeueTftAugmentReviewAsync(clip.Id, scope: scope));
+        Assert.False(await _repo.SetWaveGoalsAsync(clip.Id, 9180, []));
+        Assert.Equal(scope, (await _repo.LoadTftRescanAsync(clip.Id, default)).Item1);
+    }
+
+    [Fact]
+    public void RescanRetainsIndividuallyConfirmedLossesAndDoesNotTrustFailedResults()
+    {
+        var old = new TftAugmentReview("Ready", [new("2-1", 1, [], null)])
+            { ReplayLosses = [new("2-6", 20), new("3-1", 30)] };
+        var retry = new TftAugmentReview("Ready", []) { ReplayLosses = [new("3-1", 31), new("3-5", 45)] };
+        var combined = OwlRecOrchestrator.ProtectTftRescan(old, retry, TftReviewScope.All);
+        Assert.Equal(new[] { 20.0, 31.0, 45.0 }, combined.ReplayLosses!.Select(x => x.OffsetSeconds));
+        Assert.Single(combined.Rounds);
+        Assert.Same(retry, OwlRecOrchestrator.ProtectTftRescan(old with { State = "Failed" }, retry, TftReviewScope.All));
+    }
+
+    [Fact]
+    public async Task RescanSurvivesRestartAndDoesNotReplaceAnActiveJob()
+    {
+        var clip = new ClipRecord { GameId = "tft", FilePath = Path.Combine(_tempDir, "review.mp4") };
+        await _repo.InsertClipAsync(clip);
+        await _repo.QueueTftAugmentReviewAsync(clip.Id);
+        Assert.False(await _repo.RequeueTftAugmentReviewAsync(clip.Id));
+        var original = new TftAugmentReview("Ready", [new("2-1", 2, [], new("Card A", null, 3))]);
+        await _repo.SaveTftAugmentReviewAsync(clip.Id, original, default);
+        var shopOnly = new TftReviewScope(false, true, false);
+        Assert.True(await _repo.RequeueTftAugmentReviewAsync(clip.Id, scope: shopOnly));
+        var reopened = new SqliteClipRepository(Path.Combine(_tempDir, "test.db"));
+        Assert.False(await reopened.RequeueTftAugmentReviewAsync(clip.Id));
+        Assert.Equal(clip.Id, await reopened.NextTftAugmentReviewAsync(default));
+        var queued = await reopened.GetTftAugmentReviewAsync(clip.Id);
+        Assert.Equal("Queued", queued!.State);
+        Assert.Equal("Card A", Assert.Single(queued.Rounds).Selected?.Name);
+        var (scope, previous) = await reopened.LoadTftRescanAsync(clip.Id, default);
+        Assert.Equal(shopOnly, scope);
+        Assert.False(await reopened.TryUpdateTftAutoTitleAsync(clip.Id, clip.Title, null, "New title"));
+        var recovered = OwlRecOrchestrator.ProtectTftRescan(previous, new("Failed", []), scope!);
+        await reopened.SaveTftAugmentReviewAsync(clip.Id, recovered, default);
+        Assert.Null(await reopened.NextTftAugmentReviewAsync(default));
+        var restored = await reopened.GetTftAugmentReviewAsync(clip.Id);
+        Assert.True(restored!.RescanFailed);
+        Assert.Equal("Ready", restored.State);
+        Assert.Equal("Card A", Assert.Single(restored.Rounds).Selected?.Name);
+        Assert.True(await reopened.RequeueTftAugmentReviewAsync(clip.Id));
+        Assert.False(await reopened.RequeueTftAugmentReviewAsync("missing"));
+    }
+
+    [Fact]
+    public async Task UpgradePreservesExistingResultsAndOriginalQueue()
+    {
+        var clip = new ClipRecord { GameId = "tft", FilePath = Path.Combine(_tempDir, "old.mp4") };
+        var queued = new ClipRecord { GameId = "tft", FilePath = Path.Combine(_tempDir, "queued.mp4") };
+        await _repo.InsertClipAsync(clip);
+        await _repo.InsertClipAsync(queued);
+        await _repo.QueueTftAugmentReviewAsync(clip.Id);
+        await _repo.QueueTftAugmentReviewAsync(queued.Id);
+        await _repo.SaveTftAugmentReviewAsync(clip.Id, new("Ready", [new("3-2", 60, [], null)]), default);
+        var path = Path.Combine(_tempDir, "test.db");
+        await using (var connection = new SqliteConnection($"Data Source={path}"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "ALTER TABLE tft_augment_reviews DROP COLUMN pending_scope;";
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var upgraded = new SqliteClipRepository(path);
+        Assert.Equal("3-2", Assert.Single((await upgraded.GetTftAugmentReviewAsync(clip.Id))!.Rounds).Stage);
+        Assert.Equal(queued.Id, await upgraded.NextTftAugmentReviewAsync(default));
+        Assert.True(await upgraded.RequeueTftAugmentReviewAsync(clip.Id));
+    }
+
+    [Fact]
+    public void EmptyAugmentPassKeepsPreviousPicksAndSuccessfulRetryClearsWarning()
+    {
+        var previous = new TftAugmentReview("Ready", [new("2-1", 2, [], new("Card A", null, 3))]);
+        var recovered = OwlRecOrchestrator.ProtectTftRescan(previous, new("Ready", []), TftReviewScope.All);
+        Assert.True(recovered.RescanFailed);
+        Assert.Equal("Card A", Assert.Single(recovered.Rounds).Selected?.Name);
+        var fresh = new TftAugmentReview("Ready", [new("2-1", 2, [], new("Card B", null, 3))]);
+        Assert.Same(fresh, OwlRecOrchestrator.ProtectTftRescan(recovered, fresh, TftReviewScope.All));
     }
 
     [Fact]

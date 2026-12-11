@@ -107,6 +107,8 @@ public sealed record TftReviewScope(
 {
     public static TftReviewScope All { get; } = new(true, true, true);
     public bool HasAny => IncludeAugments || IncludeShop || IncludeTraits;
+    public double? WaveStart { get; init; }
+    public double? WaveEnd { get; init; }
 }
 
 public interface ITftAugmentAnalyzer

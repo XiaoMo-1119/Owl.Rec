@@ -145,9 +145,10 @@ try {
       railWidth:rail.getBoundingClientRect().width, start: a.style.left,
     };
   })()`);
-  const { verifyShopRescan, verifyShopOdds } = await import('./tft-shop-rescan.browser-case.mjs');
+  const { verifyShopRescan, verifyShopOdds, verifyShopWaves } = await import('./tft-shop-rescan.browser-case.mjs');
   await verifyShopRescan({ cdp, js, until, button, fixture, resize });
   await verifyShopOdds({ cdp, js, until, button, fixture, resize });
+  await verifyShopWaves({ cdp, js, until, button, fixture, resize });
   await resize(690,620);
   await load('ready');
   assert.equal(await js(`!!(${resizeButton})`), false, 'the old zoom shortcut is absent');

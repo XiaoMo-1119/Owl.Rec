@@ -42,13 +42,22 @@ internal static partial class TftShopLuckAnalyzer
     {
         public TwoStarReroll? TwoStarReroll { get; init; }
         public EarlierOffer? EarlierOffer { get; init; }
+        public int? AdditionalVisibleCopies { get; init; }
     }
     internal sealed record RerollPriceCoverage(int ConfirmedPaidRerolls, int ConfirmedFreeRerolls,
         int UnknownPriceRerolls, int UnmatchedInputRerolls, int ConfirmedPaidGold);
+    internal sealed record Draw(double Input, double Seen, string Stage, int Segment, int? Level, int? Price,
+        string?[] Slots, string Source)
+    {
+        public int? Gold { get; init; }
+        public int[]? PassedSlots { get; init; }
+        public double? NextInput { get; init; }
+    }
     internal sealed record Result(int ConfirmedRerolls, int? ConfirmedFreeRerolls, int SampledRerolls, int SampledSlots,
         string BaselineStatus, string? BaselinePatch, IReadOnlyList<Target> Targets)
     {
         public IReadOnlyList<string>? PlayedChampionIds { get; init; }
+        public Draw[]? Draws { get; init; }
         public int? TwoStarAnalysisVersion { get; init; }
         public RerollPriceCoverage? PriceCoverage { get; init; }
         public string? EarlierOfferStatus { get; init; }
@@ -65,7 +74,8 @@ internal static partial class TftShopLuckAnalyzer
 
     internal static Result Analyze(ClipRecord clip,
         IReadOnlyList<TftShopReviewer.ObservedShopFrame> frames, IReadOnlyList<TftChampionInfo> catalog,
-        IReadOnlyDictionary<double, ButtonPrice>? buttonPrices = null)
+        IReadOnlyDictionary<double, ButtonPrice>? buttonPrices = null, Result? prior = null,
+        double start = 0, double end = double.MaxValue)
     {
         var visibleStageOffsets = (clip.Events ?? [])
             .Where(TftShopReviewer.IsShopStageEvent)
@@ -95,6 +105,7 @@ internal static partial class TftShopLuckAnalyzer
         foreach (var id in milestones.Keys) shownTargets.Add(id);
         var timeline = new List<MatchedRoll>();
         var offers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var additionalOffers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var ordinaryTierSlots = new int[6];
         var sampleLevels = new int[11];
         var consumed = new HashSet<int>();
@@ -128,72 +139,148 @@ internal static partial class TftShopLuckAnalyzer
             ? new Lazy<PriceEvidenceIndex>(() => new(frames, clip.Metadata?.TftShopActionHints ?? []))
             : null;
 
+        var stages = (clip.Events ?? []).Where(TftShopReviewer.IsShopStageEvent)
+            .OrderBy(e => e.OffsetSeconds).Select(e => new { e.OffsetSeconds, Label = TftShopReviewer.ShopStageName(e) }).ToArray();
+        var draws = new Dictionary<int, Draw>();
+        if (prior?.Draws is { } savedDraws)
+        {
+            var byOffset = savedDraws.ToDictionary(d => d.Input);
+            foreach (var button in buttons)
+                if (byOffset.TryGetValue(button.Offset, out var saved)) draws[button.Index] = saved;
+        }
+
         // HUD-only changes are not shops; don't sort them into artificial draws.
         TftShopReviewer.ObservedShopFrame? previous = null;
-        foreach (var after in frames)
+        int? lastDrawIndex = null;
+        HashSet<int>? stillVisible = null;
+        for (var index = 0; index < frames.Count; index++)
         {
+            var after = frames[index];
             if (after.IsXpOnlyUpdate) continue;
             if (previous is { } old && IsFocusedPartialReappearance(old, after))
             {
                 // Moving the pointer off a card can uncover a previously hidden
                 // slot without refreshing the shop. Keep the old identity/clock
                 // so that flicker cannot claim the D before the real new shop.
+                // A reappearing panel advances the clock, not the evidence
+                // for slots now hidden, replaced or purchased. Never revive
+                // one of those slots for a possible missed-offer warning.
+                stillVisible ??= old.Slots.Select(c => c.Slot).ToHashSet();
+                stillVisible.IntersectWith(after.Slots.Where(current =>
+                    !current.Purchased && current.PurchasedAt is null && current.VerifiedBuyClick is null &&
+                    current.ExactChampionId != null && old.Slots.Any(original =>
+                        original.Slot == current.Slot && original.ExactChampionId == current.ExactChampionId))
+                    .Select(c => c.Slot));
                 previous = old with { LastMatchingVisualOffset = after.LastMatchingVisualOffset };
                 continue;
             }
+            var passedCandidates = stillVisible;
+            stillVisible = null;
             if (previous is { } before && TryMatchButton(before, after, buttons, visibleStageOffsets, editOffsets) is { } input &&
                 consumed.Add(input.Index))
             {
-                var actionKey = CoverageKey(input);
-                if (distinctVisualInputs is null || distinctVisualInputs.Add(actionKey)) confirmed++;
-                TftShopReviewer.ObservedSlot[] sample = [];
-                if (!unsupportedMode)
+                if (input.Offset < start || input.Offset > end) { previous = after; continue; }
+                var slots = new string?[SlotsPerShop];
+                foreach (var card in ReadVerifiedSlots(after, units)) slots[card.Slot - 1] = card.ExactChampionId;
+                var price = priceIndex is not null && buttonPrices!.TryGetValue(input.Offset, out var shownPrice)
+                    ? VerifyPrice(input, before, after, priceIndex, visibleStageOffsets, editOffsets, shownPrice)
+                    : null;
+                var level = after.Level ?? BracketedLevel(frames, index, visibleStageOffsets, editOffsets);
+                var stage = stages.LastOrDefault(e => e.OffsetSeconds <= input.Offset)?.Label;
+                var draw = new Draw(input.Offset, after.OffsetSeconds, stage ?? "", editOffsets.Count(t => t <= input.Offset),
+                    level, price, slots, after.RecoveredDisplaySlots?.Any(s => s.PortraitConfirmed) == true ? "portrait" : after.HasFocusedRerollFrames ? "focused" : "video")
                 {
-                    var matches = ReadVerifiedSlots(after, units);
-                    foreach (var card in matches) shownTargets.Add(card.ExactChampionId!);
-
-                    // A complete draw needs all five original offers plus the
-                    // anchor level. Only corroborated OCR of that same shop can fill a gap.
-                    if (after.Level is >= 1 and <= 11 && matches.Length == SlotsPerShop &&
-                        matches.Select(card => card.Slot).Distinct().Count() == SlotsPerShop)
-                    {
-                        sample = matches;
-                        if (distinctLevels is not null && !distinctLevels.TryAdd(actionKey, after.Level) &&
-                            distinctLevels[actionKey] != after.Level) distinctLevels[actionKey] = null;
-                        if (distinctSamples is null) AddCompleteSample(matches, after.Level);
-                        else if (!distinctSamples.TryAdd(actionKey, matches) && distinctSamples[actionKey] is { } earlier &&
-                            !earlier.OrderBy(s => s.Slot).Select(s => s.ExactChampionId).SequenceEqual(
-                                matches.OrderBy(s => s.Slot).Select(s => s.ExactChampionId), StringComparer.OrdinalIgnoreCase))
-                            distinctSamples[actionKey] = null; // A conflicting replay copy cannot provide a clean draw.
-                    }
-                    earlierOfferRolls?.Add(new(input, after.OffsetSeconds, matches, sample.Length == SlotsPerShop, after.Level));
-                }
-                if (!unsupportedMode && (canTrackPrices || milestones.Count > 0))
+                    Gold = after.GoldIsFresh && after.Gold is >= 0 and <= 999 ? after.Gold : null
+                };
+                // Require the original, still occupied shop at the next confirmed
+                // input. A missing purchase receipt alone proves nothing.
+                if (lastDrawIndex is int priorIndex && draws[priorIndex] is { } last &&
+                    last.Seen == before.OffsetSeconds && last.Segment == draw.Segment && last.Level == draw.Level &&
+                    last.Stage == draw.Stage && last.Stage.Length > 0 && input.Offset - last.Input <= 8 &&
+                    before.LastMatchingVisualOffset is double stable && stable >= input.Offset &&
+                    stable - input.Offset <= FocusedShopResponseSeconds && after.HasFocusedRerollFrames &&
+                    HasCorroboratedChangedCards(before, after) &&
+                    !buttons.Any(b => b.Offset > last.Input && b.Offset < input.Offset))
                 {
-                    var price = priceIndex is not null && buttonPrices!.TryGetValue(input.Offset, out var shownPrice)
-                        ? VerifyPrice(input, before, after, priceIndex, visibleStageOffsets, editOffsets, shownPrice)
-                        : null;
-                    if (pricedActions is not null)
-                    {
-                        if (!pricedActions.TryGetValue(actionKey, out var prior) || prior == -1)
-                            pricedActions[actionKey] = price ?? -1;
-                        else if (price is int fee && prior != fee)
-                            pricedActions[actionKey] = -2; // Contradictory overlapping copies stay unpriced.
-                    }
-                    if (milestones.Count > 0) timeline.Add(new(input, after.OffsetSeconds, price, sample));
+                    var hints = clip.Metadata?.TftShopActionHints ?? [];
+                    var passed = before.Slots.Where(card => card is { Slot: >= 1 and <= 5, Purchased: false,
+                            PurchasedAt: null, VerifiedBuyClick: null, ExactChampionId: not null } &&
+                        (passedCandidates == null || passedCandidates.Contains(card.Slot)) &&
+                        last.Slots[card.Slot - 1] == card.ExactChampionId &&
+                        !hints.Any(h => h.OffsetSeconds >= last.Input && h.OffsetSeconds <= after.OffsetSeconds &&
+                            string.Equals(h.Action, $"shop_slot_{card.Slot}", StringComparison.OrdinalIgnoreCase)))
+                        .Select(card => card.Slot).Distinct().ToArray();
+                    draws[priorIndex] = last with { PassedSlots = passed, NextInput = input.Offset };
                 }
+                draws[input.Index] = draws.TryGetValue(input.Index, out var saved) ? ImproveDraw(saved, draw) : draw;
+                // A rejected conflicting observation must not add missed-offer
+                // evidence to a different, previously saved draw.
+                lastDrawIndex = draws[input.Index].Slots.SequenceEqual(draw.Slots) ? input.Index : null;
             }
             previous = after;
+        }
+
+        foreach (var input in buttons)
+        {
+            if (!draws.TryGetValue(input.Index, out var draw)) continue;
+            var actionKey = CoverageKey(input);
+            if (distinctVisualInputs is null || distinctVisualInputs.Add(actionKey)) confirmed++;
+            TftShopReviewer.ObservedSlot[] sample = [];
+            if (!unsupportedMode)
+            {
+                var matches = draw.Slots.Select((id, i) => id is not null && units.TryGetValue(id, out var unit)
+                    ? new TftShopReviewer.ObservedSlot(i + 1, unit.Name, unit.Cost, false, ExactChampionId: id) : null)
+                    .OfType<TftShopReviewer.ObservedSlot>().ToArray();
+                foreach (var card in matches) shownTargets.Add(card.ExactChampionId!);
+
+                // A complete draw needs all five original offers plus the
+                // anchor level. Only corroborated OCR of that same shop can fill a gap.
+                var level = draw.Level;
+                if (level is >= 1 and <= 11 && matches.Length == SlotsPerShop &&
+                    matches.Select(card => card.Slot).Distinct().Count() == SlotsPerShop)
+                {
+                    sample = matches;
+                    if (distinctLevels is not null && !distinctLevels.TryAdd(actionKey, level) &&
+                        distinctLevels[actionKey] != level) distinctLevels[actionKey] = null;
+                    if (distinctSamples is null) AddCompleteSample(matches, level);
+                    else if (!distinctSamples.TryAdd(actionKey, matches) && distinctSamples[actionKey] is { } earlier &&
+                        !earlier.OrderBy(s => s.Slot).Select(s => s.ExactChampionId).SequenceEqual(
+                            matches.OrderBy(s => s.Slot).Select(s => s.ExactChampionId), StringComparer.OrdinalIgnoreCase))
+                        distinctSamples[actionKey] = null; // A conflicting replay copy cannot provide a clean draw.
+                }
+                else if (!segmented && earlierOfferStatus == "analyzed")
+                {
+                    // Partial shops can prove an appearance, never an absence or a slot probability.
+                    foreach (var card in matches)
+                    {
+                        var id = card.ExactChampionId!;
+                        additionalOffers[id] = additionalOffers.GetValueOrDefault(id) + 1;
+                    }
+                }
+                earlierOfferRolls?.Add(new(input, draw.Seen, matches, sample.Length == SlotsPerShop, level));
+            }
+            if (!unsupportedMode && (canTrackPrices || milestones.Count > 0))
+            {
+                var price = draw.Price;
+                if (pricedActions is not null)
+                {
+                    if (!pricedActions.TryGetValue(actionKey, out var priorPrice) || priorPrice == -1)
+                        pricedActions[actionKey] = price ?? -1;
+                    else if (price is int fee && priorPrice != fee)
+                        pricedActions[actionKey] = -2; // Contradictory overlapping copies stay unpriced.
+                }
+                if (milestones.Count > 0) timeline.Add(new(input, draw.Seen, price, sample));
+            }
         }
 
         if (distinctSamples is not null)
             foreach (var (key, draw) in distinctSamples)
                 if (draw is not null) AddCompleteSample(draw, distinctLevels!.GetValueOrDefault(key));
 
-        if (verifiedSet19 && sampled > 0)
+        if (verifiedSet19 && (sampled > 0 || draws.Count > 0 && !unsupportedMode))
         {
             foreach (var target in units.Values)
-                if (TftShopSet19Reference.OrdinaryTier(target.ChampionId) == target.Cost) shownTargets.Add(target.ChampionId);
+                if (draws.Count > 0 || TftShopSet19Reference.OrdinaryTier(target.ChampionId) == target.Cost) shownTargets.Add(target.ChampionId);
         }
 
         // A physical click can appear in more than one chapter; conflicting copies don't count.
@@ -210,6 +297,12 @@ internal static partial class TftShopLuckAnalyzer
                 buys[unit.ChampionId] = buys.GetValueOrDefault(unit.ChampionId) + 1;
             }
         }
+        if (prior is not null)
+            foreach (var target in prior.Targets.Where(t => t.AcquiredCopies > 0 && units.ContainsKey(t.ChampionId)))
+            {
+                buys[target.ChampionId] = Math.Max(buys.GetValueOrDefault(target.ChampionId), target.AcquiredCopies!.Value);
+                shownTargets.Add(target.ChampionId);
+            }
         var earlierOffers = earlierOfferRolls is not null
             ? BuildEarlierOffers(clip, earlierOfferRolls, buttons, units, BuildEqualTierReference)
             : null;
@@ -217,6 +310,7 @@ internal static partial class TftShopLuckAnalyzer
             .Select(target => target with
             {
                 OfferedCopies = sampled > 0 ? offers.GetValueOrDefault(target.ChampionId) : null,
+                AdditionalVisibleCopies = additionalOffers.TryGetValue(target.ChampionId, out var extra) ? extra : null,
                 AcquiredCopies = buys.TryGetValue(target.ChampionId, out var n) ? n : null,
                 EqualTierReference = BuildEqualTierReference(target, sampled, ordinaryTierSlots),
                 EarlierOffer = earlierOffers?.GetValueOrDefault(target.ChampionId),
@@ -241,12 +335,33 @@ internal static partial class TftShopLuckAnalyzer
         }
         return new(confirmed, null, sampled, sampled * SlotsPerShop, eligibility, null, result)
         {
+            Draws = earlierOfferStatus == "analyzed" ? buttons.Where(b => draws.ContainsKey(b.Index))
+                .GroupBy(CoverageKey).Select(PhysicalDraw).OrderBy(d => d.Input).ToArray() : null,
             PlayedChampionIds = played is { Length: > 0 } ? played : null,
             TwoStarAnalysisVersion = 1,
             PriceCoverage = coverage,
             EarlierOfferStatus = earlierOfferStatus,
             CompleteShopLevels = earlierOfferStatus == "analyzed" && sampled > 0 ? sampleLevels : null
         };
+
+        Draw PhysicalDraw(IGrouping<long, ButtonEvidence> group)
+        {
+            var copies = group.Select(b => draws[b.Index]).ToArray();
+            if (copies.Length == 1) return copies[0];
+            var best = copies.OrderByDescending(d => d.Level.HasValue && d.Slots.All(id => id != null))
+                .ThenByDescending(d => d.Slots.Count(id => id != null)).First();
+            var price = pricedActions?.GetValueOrDefault(group.Key, -1);
+            // A replay of an input is not an extra shop. Never join slots from
+            // different chapters or resolve contradictory observations by order.
+            var slots = best.Slots.Select((id, i) => copies.Any(d => d.Slots[i] != null && id != d.Slots[i])
+                ? null : id).ToArray();
+            return best with
+            {
+                Price = price is 0 or 2 ? price : null,
+                Level = copies.Any(d => d.Level.HasValue && d.Level != best.Level) ? null : best.Level,
+                Slots = slots, PassedSlots = null, NextInput = null
+            };
+        }
 
         void AddCompleteSample(TftShopReviewer.ObservedSlot[] slots, int? level)
         {
@@ -531,11 +646,11 @@ internal static partial class TftShopLuckAnalyzer
         if (!after.HasFocusedRerollFrames || after.StartsNewShopObservation ||
             before.LastMatchingVisualOffset is not double last || after.FirstMatchingVisualOffset is not double first ||
             after.LastMatchingVisualOffset is not double end || !(last < first && first < after.OffsetSeconds) ||
-            !(first - last <= .21 && end >= after.OffsetSeconds) ||
-            after.Slots.Count(card => card.ExactChampionId is not null) >= SlotsPerShop)
+            !(first - last <= .21 && end >= after.OffsetSeconds))
             return false;
         var (same, changed) = CompareCorroboratedCards(before, after);
-        return same >= 2 && changed == 0;
+        var complete = after.Slots.Count(card => card.ExactChampionId is not null) >= SlotsPerShop;
+        return changed == 0 && same >= (complete ? 4 : 2);
     }
 
     private static bool HasCorroboratedChangedCards(TftShopReviewer.ObservedShopFrame before,
@@ -582,6 +697,44 @@ internal static partial class TftShopLuckAnalyzer
         return left;
     }
 
+    internal static Draw ImproveDraw(Draw saved, Draw fresh)
+    {
+        if (saved.Input != fresh.Input || saved.Level.HasValue && fresh.Level.HasValue && saved.Level != fresh.Level ||
+            saved.Slots.Length != 5 || fresh.Slots.Length != 5 ||
+            saved.Slots.Where((id, i) => id is not null && id != fresh.Slots[i]).Any()) return saved;
+        if (saved.Level.HasValue && !fresh.Level.HasValue) return saved;
+        if (saved.Level == fresh.Level && saved.Slots.SequenceEqual(fresh.Slots) &&
+            (saved.Price.HasValue || !fresh.Price.HasValue) &&
+            (saved.Gold.HasValue || !fresh.Gold.HasValue)) return saved;
+        return fresh with
+        {
+            Price = saved.Price ?? fresh.Price, Gold = saved.Gold ?? fresh.Gold,
+            PassedSlots = saved.PassedSlots, NextInput = saved.NextInput,
+            Stage = saved.Stage, Segment = saved.Segment, Source = "refined"
+        };
+    }
+
+    // Only bridge one unreadable level between two identical, fresh XP readings.
+    // Never borrow the stage-end level or reconstruct a card from the next draw.
+    private static int? BracketedLevel(IReadOnlyList<TftShopReviewer.ObservedShopFrame> frames, int index,
+        double[] stages, double[] edits)
+    {
+        if (index == 0 || index + 1 >= frames.Count) return null;
+        var left = frames[index - 1];
+        var current = frames[index];
+        var right = frames[index + 1];
+        if (!(left.OffsetSeconds < current.OffsetSeconds && current.OffsetSeconds < right.OffsetSeconds &&
+              right.OffsetSeconds - left.OffsetSeconds <= MaxGapBetweenVisualsSeconds) ||
+            current.StartsNewShopObservation || right.StartsNewShopObservation ||
+            !left.XpIsFresh || !right.XpIsFresh || left.Level is not (>= 1 and <= 11) ||
+            left.Level != right.Level || left.XpCur is not >= 0 || left.XpMax is not > 0 ||
+            left.XpCur >= left.XpMax || left.XpCur != right.XpCur || left.XpMax != right.XpMax ||
+            current.XpCur is not null && current.XpCur != left.XpCur ||
+            current.XpMax is not null && current.XpMax != left.XpMax) return null;
+        bool Crosses(double time) => time >= left.OffsetSeconds && time <= right.OffsetSeconds;
+        return stages.Any(Crosses) || edits.Any(Crosses) ? null : left.Level;
+    }
+
     private static TftShopReviewer.ObservedSlot[] ReadVerifiedSlots(TftShopReviewer.ObservedShopFrame shop,
         IReadOnlyDictionary<string, Target> units)
     {
@@ -594,7 +747,7 @@ internal static partial class TftShopLuckAnalyzer
         var exact = shop.Slots.Where(HasIdentity).ToArray();
         if (shop.RecoveredDisplaySlots is not { Count: > 0 } supplemental)
             return exact;
-        return exact.Concat(supplemental.Where(card => card.SameShopOcrConfirmed && !card.Purchased &&
+        return exact.Concat(supplemental.Where(card => (card.SameShopOcrConfirmed || card.PortraitConfirmed) && !card.Purchased &&
                 card.PurchasedAt is null && card.VerifiedBuyClick is null && HasIdentity(card) &&
                 exact.All(original => original.Slot != card.Slot))
             .GroupBy(card => card.Slot)

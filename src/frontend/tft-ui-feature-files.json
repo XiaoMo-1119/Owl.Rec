@@ -1,4 +1,6 @@
 [
+  "TftWavePanel.tsx",
+  "tftShopWaves.ts",
   "TftShopLuckPanel.tsx",
   "TftShopEvidenceSummary.tsx",
   "tftAugmentReplayEvents.ts",

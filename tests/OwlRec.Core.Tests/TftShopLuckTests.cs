@@ -55,6 +55,146 @@ public sealed class TftShopLuckTests
         new(10d, 20, level, cards, LastMatchingVisualOffset: 11d, FirstMatchingVisualOffset: 9.5d);
 
     [Fact]
+    public async Task WaveEntryReportsUnavailableVideoWithoutOverwritingStoredEvidence()
+    {
+        var clip = Clip([9.18, 10.9, 12.9]);
+        var next = After([Read(1, "DA_Bard19"), Read(2, "DA_Ziggs19"), Read(3, "DA_Leona19")]) with
+        {
+            OffsetSeconds = 11.2, FirstMatchingVisualOffset = 11.1, LastMatchingVisualOffset = 13,
+            HasFocusedRerollFrames = true
+        };
+        var last = After(CompleteSlots) with
+        {
+            OffsetSeconds = 13.2, FirstMatchingVisualOffset = 13.1, LastMatchingVisualOffset = 14,
+            HasFocusedRerollFrames = true
+        };
+        var luck = TftShopLuckAnalyzer.Analyze(clip, [Before, After(CompleteSlots), next, last], Catalog);
+        var saved = TftAugmentPluginEntry.WithShopLuck(new("Ready", []), luck);
+        Assert.Equal(3, saved.ShopLuck!.Draws!.Count);
+        var entry = new TftAugmentPluginEntry();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            entry.RefineShopWaveAsync(clip, "", Catalog, saved, 9.18, 12.9, default, _ => { }));
+        Assert.Contains("recording", error.Message);
+        var protectedResult = OwlRecOrchestrator.ProtectTftRescan(saved, new("Failed", []),
+            new TftReviewScope(false, true, false) { WaveStart = 9.18, WaveEnd = 12.9 });
+        Assert.True(protectedResult.RescanFailed);
+        Assert.Same(saved.ShopLuck, protectedResult.ShopLuck);
+    }
+
+    [Fact]
+    public void RefinedDrawMustPreserveEarlierIdentitiesAndCannotReplaceUnrelatedShops()
+    {
+        var clip = Clip([9.18]);
+        var prior = TftShopLuckAnalyzer.Analyze(clip, [Before, After(CompleteSlots[..3])], Catalog);
+        var original = Assert.Single(prior.Draws!);
+        Assert.Equal(9.18, original.Input);
+        Assert.Null(original.Slots[4]);
+        var updated = TftShopLuckAnalyzer.Analyze(clip, [Before, After(CompleteSlots)], Catalog,
+            prior: prior, start: 9.18, end: 10);
+        Assert.Equal(1, updated.SampledRerolls);
+        var better = Assert.Single(updated.Draws!);
+        Assert.Equal("refined", better.Source);
+        Assert.Same(better, TftShopLuckAnalyzer.ImproveDraw(better, original));
+        Assert.Same(original, TftShopLuckAnalyzer.ImproveDraw(original, better with { Level = 9 }));
+        Assert.Same(original, TftShopLuckAnalyzer.ImproveDraw(original, better with { Input = 9.19 }));
+        Assert.Same(original, TftShopLuckAnalyzer.ImproveDraw(original,
+            better with { Slots = ["DA_Mel19", .. better.Slots.Skip(1)] }));
+        var outside = TftShopLuckAnalyzer.Analyze(clip, [Before, After(CompleteSlots)], Catalog,
+            prior: prior, start: 10, end: 12);
+        Assert.Same(original, Assert.Single(outside.Draws!));
+        Assert.Equal(0, outside.SampledRerolls);
+    }
+
+    [Fact]
+    public void LevelMasksRejectBlankAndDifferentDigits()
+    {
+        var glyph = new byte[256];
+        Array.Fill(glyph, (byte)1, 10, 100);
+        var shifted = (byte[])glyph.Clone();
+        shifted[12] = 0;
+        Assert.True(TftShopReviewer.SameLevelGlyph(glyph, shifted));
+        Array.Fill(shifted, (byte)1, 160, 40);
+        Assert.False(TftShopReviewer.SameLevelGlyph(glyph, shifted));
+        Assert.False(TftShopReviewer.SameLevelGlyph(new byte[256], new byte[256]));
+    }
+
+    [Fact]
+    public void MissingShopLevelRequiresTwoMatchingFreshXpReadings()
+    {
+        var before = Before with { OffsetSeconds = 8.9, XpCur = 4, XpMax = 80 };
+        var after = After(CompleteSlots, null);
+        var next = before with { OffsetSeconds = 10.8, IsXpOnlyUpdate = true };
+        var clip = Clip([9.18]);
+        var recovered = TftShopLuckAnalyzer.Analyze(clip, [before, after, next], Catalog);
+        Assert.Equal(1, recovered.SampledRerolls);
+        Assert.Equal(1, recovered.CompleteShopLevels![7]);
+        foreach (var ambiguous in new[] { next with { Level = 9 }, next with { XpCur = 8 },
+                     next with { StartsNewShopObservation = true }, next with { XpIsFresh = false } })
+            Assert.Equal(0, TftShopLuckAnalyzer.Analyze(clip, [before, after, ambiguous], Catalog).SampledRerolls);
+    }
+
+    [Fact]
+    public void IncompleteShopReportsOnlyVisibleCopiesAndNeverInflatesTheBaseline()
+    {
+        var result = TftShopLuckAnalyzer.Analyze(Clip([9.18]), [Before, After(CompleteSlots[..3])], Catalog);
+        Assert.Equal(0, result.SampledSlots);
+        var saved = TftAugmentPluginEntry.WithShopLuck(new("Ready", []), result);
+        var ahri = Assert.Single(saved.ShopLuck!.Targets, target => target.ChampionId == "DA_19_Ahri");
+        Assert.Equal(2, ahri.AdditionalVisibleCopies);
+        Assert.Null(ahri.OfferedCopies);
+        Assert.Null(ahri.EqualTierReference);
+    }
+
+    [Fact]
+    public void PassedSlotsRequireContinuedVisibilityAndExcludePurchasesAndClicks()
+    {
+        var clip = Clip([9.18, 10.9]);
+        clip.Metadata!.TftShopActionHints!.Add(new(10.4, DateTimeOffset.UnixEpoch, "shop_slot_2", "click"));
+        var shop = After(CompleteSlots);
+        var next = After([Read(1,"DA_Bard19"),Read(2,"DA_Ziggs19"),Read(3,"DA_Leona19")]) with
+        {
+            OffsetSeconds = 11.2, FirstMatchingVisualOffset = 11.1, LastMatchingVisualOffset = 11.3,
+            HasFocusedRerollFrames = true
+        };
+        var result = TftShopLuckAnalyzer.Analyze(clip, [Before, shop, next], Catalog);
+        var draw = TftAugmentPluginEntry.WithShopLuck(new("Ready", []), result).ShopLuck!.Draws![0];
+        Assert.Equal(20, draw.Gold);
+        Assert.Equal(10.9, draw.NextInput);
+        Assert.Equal(new[] { 3, 4, 5 }, draw.PassedSlots);
+        var uncertain = shop with { LastMatchingVisualOffset = 10.85, GoldIsFresh = false };
+        var unconfirmed = TftShopLuckAnalyzer.Analyze(clip, [Before, uncertain, next], Catalog).Draws![0];
+        Assert.Null(unconfirmed.Gold);
+        Assert.Null(unconfirmed.PassedSlots);
+    }
+
+    [Fact]
+    public void HoverDoesNotMarkMissingOrPurchasedCardsAsPassed()
+    {
+        var clip = Clip([9.18, 10.9]);
+        var shop = After(CompleteSlots) with { LastMatchingVisualOffset = 10.6 };
+        var hover = shop with
+        {
+            OffsetSeconds = 10.8, FirstMatchingVisualOffset = 10.7, LastMatchingVisualOffset = 11,
+            HasFocusedRerollFrames = true,
+            Slots = [CompleteSlots[1], CompleteSlots[2], CompleteSlots[3] with { Purchased = true }]
+        };
+        var next = shop with
+        {
+            OffsetSeconds = 11.2, FirstMatchingVisualOffset = 11.1, LastMatchingVisualOffset = 11.3,
+            HasFocusedRerollFrames = true, Slots = [Read(2,"DA_Ziggs19"),Read(3,"DA_Leona19")]
+        };
+        var result = TftShopLuckAnalyzer.Analyze(clip, [Before, shop, hover, next], Catalog);
+        Assert.Equal(new[] { 2, 3 }, result.Draws![0].PassedSlots);
+        var saved = result.Draws[0];
+        var refined = TftShopLuckAnalyzer.ImproveDraw(saved, saved with
+            { Gold = null, PassedSlots = null, NextInput = null, Price = 2 });
+        Assert.Equal(20, refined.Gold);
+        Assert.Equal(new[] { 2, 3 }, refined.PassedSlots);
+        Assert.Equal(10.9, refined.NextInput);
+        Assert.Equal(2, refined.Price);
+    }
+
+    [Fact]
     public void DenseFrameEvidenceSeparatesTwoInputsWithoutCountingUnseenRerolls()
     {
         var oldShop = Before with { LastMatchingVisualOffset = 10 };
@@ -181,6 +321,27 @@ public sealed class TftShopLuckTests
         Assert.Equal(realNewShop ? 1 : 0, result.SampledRerolls);
         if (realNewShop)
             Assert.Equal(10.55, result.Targets.Single(t => t.ChampionId == "DA_19_Ahri").EarlierOffer!.FirstObservedAtSeconds);
+    }
+
+    [Fact]
+    public void FullShopReappearingImmediatelyAfterInputDoesNotHideTheDelayedResponse()
+    {
+        var before = Before with { OffsetSeconds = 10, LastMatchingVisualOffset = 10.15,
+            Slots = CompleteSlots[..4] };
+        var same = After(CompleteSlots) with
+        {
+            OffsetSeconds = 10.3, FirstMatchingVisualOffset = 10.25, LastMatchingVisualOffset = 10.45,
+            HasFocusedRerollFrames = true, HasDistinctBurstPair = true
+        };
+        var changed = same with
+        {
+            OffsetSeconds = 10.55, FirstMatchingVisualOffset = 10.5, LastMatchingVisualOffset = 10.95,
+            Slots = [Read(1, "DA_Bard19"), Read(2, "DA_Ziggs19"), .. CompleteSlots.Skip(2)]
+        };
+        var result = TftShopLuckAnalyzer.Analyze(Clip([10.24]), [before, same, changed], Catalog);
+        var draw = Assert.Single(result.Draws!);
+        Assert.Equal(10.55, draw.Seen);
+        Assert.Equal("DA_Bard19", draw.Slots[0]);
     }
 
     [Fact]

@@ -212,10 +212,20 @@ public sealed record TftShopLuckTarget(
 {
     public TftTwoStarRerollReview? TwoStarReroll { get; init; }
     public TftShopEarlierOfferReview? EarlierOffer { get; init; }
+    public int? AdditionalVisibleCopies { get; init; }
 }
 
 public sealed record TftShopRerollPriceCoverage(int ConfirmedPaidRerolls, int ConfirmedFreeRerolls,
     int UnknownPriceRerolls, int UnmatchedInputRerolls, int ConfirmedPaidGold);
+
+public sealed record TftShopDraw(double Input, double Seen, string Stage, int Segment, int? Level, int? Price,
+    IReadOnlyList<string?> Slots, string Source)
+{
+    public int? Gold { get; init; }
+    public IReadOnlyList<int>? PassedSlots { get; init; }
+    public double? NextInput { get; init; }
+}
+public sealed record TftWaveGoal(string ChampionId, int Stars, int Owned);
 
 public sealed record TftShopLuckReview(
     int ConfirmedRerolls, int? ConfirmedFreeRerolls, int SampledRerolls, int SampledSlots,
@@ -226,6 +236,7 @@ public sealed record TftShopLuckReview(
     public TftShopRerollPriceCoverage? PriceCoverage { get; init; }
     public string? EarlierOfferStatus { get; init; }
     public IReadOnlyList<int>? CompleteShopLevels { get; init; }
+    public IReadOnlyList<TftShopDraw>? Draws { get; init; }
 }
 
 public sealed record TftReplayLoss(string Stage, double OffsetSeconds);
@@ -264,6 +275,7 @@ public sealed record TftAugmentReview
         : this(State, Rounds, ShopRounds, FinalTraits, null) { }
 
     public string State { get; init; }
+    public bool RescanFailed { get; init; }
     public IReadOnlyList<TftAugmentRound> Rounds { get; init; }
     public IReadOnlyList<TftShopRound>? ShopRounds { get; init; }
     // Absent in older recordings/analyzer builds; no change to the optional plugin ABI.

@@ -4,5 +4,6 @@
 @source "./src/components/TftDesktopCompanionSettings.tsx";
 @source "./src/components/TftLibrarySummary.tsx";
 @source "./src/components/TftShopLuckPanel.tsx";
+@source "./src/components/TftWavePanel.tsx";
 @source "./src/components/TftTraitInfoBadge.tsx";
 @source "./src/components/TftTraitEffectTable.tsx";

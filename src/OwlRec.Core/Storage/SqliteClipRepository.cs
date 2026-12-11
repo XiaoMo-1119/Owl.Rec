@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using OwlRec.Core.Games;
 using OwlRec.Core.Models;
+using OwlRec.Core.Plugins;
 
 namespace OwlRec.Core.Storage;
 
@@ -82,6 +83,13 @@ public sealed class SqliteClipRepository
                 result_json TEXT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS tft_wave_goals (
+                clip_id TEXT NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
+                start_ms INTEGER NOT NULL,
+                goals_json TEXT NOT NULL,
+                PRIMARY KEY (clip_id, start_ms)
+            );
+
             -- Private native linkage. Not joined into the serialized clips or review read models.
             CREATE TABLE IF NOT EXISTS tft_local_match_links (
                 clip_id TEXT PRIMARY KEY REFERENCES clips(id) ON DELETE CASCADE,
@@ -94,6 +102,7 @@ public sealed class SqliteClipRepository
             """;
         cmd.ExecuteNonQuery();
 
+        EnsureColumnExists(conn, "tft_augment_reviews", "pending_scope", "TEXT NULL");
         EnsureColumnExists(conn, "timeline_events", "game_time_seconds", "REAL NULL");
         EnsureColumnExists(conn, "timeline_events", "tft_owned_upgrade_json", "TEXT NULL");
         EnsureColumnExists(conn, "clips", "deleted_at_utc", "TEXT NULL");
@@ -507,6 +516,68 @@ public sealed class SqliteClipRepository
         return clips;
     }
 
+    public async Task<Dictionary<long, TftWaveGoal[]>> GetWaveGoalsAsync(string clipId)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT start_ms, goals_json FROM tft_wave_goals WHERE clip_id = $id;";
+        cmd.Parameters.AddWithValue("$id", clipId);
+        var result = new Dictionary<long, TftWaveGoal[]>();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            result[reader.GetInt64(0)] = JsonSerializer.Deserialize<TftWaveGoal[]>(reader.GetString(1), OwlJsonOptions.Default) ?? [];
+        return result;
+    }
+
+    // Mirror shopWaves in the UI. A pair of real inputs alone must not turn a
+    // narrow rescan into a scan of unrelated rounds or the entire recording.
+    private static IEnumerable<(double Start, double End)> ShopWaves(IReadOnlyList<TftShopDraw> draws)
+    {
+        TftShopDraw? first = null, last = null;
+        var count = 0;
+        foreach (var d in draws.OrderBy(d => d.Input))
+        {
+            if (!double.IsFinite(d.Input) || d.Input < 0 || !double.IsFinite(d.Seen) || d.Seen < d.Input ||
+                string.IsNullOrWhiteSpace(d.Stage) || d.Slots is null || last?.Input == d.Input) continue;
+            if (last == null || d.Segment != last.Segment || d.Stage != last.Stage ||
+                d.Level != last.Level || d.Input - last.Input > 8)
+            {
+                if (count >= 3) yield return (first!.Input, last!.Input);
+                first = d;
+                count = 0;
+            }
+            count++;
+            last = d;
+        }
+        if (count >= 3) yield return (first!.Input, last!.Input);
+    }
+
+    internal async Task<bool> SetWaveGoalsAsync(string clipId, long startMs, TftWaveGoal[] goals)
+    {
+        if (startMs < 0 || goals.Length > 5 || goals.Any(g => g is null || g.Stars is not (2 or 3) ||
+            g.Owned < 0 || g.Owned >= (g.Stars == 2 ? 3 : 9) || string.IsNullOrWhiteSpace(g.ChampionId) ||
+            g.ChampionId.Length > 160) || goals.Select(g => g.ChampionId).Distinct(StringComparer.OrdinalIgnoreCase).Count() != goals.Length)
+            return false;
+        var (review, version) = await LoadTftReviewVersionAsync(clipId);
+        if (review?.State != "Ready" || review.ShopLuck is not { Draws: { } draws } luck || version is null ||
+            !ShopWaves(draws).Any(w => (long)Math.Floor(w.Start * 1000 + .5) == startMs) ||
+            goals.Any(g => !luck.Targets.Any(t => t.ChampionId == g.ChampionId))) return false;
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO tft_wave_goals (clip_id,start_ms,goals_json)
+            SELECT c.id,$ms,$json FROM clips c JOIN tft_augment_reviews r ON r.clip_id=c.id
+            WHERE c.id=$id AND c.game_id='tft' AND c.deleted_at_utc IS NULL
+              AND r.result_json=$version AND r.pending_scope IS NULL
+            ON CONFLICT(clip_id,start_ms) DO UPDATE SET goals_json=excluded.goals_json;
+            """;
+        cmd.Parameters.AddWithValue("$id", clipId);
+        cmd.Parameters.AddWithValue("$ms", startMs);
+        cmd.Parameters.AddWithValue("$version", version);
+        cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(goals, OwlJsonOptions.Default));
+        return await cmd.ExecuteNonQueryAsync() == 1;
+    }
+
     internal async Task QueueTftAugmentReviewAsync(string clipId, CancellationToken ct = default)
     {
         await using var conn = OpenConnection();
@@ -519,17 +590,51 @@ public sealed class SqliteClipRepository
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    internal async Task RequeueTftAugmentReviewAsync(string clipId, CancellationToken ct = default)
+    internal async Task<bool> RequeueTftAugmentReviewAsync(string clipId, CancellationToken ct = default, TftReviewScope? scope = null)
     {
+        string? version = null;
+        if (scope?.WaveStart != null || scope?.WaveEnd != null)
+        {
+            if (scope is not { IncludeAugments: false, IncludeShop: true, IncludeTraits: false,
+                WaveStart: double start, WaveEnd: double end }) return false;
+            var (review, json) = await LoadTftReviewVersionAsync(clipId);
+            if (review is not { State: "Ready", ShopLuck.Draws: { } draws } || json == null ||
+                !ShopWaves(draws).Contains((start, end))) return false;
+            version = json;
+        }
         await using var conn = OpenConnection();
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO tft_augment_reviews (clip_id, result_json)
-            SELECT id, NULL FROM clips WHERE id = $id AND game_id = 'tft' AND deleted_at_utc IS NULL
-            ON CONFLICT(clip_id) DO UPDATE SET result_json = NULL;
+            INSERT INTO tft_augment_reviews (clip_id, pending_scope)
+            SELECT id, $scope FROM clips WHERE id = $id AND game_id = 'tft' AND deleted_at_utc IS NULL
+                AND ($version IS NULL OR EXISTS (
+                    SELECT 1 FROM tft_augment_reviews WHERE clip_id = $id AND result_json = $version))
+            ON CONFLICT(clip_id) DO UPDATE SET pending_scope = $scope
+            WHERE result_json IS NOT NULL AND pending_scope IS NULL;
             """;
         cmd.Parameters.AddWithValue("$id", clipId);
-        await cmd.ExecuteNonQueryAsync(ct);
+        cmd.Parameters.AddWithValue("$version", (object?)version ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$scope", JsonSerializer.Serialize(scope ?? TftReviewScope.All, OwlJsonOptions.Default));
+        return await cmd.ExecuteNonQueryAsync(ct) == 1;
+    }
+
+    internal async Task<(TftReviewScope? Scope, TftAugmentReview? Previous)> LoadTftRescanAsync(string clipId, CancellationToken ct)
+    {
+        await using var conn = OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT pending_scope, result_json FROM tft_augment_reviews WHERE clip_id = $id AND pending_scope IS NOT NULL;";
+        cmd.Parameters.AddWithValue("$id", clipId);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return (null, null);
+        var scope = JsonSerializer.Deserialize<TftReviewScope>(reader.GetString(0), OwlJsonOptions.Default);
+        // A damaged old result must not block this clip and every job behind it.
+        TftAugmentReview? previous = null;
+        if (!reader.IsDBNull(1))
+        {
+            try { previous = JsonSerializer.Deserialize<TftAugmentReview>(reader.GetString(1), OwlJsonOptions.Default); }
+            catch (JsonException) { return (TftReviewScope.All, null); }
+        }
+        return (scope, previous);
     }
 
     internal async Task<string?> NextTftAugmentReviewAsync(CancellationToken ct)
@@ -538,7 +643,7 @@ public sealed class SqliteClipRepository
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT r.clip_id FROM tft_augment_reviews r JOIN clips c ON c.id = r.clip_id
-            WHERE r.result_json IS NULL AND c.deleted_at_utc IS NULL
+            WHERE (r.result_json IS NULL OR r.pending_scope IS NOT NULL) AND c.deleted_at_utc IS NULL
             ORDER BY c.created_at_utc LIMIT 1;
             """;
         return await cmd.ExecuteScalarAsync(ct) as string;
@@ -548,7 +653,7 @@ public sealed class SqliteClipRepository
     {
         await using var conn = OpenConnection();
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE tft_augment_reviews SET result_json = $json WHERE clip_id = $id;";
+        cmd.CommandText = "UPDATE tft_augment_reviews SET result_json = $json, pending_scope = NULL WHERE clip_id = $id;";
         cmd.Parameters.AddWithValue("$id", clipId);
         cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(result, OwlJsonOptions.Default));
         await cmd.ExecuteNonQueryAsync(ct);
@@ -558,14 +663,16 @@ public sealed class SqliteClipRepository
     {
         await using var conn = OpenConnection();
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT result_json FROM tft_augment_reviews WHERE clip_id = $id;";
+        cmd.CommandText = "SELECT result_json, pending_scope IS NOT NULL FROM tft_augment_reviews WHERE clip_id = $id;";
         cmd.Parameters.AddWithValue("$id", clipId);
-        return await cmd.ExecuteScalarAsync() switch
-        {
-            DBNull => (new TftAugmentReview("Queued", []), null),
-            string json => (JsonSerializer.Deserialize<TftAugmentReview>(json, OwlJsonOptions.Default), json),
-            _ => (null, null)
-        };
+        await using var reader = await cmd.ExecuteReaderAsync();
+        if (!await reader.ReadAsync()) return (null, null);
+        if (reader.IsDBNull(0)) return (new TftAugmentReview("Queued", []), null);
+        var json = reader.GetString(0);
+        var review = JsonSerializer.Deserialize<TftAugmentReview>(json, OwlJsonOptions.Default);
+        if (reader.GetBoolean(1))
+            return ((review ?? new TftAugmentReview("Queued", [])) with { State = "Queued", RescanFailed = false }, null);
+        return (review, json);
     }
 
     internal async Task<bool> TrySaveRefreshedTftCompsAsync(string clipId, TftAugmentReview result, string expectedVersion,
@@ -574,7 +681,7 @@ public sealed class SqliteClipRepository
         await using var conn = OpenConnection();
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            UPDATE tft_augment_reviews SET result_json = $json WHERE clip_id = $id AND result_json = $expected
+            UPDATE tft_augment_reviews SET result_json = $json WHERE clip_id = $id AND pending_scope IS NULL AND result_json = $expected
             AND EXISTS (SELECT 1 FROM clips WHERE id = $id AND game_id = 'tft' AND deleted_at_utc IS NULL);
             """;
         cmd.Parameters.AddWithValue("$id", clipId);
@@ -882,6 +989,7 @@ public sealed class SqliteClipRepository
             UPDATE clips
             SET title = $proposed, metadata_json = json_set(COALESCE(metadata_json, '{}'), '$.tftAutoCompTitle', $proposed)
             WHERE id = $id AND game_id = 'tft' AND deleted_at_utc IS NULL AND title = $expected COLLATE BINARY
+                AND NOT EXISTS (SELECT 1 FROM tft_augment_reviews WHERE clip_id = $id AND pending_scope IS NOT NULL)
                 AND CASE
                     WHEN metadata_json IS NULL THEN $expectedAuto IS NULL
                     WHEN json_valid(metadata_json) THEN json_type(metadata_json) = 'object'

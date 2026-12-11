@@ -11,6 +11,7 @@ import type {
   MontageExportRequest,
   RecorderStatusSnapshot,
   ReleaseChangelogEntry,
+  TftWaveGoal,
   TftAugmentReview,
   TftAugmentReviewProgress,
   TftLibraryTraits,
@@ -269,6 +270,11 @@ export const api = {
   getTftFeatureIntro: () => bridge.invoke<string | null>('tft-augments:featureIntro'),
   installTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:install'),
   removeTftAugmentCatalog: () => bridge.invoke<boolean>('tft-augments:remove'),
+  waveGoals: (clipId: string) => bridge.invoke<Record<string, TftWaveGoal[]>>('tft-augments:waveGoals', { clipId }),
+  saveWaveGoals: (clipId: string, startMs: number, goals: TftWaveGoal[]) =>
+    bridge.invoke<boolean>('tft-augments:saveWaveGoals', { clipId, startMs, goals }),
+  refineWave: (clipId: string, start: number, end: number) =>
+    bridge.invoke<boolean>('tft-augments:refineWave', { clipId, start, end }),
   getTftAugmentReview: (clipId: string) => bridge.invoke<TftAugmentReview | null>('tft-augments:review', { clipId }),
   requestTftBoardArt: (clipId: string) => bridge.invoke<boolean>('tft-augments:requestBoardArt', { clipId }),
   getTftLibraryTraits: (clipIds: string[]) => bridge.invoke<TftLibraryTraits | null>('tft-augments:libraryTraits', { clipIds }),

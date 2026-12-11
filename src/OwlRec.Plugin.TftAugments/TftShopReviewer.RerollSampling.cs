@@ -20,6 +20,7 @@ internal static partial class TftShopReviewer
         private readonly (long First, long Last)[] _bursts;
         private readonly double[] _triggers;
         private readonly int _rate;
+        private readonly long _firstTick;
         private long _index;
         private int _window;
         private int _rerollWindow;
@@ -38,13 +39,13 @@ internal static partial class TftShopReviewer
             return value;
         }
 
-        internal ShopRerollSampling(ClipRecord clip)
+        internal ShopRerollSampling(ClipRecord clip, double start = 0, double? end = null)
         {
             var inputs = clip.Metadata is { HasRebasedChapters: false, TftShopActionHints: { } hints } &&
                 double.IsFinite(clip.DurationSeconds) && clip.DurationSeconds is > 0 and <= 86400
                 ? hints.Where(h => (string.Equals(h.Source, "key", StringComparison.OrdinalIgnoreCase) ||
                          string.Equals(h.Source, "click", StringComparison.OrdinalIgnoreCase)) &&
-                        double.IsFinite(h.OffsetSeconds) && h.OffsetSeconds >= 0 && h.OffsetSeconds < clip.DurationSeconds).ToArray()
+                        double.IsFinite(h.OffsetSeconds) && h.OffsetSeconds >= start && h.OffsetSeconds < (end ?? clip.DurationSeconds)).ToArray()
                 : [];
             double[] Find(string action) => inputs.Where(h => string.Equals(h.Action, action, StringComparison.OrdinalIgnoreCase))
                 .Select(h => h.OffsetSeconds).Distinct().Order().Take(MaxTriggers).ToArray();
@@ -52,6 +53,7 @@ internal static partial class TftShopReviewer
             _rate = _triggers.Length > 0 && clip.Metadata?.Fps >= 30 ? BurstRate : FocusRate;
             _rerollWindows = BuildWindows(_triggers, FocusRate, .40, .75);
             _windows = BuildWindows(_triggers.Concat(Find("buy_xp")).Distinct().Order(), FocusRate, .40, .75);
+            _firstTick = _index = (long)start * (HasFocusedWindows ? _rate : SampleRate);
             _bursts = _rate == BurstRate ? BuildWindows(_triggers, BurstRate, .25, .50) : [];
 
             (long First, long Last)[] BuildWindows(IEnumerable<double> times, int rate, double lead, double tail)
@@ -83,8 +85,8 @@ internal static partial class TftShopReviewer
             }
         }
 
-        private static string WindowsFilter(IEnumerable<(long First, long Last)> windows) =>
-            string.Join("+", windows.Select(w => FormattableString.Invariant($"between(n,{w.First},{w.Last})")));
+        private string WindowsFilter(IEnumerable<(long First, long Last)> windows) =>
+            string.Join("+", windows.Select(w => FormattableString.Invariant($"between(n,{w.First - _firstTick},{w.Last - _firstTick})")));
 
         internal (double Offset, bool Focused, bool CrossedInput) Next()
         {

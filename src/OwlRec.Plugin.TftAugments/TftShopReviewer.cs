@@ -82,7 +82,7 @@ internal static partial class TftShopReviewer
 
     internal sealed record ObservedSlot(int Slot, string Name, int Cost, bool Purchased, string? ImageFile = null,
         double? PurchasedAt = null, string? ExactChampionId = null, DateTimeOffset? VerifiedBuyClick = null,
-        bool SameShopOcrConfirmed = false);
+        bool SameShopOcrConfirmed = false, bool PortraitConfirmed = false);
 
     internal sealed record ObservedShopFrame(
         double OffsetSeconds,
@@ -108,6 +108,7 @@ internal static partial class TftShopReviewer
         public double OffsetSeconds { get; set; }
         public int? Gold { get; set; }
         public int? Level { get; set; }
+        public byte[]? LevelGlyph { get; init; }
         public int? XpCur { get; set; }
         public int? XpMax { get; set; }
         public bool IsXpOnlyUpdate { get; set; }
@@ -136,7 +137,7 @@ internal static partial class TftShopReviewer
         IReadOnlyList<TftChampionInfo> champions,
         CancellationToken ct,
         Action<int>? onPercent = null,
-        bool collectLuck = false)
+        bool collectLuck = false, TftShopLuckAnalyzer.Result? prior = null, double start = 0, double end = double.MaxValue)
     {
         var priceProbe = collectLuck && clip.Metadata is { HasRebasedChapters: false, TftShopActionHints: { Count: > 0 } hints }
             ? new RerollPriceProbe(hints, clip.DurationSeconds) : null;
@@ -145,12 +146,13 @@ internal static partial class TftShopReviewer
             var rounds = BuildShopRounds(observed, clip.Events ?? [], BuildCostLookup(champions),
                 BuildImageLookup(champions), clip.Metadata?.TftShopActionHints,
                 allowOwnedUpgrades: clip.Metadata?.HasRebasedChapters != true);
-            return new(rounds, collectLuck ? TftShopLuckAnalyzer.Analyze(clip, observed, champions, priceProbe?.Evidence) : null);
+            return new(rounds, collectLuck ? TftShopLuckAnalyzer.Analyze(clip, observed, champions, priceProbe?.Evidence, prior, start, end) : null);
         }
 
         if (string.IsNullOrWhiteSpace(clip.FilePath) || !File.Exists(clip.FilePath) || champions.Count == 0 ||
             string.IsNullOrWhiteSpace(ffmpegPath) || !File.Exists(ffmpegPath))
         {
+            if (prior != null) throw new InvalidOperationException("Wave rescan requires a recording, FFmpeg and a champion catalog.");
             return BuildAnalysis([]);
         }
 
@@ -165,11 +167,14 @@ internal static partial class TftShopReviewer
 
         if (engines.Length == 0)
         {
+            if (prior != null) throw new InvalidOperationException("No supported shop OCR language is available.");
             return BuildAnalysis([]);
         }
 
         var catalogs = new TftShopChampionCatalogs(champions);
 
+        var from = Math.Max(0, Math.Floor(start - 3));
+        var until = Math.Min(clip.DurationSeconds, end + 3);
         var baseline = await ScanVideoShopAsync(
             clip.FilePath,
             clip.DurationSeconds,
@@ -181,11 +186,16 @@ internal static partial class TftShopReviewer
             collectLuck,
             ShopRereadBoundaries(clip, includeTriggers: true),
             new ShopObservationBoundaries(clip),
-            new ShopRerollSampling(clip),
-            priceProbe, collectLuck ? ShopBuyProbe.Create(clip) : null);
+            new ShopRerollSampling(clip, from, until),
+            priceProbe, collectLuck ? ShopBuyProbe.Create(clip) : null, from, until);
         ct.ThrowIfCancellationRequested();
-        await RecoverShopSlotsAsync(clip, ffmpegPath, baseline, engines, catalogs, collectLuck, ct);
+        await RecoverShopSlotsAsync(clip, ffmpegPath, baseline, engines, catalogs, collectLuck, prior != null, ct);
 
+        if (collectLuck)
+        {
+            RecoverVisualLevels(baseline);
+            RecoverShopPortraits(baseline, ct);
+        }
         return BuildAnalysis(FinalizeFrames(baseline));
     }
 
@@ -229,7 +239,7 @@ internal static partial class TftShopReviewer
         IReadOnlyList<double> rereadBoundaries,
         ShopObservationBoundaries observationBoundaries,
         ShopRerollSampling sampling,
-        RerollPriceProbe? priceProbe, ShopBuyProbe? buyProbe)
+        RerollPriceProbe? priceProbe, ShopBuyProbe? buyProbe, double from, double until)
     {
         var vf = $"{sampling.Filter},{ShopCropFilter}";
 
@@ -238,6 +248,7 @@ internal static partial class TftShopReviewer
             "-hide_banner",
             "-loglevel", "error",
             "-threads", TftPostgameDecodePolicy.InputThreads,
+            FormattableString.Invariant($"-ss {from} -t {until - from:F4}"),
             "-i", $"\"{filePath}\"",
             "-map", "0:v:0",
             "-filter_threads", "1",
@@ -264,7 +275,7 @@ internal static partial class TftShopReviewer
         };
 
         var frames = new List<MutableShopFrame>();
-        var totalDuration = Math.Max(1.0, durationSeconds);
+        var totalDuration = Math.Max(1.0, until - from);
 
         if (!process.Start())
         {
@@ -272,7 +283,7 @@ internal static partial class TftShopReviewer
         }
 
         try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
-        _ = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        var drain = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
 
         try
         {
@@ -312,9 +323,12 @@ internal static partial class TftShopReviewer
 
             while (!ct.IsCancellationRequested)
             {
-                var read = await ReadExactAsync(stdout, buffer, ct);
+                var read = await ReadExactAsync(stdout, buffer, ct, requireCompleteFrame: true);
                 if (!read)
                 {
+                    await process.WaitForExitAsync(ct);
+                    await drain;
+                    if (process.ExitCode != 0) throw new InvalidDataException("Shop video decode failed.");
                     reread?.Complete();
                     return frames;
                 }
@@ -335,7 +349,7 @@ internal static partial class TftShopReviewer
                     await Task.Delay(12, ct);
                 }
 
-                var pct = (int)Math.Clamp(Math.Round(offsetSeconds / totalDuration * 100.0), 0, 99);
+                var pct = (int)Math.Clamp(Math.Round((offsetSeconds - from) / totalDuration * 100.0), 0, 99);
                 if (pct >= lastReportedPct + 3)
                 {
                     lastReportedPct = pct;
@@ -713,6 +727,7 @@ internal static partial class TftShopReviewer
                     OffsetSeconds = offsetSeconds,
                     Gold = gold,
                     Level = level,
+                    LevelGlyph = collectLuck ? ReadLevelGlyph(buffer) : null,
                     XpCur = xp?.Cur,
                     XpMax = xp?.Max,
                     IsXpOnlyUpdate = false,
@@ -985,6 +1000,70 @@ internal static partial class TftShopReviewer
             return val;
         }
         return null;
+    }
+
+    // Match only the foreground strokes of the number beside the localized
+    // level label. The XP fraction and progress bar are outside this crop.
+    private static byte[] ReadLevelGlyph(byte[] frame)
+    {
+        var glyph = new byte[56 * 24];
+        for (var y = 0; y < 24; y++)
+            for (var x = 0; x < 56; x++)
+                glyph[y * 56 + x] = frame[(y + 10) * CropWidth + x + 65] >= 150 ? (byte)1 : (byte)0;
+        return glyph;
+    }
+
+    internal static bool SameLevelGlyph(byte[] a, byte[] b)
+    {
+        if (a.Length != b.Length) return false;
+        int ink = 0, difference = 0;
+        for (var i = 0; i < a.Length; i++)
+        {
+            ink += a[i] | b[i];
+            difference += a[i] ^ b[i];
+        }
+        return ink is >= 45 and <= 290 && difference * 10 <= ink;
+    }
+
+    // A portrait can confirm a fuzzy label only when two other shops in
+    // this recording read the same exact name and no rival portrait is close.
+    // Keep these supplemental observations out of click and purchase evidence.
+    private static void RecoverShopPortraits(List<MutableShopFrame> frames, CancellationToken ct)
+    {
+        var anchors = frames.Where(f => f.HasVerifiedShopNames)
+            .SelectMany(f => f.Slots.OfType<ObservedSlot>()
+                .Where(c => c.ExactChampionId != null && f.RereadConflicts?.Contains(c.Slot - 1) != true)
+                .Select(c => (Shop: f, Card: c, Pixels: f.Signatures[c.Slot - 1]))).ToArray();
+        foreach (var shop in frames.Where(f => f.HasVerifiedShopNames && f.HasFocusedRerollFrames))
+        {
+            ct.ThrowIfCancellationRequested();
+            foreach (var s in StillMissingShopSlots(shop, true).ToArray())
+            {
+                var close = anchors.Where(a => a.Shop != shop && a.Shop.ShopLocale == shop.ShopLocale &&
+                    ComputeL1Diff(shop.Signatures[s], a.Pixels) <= RecoverySignatureTolerance).Take(64).ToArray();
+                if (close.Length is < 2 or >= 64 || close.All(a => a.Shop == close[0].Shop)) continue;
+                var card = close[0].Card;
+                if (close.Any(a => a.Card.ExactChampionId != card.ExactChampionId) ||
+                    shop.Slots[s] is { } label && (label.Name != card.Name || label.Cost != card.Cost)) continue;
+                var receipt = new ObservedSlot(s + 1, card.Name, card.Cost, false, card.ImageFile,
+                    ExactChampionId: card.ExactChampionId, PortraitConfirmed: true);
+                shop.RecoveredDisplaySlots = [.. shop.RecoveredDisplaySlots ?? [], receipt];
+            }
+        }
+    }
+
+    private static void RecoverVisualLevels(List<MutableShopFrame> frames)
+    {
+        // Only direct readings may vote. Never propagate a recovered level.
+        var anchors = frames.Where(f => f.LevelGlyph != null && f.Level is >= 1 and <= 11 &&
+            f.HasVerifiedShopNames).ToArray();
+        foreach (var frame in frames.Where(f => f.LevelGlyph != null && f.Level == null && f.HasVerifiedShopNames))
+        {
+            var matches = anchors.Where(a => a.ShopLocale == frame.ShopLocale &&
+                SameLevelGlyph(frame.LevelGlyph!, a.LevelGlyph!)).ToArray();
+            if (matches.Length >= 2 && matches.All(a => a.Level == matches[0].Level))
+                frame.Level = matches[0].Level;
+        }
     }
 
     private static async Task<int?> OcrLevelAsync(byte[] frame, OcrEngine engine, CancellationToken ct)

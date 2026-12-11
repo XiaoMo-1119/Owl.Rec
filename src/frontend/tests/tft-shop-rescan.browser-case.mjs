@@ -81,3 +81,55 @@ export async function verifyShopRescan({ cdp, js, until, button, fixture, resize
   assert.equal(await js(`${proof('tft-shop-luck-offers')}.textContent`),'—');
   console.log('PASS: actual shop-only rescan refreshes the open upper summary, selected two-star window and purchase count without inventing offers.');
 }
+
+export async function verifyShopWaves({ cdp, js, until, button, fixture, resize }) {
+  const panel = 'document.querySelector("[data-testid=tft-waves]")';
+  const inside = code => js(`(() => {const panel=${panel};${code}})()`);
+  const expand = label => inside(`[...panel.querySelectorAll('summary')].find(s => s.textContent.startsWith(${JSON.stringify(label)})).click()`);
+  await resize(1200,800);
+  for (const standalone of [false,true]) {
+    const url = fixture + '?plugin=ready&language=en&luck=waves' + (standalone ? '&window=standalone' : '');
+    await cdp('Page.navigate',{url});
+    await until(() => js(`location.href===${JSON.stringify(url)} && ${panel}?.textContent.includes('What if')`), 'wave panel');
+    assert.match(await inside('return panel.innerText'),/Paid 2 · Free 1 · Unknown 2 · Complete 2\/5/);
+    assert.match(await inside('return panel.innerText'),/Last recorded loss/);
+    assert.match(await inside('return panel.innerText'),/Ahri 3★/);
+    await expand('Possible skip');
+    assert.match(await inside('return panel.innerText'),/Ahri · Slot 1 · 4g · 25g at reveal/);
+    await inside("panel.querySelector('li button').click()");
+    await until(() => js(standalone
+      ? "JSON.parse(document.documentElement.dataset.reviewSeek || '{}').offsetSeconds===7.5"
+      : "Math.abs(document.querySelector('video').currentTime-7.5)<.2"), '3-second skip preroll');
+    await expand('Targets');
+    assert.match(await inside('return panel.innerText'),/2 complete rolls: 0 seen/);
+    assert.match(await inside('return panel.innerText'),/1 more seen outside the complete sample/);
+    await expand('What if');
+    assert.match(await inside('return panel.innerText'),/Insufficient gold/);
+    await button('Edit targets',panel);
+    await inside(`const control=[...panel.querySelectorAll('select')].find(s=>s.closest('label')?.textContent.includes('Starting copies'));
+      control.value='8';control.dispatchEvent(new Event('change',{bubbles:true}));`);
+    await until(() => inside("return panel.innerText.includes('Copies needed: 1 · 4g reserved')"),'reserve for the last copy');
+    assert.deepEqual(await inside("return [...panel.querySelector('tbody tr:last-child').cells].map(c=>c.innerText)"),
+      ['20g','10',new Intl.NumberFormat('en',{style:'percent',maximumSignificantDigits:3}).format(1-(1-.3/13)**50),'1g']);
+    await button('Save',panel);
+    await until(() => js("!!document.documentElement.dataset.waveGoals"),'write per-wave goals');
+    assert.deepEqual(await js("JSON.parse(document.documentElement.dataset.waveGoals)"),
+      {'10000':[{championId:'DA_19_Ahri',owned:8,stars:3}]});
+    await js("window.dispatchEvent(new Event('fixture:analysisReady'));true");
+    await until(() => inside("return panel?.innerText.includes('Saved targets')"),'goals after review refresh');
+    await js("document.documentElement.dataset.failGoals='1';window.dispatchEvent(new Event('fixture:analysisReady'));true");
+    await until(() => inside("return panel.querySelector('[role=alert]') && panel.innerText.includes('Retry')"), 'failed goal reload offers a retry');
+    assert.match(await inside('return panel.innerText'),/8 → 3★/);
+    await js("delete document.documentElement.dataset.failGoals;true");
+    await button('Retry', panel);
+    await until(() => inside("return !panel.querySelector('[role=alert]')"), 'goals restored on retry');
+    await button('Edit targets', panel);
+    await button('Use defaults', panel);
+    await until(() => inside("return panel.innerText.includes('0 → 3★')"),'reset restores starting copies');
+    await button('Refine wave (up to 60s)',panel);
+    await until(() => js("!!document.documentElement.dataset.refineWave"),'only refine selected wave');
+    assert.deepEqual(await js("JSON.parse(document.documentElement.dataset.refineWave)"),
+      {clipId:'tft-review-fixture.webm',start:10,end:14});
+  }
+  console.log('PASS: clip and standalone wave panels distinguish partial offers, seek possible skips, reserve purchase gold, save three-star goals and target a single wave.');
+}

@@ -39,6 +39,28 @@ public sealed class TftShopRecoveryTests
     }
 
     [Fact]
+    public void DeepPassSamplesOnlyClearLabelColoursAndKeepsGreyUnknown()
+    {
+        var start = TftShopReviewer.CreateShopRecoveryStartInfo("video.mp4", "ffmpeg.exe", new(2, 2.5), deep: true);
+        Assert.Contains("rgb24", start.ArgumentList);
+        var rgb = new byte[1260 * 208 * 3];
+        Assert.Null(TftShopReviewer.LabelTier(rgb, 0));
+        foreach (var (r, g, b, tier) in new[] { (12,75,44,2), (20,60,110,3), (94,12,100,4), (157,89,8,5) })
+        {
+            for (var y = 170; y < 190; y++)
+            for (var x = 328; x < 378; x++)
+            {
+                var index = (y * 1260 + x) * 3;
+                rgb[index] = (byte)r;
+                rgb[index + 1] = (byte)g;
+                rgb[index + 2] = (byte)b;
+            }
+            Assert.Equal(tier, TftShopReviewer.LabelTier(rgb, 0));
+            Assert.Null(TftShopReviewer.LabelTier(rgb, 1));
+        }
+    }
+
+    [Fact]
     public void CropDecoderUsesFileArgumentAndSourceFramesWithoutFpsConversion()
     {
         var start = TftShopReviewer.CreateShopRecoveryStartInfo(

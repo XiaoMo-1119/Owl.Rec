@@ -328,6 +328,32 @@ if (luckFixture === 'shopProofOld' || luckFixture === 'shopProofNew') {
   };
 }
 
+if (luckFixture === 'waves' && fixtureBoard && clip.metadata) {
+  clip.metadata.tftQueueMode = 'ranked';
+  fixtureBoard.gamePatch = '19.1';
+  const ahri = 'DA_19_Ahri', bard = 'DA_Bard19';
+  fixtureBoard.units = [{championId:ahri,stars:3,itemIds:[]}];
+  review.replayLosses = [{stage:'4-1',offsetSeconds:16.5}];
+  review.shopRounds = [{
+    stage:'4-1', offsetSeconds:10, isRollDown:true, rollCount:5, rollGoldSpent:4, xpBuyCount:0,
+    totalGoldSpent:4, snapshots:[], starHits:[{unitName:'Ahri',cost:4,starLevel:3,offsetSeconds:15,source:'ownedLog'}],
+  }];
+  review.shopLuck = {
+    confirmedRerolls:5, sampledRerolls:2, sampledSlots:10, baselineStatus:'available', earlierOfferStatus:'analyzed',
+    completeShopLevels:[0,0,0,0,0,0,0,2,0,0,0], twoStarAnalysisVersion:1, playedChampionIds:[ahri],
+    targets:[
+      {championId:ahri,name:'Ahri',cost:4,offeredCopies:0,additionalVisibleCopies:1,acquiredCopies:null,expectedCopies:null},
+      {championId:bard,name:'Bard',cost:3,offeredCopies:10,acquiredCopies:null,expectedCopies:null},
+    ],
+    draws:[10,11,12,13,14].map((input,i) => ({
+      input, seen:input+.5, stage:'4-1', segment:0, level:8, source:'focused',
+      price:i<2 ? 2 : i===2 ? 0 : null, gold:25,
+      slots:i===0 ? [ahri,null,null,null,null] : Array(5).fill(i<=2 ? bard : null),
+      ...(i===0 && {nextInput:11,passedSlots:[1]}),
+    })),
+  };
+}
+
 if (params.get('shopSlots') === 'ready') {
   const slot = (number: number, name: string, id: string, cost: number, purchased = false) =>
     ({ slot: number, name, cost, purchased, imageFile: id + '.png' });
@@ -350,6 +376,7 @@ if (params.get('shopSlots') === 'ready') {
   }];
 }
 
+const waveGoals: Record<string, unknown> = {};
 let webViewListener: ((event: { data: unknown }) => void) | undefined;
 const fixturePush = (event: string, payload: unknown) => webViewListener?.({ data: { event, payload } });
 const fixtureProgress = (percent: number) => ({ clipId: clip.id, phase: 'AnalyzingTraits', percent, completedRounds: 3, totalRounds: 4 });
@@ -396,7 +423,16 @@ window.chrome.webview = {
       document.documentElement.dataset.reviewLoads = String(Number(document.documentElement.dataset.reviewLoads ?? 0) + 1);
     }
     if (method === 'tft-augments:seek') document.documentElement.dataset.reviewSeek = JSON.stringify(args);
-    const result = method === 'tft-augments:review' && params.get('review') !== 'missing' ? review
+    if (method === 'tft-augments:saveWaveGoals') {
+      const {startMs,goals} = args as {startMs:number;goals:unknown};
+      waveGoals[startMs] = goals;
+      document.documentElement.dataset.waveGoals = JSON.stringify(waveGoals);
+    }
+    if (method === 'tft-augments:refineWave') document.documentElement.dataset.refineWave = JSON.stringify(args);
+    const result = method === 'tft-augments:waveGoals'
+      ? (document.documentElement.dataset.failGoals ? null : structuredClone(waveGoals))
+      : method === 'tft-augments:saveWaveGoals' || method === 'tft-augments:refineWave' ? true
+      : method === 'tft-augments:review' && params.get('review') !== 'missing' ? structuredClone(review)
       : method === 'tft-augments:progress' && params.get('progress') === 'busy' ? fixtureProgress(93)
       : method === 'clips:get' ? clip : null;
     queueMicrotask(() => webViewListener?.({ data: { id, result } }));

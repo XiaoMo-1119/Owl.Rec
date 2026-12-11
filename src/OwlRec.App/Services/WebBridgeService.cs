@@ -710,6 +710,17 @@ public sealed class WebBridgeService
                 return _orchestrator.TftPluginFeaturesAvailable ? outcome : "noEvidence";
             }
 
+            case "tft-augments:waveGoals":
+                return await _orchestrator.Repository.GetWaveGoalsAsync(GetString(p, "clipId"));
+            case "tft-augments:saveWaveGoals":
+                return p.GetProperty("goals").Deserialize<TftWaveGoal[]>(OwlJsonOptions.Default) is { } goals &&
+                    await _orchestrator.SaveTftWaveGoalsAsync(GetString(p, "clipId"), p.GetProperty("startMs").GetInt64(), goals);
+            case "tft-augments:refineWave":
+                return await _orchestrator.ReanalyzeTftAugmentReviewAsync(GetString(p, "clipId"),
+                    new OwlRec.Core.Plugins.TftReviewScope(false, true, false)
+                    {
+                        WaveStart = p.GetProperty("start").GetDouble(), WaveEnd = p.GetProperty("end").GetDouble()
+                    });
             case "tft-augments:reanalyze":
             {
                 var includeAugments = !p.TryGetProperty("includeAugments", out var ia) || ia.ValueKind != JsonValueKind.False;

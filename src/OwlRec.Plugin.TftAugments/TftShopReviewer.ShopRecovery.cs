@@ -59,7 +59,7 @@ internal static partial class TftShopReviewer
         List<MutableShopFrame> baseline,
         (string Locale, OcrEngine Engine)[] engines,
         TftShopChampionCatalogs catalogs,
-        bool collectLuck,
+        bool collectLuck, bool deep,
         CancellationToken ct)
     {
         var boundaries = (clip.Metadata?.TftShopActionHints ?? [])
@@ -74,13 +74,18 @@ internal static partial class TftShopReviewer
         var cuts = ShopRereadBoundaries(clip, includeTriggers: false);
 
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        budget.CancelAfter(TimeSpan.FromSeconds(18));
+        budget.CancelAfter(TimeSpan.FromSeconds(deep ? 60 : 30));
         var shops = baseline.Where(f => !f.IsXpOnlyUpdate).ToArray();
+        var triggers = (clip.Metadata?.TftShopActionHints ?? []).Where(h => h.Action == "reroll")
+            .Select(h => h.OffsetSeconds).Order().ToArray();
+        var priority = Enumerable.Range(0, shops.Length)
+            .OrderByDescending(i => triggers.Count(t => Math.Abs(t - shops[i].OffsetSeconds) <= 4))
+            .ThenBy(i => StillMissingShopSlots(shops[i], collectLuck).Count());
         var attempts = 0;
-        for (var i = 0; i < shops.Length && attempts < MaxRecoveryWindows; i++)
+        foreach (var i in priority)
         {
             ct.ThrowIfCancellationRequested();
-            if (budget.IsCancellationRequested) break;
+            if (budget.IsCancellationRequested || attempts >= MaxRecoveryWindows) break;
             var shop = shops[i];
             if (shop.InitialOccupancy is not { } original ||
                 shop.ShopLocale is not { } locale ||
@@ -113,7 +118,7 @@ internal static partial class TftShopReviewer
                 var run = new RecoveryShopRun();
 
                 var cleanDecode = await ReadShopRecoveryFramesAsync(clip.FilePath, ffmpegPath, search,
-                    async (number, bytes, token) =>
+                    async (number, bytes, rgb, token) =>
                     {
                         if (run.Ended || !run.Accept(MatchesRecoverySnapshot(bytes, original, shop.Signatures, shop.UsesBrightShopBar)))
                             return;
@@ -129,9 +134,22 @@ internal static partial class TftShopReviewer
                                 text = await OcrSlotNameAsync(bytes, s, engine, token, enhanceContrast: true);
                                 match = matcher.MatchRecovery(TftShopChampionMatcher.Parse(text));
                             }
+                            if (rgb is not null)
+                            {
+                                // In a deep pass a tight label crop can remove the coin
+                                // and price. Colour may veto a tier, never identify a unit.
+                                var tier = LabelTier(rgb, s);
+                                if (match is null && tier.HasValue)
+                                {
+                                    text = await OcrCropUpscaled2xAsync(bytes, FirstSlotX + SlotStride * s + NameOffsetX,
+                                        NameY + 8, 145, 32, engine, token, enhanceContrast: true);
+                                    match = matcher.MatchRecovery(TftShopChampionMatcher.Parse(text));
+                                }
+                                if (tier.HasValue && match is not null && match.Cost != tier) continue;
+                            }
                             evidence[s].Observe(number, match);
                         }
-                    }, timeout.Token);
+                    }, timeout.Token, deep);
 
                 // Failed/truncated decode leaves the baseline untouched.
                 if (cleanDecode)
@@ -154,8 +172,27 @@ internal static partial class TftShopReviewer
         ct.ThrowIfCancellationRequested();
     }
 
+    internal static int? LabelTier(byte[] rgb, int slot)
+    {
+        if (rgb.Length != FrameBytes * 3 || slot is < 0 or > 4) return null;
+        Span<int> votes = stackalloc int[6];
+        votes.Clear();
+        for (var y = NameY + 14; y < NameY + 34; y += 2)
+        for (var x = 104; x < 154; x += 2)
+        {
+            var index = (y * CropWidth + FirstSlotX + SlotStride * slot + x) * 3;
+            int r = rgb[index], g = rgb[index + 1], b = rgb[index + 2];
+            if (g > r + 24 && g > b + 9) votes[2]++;
+            else if (b > g + 23 && b > r + 35 && g >= r) votes[3]++;
+            else if (r > g + 35 && b > g + 35) votes[4]++;
+            else if (r > g + 38 && g > b + 26) votes[5]++;
+        }
+        for (var tier = 2; tier <= 5; tier++) if (votes[tier] >= 190) return tier;
+        return null;
+    }
+
     internal static ProcessStartInfo CreateShopRecoveryStartInfo(
-        string filePath, string ffmpegPath, ShopRecoveryWindow window)
+        string filePath, string ffmpegPath, ShopRecoveryWindow window, bool deep = false)
     {
         static string Seconds(double value) => value.ToString("F6", CultureInfo.InvariantCulture);
         var duration = Seconds(window.End - window.Start);
@@ -164,6 +201,7 @@ internal static partial class TftShopReviewer
         // duplicates in lower-rate input that falsely corroborate OCR.
         var filter = $"trim=duration={duration}," +
             $"select='isnan(prev_selected_t)+gte(t-prev_selected_t,{sampleInterval})',{ShopCropFilter}";
+        if (deep) filter = filter.Replace("format=gray", "format=rgb24", StringComparison.Ordinal);
         var startInfo = new ProcessStartInfo
         {
             FileName = ffmpegPath,
@@ -178,7 +216,7 @@ internal static partial class TftShopReviewer
             "-threads", "1", "-ss", Seconds(window.Start), "-i", filePath, "-map", "0:v:0",
             "-filter_threads", "1", "-vf", filter, "-an", "-sn", "-t", duration,
             "-threads", "1", "-frames:v", MaxRecoveryFrames.ToString(CultureInfo.InvariantCulture),
-            "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"
+            "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", deep ? "rgb24" : "gray", "pipe:1"
         ];
         foreach (var arg in args) startInfo.ArgumentList.Add(arg);
         return startInfo;
@@ -186,10 +224,10 @@ internal static partial class TftShopReviewer
 
     internal static async Task<bool> ReadShopRecoveryFramesAsync(
         string filePath, string ffmpegPath, ShopRecoveryWindow window,
-        Func<int, byte[], CancellationToken, Task> consume, CancellationToken ct)
+        Func<int, byte[], byte[]?, CancellationToken, Task> consume, CancellationToken ct, bool deep = false)
     {
         ct.ThrowIfCancellationRequested();
-        using var process = new Process { StartInfo = CreateShopRecoveryStartInfo(filePath, ffmpegPath, window) };
+        using var process = new Process { StartInfo = CreateShopRecoveryStartInfo(filePath, ffmpegPath, window, deep) };
         if (!process.Start()) return false;
         using var stop = ct.Register(() => StopRecoveryProcess(process));
         try
@@ -201,10 +239,14 @@ internal static partial class TftShopReviewer
             var drain = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
             var stdout = process.StandardOutput.BaseStream;
             var buffer = new byte[FrameBytes];
+            var rgb = deep ? new byte[FrameBytes * 3] : null;
             for (var number = 0; number < MaxRecoveryFrames; number++)
             {
-                if (!await ReadExactAsync(stdout, buffer, ct, requireCompleteFrame: true)) break;
-                await consume(number, buffer, ct);
+                if (!await ReadExactAsync(stdout, rgb ?? buffer, ct, requireCompleteFrame: true)) break;
+                if (rgb is not null)
+                    for (int i = 0, j = 0; i < buffer.Length; i++, j += 3)
+                        buffer[i] = (byte)((77 * rgb[j] + 150 * rgb[j + 1] + 29 * rgb[j + 2] + 128) >> 8);
+                await consume(number, buffer, rgb, ct);
             }
 
             await process.WaitForExitAsync(ct);

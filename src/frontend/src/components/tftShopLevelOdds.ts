@@ -1,4 +1,4 @@
-import type { TftFinalBoard, TftShopEarlierOffer, TftShopLuck, TftShopRound } from '../types/models';
+import type { TftFinalBoard, TftShopEarlierOffer, TftShopLuck, TftShopLuckTarget, TftShopRound } from '../types/models';
 
 // Per *ordinary slot* cost odds. Pinned to Set 19, patch 19.1; do not follow
 // today's table when opening an old recording. The two published tables agree:
@@ -148,4 +148,78 @@ export function levelSampleModel(levels: readonly number[] | null, tier: number,
     shops += n;
   }
   return { expectedCopies, atLeastOne: logMiss === 0 ? 0 : -Math.expm1(logMiss), shops };
+}
+
+// Use a fixed outcome independent of the units the player kept after seeing the shops.
+// Each slot has its own level-specific rate. Convolve the Bernoulli draws to avoid a
+// normal approximation for low odds and small samples.
+export function highTierLuck(luck: TftShopLuck, levels: readonly number[] | null) {
+  if (!levels || levels.length !== 11 || !levels.every(validCount) ||
+      sum(levels) !== luck.sampledRerolls || luck.sampledRerolls > 500 ||
+      !validCount(luck.confirmedRerolls) || luck.sampledRerolls > luck.confirmedRerolls) return null;
+  const four = observedTierCopies(luck, 4);
+  const five = observedTierCopies(luck, 5);
+  const missed = luck.priceCoverage?.unmatchedInputRerolls ?? 0;
+  if (four === null || five === null || !validCount(missed)) return null;
+  const actual = four + five;
+  const attempts = luck.confirmedRerolls + missed;
+  const distribution = offerRange(levels.map((shops, i) => ({
+    slots: shops * 5, p: (set19LevelOdds[i][3] + set19LevelOdds[i][4]) / 100,
+  })), actual, luck.sampledRerolls);
+  if (!distribution) return null;
+  return { ...distribution, four, five, attempts, lowCoverage: luck.sampledRerolls * 2 < attempts };
+}
+
+// A roster is selected in hindsight, so compare its offers separately from general shop luck.
+export function rosterOfferRange(targets: readonly TftShopLuckTarget[], levels: readonly number[] | null, shops: number) {
+  if (!targets.length || !validCount(shops) || shops === 0 || shops > 500) return null;
+  const weights = [0, 0, 0, 0, 0];
+  const seen = new Set<string>();
+  let actual = 0;
+  for (const unit of targets) {
+    const rule = referenceUnit(unit.championId, unit.cost);
+    const id = unit.championId.toLowerCase();
+    if (!rule?.ordinaryCount || seen.has(id) || unit.offeredCopies == null || !validCount(unit.offeredCopies)) return null;
+    seen.add(id);
+    weights[rule.tier - 1] += 1 / rule.ordinaryCount;
+    actual += unit.offeredCopies;
+  }
+  if (!levels || levels.length !== 11 || !levels.every(validCount) || sum(levels) !== shops) return null;
+  return offerRange(levels.map((n, i) => ({
+    slots: n * 5,
+    p: set19LevelOdds[i].reduce<number>((rate, percent, tier) => rate + percent * weights[tier] / 100, 0),
+  })), actual, shops);
+}
+
+export function offerRange(groups: { slots: number; p: number }[], actual: number, sampledShops: number) {
+  const probabilities = new Float64Array(sampledShops * 5 + 1);
+  probabilities[0] = 1;
+  let eligibleSlots = 0;
+  let expected = 0;
+  for (const { slots, p } of groups) {
+    if (!p || !slots) continue;
+    expected += slots * p;
+    for (let slot = 0; slot < slots; slot++) {
+      eligibleSlots++;
+      for (let k = eligibleSlots; k > 0; k--) {
+        probabilities[k] = probabilities[k] * (1 - p) + probabilities[k - 1] * p;
+      }
+      probabilities[0] *= 1 - p;
+    }
+  }
+  if (actual > eligibleSlots) return null;
+  let cumulative = 0, percentile = 0;
+  let low = 0;
+  let high = 0;
+  for (const [k, probability] of probabilities.entries()) {
+    if (k === actual) percentile = cumulative + probability / 2;
+    cumulative += probability;
+    if (cumulative < 0.1) low = k + 1;
+    if (cumulative < 0.9) high = k + 1;
+  }
+  // This verdict is for observed shops. Coverage is reported separately.
+  const enough = sampledShops >= 10 && expected >= 3;
+  const verdict = !enough ? 'limited' : percentile >= .95 ? 'hot' : percentile <= .05 ? 'cold'
+    : percentile >= .80 ? 'lucky' : percentile <= .20 ? 'unlucky' : 'typical';
+  return { actual, expected, low, high, percentile, verdict } as const;
 }

@@ -1,3 +1,4 @@
+import { TftWavePanel } from './TftWavePanel';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -385,14 +386,19 @@ function AugmentIcon({
 
 function useTftAugmentReviewData(clipId: string, recordedSet?: number | null, gamePatch?: string | null) {
   const [result, setResult] = useState<{ clipId: string; review: TftAugmentReview | null }>();
-  const [progress, setProgress] = useState<TftAugmentReviewProgress | null>(null);
+  const [currentProgress, setProgress] = useState<TftAugmentReviewProgress | null>(null);
   const [confirmingReanalyze, setConfirmingReanalyze] = useState(false);
   const [reanalyzing, setReanalyzing] = useState(false);
   const refreshReview = useRef<(() => void) | null>(null);
+  const [queueFailed, setQueueFailed] = useState(false);
+  const requestId = useRef(0);
 
   useEffect(() => {
     let version = 0;
     let disposed = false;
+    let receivedProgress = false;
+    setProgress(null);
+    setQueueFailed(false);
     setConfirmingReanalyze(false);
     setReanalyzing(false);
 
@@ -401,7 +407,8 @@ function useTftAugmentReviewData(clipId: string, recordedSet?: number | null, ga
       void api.getTftAugmentReview(clipId).then((review) => {
         if (disposed || request !== version) return;
         setResult({ clipId, review });
-        if (review && review.state !== 'Queued') {
+        if (review?.state !== 'Queued') {
+          receivedProgress = true;
           setProgress(null);
         }
       }).catch(() => {
@@ -413,7 +420,7 @@ function useTftAugmentReviewData(clipId: string, recordedSet?: number | null, ga
     };
 
     void api.getTftAugmentReviewProgress(clipId).then((current) => {
-      if (!disposed) setProgress(current ?? null);
+      if (!disposed && !receivedProgress) setProgress(current ?? null);
     }).catch(() => {});
 
     const offUpdated = bridge.on<{ clipId: string }>('tft-augments:updated', (event) => {
@@ -427,6 +434,7 @@ function useTftAugmentReviewData(clipId: string, recordedSet?: number | null, ga
     const offSettings = bridge.on('settings:updated', load);
     const offProgress = bridge.on<TftAugmentReviewProgress>('tft-augments:progress', (event) => {
       if (event.clipId !== clipId) return;
+      receivedProgress = true;
       if (event.phase === 'Done') {
         setProgress(null);
       } else {
@@ -438,6 +446,7 @@ function useTftAugmentReviewData(clipId: string, recordedSet?: number | null, ga
     load();
     return () => {
       disposed = true;
+      requestId.current++;
       version++;
       refreshReview.current = null;
       offUpdated();
@@ -448,18 +457,26 @@ function useTftAugmentReviewData(clipId: string, recordedSet?: number | null, ga
   }, [clipId, recordedSet, gamePatch]);
 
   const review = result?.clipId === clipId ? result.review : null;
+  const progress = currentProgress?.clipId === clipId ? currentProgress : null;
 
   const confirmReanalyze = async (scope: TftReviewScope) => {
     if (reanalyzing) return;
+    const request = ++requestId.current;
     setReanalyzing(true);
+    setQueueFailed(false);
     setConfirmingReanalyze(false);
     try {
+      // The backend broadcasts the persisted review to both windows, including paused jobs.
       const queued = await api.reanalyzeTftAugmentReview(clipId, scope);
       // A board-only review can finish before the queue acknowledgement arrives.
       // Never replace the host's result or progress with an optimistic OCR state.
+      if (request !== requestId.current) return;
       if (queued) refreshReview.current?.();
+      setQueueFailed(!queued);
+    } catch {
+      if (request === requestId.current) setQueueFailed(true);
     } finally {
-      setReanalyzing(false);
+      if (request === requestId.current) setReanalyzing(false);
     }
   };
 
@@ -469,6 +486,7 @@ function useTftAugmentReviewData(clipId: string, recordedSet?: number | null, ga
     confirmingReanalyze,
     setConfirmingReanalyze,
     reanalyzing,
+    queueFailed,
     confirmReanalyze,
   };
 }
@@ -1355,6 +1373,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
     confirmingReanalyze,
     setConfirmingReanalyze,
     reanalyzing,
+    queueFailed,
     confirmReanalyze,
   } = useTftAugmentReviewData(clipId, finalBoard?.setNumber, finalBoard?.gamePatch);
 
@@ -1455,7 +1474,12 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
         </div>
       </div>
 
-      {confirmingReanalyze && (
+      {!isAnalyzing && (queueFailed || review?.rescanFailed) && (
+        <p role="status" className="text-xs text-amber-300">
+          {t(queueFailed ? 'tftAugment.queueFailed' : 'tftAugment.rescanFailed')}
+        </p>
+      )}
+      {confirmingReanalyze && !isAnalyzing && (
         <ReanalyzeWarningBox
           busy={reanalyzing}
           onConfirm={(scope) => void confirmReanalyze(scope)}
@@ -1465,6 +1489,10 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
 
       {isAnalyzing && <AnalysisProgressBar progress={progress} reviewState={review.state} />}
 
+      <TftWavePanel key={clipId} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing}
+          board={finalBoard} queue={queueMode}
+          seek={canSeek ? onSeek : undefined}
+          rescan={() => void confirmReanalyze({ includeAugments: false, includeShop: true, includeTraits: false })} />
       {board}
 
       <FinalTraitsStrip
@@ -1753,6 +1781,7 @@ export function TftAugmentReviewStandaloneView({
     confirmingReanalyze,
     setConfirmingReanalyze,
     reanalyzing,
+    queueFailed,
     confirmReanalyze,
   } = useTftAugmentReviewData(clipId, selectedClip?.finalBoard?.setNumber, selectedClip?.finalBoard?.gamePatch);
 
@@ -1836,7 +1865,12 @@ export function TftAugmentReviewStandaloneView({
       </header>
 
       <main className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4 select-text">
-        {confirmingReanalyze && (
+        {!isAnalyzing && (queueFailed || review?.rescanFailed) && (
+          <p role="status" className="text-xs text-amber-300">
+            {t(queueFailed ? 'tftAugment.queueFailed' : 'tftAugment.rescanFailed')}
+          </p>
+        )}
+        {confirmingReanalyze && !isAnalyzing && (
           <ReanalyzeWarningBox
             busy={reanalyzing}
             onConfirm={(scope) => void confirmReanalyze(scope)}
@@ -1846,6 +1880,10 @@ export function TftAugmentReviewStandaloneView({
 
         {isAnalyzing && <AnalysisProgressBar progress={progress} reviewState={review?.state} />}
 
+        {review && <TftWavePanel key={clipId} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing}
+          board={selectedClip?.finalBoard} queue={selectedClip?.queueMode}
+          seek={seekClip}
+          rescan={() => void confirmReanalyze({ includeAugments: false, includeShop: true, includeTraits: false })} />}
         {review && (
           <FinalTraitsStrip
             traits={review.finalTraits ?? []}

@@ -8,7 +8,7 @@ import {
   getTftPlayedRoster, summarizeTftRosterOffers, supportsTftTwoStarAnalysis, tftTwoStarOfferComparison, tftTwoStarWindow, toggleTftRosterFocus,
 } from './tftShopTwoStar';
 import { modelEqualTierShopSample, modelShopSample, parseShopSlotRate, validatedEarlierShopOffer, verifiedShopSampleSlots } from './tftShopSampleOdds';
-import { levelSampleModel, levelTableScope, observedTierCopies, recoverArchiveSampleLevels, referenceUnit, sampleLevelHistogram, set19LevelOdds } from './tftShopLevelOdds';
+import { highTierLuck, levelSampleModel, levelTableScope, observedTierCopies, recoverArchiveSampleLevels, referenceUnit, rosterOfferRange, sampleLevelHistogram, set19LevelOdds } from './tftShopLevelOdds';
 
 function LevelOddsSummary({ rule, name, levels, scope, luck }: {
   rule: NonNullable<ReturnType<typeof referenceUnit>>; name: string;
@@ -192,7 +192,8 @@ export function TftShopLuckPanel({ luck, rounds, queueMode, compact = false, onS
   const targets = [...luck.targets].sort((a, b) => a.cost - b.cost ||
     collator.compare(targetName(a), targetName(b)) || collator.compare(a.championId, b.championId));
   const hasTwoStarAnalysis = supportsTftTwoStarAnalysis(luck.twoStarAnalysisVersion);
-  const roster = hasTwoStarAnalysis ? getTftPlayedRoster(targets, luck.playedChampionIds, finalBoard?.units).map(entry => {
+  const played = finalBoard?.units?.length ? finalBoard.units.map(unit => unit.championId) : luck.playedChampionIds;
+  const roster = hasTwoStarAnalysis ? getTftPlayedRoster(targets, played, finalBoard?.units).map(entry => {
     const confirmedName = entry.target ? targetName(entry.target) : exactTftBoardUnitName(entry.championId, finalBoard?.setNumber, language);
     return { ...entry, label: confirmedName || t('tftTwoStar.unidentifiedUnit', { id: entry.championId }) };
   }) : [];
@@ -201,7 +202,6 @@ export function TftShopLuckPanel({ luck, rounds, queueMode, compact = false, onS
   const chosenName = chosenMember?.label ?? (target ? targetName(target) : null);
   const activeGroup = showFocus ? roster.filter(entry => focusChampionIds.includes(entry.championId)) : roster;
   const inFocus = !!chosenMember && focusChampionIds.includes(chosenMember.championId);
-  const summary = summarizeTftRosterOffers(activeGroup, luck.sampledSlots, luck.sampledRerolls);
   const formatReference = new Intl.NumberFormat(language, { maximumFractionDigits: 3 });
   const twoStar = tftTwoStarWindow(target?.twoStarReroll);
   const pick = (id: string) => {
@@ -224,7 +224,23 @@ export function TftShopLuckPanel({ luck, rounds, queueMode, compact = false, onS
   const archive = useMemo(() => tableScope && (luck.completeShopLevels == null || luck.targets.some(x =>
     x.earlierOffer && x.earlierOffer.completeShopLevels == null)) ? recoverArchiveSampleLevels(luck, rounds) : null,
     [tableScope, luck, rounds]);
-  const levels = tableScope ? sampleLevelHistogram(luck, archive) : null;
+  const levels = useMemo(() => tableScope ? sampleLevelHistogram(luck, archive) : null, [tableScope, luck, archive]);
+  const match = useMemo(() => highTierLuck(luck, levels), [luck, levels]);
+  const decimal = new Intl.NumberFormat(language, { maximumFractionDigits: 1 });
+  const unitRows = activeGroup.map(entry => {
+    const unit = entry.target;
+    const ref = unit && referenceUnit(unit.championId, unit.cost);
+    const actual = unit?.offeredCopies;
+    const estimate = match
+      ? (ref?.ordinaryCount ? levelSampleModel(levels, ref.tier, ref.ordinaryCount) : null)
+      : modelEqualTierShopSample(unit?.equalTierReference, sampledSlots);
+    return { ...entry, actual, estimate };
+  });
+  const comparable = unitRows.filter(row => row.estimate && row.actual != null &&
+    Number.isSafeInteger(row.actual) && row.actual >= 0 && row.actual <= luck.sampledSlots);
+  const team = match ? rosterOfferRange(comparable.map(row => row.target!), levels, luck.sampledRerolls) : null;
+  const tierTeam = summarizeTftRosterOffers(comparable, luck.sampledSlots, luck.sampledRerolls);
+  const comparison = match ? team : tierTeam;
   const levelCandidate = rule?.ordinaryCount ? levelSampleModel(levels, rule.tier, rule.ordinaryCount) : null;
   const levelModel = scenarioAvailable && !usingScenario && levelCandidate?.shops === luck.sampledRerolls ? levelCandidate : null;
   const equalTierReference = scenarioAvailable && !usingScenario && !levelModel && (!rule || rule.ordinaryCount) ? target?.equalTierReference : null;
@@ -324,6 +340,25 @@ export function TftShopLuckPanel({ luck, rounds, queueMode, compact = false, onS
         </div>
         {!hasTwoStarAnalysis && targetPicker}
       </div>
+      <div data-testid="tft-match-luck" className="space-y-1 rounded-md border border-white/10 bg-[#101723] px-3 py-2.5 text-[11px] leading-relaxed text-[#C2CDDF]">
+        <div className="flex flex-wrap items-baseline justify-between gap-1">
+          <h6 className="font-semibold text-white">{t('tftLuck.match')}</h6>
+          <strong className={(match?.verdict === 'lucky' || match?.verdict === 'hot') ? 'text-emerald-300' : (match?.verdict === 'unlucky' || match?.verdict === 'cold') ? 'text-amber-200' : 'text-[#B3DAFA]'}>
+            {t(match ? `tftLuck.${match.verdict}` : 'tftLuck.limited')}
+          </strong>
+        </div>
+        {match ? <>
+          <p className="font-mono-stats text-xs text-white">{t('tftLuck.result', {
+            actual: match.actual, expected: decimal.format(match.expected), low: match.low, high: match.high,
+          })}</p>
+          <p>{t('tftLuck.split', { four: match.four, five: match.five, n: luck.sampledRerolls, total: match.attempts })}</p>
+          {match.verdict === 'limited' && <p>{t('tftLuck.minimum')}</p>}
+          {match.lowCoverage && <p className="text-amber-200">{t('tftLuck.lowCoverage')}</p>}
+          <p className="text-[#A4AEC1]">{t('tftLuck.method')}</p>
+          {tableScope === 'reference' && <p className="text-amber-200">{t('tftLuck.reference')}</p>}
+        </> : <p>{t(luck.sampledRerolls === 0 ? 'tftLuck.noDraws' : tableScope ? 'tftLuck.incomplete' : 'tftLuck.unsupported',
+          { confirmed: luck.confirmedRerolls, complete: luck.sampledRerolls })}</p>}
+      </div>
       {hasTwoStarAnalysis && (roster.length ? (
         <div role="group" aria-label={t('tftTwoStar.lineup')} data-testid="tft-shop-luck-roster" className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -356,6 +391,25 @@ export function TftShopLuckPanel({ luck, rounds, queueMode, compact = false, onS
               </button>;
             })}
           </div>
+          {unitRows.length > 0 && <details className="rounded-md border border-white/10 px-2 py-1.5 text-[11px] text-[#C2CDDF]">
+            <summary className="cursor-pointer font-medium text-[#C2E9F5]">{t('tftLuck.byUnit')}</summary>
+            <table className="mt-2 w-full text-right font-mono-stats">
+              <thead><tr className="text-[#A4AEC1]">
+                <th className="text-left">{t('tftShopProof.finalStars')}</th>
+                <th>{t('tftShopLuck.offered')}</th>
+                <th>{t('tftShopLuck.expected')}</th>
+              </tr></thead>
+              <tbody>{unitRows.map(entry => {
+                return <tr key={entry.championId} className="border-t border-white/[0.07]">
+                  <td className="py-1 text-left">{entry.label} <span className="text-amber-200">{entry.stars && `${entry.stars}★`}</span></td>
+                  <td>{entry.actual ?? '—'}{entry.target?.additionalVisibleCopies ? <span className="ml-1 text-[#A4AEC1]">
+                    {t('tftLuck.extra', { n: entry.target.additionalVisibleCopies })}</span> : null}</td>
+                  <td>{entry.estimate ? formatReference.format(entry.estimate.expectedCopies) : '—'}</td>
+                </tr>;
+              })}</tbody>
+            </table>
+            <p className="mt-1 text-[#A4AEC1]">{t('tftLuck.unitNote')}</p>
+          </details>}
           <div className="space-y-1 rounded-md border border-white/[0.10] bg-[#121A28] px-2 py-1.5 text-[11px] text-[#C2CDDF]"
             data-testid="tft-shop-luck-lineup-summary" aria-live="polite">
             <div className="flex flex-wrap items-center justify-between gap-1">
@@ -372,14 +426,15 @@ export function TftShopLuckPanel({ luck, rounds, queueMode, compact = false, onS
             </div>
             {showFocus && !activeGroup.length ? <p>{t('tftTwoStar.focusHint')}</p> : <>
               <p>{t('tftTwoStar.fullSample', { shops: luck.sampledRerolls, slots: luck.sampledSlots })}</p>
-              {summary.actual === null ? <p>{t('tftTwoStar.lineupCoverage', { n: summary.compared, total: summary.total })}</p>
-                : summary.expected === null ? <p>{t('tftTwoStar.lineupObserved', { n: summary.actual })}
-                  {' '}{t(tableScope ? 'tftShopLevel.lineup' : 'tftTwoStar.lineupNoReference')}</p>
-                  : <p className="font-medium text-[#82DBF7]">
-                    {t('tftTwoStar.lineupCompared', { actual: summary.actual, expected: formatReference.format(summary.expected) })}
-                    {summary.delta !== null && summary.delta !== 0 && <> · {t(summary.delta > 0 ? 'tftTwoStar.lineupAbove' : 'tftTwoStar.lineupBelow',
-                      { n: formatReference.format(Math.abs(summary.delta)) })}</>}
-                  </p>}
+              {comparison?.expected != null && comparison.actual != null ? <p className="font-medium text-[#82DBF7]">
+                {t(match ? 'tftLuck.levelTeam' : 'tftLuck.tierTeam', {
+                  n: comparable.length, total: unitRows.length,
+                  actual: comparison.actual, expected: decimal.format(comparison.expected),
+                })}
+              </p> : <p>{t('tftShopLevel.lineup')}</p>}
+              {team && team.verdict !== 'limited' && <p>{t(`tftLuck.team.${team.verdict}`, {
+                low: team.low, high: team.high,
+              })}</p>}
             </>}
           </div>
           {!chosenMember && <p className="text-[11px] text-[#B9C5DB]">{t('tftTwoStar.chooseLineup')}</p>}
@@ -391,6 +446,9 @@ export function TftShopLuckPanel({ luck, rounds, queueMode, compact = false, onS
         </div>
       ))}
       {tableScope && rule && chosenName && <LevelOddsSummary rule={rule} name={chosenName} levels={levels} scope={tableScope} luck={luck} />}
+      {!!target?.additionalVisibleCopies && <p className="text-[11px] text-[#C2CDDF]">
+        {t('tftLuck.partial', { name: chosenName ?? target.name, n: target.additionalVisibleCopies })}
+      </p>}
       {chosenName && (earlierOffer
         ? <EarlierShopOfferSummary offer={earlierOffer} usingScenario={usingScenario} rate={rate}
           levelModel={prefixModel && prefixModel.shops === earlierOffer.earlierCompleteRerolls ? prefixModel : null}
@@ -401,7 +459,7 @@ export function TftShopLuckPanel({ luck, rounds, queueMode, compact = false, onS
       {chosenName && hasTwoStarAnalysis && (twoStar
         ? <TwoStarRerollSummary window={twoStar} name={chosenName} onSeek={onSeek} />
         : <p data-testid="tft-shop-luck-two-star-unverified" className="text-[11px] leading-relaxed text-[#C2CDDF]" role="status">
-          {t('tftTwoStar.unverified', { name: chosenName })}
+          {chosenMember?.stars ? t('tftLuck.finalStar', { name: chosenName, stars: chosenMember.stars }) : t('tftTwoStar.unverified', { name: chosenName })}
         </p>)}
       {hasTwoStarAnalysis ? (
         <details className="space-y-2.5">

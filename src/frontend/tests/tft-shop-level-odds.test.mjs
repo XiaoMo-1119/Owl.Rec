@@ -1,9 +1,42 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { levelSampleModel, levelTableScope, observedTierCopies, recoverArchiveSampleLevels,
+import { highTierLuck, rosterOfferRange, levelSampleModel, levelTableScope, observedTierCopies, recoverArchiveSampleLevels,
   referenceUnit, sampleLevelHistogram, set19LevelOdds } from '../src/components/tftShopLevelOdds.ts';
 import { levelReceiptFixture } from './fixtures/tft-level-receipts.mjs';
+
+test('lineup counts each slot once and excludes unlock odds and duplicate IDs', () => {
+  const levels = [0,0,0,0,0,0,0,26,0,0,0];
+  const mel = { championId:'DA_Mel19', cost:4, offeredCopies:0 };
+  const jhin = { championId:'DA_Jhin19', cost:4, offeredCopies:1 };
+  const result = rosterOfferRange([mel,jhin],levels,26);
+  assert.ok(Math.abs(result.expected - 6) < 1e-9);
+  assert.equal(result.verdict,'cold');
+  assert.equal(rosterOfferRange([mel,mel],levels,26),null);
+  assert.equal(rosterOfferRange([{...mel,championId:'DA_Kayle19'}],levels,26),null);
+  assert.equal(rosterOfferRange([mel,jhin],levels,25),null);
+});
+
+test('match luck follows observed levels and counts only complete shops, regardless of final picks', () => {
+  const levels = [0,0,0,2,0,0,0,6,2,0,0];
+  const sample = n => ({ confirmedRerolls:25, sampledRerolls:10, sampledSlots:50,
+    priceCoverage:{unmatchedInputRerolls:3}, targets:[
+      {championId:'DA_Mel19',cost:4,offeredCopies:n,additionalVisibleCopies:8},
+      {championId:'DA_Ziggs19',cost:1,offeredCopies:50-n},
+    ] });
+  const result = highTierLuck(sample(12), levels);
+  assert.equal(result.expected,14.7);
+  assert.deepEqual([result.low,result.high,result.actual,result.attempts],[11,19,12,28]);
+  assert.equal(result.lowCoverage,true);
+  assert.equal(result.verdict,'unlucky');
+  assert.equal(highTierLuck(sample(10),levels).verdict,'unlucky');
+  assert.equal(highTierLuck(sample(20),levels).verdict,'hot');
+  assert.equal(highTierLuck(sample(10),levels.slice(1)),null);
+  assert.equal(highTierLuck({...sample(12),sampledSlots:51},levels),null);
+  assert.equal(highTierLuck(sample(41),levels),null);
+  const {luck,rounds}=levelReceiptFixture();
+  assert.equal(highTierLuck(luck,sampleLevelHistogram(luck,recoverArchiveSampleLevels(luck,rounds))).verdict,'limited');
+});
 
 test('19.1 rows, 94 exact Riot identities, special legendary prices and unlock flags', () => {
   assert.equal(set19LevelOdds.length,11);
@@ -80,4 +113,92 @@ test('new mixed-level histograms use independent products, not mean level, not c
   assert.deepEqual(levelSampleModel([1,0,0,0,0,0,0,0,0,0,0],5),{shops:1,expectedCopies:0,atLeastOne:0});
   assert.equal(sampleLevelHistogram({...luck,completeShopLevels:[]},[7,7,7,7]),null);
   assert.equal(sampleLevelHistogram({...luck,completeShopLevels:levels.map(n=>n*2)},null),null);
+});
+
+import { shopWaves, targetOdds, highlights, simulateBudget, passedOffers, reviewMoments } from '../src/components/tftShopWaves.ts';
+
+const mel = {championId:'DA_Mel19',cost:4};
+const ziggs = {championId:'DA_Ziggs19',cost:1};
+const goalMel = {championId:mel.championId,owned:2,stars:2};
+
+test('budget simulation reserves copies, caps paid rolls, and never assumes unknown rules', () => {
+  const result = simulateBudget(mel,goalMel,true,8,25,50);
+  assert.equal(result.rolls,10);
+  assert.equal(result.remaining,1);
+  assert.ok(Math.abs(result.chance - (1-(1-.3/13)**50)) < 1e-10);
+  assert.equal(simulateBudget(mel,goalMel,true,8,25,0).chance,0);
+  assert.equal(simulateBudget(mel,goalMel,true,8,3,20).remaining,null);
+  assert.equal(simulateBudget(mel,goalMel,false,8,25,20),null);
+  assert.equal(simulateBudget(mel,goalMel,true,12,25,20),null);
+  assert.equal(simulateBudget(mel,goalMel,true,8,-1,20),null);
+});
+
+test('passed targets need direct evidence within the same wave and a matching next roll', () => {
+  const catalog = new Map([[mel.championId,mel]]);
+  const check = extra => {
+    const [w] = shopWaves([roll(1,{slots:Array(5).fill(mel.championId),...extra}),roll(2),roll(3)],[mel,ziggs],true);
+    return passedOffers(w,[goalMel],catalog);
+  };
+  assert.equal(check({}).length,0);
+  assert.equal(check({nextInput:2,passedSlots:[1],gold:3}).length,0);
+  assert.equal(check({nextInput:3,passedSlots:[1]}).length,0);
+  assert.deepEqual(check({nextInput:2,passedSlots:[1,1,3],gold:4}).map(x => x.slot),[1,3]);
+});
+
+test('verified upgrades and final recorded loss can be navigated without shop data', () => {
+  const hit = {unitName:'Mel',starLevel:2,offsetSeconds:9,source:'ownedLog'};
+  const moments = reviewMoments({replayLosses:[{stage:'4-2',offsetSeconds:22},{stage:'4-1',offsetSeconds:16}],
+    shopRounds:[{stage:'3-2',starHits:[hit,{...hit,offsetSeconds:17},{...hit,starLevel:3,source:'estimate'}]}]},[],()=>[],new Map());
+  assert.deepEqual(moments.map(m => [m.kind,m.at]),[['upgrade',9],['loss',22]]);
+});
+const roll = (input, extra = {}) => ({input,seen:input+.3,stage:'4-2',segment:1,level:8,
+  slots:Array(5).fill(ziggs.championId), ...extra});
+
+test('waves use confirmed inputs, split on boundaries, and never infer a missing price', () => {
+  const data = [roll(1,{price:2}),roll(1),roll(9,{price:0}),roll(17),roll(25.1),
+    roll(26,{level:9}),roll(27,{level:9}),roll(28,{segment:2}),roll(29,{segment:2}),roll(30,{stage:'4-3'})];
+  const waves = shopWaves(data,[mel,ziggs],true);
+  assert.equal(waves.length,1);
+  const [w] = waves;
+  assert.deepEqual([w.key,w.end,w.gold,w.paid,w.free,w.unknown],[1000,17,2,1,1,1]);
+  assert.equal(w.score.verdict,'limited');
+  assert.deepEqual([...highlights(waves)],[[1000,['costliest']]]);
+});
+
+test('starting copies, incomplete slots, unsupported modes and never seen ordinary targets', () => {
+  const [wave] = shopWaves([roll(1),roll(2),roll(3,{slots:[mel.championId,null,null,null,null]})],[ziggs,mel],true);
+  const goal = {championId:mel.championId,owned:7,stars:3};
+  const result = targetOdds(wave,mel,goal,true);
+  const p = .30/13;
+  assert.equal(result.needed,2);
+  assert.equal(result.offers,0);
+  assert.equal(result.extra,1);
+  assert.ok(Math.abs(result.expected - 10*p)<1e-10);
+  assert.ok(Math.abs(result.chance - (1-(1-p)**10-10*p*(1-p)**9))<1e-10);
+  assert.equal(targetOdds(wave,mel,goal,false),null);
+  assert.equal(targetOdds(wave,{...mel,championId:'DA_Kayle19'},goal,true),null);
+  assert.equal(targetOdds(wave,mel,{...goal,owned:9},true),null);
+});
+
+test('best and most expensive wave share one link, unknown levels never contribute to ranking', () => {
+  const waves=shopWaves(Array.from({length:10},(_,i) => i+1)
+    .flatMap(n => [roll(n),roll(10+n,{level:9,price:2,slots:Array(5).fill(mel.championId)}),
+      roll(20+n,{level:null})]),[ziggs,mel],true);
+  assert.equal(waves.length,3);
+  assert.equal(waves[2].score,null);
+  assert.deepEqual([...highlights(waves)],[[11000,['costliest','best']],[1000,['worst']]]);
+  const timeline = reviewMoments({},waves,()=>[],new Map());
+  assert.equal(timeline.length,2);
+  assert.equal(timeline[1].secondary,'best');
+});
+
+test('short or sparse waves may show a spend highlight, but cannot be ranked as lucky', () => {
+  const rolls=Array.from({length:10},(_,i) => roll(30+i));
+  const sparse=Array.from({length:21},(_,i) => roll(60+i,{slots:Array(5).fill(i<10 ? mel.championId : null)}));
+  const waves=shopWaves([roll(1,{price:2}),roll(2),roll(3),...rolls,...sparse],[ziggs,mel],true);
+  assert.equal(waves[0].score.verdict,'limited');
+  assert.equal(waves[2].score.verdict,'hot');
+  assert.deepEqual([...highlights(waves)],[[1000,['costliest']]]);
+  for(const invalid of [{stage:''},{seen:NaN},{seen:1}])
+    assert.deepEqual(shopWaves([roll(1),roll(2,invalid),roll(3)],[ziggs,mel],true),[]);
 });

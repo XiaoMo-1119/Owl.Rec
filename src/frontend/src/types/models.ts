@@ -331,6 +331,7 @@ export interface TftShopLuckTarget {
   equalTierReference?: TftShopEqualTierReference | null;
   twoStarReroll?: TftShopTwoStarReroll | null;
   earlierOffer?: TftShopEarlierOffer | null;
+  additionalVisibleCopies?: number | null;
 }
 
 export interface TftShopRerollPriceCoverage {
@@ -341,7 +342,28 @@ export interface TftShopRerollPriceCoverage {
   confirmedPaidGold: number;
 }
 
+export interface TftShopDraw {
+  gold?: number | null;
+  passedSlots?: number[] | null;
+  nextInput?: number | null;
+  input: number;
+  seen: number;
+  stage: string;
+  segment: number;
+  level?: number | null;
+  price?: number | null;
+  slots: (string | null)[];
+  source: string;
+}
+
+export interface TftWaveGoal {
+  championId: string;
+  stars: number;
+  owned: number;
+}
+
 export interface TftShopLuck {
+  draws?: TftShopDraw[] | null;
   completeShopLevels?: readonly number[] | null;
   earlierOfferStatus?: 'analyzed' | 'unsupportedRules' | 'editedClip' | null;
   priceCoverage?: TftShopRerollPriceCoverage | null;
@@ -417,6 +439,7 @@ export interface TftDetectedComp {
 
 export interface TftAugmentReview {
   replayLosses?: { stage: string; offsetSeconds: number }[] | null;
+  rescanFailed?: boolean;
   state: 'Queued' | 'Paused' | 'Ready' | 'Failed' | 'OcrUnavailable';
   rounds: {
     stage: string;

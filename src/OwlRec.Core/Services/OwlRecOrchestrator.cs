@@ -93,7 +93,6 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
     private static readonly TimeSpan TftPluginIdleRecheck = TimeSpan.FromSeconds(3);
     private DateTimeOffset _lastTrashPurgeUtc = DateTimeOffset.MinValue;
     private readonly ConcurrentDictionary<string, TftAugmentReviewProgress> _tftReviewProgress = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, (TftReviewScope Scope, TftAugmentReview? Existing)> _pendingTftReviewScopes = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _tftBoardPreviewPending = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (string? Selection, DateTimeOffset Checked, TftAugmentReview? Review)> _tftBoardPreviews = new(StringComparer.Ordinal);
     private Task? _tftBoardPreviewTask;
@@ -3706,7 +3705,6 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         _tftReferences.ClearMemory();
         ResetReferencePhase();
         _tftReviewProgress.Clear();
-        _pendingTftReviewScopes.Clear();
         _inProgressTftReviews.Clear();
         _tftBoardPreviewPending.Clear();
         _tftBoardPreviews.Clear();
@@ -4201,6 +4199,43 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         catch (Exception ex) { Debug.WriteLine(ex); }
     }
 
+    internal static TftAugmentReview ProtectTftRescan(TftAugmentReview? previous, TftAugmentReview result, TftReviewScope scope)
+    {
+        if (previous is not { State: "Ready" }) return result;
+        if (result.State != "Ready") return previous with { RescanFailed = true };
+
+        // Loss confirmation is independent of augment OCR. A missing or
+        // partially obscured replay must not erase earlier paired evidence.
+        if (scope.IncludeAugments && previous.ReplayLosses is { Count: > 0 } priorLosses)
+            result = result with
+            {
+                ReplayLosses = (result.ReplayLosses ?? []).Concat(priorLosses)
+                    .DistinctBy(loss => loss.Stage).OrderBy(loss => loss.OffsetSeconds).ToArray()
+            };
+
+        // A missing catalog or failed decode can leave a selected pass empty even on a Ready result.
+        var keepAugments = scope.IncludeAugments && result.Rounds.Count == 0 && previous.Rounds.Count > 0;
+        var keepShop = scope.IncludeShop &&
+            (result.ShopRounds is not { Count: > 0 } && previous.ShopRounds is { Count: > 0 } ||
+             previous.ShopLuck is { SampledRerolls: > 0 } oldLuck &&
+             (result.ShopLuck?.SampledRerolls ?? 0) < oldLuck.SampledRerolls ||
+             previous.ShopLuck?.Draws is { Count: > 0 } priorDraws &&
+             (result.ShopLuck?.Draws is not { } draws ||
+                 priorDraws.Select(d => d.Input).Except(draws.Select(d => d.Input)).Any()));
+        var keepTraits = scope.IncludeTraits && result.FinalTraits is not { Count: > 0 } && previous.FinalTraits is { Count: > 0 };
+        if (!keepAugments && !keepShop && !keepTraits) return result;
+
+        return MergeTftReviewWithScope(previous, result, new(!keepAugments, !keepShop, !keepTraits)) with
+        {
+            RescanFailed = true,
+            ReplayLosses = result.ReplayLosses,
+            DetectedComp = keepTraits ? previous.DetectedComp : result.DetectedComp,
+            CompProviderReviews = keepTraits ? previous.CompProviderReviews : result.CompProviderReviews,
+            CompCatalogProvider = keepTraits ? previous.CompCatalogProvider : result.CompCatalogProvider,
+            CompCatalogStatus = keepTraits ? previous.CompCatalogStatus : result.CompCatalogStatus
+        };
+    }
+
     internal static TftAugmentReview MergeTftReviewWithScope(
         TftAugmentReview? existing,
         TftAugmentReview incoming,
@@ -4267,6 +4302,16 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         return "ready";
     }
 
+    public async Task<bool> SaveTftWaveGoalsAsync(string clipId, long startMs, TftWaveGoal[] goals)
+    {
+        if (!TftPluginFeaturesAvailable || !await _clipRepo.SetWaveGoalsAsync(clipId, startMs, goals)) return false;
+        TftAugmentReviewUpdated?.Invoke(clipId);
+        return true;
+    }
+
+    private delegate Task<TftAugmentReview> RefineWave(ClipRecord clip, string ffmpeg, IReadOnlyList<TftChampionInfo> champions,
+        TftAugmentReview previous, double start, double end, CancellationToken ct, Action<int> progress);
+
     public async Task<bool> ReanalyzeTftAugmentReviewAsync(string clipId, TftReviewScope? scope = null)
     {
         if (!_settings.TftAugmentReviewEnabled || !_ffmpegLocation.IsReady || GetTftPluginLifetime() is not { } plugin) return false;
@@ -4274,22 +4319,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         if (work is null) return false;
         var effectiveScope = scope is { HasAny: true } ? scope : TftReviewScope.All;
 
-        TftAugmentReview? existing = null;
-        if (!effectiveScope.IncludeAugments || !effectiveScope.IncludeShop || !effectiveScope.IncludeTraits)
-        {
-            existing = await _clipRepo.GetTftAugmentReviewAsync(clipId);
-            if (existing is not null && existing.State is "Ready")
-            {
-                _inProgressTftReviews[clipId] = existing with { State = "Queued" };
-            }
-        }
-        else
-        {
-            _inProgressTftReviews.TryRemove(clipId, out _);
-        }
-
-        _pendingTftReviewScopes[clipId] = (effectiveScope, existing);
-        await _clipRepo.RequeueTftAugmentReviewAsync(clipId, plugin.Token);
+        if (!await _clipRepo.RequeueTftAugmentReviewAsync(clipId, plugin.Token, effectiveScope)) return false;
         _nextTftReviewCheckUtc = DateTimeOffset.MinValue;
         TftAugmentReviewUpdated?.Invoke(clipId);
         return true;
@@ -4726,6 +4756,9 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             activeClipId = id;
             var clip = await _clipRepo.GetClipByIdAsync(id, ct);
             if (clip is null || clip.DeletedAtUtc.HasValue) return;
+            var (requestedScope, existingReview) = await _clipRepo.LoadTftRescanAsync(id, ct);
+            if (existingReview?.State != "Ready") existingReview = null;
+            var scope = requestedScope ?? TftReviewScope.All;
             TftAugmentReview result;
             Func<TftAugmentReview, Task>? completeTitle = null;
             var finalBoard = clip.Metadata?.TftFinalBoard;
@@ -4741,6 +4774,19 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                 {
                     LogTftReviewDiagnostic($"clip={id} Failed to load TFT plugin from '{pluginDllPath}' (exists={File.Exists(pluginDllPath)}, manifestExists={File.Exists(pluginManifestPath)})");
                     result = new("Failed", []);
+                }
+                else if (scope.WaveStart is double startAt && scope.WaveEnd is double endAt && existingReview is not null)
+                {
+                    var refine = analyzer.GetType().GetMethod("RefineShopWaveAsync")?.CreateDelegate<RefineWave>(analyzer)
+                        ?? throw new InvalidOperationException("TFT wave refinement unavailable");
+                    var champions = await _tftAugmentCatalog.LoadChampionsAsync(ct);
+                    result = await refine(clip, ffmpeg, champions, existingReview, startAt, endAt, ct, percent =>
+                    {
+                        var progress = new TftAugmentReviewProgress(id, "AnalyzingShop", Math.Max(2, percent));
+                        _tftReviewProgress[id] = progress;
+                        TftAugmentReviewProgressChanged?.Invoke(progress);
+                    });
+                    result = result with { RescanFailed = false };
                 }
                 else
                 {
@@ -4769,8 +4815,6 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                         .Select(c => new TftAugmentCardInfo(c.Id, c.Name, c.Description, c.Locale, c.ImageFile, c.Category))
                         .ToArray();
 
-                    var explicitlyReanalyzed = _pendingTftReviewScopes.TryGetValue(id, out var pending);
-                    var (scope, existingReview) = explicitlyReanalyzed ? pending : (TftReviewScope.All, null);
                     var anchor = HostTraitEvidence.FinalBoardAnchor(clip);
 
                     void PublishPartial(TftAugmentReview partial) => PublishPartialForBoard(partial, finalBoard);
@@ -4799,8 +4843,8 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                     var earlyAttempted = false;
                     async Task ApplyEarlyTitleAsync(TftAugmentReview checkpoint, CancellationToken phaseToken)
                     {
-                        if (earlyAttempted || explicitlyReanalyzed || composition is null ||
-                            _pendingTftReviewScopes.ContainsKey(id) || IsTftReviewPausedByActiveMatch) return;
+                        if (earlyAttempted || requestedScope is not null || composition is null ||
+                            IsTftReviewPausedByActiveMatch) return;
                         try
                         {
                             phaseToken.ThrowIfCancellationRequested();
@@ -4821,7 +4865,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                             earlyAttempted = true;
                             catalogs = await GetCatalogsAsync();
                             phaseToken.ThrowIfCancellationRequested();
-                            if (!_pendingTftReviewScopes.ContainsKey(id) && !IsTftReviewPausedByActiveMatch)
+                            if (!IsTftReviewPausedByActiveMatch)
                                 await MatchAndApplyTftTitleAsync(clip, composition, catalogs, traits, champions,
                                     checkpointBoard, observed, phaseToken);
                             PublishPartialForBoard(checkpoint, checkpointBoard);
@@ -4869,10 +4913,10 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                 result = new("Failed", []);
             }
             ct.ThrowIfCancellationRequested();
+            result = ProtectTftRescan(existingReview, result, scope);
             await _clipRepo.SaveTftAugmentReviewAsync(id, result, ct);
-            _pendingTftReviewScopes.TryRemove(id, out _);
             _inProgressTftReviews.TryRemove(id, out _);
-            if (completeTitle is not null) await completeTitle(result);
+            if (completeTitle is not null && !result.RescanFailed) await completeTitle(result);
             PrewarmTftReview(result, result.State == "Ready" ? finalBoard : null);
             _nextTftReviewCheckUtc = DateTimeOffset.MinValue;
             TftAugmentReviewUpdated?.Invoke(id);
@@ -4969,7 +5013,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                 return;
             }
 
-            if (language != TftTitleLanguage || IsTftReviewPausedByActiveMatch || _pendingTftReviewScopes.ContainsKey(clip.Id) ||
+            if (language != TftTitleLanguage || IsTftReviewPausedByActiveMatch ||
                 !await _clipRepo.TryUpdateTftAutoTitleAsync(freshClip.Id, freshClip.Title,
                     freshClip.Metadata?.TftAutoCompTitle, autoTitle, ct)) return;
             var updated = await _clipRepo.GetClipByIdAsync(freshClip.Id, ct);
