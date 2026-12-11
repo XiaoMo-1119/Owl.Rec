@@ -15,7 +15,7 @@ internal static partial class TftFinalBoardTraits
     private static partial Regex Set19Id();
 
     internal static TftFinalTrait[]? Resolve(TftFinalBoard? board, IReadOnlyList<TftChampionInfo> champions,
-        IReadOnlyList<TftTraitCatalogItem> traits, double offset)
+        IReadOnlyList<TftTraitCatalogItem> traits, double offset, bool previewWithSona = false)
     {
         // Local PC settlements do not always write a patch. An explicit newer patch
         // must not inherit the 19.1 rules; patchless archives are labelled board-derived.
@@ -38,6 +38,16 @@ internal static partial class TftFinalBoardTraits
 
         var byId = champions.Where(c => Set19Id().IsMatch(c.Id)).ToLookup(c => ChampionKey(c.Id), compare);
         var members = new Dictionary<string, Dictionary<string, int>>(compare);
+        var hasSona = board.Units.Any(u => compare.Equals(ChampionKey(u.ChampionId), "Sona19"));
+        if (previewWithSona && !hasSona) return null;
+        // Set 19.1 Producer selects a band, not a class. Only these explicit
+        // class and innate Sona traits are guaranteed to keep their exact counts.
+        var sonaSafe = new HashSet<string>([
+            "DA_Arcanist19", "DA_Bodyguard19", "DA_Choreographer19", "DA_Encore19",
+            "DA_Frontman19", "DA_Hitmaker19", "DA_Juggernaut19", "DA_Manager19",
+            "DA_Prodigy19", "DA_Renegade19", "DA_Mosher19", "DA_Swiftstriker19",
+            "DA_Trickshot19", "DA_Sona19_UniqueTrait", "DA_Collab19"
+        ], compare);
         // A four-champion milestone is irreversible. Fewer than four still on
         // the board is not evidence that earlier three-stars were never sold.
         var superstarProven = board.Units.Where(u => u.Stars is >= 3 and <= 9 && Set19Id().IsMatch(u.ChampionId) &&
@@ -49,7 +59,7 @@ internal static partial class TftFinalBoardTraits
             var key = ChampionKey(unit.ChampionId);
             // Sona's selection changes another trait's count; unlike Seraphine's
             // isolated progression, it cannot safely be omitted from the math.
-            if (compare.Equals(key, "Sona19") ||
+            if ((!previewWithSona && compare.Equals(key, "Sona19")) ||
                 (compare.Equals(key, "Rakan19") && unit.ItemIds.Any(i => i.Contains("Emblem", StringComparison.OrdinalIgnoreCase))))
                 return null;
             HashSet<string>? inherent = null;
@@ -96,6 +106,7 @@ internal static partial class TftFinalBoardTraits
         var result = new List<TftFinalTrait>();
         foreach (var (id, roster) in members)
         {
+            if (hasSona && !sonaSafe.Contains(id)) continue;
             var rows = catalog[id].Where(t => t.Breakpoints is { Count: > 0 }).ToArray();
             if (rows.Length == 0) return null; // No guessed thresholds for unknown/special traits.
             var trait = rows[0]; // Host supplies the preferred locale first.

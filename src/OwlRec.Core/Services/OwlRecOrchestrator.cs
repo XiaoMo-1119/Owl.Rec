@@ -94,6 +94,10 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
     private DateTimeOffset _lastTrashPurgeUtc = DateTimeOffset.MinValue;
     private readonly ConcurrentDictionary<string, TftAugmentReviewProgress> _tftReviewProgress = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (TftReviewScope Scope, TftAugmentReview? Existing)> _pendingTftReviewScopes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _tftBoardPreviewPending = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (string? Selection, DateTimeOffset Checked, TftAugmentReview? Review)> _tftBoardPreviews = new(StringComparer.Ordinal);
+    private Task? _tftBoardPreviewTask;
+    private string? _tftBoardPreviewActiveId;
     private readonly ConcurrentDictionary<string, TftAugmentReview> _inProgressTftReviews = new(StringComparer.Ordinal);
     private Dictionary<string, TftAugmentCatalog.Card>? _tftCatalogLookupCache;
     private Dictionary<string, string>? _tftChampionImageLookupCache;
@@ -3547,6 +3551,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                     StartReviewToolUpdateCheck(ct);
                     StartReferenceDiscovery(ct);
                     StartTftBoardArtBackfill();
+                    StartQueuedTftBoardPreview();
                     StartQueuedTftReview(ct);
                     if (DateTimeOffset.UtcNow - _lastTrashPurgeUtc >= TimeSpan.FromMinutes(10))
                     {
@@ -3703,6 +3708,8 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         _tftReviewProgress.Clear();
         _pendingTftReviewScopes.Clear();
         _inProgressTftReviews.Clear();
+        _tftBoardPreviewPending.Clear();
+        _tftBoardPreviews.Clear();
         _tftCatalogLookupCache = null;
         _tftChampionImageLookupCache = null;
         _tftPluginLoader.Unload();
@@ -3931,7 +3938,13 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         var merged = new Dictionary<string, TftFinalTrait[]>(saved, StringComparer.Ordinal);
         foreach (var (id, (board, duration)) in boards)
         {
-            if (composition.ReadBoardTraits(board, champions, traits, duration) is not { } verified) continue;
+            var verified = composition.ReadBoardTraits(board, champions, traits, duration);
+            if (verified is null)
+            {
+                if (saved.TryGetValue(id, out var measured) && measured.Length > 0) continue;
+                verified = (composition as ITftPluginBoardPreview)?.ReadPartialBoardTraits(board, champions, traits, duration);
+                if (verified is not { Count: > 0 }) continue;
+            }
             // As in analysis, a complete board supersedes the earlier sidebar;
             // unknown/special boards leave existing measured evidence untouched.
             merged[id] = verified.Where(t => t is not null && HostTraitEvidence.IsBoardTrait(t) &&
@@ -3979,6 +3992,27 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             review = review with { State = "Paused" };
         }
         if (review is not null) review = HostTraitEvidence.RemoveLegacyEstimates(review);
+        if ((review?.FinalTraits is not { Count: > 0 } || review.CompProviderReviews is not { Count: > 0 }) &&
+            plugin.Composition is { } composition && _settings.TftAugmentReviewEnabled)
+        {
+            var boards = await _clipRepo.GetTftLibraryFinalBoardsAsync([clipId], ct);
+            if (boards.TryGetValue(clipId, out var stored))
+            {
+                var (champions, traits) = await _tftAugmentCatalog.ReadLocalBoardTraitCatalogsAsync(ct);
+                if (champions.Length > 0 && traits.Length > 0)
+                {
+                    var full = composition.ReadBoardTraits(stored.Board, champions, traits, stored.Duration);
+                    var display = full ?? (composition as ITftPluginBoardPreview)?.ReadPartialBoardTraits(
+                        stored.Board, champions, traits, stored.Duration);
+                    var state = IsTftReviewPausedByActiveMatch ? "Paused" : "Queued";
+                    var matched = _tftBoardPreviews.TryGetValue(clipId, out var preview) &&
+                        preview.Selection == _settings.TftCompSource ? preview.Review : null;
+                    review = ApplyTftBoardPreview(review, display, full is not null ? matched : null, state);
+                    if (full is { Count: > 0 } && review?.CompProviderReviews is not { Count: > 0 })
+                        RequestTftBoardPreview(clipId);
+                }
+            }
+        }
         if (review is null || !_tftAugmentCatalog.IsInstalled)
         {
             return review is null ? null : TftCompSources.ForDisplay(review, _settings.TftCompSource);
@@ -4160,6 +4194,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         try
         {
             await _clipRepo.QueueTftAugmentReviewAsync(clip.Id);
+            if (clip.Metadata?.TftFinalBoard is not null) RequestTftBoardPreview(clip.Id);
             _nextTftReviewCheckUtc = DateTimeOffset.MinValue;
             TftAugmentReviewUpdated?.Invoke(clip.Id);
         }
@@ -4577,6 +4612,93 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             Debug.WriteLine($"Couldn't activate refreshed TFT Helper: {ex.Message}");
             return ReportTftHostStatus("error");
         }
+    }
+
+    internal static TftAugmentReview? ApplyTftBoardPreview(TftAugmentReview? review, IReadOnlyList<TftFinalTrait>? display,
+        TftAugmentReview? matched, string pendingState)
+    {
+        if (display is not { Count: > 0 }) return review;
+        review ??= new(pendingState, []);
+        // A completed/sidebar result takes precedence; never change review state or counts.
+        if (review.FinalTraits is not { Count: > 0 }) review = review with { FinalTraits = display };
+        return matched is null || review.CompProviderReviews is { Count: > 0 } ? review : review with
+        {
+            DetectedComp = matched.DetectedComp,
+            CompProviderReviews = matched.CompProviderReviews,
+            CompCatalogProvider = matched.CompCatalogProvider,
+            CompCatalogStatus = matched.CompCatalogStatus
+        };
+    }
+
+    private void RequestTftBoardPreview(string id)
+    {
+        if (Volatile.Read(ref _tftBoardPreviewActiveId) == id || _tftBoardPreviewPending.Count >= 64 ||
+            _tftBoardPreviews.TryGetValue(id, out var prior) && prior.Selection == _settings.TftCompSource &&
+            DateTimeOffset.UtcNow - prior.Checked < TimeSpan.FromMinutes(10)) return;
+        _tftBoardPreviewPending.TryAdd(id, 0);
+    }
+
+    private void StartQueuedTftBoardPreview()
+    {
+        if (!_settings.TftAugmentReviewEnabled || IsTftReviewPausedByActiveMatch ||
+            _tftBoardPreviewTask is { IsCompleted: false } || _tftBoardPreviewPending.IsEmpty ||
+            GetTftPluginLifetime() is not { Composition: { } composition } plugin ||
+            plugin.TryAcquire() is not { } work) return;
+        var id = _tftBoardPreviewPending.Keys.FirstOrDefault();
+        if (id is null || !_tftBoardPreviewPending.TryRemove(id, out _))
+        {
+            work.Dispose();
+            return;
+        }
+
+        var selection = _settings.TftCompSource;
+        Volatile.Write(ref _tftBoardPreviewActiveId, id);
+        _tftBoardPreviewTask = Task.Run(async () =>
+        {
+            using (work)
+            {
+                var ct = plugin.Token;
+                TftAugmentReview? projection = null;
+                try
+                {
+                    if (await _clipRepo.GetClipByIdAsync(id, ct) is not
+                        { GameId: "tft", DeletedAtUtc: null, Metadata.TftFinalBoard: { } board } clip) return;
+                    var (champions, traits) = await _tftAugmentCatalog.ReadLocalBoardTraitCatalogsAsync(ct);
+                    if (champions.Length == 0 || traits.Length == 0) return;
+                    var anchor = HostTraitEvidence.FinalBoardAnchor(clip);
+                    var full = composition.ReadBoardTraits(board, champions, traits, anchor);
+                    if (full is not { Count: > 0 } || IsTftReviewPausedByActiveMatch) return;
+                    var catalogs = await LoadTftCompCatalogsAsync(selection, champions, ct);
+                    if (ct.IsCancellationRequested || IsTftReviewPausedByActiveMatch ||
+                        selection != _settings.TftCompSource) return;
+                    var seed = new TftAugmentReview("Queued", [], FinalTraits: full);
+                    projection = TftCompSources.WithCatalogRefresh(
+                        composition.Analyze(seed, catalogs, traits, champions, anchor, board), catalogs);
+                    var evidence = TftPostgameTitlePhase.VerifiedTraits(full);
+                    await TryApplyTftAutoCompTitleAsync(clip, composition,
+                        composition.MatchForAutoTitle(evidence, catalogs, traits, champions, board), evidence, ct);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    Debug.WriteLine($"TFT board-only preview skipped: {ex.Message}");
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+                finally
+                {
+                    if (!ct.IsCancellationRequested && !IsTftReviewPausedByActiveMatch)
+                    {
+                        if (_tftBoardPreviews.Count >= 128)
+                        {
+                            var oldest = _tftBoardPreviews.MinBy(pair => pair.Value.Checked).Key;
+                            if (oldest is not null) _tftBoardPreviews.TryRemove(oldest, out _);
+                        }
+                        _tftBoardPreviews[id] = (selection, DateTimeOffset.UtcNow, projection);
+                        if (projection is not null) TftAugmentReviewUpdated?.Invoke(id);
+                    }
+                    Volatile.Write(ref _tftBoardPreviewActiveId, null);
+                }
+            }
+        });
     }
 
     private void StartQueuedTftReview(CancellationToken shutdown)

@@ -3,7 +3,7 @@ using OwlRec.Core.Plugins;
 
 namespace OwlRec.Core.Games;
 
-internal sealed class TftPluginCompAnalysis : ITftPluginCompAnalysis
+internal sealed class TftPluginCompAnalysis : ITftPluginCompAnalysis, ITftPluginBoardPreview
 {
 
     public TftAugmentReview Analyze(
@@ -21,6 +21,10 @@ internal sealed class TftPluginCompAnalysis : ITftPluginCompAnalysis
     public IReadOnlyList<TftFinalTrait>? ReadBoardTraits(TftFinalBoard board, IReadOnlyList<TftChampionInfo> champions,
         IReadOnlyList<TftTraitCatalogItem> traits, double anchor) =>
         TftFinalBoardTraits.Resolve(board, champions, traits, anchor);
+
+    public IReadOnlyList<TftFinalTrait>? ReadPartialBoardTraits(TftFinalBoard board, IReadOnlyList<TftChampionInfo> champions,
+        IReadOnlyList<TftTraitCatalogItem> traits, double anchor) =>
+        TftFinalBoardTraits.Resolve(board, champions, traits, anchor, previewWithSona: true);
 
     public TftDetectedComp? MatchForAutoTitle(IReadOnlyList<TftFinalTrait> observed, IReadOnlyList<TftCompCatalogResult> catalogs,
         IReadOnlyList<TftTraitCatalogItem> traits, IReadOnlyList<TftChampionInfo> champions, TftFinalBoard finalBoard)

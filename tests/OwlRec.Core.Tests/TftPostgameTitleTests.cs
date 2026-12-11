@@ -23,6 +23,39 @@ public sealed class TftPostgameTitleTests : IDisposable
     ];
 
     [Fact]
+    public void QueuedSonaBoardShowsConfirmedClassesWithoutClaimingHerBandOrCompletingReview()
+    {
+        var board = new TftFinalBoard([new("DA_Annie19", 2, []), new("DA_Shyvana19", 2, []),
+            new("DA_Sona19", 2, [])], 19);
+        TftChampionInfo[] champions = [
+            new("DA_Annie19", "Annie", 2, "en_US") { Traits = ["Juggernaut", "Ionic Spark"] },
+            new("DA_Shyvana19", "Shyvana", 4, "en_US") { Traits = ["Juggernaut", "Ionic Spark"] },
+            new("DA_Sona19", "Sona", 7, "en_US") { Traits = ["Producer"] }
+        ];
+        TftTraitCatalogItem[] traits = [
+            new("DA_Juggernaut19", "Juggernaut", "en_US", Breakpoints: [new(2, 1)]),
+            new("DA_IonicSpark19", "Ionic Spark", "en_US", Breakpoints: [new(2, 1)]),
+            new("DA_Sona19_UniqueTrait", "Producer", "en_US", Breakpoints: [new(1, 1)])
+        ];
+        var comp = new TftPluginCompAnalysis();
+        Assert.Null(comp.ReadBoardTraits(board, champions, traits, 20));
+        var confirmed = comp.ReadPartialBoardTraits(board, champions, traits, 20);
+        Assert.NotNull(confirmed);
+        Assert.Equal(["DA_Juggernaut19", "DA_Sona19_UniqueTrait"], confirmed.Select(t => t.ApiName));
+        Assert.Null(comp.ReadPartialBoardTraits(board with { GamePatch = "19.2" }, champions, traits, 20));
+
+        var queued = new TftAugmentReview("Queued", []);
+        var view = OwlRecOrchestrator.ApplyTftBoardPreview(queued, confirmed, null, "Paused");
+        Assert.Equal("Queued", view?.State);
+        Assert.Equal(confirmed, view?.FinalTraits);
+        Assert.Null(view?.ShopRounds);
+        Assert.Null(view?.DetectedComp);
+        Assert.Equal("Paused", OwlRecOrchestrator.ApplyTftBoardPreview(null, confirmed, null, "Paused")?.State);
+        var alreadyScanned = queued with { State = "Ready", FinalTraits = [Measured] };
+        Assert.Same(alreadyScanned, OwlRecOrchestrator.ApplyTftBoardPreview(alreadyScanned, confirmed, null, "Queued"));
+    }
+
+    [Fact]
     public async Task ActualNewAnalyzerAwaitsTraitCheckpointBeforeShopAndOnlyPublishesOneCheckpoint()
     {
         var invoke = TftPostgameTitlePhase.Bind(new TftAugmentPluginEntry());
