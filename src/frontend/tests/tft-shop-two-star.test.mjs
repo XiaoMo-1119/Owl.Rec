@@ -2,6 +2,32 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getTftPlayedRoster, summarizeTftRosterOffers, supportsTftTwoStarAnalysis, tftTwoStarOfferComparison, tftTwoStarWindow, toggleTftRosterFocus } from '../src/components/tftShopTwoStar.ts';
 
+import { modelEqualTierShopSample, modelShopSample, parseShopSlotRate, verifiedShopSampleSlots } from '../src/components/tftShopSampleOdds.ts';
+
+test('conditional equal-tier expectation and first-hit probability apply only to the matching sample slots', () => {
+  const sampleSlots = verifiedShopSampleSlots(4, 18, 20);
+  const result = modelEqualTierShopSample({ expectedCopies: 6 / 14, sameTierSlots: 6, ordinaryChampionCount: 14 }, sampleSlots);
+  assert.equal(result.expectedCopies, 6 / 14);
+  assert.ok(Math.abs(result.atLeastOne - (1 - (13 / 14) ** 6)) < 1e-12);
+  assert.notEqual(result.atLeastOne, result.expectedCopies);
+  assert.equal(modelEqualTierShopSample({ expectedCopies: 1, sameTierSlots: 6, ordinaryChampionCount: 14 }, sampleSlots), null);
+  assert.equal(modelEqualTierShopSample({ expectedCopies: 25 / 14, sameTierSlots: 25, ordinaryChampionCount: 14 }, sampleSlots), null);
+  assert.equal(verifiedShopSampleSlots(5, 4, 25), null);
+  assert.equal(verifiedShopSampleSlots(4, 18, 19), null);
+  assert.equal(verifiedShopSampleSlots(0, 18, 0), null);
+});
+
+test('manual scenario separates expected copies from chance and preserves valid 0% / 100%', () => {
+  const sample = modelShopSample(20, parseShopSlotRate('10,0'));
+  assert.equal(sample.expectedCopies, 2);
+  assert.ok(Math.abs(sample.atLeastOne - (1 - .9 ** 20)) < 1e-12);
+  assert.deepEqual(modelShopSample(20, parseShopSlotRate('0')), { expectedCopies: 0, atLeastOne: 0 });
+  assert.deepEqual(modelShopSample(20, parseShopSlotRate('100')), { expectedCopies: 20, atLeastOne: 1 });
+  for (const rate of ['', 'NaN', '-5', '101', 'Infinity', '1e2', '100.5']) assert.equal(parseShopSlotRate(rate), null);
+  assert.equal(modelShopSample(0, .1), null);
+  assert.equal(modelShopSample(20, null), null);
+});
+
 const reference = { expectedCopies: 8 / 11, sameTierSlots: 8, ordinaryChampionCount: 11, catalogVersion: '16.24.1' };
 const window = {
   firstObservedAtSeconds: 16, startOffsetSeconds: 5, stage: '3-2',

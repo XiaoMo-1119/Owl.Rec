@@ -3,6 +3,7 @@
   "TftShopEvidenceSummary.tsx",
   "tftAugmentReplayEvents.ts",
   "tftShopTwoStar.ts",
+  "tftShopSampleOdds.ts",
   "tftReviewPresentation.ts",
   "tftContentReference.ts",
   "useTftContentReference.ts",

@@ -158,11 +158,15 @@ internal static partial class TftShopReviewer
         return hash;
     }
 
-    private static IEnumerable<int> StillMissingDisplaySlots(MutableShopFrame shop)
+    private static IEnumerable<int> StillMissingShopSlots(MutableShopFrame shop, bool requireExactFullShop)
     {
         if (shop.InitialOccupancy is not { } original) yield break;
+        // A fuzzy display match is still unread for the statistical sample.
+        // Only expand that work on a five-slot opt-in shop analysis.
+        var retryFuzzy = requireExactFullShop && original.All(present => present);
         for (var slot = 0; slot < 5; slot++)
-            if (original[slot] && shop.Occupied[slot] && shop.Slots[slot] is null &&
+            if (original[slot] && shop.Occupied[slot] &&
+                (shop.Slots[slot] is null || retryFuzzy && shop.Slots[slot]?.ExactChampionId is null) &&
                 shop.RereadConflicts?.Contains(slot) != true &&
                 shop.RecoveredDisplaySlots?.Any(card => card.Slot == slot + 1) != true)
                 yield return slot;

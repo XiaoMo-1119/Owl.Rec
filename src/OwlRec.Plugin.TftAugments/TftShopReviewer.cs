@@ -81,7 +81,8 @@ internal static partial class TftShopReviewer
         RegexOptions.CultureInvariant);
 
     internal sealed record ObservedSlot(int Slot, string Name, int Cost, bool Purchased, string? ImageFile = null,
-        double? PurchasedAt = null, string? ExactChampionId = null, DateTimeOffset? VerifiedBuyClick = null);
+        double? PurchasedAt = null, string? ExactChampionId = null, DateTimeOffset? VerifiedBuyClick = null,
+        bool SameShopOcrConfirmed = false);
 
     internal sealed record ObservedShopFrame(
         double OffsetSeconds,
@@ -119,6 +120,7 @@ internal static partial class TftShopReviewer
         public bool HasFocusedRerollFrames { get; init; }
         public bool NeedsOpeningShopConfirmation { get; set; }
         public bool HasVerifiedShopNames { get; init; }
+        public bool UsesBrightShopBar { get; init; }
         public IReadOnlyList<ObservedSlot>? RecoveredDisplaySlots { get; set; }
         public HashSet<int>? RereadConflicts { get; set; }
         public ObservedSlot?[] Slots { get; } = new ObservedSlot?[5];
@@ -180,7 +182,7 @@ internal static partial class TftShopReviewer
             new ShopRerollSampling(clip),
             priceProbe, collectLuck ? ShopBuyProbe.Create(clip) : null);
         ct.ThrowIfCancellationRequested();
-        await RecoverShopSlotsAsync(clip, ffmpegPath, baseline, engines, catalogs, ct);
+        await RecoverShopSlotsAsync(clip, ffmpegPath, baseline, engines, catalogs, collectLuck, ct);
 
         return BuildAnalysis(FinalizeFrames(baseline));
     }
@@ -707,6 +709,7 @@ internal static partial class TftShopReviewer
                     StartsNewShopObservation = needShopAnchor,
                     HasFocusedRerollFrames = confirmedWithFocusedFrames,
                     NeedsOpeningShopConfirmation = quickAnchor,
+                    UsesBrightShopBar = brightShopBar,
                     HasVerifiedShopNames = parsedSlots.Count(card => card?.ExactChampionId is not null) >= 2
                 };
                 for (var s = 0; s < 5; s++)
@@ -722,11 +725,11 @@ internal static partial class TftShopReviewer
                 active = nextFrame;
                 reread?.Complete();
                 reread = null;
-                if (matchedCount < occupiedCount && shopLocale is { } readLocale &&
+                if (shopLocale is { } readLocale &&
                     catalogs.Find(readLocale) is { } readCatalog)
                 {
                     var end = InlineRereadEnd(offsetSeconds, durationSeconds, rereadBoundaries);
-                    var missingSlots = StillMissingDisplaySlots(nextFrame).ToArray();
+                    var missingSlots = StillMissingShopSlots(nextFrame, collectLuck).ToArray();
                     if (missingSlots.Length > 0 && end - offsetSeconds >= 2d / SampleRate && rereadBudget.TryStartWindow())
                     {
                         var readEngine = engines.First(e => e.Locale == readLocale).Engine;
@@ -744,6 +747,7 @@ internal static partial class TftShopReviewer
                 lastHudPollOffset = offsetSeconds;
             }
 
+            reread?.Complete();
             return frames;
         }
         finally
@@ -975,10 +979,11 @@ internal static partial class TftShopReviewer
         return false;
     }
 
-    private static Task<string> OcrSlotNameAsync(byte[] frame, int slotIndex, OcrEngine engine, CancellationToken ct)
+    private static Task<string> OcrSlotNameAsync(byte[] frame, int slotIndex, OcrEngine engine, CancellationToken ct,
+        bool enhanceContrast = false)
     {
         var x = FirstSlotX + slotIndex * SlotStride + NameOffsetX;
-        return OcrCropUpscaled2xAsync(frame, x, NameY, NameW, NameH, engine, ct);
+        return OcrCropUpscaled2xAsync(frame, x, NameY, NameW, NameH, engine, ct, enhanceContrast);
     }
 
     private static async Task<string> OcrCropUpscaled2xAsync(
@@ -988,7 +993,8 @@ internal static partial class TftShopReviewer
         int rw,
         int rh,
         OcrEngine engine,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool enhanceContrast = false)
     {
         var outW = rw * 2;
         var outH = rh * 2;
@@ -1001,6 +1007,7 @@ internal static partial class TftShopReviewer
             for (var x = 0; x < rw; x++)
             {
                 var p = frame[srcRow + x];
+                if (enhanceContrast) p = (byte)Math.Clamp((p - 40) * 255 / 175, 0, 255);
                 var dx = x * 2;
                 scaled[dstRow0 + dx] = p;
                 scaled[dstRow0 + dx + 1] = p;

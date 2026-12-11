@@ -124,14 +124,12 @@ internal static class TftShopLuckAnalyzer
                 TftShopReviewer.ObservedSlot[] sample = [];
                 if (!unsupportedMode)
                 {
-                    var matches = after.Slots.Where(card => card.Slot is >= 1 and <= SlotsPerShop &&
-                            card.ExactChampionId is { } id && units.GetValueOrDefault(id)?.Cost == card.Cost)
-                        .ToArray();
+                    var matches = ReadVerifiedSlots(after, units);
                     foreach (var card in matches) shownTargets.Add(card.ExactChampionId!);
 
-                    // A complete comparable draw needs observed identity in every original slot
-                    // and the level read on that same frame. Missing/recovered/fuzzy OCR is never a miss.
-                    if (after.Level is >= 1 and <= 11 && after.Slots.Count == SlotsPerShop && matches.Length == SlotsPerShop &&
+                    // A complete draw needs all five original offers plus the
+                    // anchor level. Only corroborated OCR of that same shop can fill a gap.
+                    if (after.Level is >= 1 and <= 11 && matches.Length == SlotsPerShop &&
                         matches.Select(card => card.Slot).Distinct().Count() == SlotsPerShop)
                     {
                         sample = matches;
@@ -502,6 +500,26 @@ internal static class TftShopLuckAnalyzer
             else right = center;
         }
         return left;
+    }
+
+    private static TftShopReviewer.ObservedSlot[] ReadVerifiedSlots(TftShopReviewer.ObservedShopFrame shop,
+        IReadOnlyDictionary<string, Target> units)
+    {
+        bool HasIdentity(TftShopReviewer.ObservedSlot card) => card.Slot is >= 1 and <= SlotsPerShop &&
+            card.ExactChampionId is { } id && units.GetValueOrDefault(id)?.Cost == card.Cost;
+
+        if (shop.Slots.Any(card => card.Slot is < 1 or > SlotsPerShop) ||
+            shop.Slots.Select(card => card.Slot).Distinct().Count() != shop.Slots.Count)
+            return [];
+        var exact = shop.Slots.Where(HasIdentity).ToArray();
+        if (shop.RecoveredDisplaySlots is not { Count: > 0 } supplemental)
+            return exact;
+        return exact.Concat(supplemental.Where(card => card.SameShopOcrConfirmed && !card.Purchased &&
+                card.PurchasedAt is null && card.VerifiedBuyClick is null && HasIdentity(card) &&
+                exact.All(original => original.Slot != card.Slot))
+            .GroupBy(card => card.Slot)
+            .Where(group => group.Count() == 1)
+            .Select(group => group.First())).ToArray();
     }
 
     private static Dictionary<string, Target> BuildIdentities(IReadOnlyList<TftChampionInfo> fullCatalog)

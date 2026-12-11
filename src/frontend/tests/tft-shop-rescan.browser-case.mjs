@@ -1,5 +1,29 @@
 import assert from 'node:assert/strict';
 
+export async function verifyShopOdds({ cdp, js, until, button, fixture, resize }) {
+  const proof = id => `document.querySelector('[data-testid="${id}"]')`;
+  const expected = proof('tft-shop-luck-expected'), firstHit = proof('tft-shop-luck-first-hit');
+  const observed = proof('tft-shop-luck-offers'), panel = proof('tft-shop-luck');
+  await resize(1200, 800);
+  const url = fixture + '?plugin=ready&language=en&luck=equalTier';
+  await cdp('Page.navigate', { url });
+  await until(() => js(`location.href===${JSON.stringify(url)} && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Shop / Roll-Down (1)')`),'shop odds fixture');
+  await button('Shop / Roll-Down (1)');
+  await until(() => js(`!!${panel}?.querySelector('select')`), 'shop champion selector');
+  await js(`(() => { const control=${panel}.querySelector('select'); control.value='DA_19_Ahri'; control.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+  const conditionalChance = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 }).format(1 - (10/11)**8);
+  await until(() => js(`${expected}?.textContent==='0.727 copies' && ${firstHit}?.textContent.includes(${JSON.stringify(conditionalChance)})`), 'conditional same-tier expected copies and first-hit');
+  assert.equal(await js(`${observed}.textContent`), '3 copies');
+  assert.match(await js(`${panel}.innerText`), /4 complete shops \(20 slots\) out of 8 confirmed rerolls/);
+  await js(`${panel}.querySelector('input').focus();true`);
+  await cdp('Input.insertText', { text: '10' });
+  await until(() => js(`${expected}?.textContent==='2 copies' && ${firstHit}?.textContent.includes('87.8%')`), 'manual scenario expected copies and chance');
+  assert.equal(await js(`${observed}.textContent`), '3 copies');
+  await cdp('Input.insertText', { text: '1' });
+  await until(() => js(`${expected}?.textContent==='—' && !${firstHit} && ${panel}.querySelector('input').getAttribute('aria-invalid')==='true'`), 'invalid scenario cannot show modeled odds');
+  console.log('PASS: the real Review → Shop panel separately renders observed offers, model expected copies, and model odds for a first offer.');
+}
+
 export async function verifyShopRescan({ cdp, js, until, button, fixture, resize }) {
   const proof = id => `document.querySelector('[data-testid="${id}"]')`;
   await resize(1200,800);

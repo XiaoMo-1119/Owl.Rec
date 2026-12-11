@@ -42,7 +42,8 @@ public sealed class TftShopInlineRereadTests
         var card = Assert.IsType<TftShopReviewer.ObservedSlot>(evidence.ToSlot(3));
         Assert.Equal("Ekko", card.Name);
         Assert.False(card.Purchased);
-        Assert.Null(card.ExactChampionId); // Supplemental display, not a new accounting/luck observation.
+        Assert.Equal("Ekko", card.ExactChampionId); // Exact offer, never a purchase or new shop.
+        Assert.True(card.SameShopOcrConfirmed);
 
         crop[162 * width + 650] = 95;
         Assert.True(evidence.TryStartRead(TftShopReviewer.HashShopLabel(crop, 2)));

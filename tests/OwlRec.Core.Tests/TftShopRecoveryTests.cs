@@ -71,6 +71,9 @@ public sealed class TftShopRecoveryTests
         Assert.Equal(3, filled.Slot);
         Assert.Equal("Ekko", filled.Name);
         Assert.False(filled.Purchased);
+        Assert.True(filled.SameShopOcrConfirmed);
+        Assert.Equal(Ekko.Id, filled.ExactChampionId);
+        Assert.Null(filled.VerifiedBuyClick);
         evidence.Observe(3, Ahri);
         Assert.Null(evidence.ToSlot(3)); // Exact disagreement invalidates the slot.
     }

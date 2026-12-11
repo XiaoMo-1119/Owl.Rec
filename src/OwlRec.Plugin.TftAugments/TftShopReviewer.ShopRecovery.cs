@@ -59,6 +59,7 @@ internal static partial class TftShopReviewer
         List<MutableShopFrame> baseline,
         (string Locale, OcrEngine Engine)[] engines,
         TftShopChampionCatalogs catalogs,
+        bool collectLuck,
         CancellationToken ct)
     {
         var boundaries = (clip.Metadata?.TftShopActionHints ?? [])
@@ -88,7 +89,7 @@ internal static partial class TftShopReviewer
 
             // A missing card known to have disappeared is not promoted to a
             // displayed unpurchased card (and is not inferred as a purchase).
-            var missing = StillMissingDisplaySlots(shop).ToArray();
+            var missing = StillMissingShopSlots(shop, collectLuck).ToArray();
             if (missing.Length == 0) continue;
             var window = PlanRecoveryWindow(shop.OffsetSeconds, clip.DurationSeconds, boundaries,
                 i > 0 ? shops[i - 1].OffsetSeconds : null,
@@ -102,18 +103,33 @@ internal static partial class TftShopReviewer
             try
             {
                 var evidence = new RecoverySlotEvidence[5];
-                for (var s = 0; s < evidence.Length; s++) evidence[s] = new();
+                var seenLabels = new HashSet<ulong>[5];
+                foreach (var slot in missing)
+                {
+                    evidence[slot] = new();
+                    seenLabels[slot] = new();
+                }
+                var retryContrast = collectLuck && original.All(present => present);
                 var run = new RecoveryShopRun();
 
                 var cleanDecode = await ReadShopRecoveryFramesAsync(clip.FilePath, ffmpegPath, search,
                     async (number, bytes, token) =>
                     {
-                        if (run.Ended || !run.Accept(MatchesRecoverySnapshot(bytes, original, shop.Signatures)))
+                        if (run.Ended || !run.Accept(MatchesRecoverySnapshot(bytes, original, shop.Signatures, shop.UsesBrightShopBar)))
                             return;
                         foreach (var s in missing)
                         {
+                            // A duplicate source label, or two treatments of one frame,
+                            // must not count as two corroborating OCR observations.
+                            if (evidence[s].HasConflict || !seenLabels[s].Add(HashShopLabel(bytes, s))) continue;
                             var text = await OcrSlotNameAsync(bytes, s, engine, token);
-                            evidence[s].Observe(number, matcher.MatchRecovery(TftShopChampionMatcher.Parse(text)));
+                            var match = matcher.MatchRecovery(TftShopChampionMatcher.Parse(text));
+                            if (match is null && retryContrast)
+                            {
+                                text = await OcrSlotNameAsync(bytes, s, engine, token, enhanceContrast: true);
+                                match = matcher.MatchRecovery(TftShopChampionMatcher.Parse(text));
+                            }
+                            evidence[s].Observe(number, match);
                         }
                     }, timeout.Token);
 
@@ -209,9 +225,9 @@ internal static partial class TftShopReviewer
             AggregateException or NotSupportedException) { }
     }
 
-    internal static bool MatchesRecoverySnapshot(byte[] crop, bool[] occupied, byte[][] signatures)
+    internal static bool MatchesRecoverySnapshot(byte[] crop, bool[] occupied, byte[][] signatures, bool brightAnchor = false)
     {
-        if (!IsShopBarLikelyOpen(crop)) return false;
+        if (!IsShopBarLikelyOpen(crop, allowBrightOpeningHud: brightAnchor)) return false;
         for (var s = 0; s < 5; s++)
         {
             var (isOccupied, signature) = InspectSlotPortrait(crop, s);
@@ -271,7 +287,8 @@ internal static partial class TftShopReviewer
 
         public ObservedSlot? ToSlot(int slot) =>
             !_conflict && _matches >= 2 && _champion is { } accepted
-                ? new(slot, accepted.Name, accepted.Cost, false, accepted.ImageFile)
+                ? new(slot, accepted.Name, accepted.Cost, false, accepted.ImageFile,
+                    ExactChampionId: accepted.Id, SameShopOcrConfirmed: true)
                 : null;
     }
 

@@ -7,6 +7,7 @@ import { cachedTftBoardPortrait, exactTftBoardUnitName } from './tftBoardAssetPa
 import {
   getTftPlayedRoster, summarizeTftRosterOffers, supportsTftTwoStarAnalysis, tftTwoStarOfferComparison, tftTwoStarWindow, toggleTftRosterFocus,
 } from './tftShopTwoStar';
+import { modelEqualTierShopSample, modelShopSample, parseShopSlotRate, verifiedShopSampleSlots } from './tftShopSampleOdds';
 
 function TwoStarRerollSummary({ window, name, onSeek }: {
   window: TftShopTwoStarReroll;
@@ -16,6 +17,8 @@ function TwoStarRerollSummary({ window, name, onSeek }: {
   const { t, language } = useI18n();
   const comparison = tftTwoStarOfferComparison(window);
   const formatNumber = new Intl.NumberFormat(language, { maximumFractionDigits: 3 });
+  const hitChance = modelEqualTierShopSample(comparison?.reference,
+    verifiedShopSampleSlots(window.sampledRerolls, window.confirmedRerolls, window.sampledSlots))?.atLeastOne;
   const hasOffers = window.offeredCopies != null && Number.isSafeInteger(window.offeredCopies)
     && window.offeredCopies >= 0 && window.offeredCopies <= window.sampledSlots && window.sampledSlots > 0;
   const interval = {
@@ -58,6 +61,13 @@ function TwoStarRerollSummary({ window, name, onSeek }: {
               {' · '}{t(comparison.delta > 0 ? 'tftTwoStar.above' : comparison.delta < 0 ? 'tftTwoStar.below' : 'tftTwoStar.same',
                 { n: formatNumber.format(Math.abs(comparison.delta)) })}
             </p>
+            {hitChance != null && (
+              <p data-testid="tft-shop-luck-two-star-first-hit">
+                {t('tftShopLuck.atLeastOne', { chance: new Intl.NumberFormat(language, {
+                  style: 'percent', maximumFractionDigits: 1,
+                }).format(hitChance) })}
+              </p>
+            )}
             <p>{t('tftShopLuck.equalTierAssumption', {
               slots: comparison.reference.sameTierSlots, n: comparison.reference.ordinaryChampionCount, version: comparison.reference.catalogVersion,
             })}</p>
@@ -115,15 +125,19 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBas
     {t('tftShopLuck.targetOption', { name: targetName(item), cost: item.cost })}
   </option>;
   const baselineExpected = luck.baselineStatus === 'available' ? target?.expectedCopies : null;
-  const normalizedRate = rateText.trim().replace(',', '.');
-  const rate = /^(?:\d{1,3}(?:\.\d{0,3})?|\.\d{1,3})$/.test(normalizedRate) ? Number(normalizedRate) : NaN;
-  const rateValid = Number.isFinite(rate) && rate >= 0 && rate <= 100;
-  const scenarioAvailable = baselineExpected == null && target?.offeredCopies != null &&
-    Number.isInteger(luck.sampledSlots) && luck.sampledSlots > 0;
+  const sampledSlots = verifiedShopSampleSlots(luck.sampledRerolls, luck.confirmedRerolls, luck.sampledSlots);
+  const rate = parseShopSlotRate(rateText);
+  const observed = sampledSlots !== null && target?.offeredCopies != null && Number.isSafeInteger(target.offeredCopies)
+    && target.offeredCopies >= 0 && target.offeredCopies <= sampledSlots ? target.offeredCopies : null;
+  const scenarioAvailable = baselineExpected == null && observed !== null && luck.baselineStatus !== 'unsupportedRules';
   const usingScenario = scenarioAvailable && rateText.trim() !== '';
-  const equalTier = scenarioAvailable && !usingScenario ? target?.equalTierReference : null;
-  const expected = usingScenario ? rateValid ? luck.sampledSlots * rate / 100 : null
-    : baselineExpected ?? equalTier?.expectedCopies;
+  const equalTierReference = scenarioAvailable && !usingScenario ? target?.equalTierReference : null;
+  const equalTierModel = modelEqualTierShopSample(equalTierReference, sampledSlots);
+  const equalTier = equalTierModel ? equalTierReference : null;
+  const model = usingScenario && rate !== null && sampledSlots !== null ? modelShopSample(sampledSlots, rate) : equalTierModel;
+  const expected = baselineExpected ?? model?.expectedCopies;
+  const hitChance = model ? new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 1 })
+    .format(model.atLeastOne) : null;
   const baselineWhy: TranslationKey = luck.baselineStatus === 'unknownPatch' ? 'tftShopLuck.unknownPatch'
     : luck.baselineStatus === 'unsupportedRules' ? 'tftShopLuck.unsupportedRules'
     : luck.baselineStatus === 'noCompleteSamples' ? 'tftShopLuck.noSamples' : 'tftShopLuck.referenceUnavailable';
@@ -131,7 +145,7 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBas
     t('tftShopLuck.copies', { n: new Intl.NumberFormat(language, { maximumFractionDigits: maxDecimals }).format(n) }) : '—';
   const metrics = [
     { key: 'rerolls', title: t('tftShopLuck.confirmed'), value: t('tftShop.rollsUnit', { count: luck.confirmedRerolls }) },
-    { key: 'offers', title: t('tftShopLuck.offered'), value: format(target?.offeredCopies) },
+    { key: 'offers', title: t('tftShopLuck.offered'), value: format(observed) },
     { key: 'expected', title: t(usingScenario ? 'tftShopLuck.customExpected' : equalTier ? 'tftShopLuck.equalTierExpected' : 'tftShopLuck.expected'),
       value: format(expected, 3) },
     { key: 'acquired', title: t('tftShopLuck.acquired'), value: format(target?.acquiredCopies) },
@@ -167,7 +181,7 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBas
             <label htmlFor={rateId} className="text-[11px] font-semibold text-[#D0D8EB]">{t('tftShopLuck.rate')}</label>
             <input id={rateId} type="text" inputMode="decimal" value={rateText} placeholder="0–100" maxLength={7}
               aria-describedby={rateHintId}
-              aria-invalid={rateText !== '' && !rateValid}
+              aria-invalid={usingScenario && rate === null}
               onChange={event => setRateText(event.target.value)}
               className="w-[4.5rem] rounded border border-white/[0.14] bg-[#101624] px-1.5 py-1 text-xs text-white placeholder:text-[#AAB4CB] focus-visible:outline focus-visible:outline-[#82DBF7] aria-invalid:border-[#F4A4A4]" />
           </div>
@@ -177,6 +191,9 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBas
         </div>
       )}
       <div aria-live="polite" className="min-w-0 space-y-1 text-[11px] leading-relaxed text-[#C2CDDF]">
+        {hitChance !== null && <p className="font-medium text-[#82DBF7]" data-testid="tft-shop-luck-first-hit">
+          {t('tftShopLuck.atLeastOne', { chance: hitChance })}
+        </p>}
         <p>{t('tftShopLuck.coverage', {
           n: luck.sampledRerolls, total: luck.confirmedRerolls, slots: luck.sampledSlots,
         })}{luck.confirmedFreeRerolls != null && luck.confirmedFreeRerolls > 0 ? ` ${t('tftShopLuck.free', { n: luck.confirmedFreeRerolls })}` : ''}</p>

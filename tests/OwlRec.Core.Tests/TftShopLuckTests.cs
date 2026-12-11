@@ -165,6 +165,59 @@ public sealed class TftShopLuckTests
         Assert.All(result.Targets, target => Assert.Null(target.OfferedCopies));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExactSameShopOcrCompletesOneDrawWithoutInventingABuy(bool fuzzyDisplay)
+    {
+        var clip = Clip([9.18]);
+        var cards = fuzzyDisplay
+            ? CompleteSlots[..4].Append(CompleteSlots[4] with { Name = "B", ExactChampionId = null }).ToArray()
+            : CompleteSlots[..4];
+        var anchor = After(cards);
+        var before = TftShopLuckAnalyzer.Analyze(clip, [Before, anchor], Catalog);
+        var after = TftShopLuckAnalyzer.Analyze(clip, [Before, anchor with
+        {
+            RecoveredDisplaySlots = [
+                CompleteSlots[4] with { SameShopOcrConfirmed = true },
+                Read(2, "DA_Leona19") with { SameShopOcrConfirmed = true }
+            ]
+        }], Catalog);
+        Assert.Equal(1, before.ConfirmedRerolls);
+        Assert.Equal(before.ConfirmedRerolls, after.ConfirmedRerolls);
+        Assert.Equal(0, before.SampledSlots);
+        Assert.Equal(1, after.SampledRerolls);
+        Assert.Equal(5, after.SampledSlots);
+        Assert.Equal(1, Assert.Single(after.Targets, t => t.ChampionId == "DA_Bard19").OfferedCopies);
+        Assert.Equal(1, Assert.Single(after.Targets, t => t.ChampionId == "DA_Mel19").OfferedCopies);
+        Assert.Equal(0, Assert.Single(after.Targets, t => t.ChampionId == "DA_Leona19").OfferedCopies);
+        Assert.All(after.Targets, t => Assert.Null(t.AcquiredCopies));
+    }
+
+    [Theory]
+    [InlineData("no-exact-id")]
+    [InlineData("conflict")]
+    [InlineData("purchase")]
+    [InlineData("wrong-cost")]
+    public void RecoveredCardCannotFillTheSampleWithoutUnambiguousOfferProof(string kind)
+    {
+        var card = CompleteSlots[4] with { SameShopOcrConfirmed = true };
+        IReadOnlyList<TftShopReviewer.ObservedSlot> recovered = kind switch
+        {
+            "no-exact-id" => [card with { ExactChampionId = null }],
+            "conflict" => [card, Read(5, "DA_Ziggs19") with { SameShopOcrConfirmed = true }],
+            "purchase" => [card with { Purchased = true, VerifiedBuyClick = DateTimeOffset.UnixEpoch }],
+            _ => [card with { Cost = 2 }]
+        };
+        var result = TftShopLuckAnalyzer.Analyze(Clip([9.18]), [Before, After(CompleteSlots[..4]) with
+        {
+            RecoveredDisplaySlots = recovered
+        }], Catalog);
+        Assert.Equal(1, result.ConfirmedRerolls);
+        Assert.Equal(0, result.SampledSlots);
+        Assert.All(result.Targets, target => Assert.Null(target.OfferedCopies));
+    }
+
     [Fact]
     public async Task ActualPluginEntryExposesUnknownEvidenceWithoutOcrOrAFile()
     {
