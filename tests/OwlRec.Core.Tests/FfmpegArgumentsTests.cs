@@ -224,23 +224,6 @@ public sealed class FfmpegArgumentsTests : IDisposable
     }
 
     [Fact]
-    public void WgcFrameThrottleSkipsExcessArrivalsAfterPriming()
-    {
-        var minIntervalTicks = (long)(Stopwatch.Frequency / (60 * 1.05));
-        const long startTicks = 10_000_000L;
-
-        // First frame must never be throttled regardless of timestamp.
-        Assert.False(WgcWindowCapture.ShouldSkipFrameArrival(startTicks, 0, minIntervalTicks, hasPrimedFrame: false));
-
-        // 240fps frame (~4.1ms later) is throttled while capturing at 60fps.
-        var quarterInterval = minIntervalTicks / 4;
-        Assert.True(WgcWindowCapture.ShouldSkipFrameArrival(startTicks + quarterInterval, startTicks, minIntervalTicks, hasPrimedFrame: true));
-
-        // Frame arriving at or after the interval is accepted.
-        Assert.False(WgcWindowCapture.ShouldSkipFrameArrival(startTicks + minIntervalTicks, startTicks, minIntervalTicks, hasPrimedFrame: true));
-    }
-
-    [Fact]
     public void BuildFfmpegArgumentsCapsCpuFilterThreadsForHardwareEncodersWithFilter()
     {
         var wgcSettings = new AppSettings

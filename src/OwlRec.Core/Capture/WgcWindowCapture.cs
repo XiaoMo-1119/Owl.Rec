@@ -30,7 +30,7 @@ public sealed class WgcWindowCapture : IAsyncDisposable
 
     private readonly IntPtr _hwnd;
     private readonly int _fps;
-    private readonly long _minCaptureIntervalTicks;
+    private readonly double _captureIntervalTicks;
     private readonly CancellationTokenSource _cts = new();
 
     private ID3D11Device? _d3dDevice;
@@ -57,8 +57,7 @@ public sealed class WgcWindowCapture : IAsyncDisposable
     private byte[]? _sendFrame;
     private long _frontVersion;
     private long _sentVersion;
-    private long _lastCapturedTicks;
-    private bool _hasPrimedFrame;
+    private double? _nextCaptureTicks;
     private int _width;
     private int _height;
     private volatile bool _disposed;
@@ -74,15 +73,27 @@ public sealed class WgcWindowCapture : IAsyncDisposable
     {
         _hwnd = hwnd;
         _fps = Math.Clamp(fps, 15, 144);
-        _minCaptureIntervalTicks = (long)(Stopwatch.Frequency / (_fps * 1.05));
+        _captureIntervalTicks = Stopwatch.Frequency / (double)_fps;
     }
 
-    internal static bool ShouldSkipFrameArrival(
-        long nowTicks,
-        long lastCapturedTicks,
-        long minIntervalTicks,
-        bool hasPrimedFrame) =>
-        hasPrimedFrame && (nowTicks - lastCapturedTicks) < minIntervalTicks;
+    internal static bool TryConsumeCaptureSlot(long nowTicks, double intervalTicks, ref double? nextCaptureTicks)
+    {
+        if (nextCaptureTicks is not { } next)
+        {
+            nextCaptureTicks = nowTicks + intervalTicks;
+            return true;
+        }
+
+        // Keep the capture phase on the target clock. Measuring from the last accepted
+        // callback aliases e.g. 144 Hz into 48 fps instead of 60 fps. A small early
+        // allowance absorbs scheduling jitter without spending the same slot twice.
+        var elapsed = (nowTicks - next) + intervalTicks / 8;
+        if (elapsed < 0) return false;
+
+        // Skip expired slots after a pause; do not try to capture a burst to catch up.
+        nextCaptureTicks = next + (Math.Floor(elapsed / intervalTicks) + 1) * intervalTicks;
+        return true;
+    }
 
     internal static bool NeedsFramePoolResize(int poolWidth, int poolHeight, int frameWidth, int frameHeight)
         => frameWidth > 0 && frameHeight > 0 && (poolWidth != frameWidth || poolHeight != frameHeight);
@@ -382,11 +393,7 @@ public sealed class WgcWindowCapture : IAsyncDisposable
             if (frame is null) return;
 
             var nowTicks = Stopwatch.GetTimestamp();
-            if (ShouldSkipFrameArrival(nowTicks, _lastCapturedTicks, _minCaptureIntervalTicks, _hasPrimedFrame))
-            {
-                return;
-            }
-            _lastCapturedTicks = nowTicks;
+            if (!TryConsumeCaptureSlot(nowTicks, _captureIntervalTicks, ref _nextCaptureTicks)) return;
 
             var contentSize = frame.ContentSize;
             if (NeedsFramePoolResize(_poolSize.Width, _poolSize.Height, contentSize.Width, contentSize.Height))
@@ -446,7 +453,6 @@ public sealed class WgcWindowCapture : IAsyncDisposable
             _stagingPrevCopyH = copyH;
             _stagingWriteIndex = 1 - _stagingWriteIndex;
             _stagingReadReady = true;
-            _hasPrimedFrame = true;
 
             var targetBuf = _backFrame;
             if (targetBuf is null) return;
