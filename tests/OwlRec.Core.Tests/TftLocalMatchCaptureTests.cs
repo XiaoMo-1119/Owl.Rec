@@ -115,6 +115,63 @@ public sealed class TftLocalMatchCaptureTests
     }
 
     [Fact]
+    public async Task PublicRankedBadgeAllowsOneCrossingPrerollWithoutAddingAPrivateLink()
+    {
+        await using var integration = new TeamfightTacticsIntegration(new OwlRec.Plugin.TftAugments.TftOptionalCaptureExtras());
+        var capture = new TftLocalMatchCapture();
+        integration.MatchStarted += info => capture.Begin(info.TimestampUtc.AddSeconds(-(info.GameTimeSeconds ?? 0)));
+        integration.ProcessStandaloneLogLine(Stamp(Start.AddSeconds(-5), TeamBuilder.Replace("1090", "1100")), Start);
+        integration.ProcessStandaloneLogLine(Stamp(Start, Enter), Start);
+
+        ClipRecord Stitched(string id, double start, double length, DateTimeOffset? match = null)
+        {
+            var clip = Clip(id, match, clipType: ClipType.AutoHighlight);
+            clip.Metadata!.Chapters = [
+                new("first", "test", 0, length, null, null, Start.AddSeconds(start)),
+                new("final", "test", length, length + 10, null, null, Start.AddSeconds(51))
+            ];
+            return clip;
+        }
+
+        var good = Stitched("preroll", -5.419, 16);
+        var earlyOnly = Stitched("no-overlap", -6, 5);
+        var unrelated = Stitched("wrong-match", -4, 12, Start.AddMinutes(-1));
+        var tooEarly = Stitched("long-preroll", -31, 34);
+        var duplicatePrelude = Stitched("second-before-start", -3, 12);
+        duplicatePrelude.Metadata!.Chapters![1] = new("second", "test", 12, 18, null, null, Start.AddSeconds(-1));
+        var manual = Clip("manual-preroll", recordedAt: Start.AddSeconds(-4));
+        var strict = Clip("strict-match");
+        var all = new[] { good, earlyOnly, unrelated, tooEarly, duplicatePrelude, manual, strict };
+
+        var temp = Directory.CreateTempSubdirectory("owl-tft-ranked-overlap-");
+        try
+        {
+            var repo = new SqliteClipRepository(Path.Combine(temp.FullName, "clips.db"));
+            foreach (var clip in all)
+            {
+                await repo.InsertClipAsync(clip);
+                capture.Track(clip, Start);
+            }
+            Assert.True(integration.ProcessStandaloneStatsSnapshot(Stats(queue: 1100), Start.AddSeconds(60)));
+            var ended = Assert.IsType<MatchResultInfo>(integration.LastMatchResult);
+            var strictLinks = capture.TakeCompleted(ended, out var queue);
+            Assert.Equal(new[] { strict.Id }, strictLinks?.ClipIds);
+            Assert.Equal("ranked", queue?.Mode);
+            Assert.Equal(new[] { good.Id, strict.Id }, queue?.ClipIds.Order(StringComparer.Ordinal));
+            await repo.SaveTftQueueModeAsync(queue!.ClipIds, queue.Start, queue.Mode);
+            Assert.Equal("ranked", (await repo.GetClipByIdAsync(good.Id))?.Metadata?.TftQueueMode);
+            Assert.Null(await repo.GetTftLocalMatchLinkAsync(good.Id));
+            foreach (var clip in all.Where(c => c != good && c != strict))
+                Assert.Null((await repo.GetClipByIdAsync(clip.Id))?.Metadata?.TftQueueMode);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            temp.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task VerifiedLocalMatchLinksOnlyExactCapturedClipsAndNeverLeaksToClipJson()
     {
         await using var integration = new TeamfightTacticsIntegration(new OwlRec.Plugin.TftAugments.TftOptionalCaptureExtras());

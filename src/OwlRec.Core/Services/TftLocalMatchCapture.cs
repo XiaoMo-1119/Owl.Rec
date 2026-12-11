@@ -8,13 +8,16 @@ internal sealed class TftLocalMatchCapture
 {
     private DateTimeOffset? _start;
     private readonly Dictionary<string, CaptureExtent> _clips = new(StringComparer.Ordinal);
-    private sealed record CaptureExtent(double LatestStart, double LatestEnd, bool Stitched);
+    private sealed record CaptureExtent(double LatestStart, double LatestEnd, bool Stitched, bool QueueOnlyPreroll);
     private sealed record CompletedCapture(DateTimeOffset Start, DateTimeOffset End, TftLocalMatchLink? Link, string[] ClipIds);
     internal sealed record QueueModeEvidence(DateTimeOffset Start, string Mode, string[] ClipIds);
     private CompletedCapture? _completed;
     // FFmpeg exports whole two-second buffer segments for highlights. The last
     // stitched part may end slightly past the cue without mixing in the next match.
     private const double StitchedSegmentEndPaddingSeconds = 2.5;
+    // The normal highlight look-back is 30s. Only the first section may
+    // overlap match entry, and only the public category may use that clip.
+    private const double MaxQueuePrerollSeconds = 30;
     private const int MaxClipsPerMatch = 512;
 
     internal void Begin(DateTimeOffset start)
@@ -39,13 +42,19 @@ internal sealed class TftLocalMatchCapture
 
         var latestStart = 0d;
         var latestEnd = 0d;
-        bool AddRange(DateTimeOffset? recordedAt, double duration)
+        var queueOnlyPreroll = false;
+        bool AddRange(DateTimeOffset? recordedAt, double duration, bool allowEntryOverlap = false)
         {
-            if (recordedAt is not { } recorded || recorded < start || !double.IsFinite(duration) || duration <= 0)
+            if (recordedAt is not { } recorded || !double.IsFinite(duration) || duration <= 0)
                 return false;
             var offset = (recorded - start).TotalSeconds;
             var end = offset + duration;
             if (!double.IsFinite(end)) return false;
+            if (offset < 0)
+            {
+                if (!allowEntryOverlap || offset < -MaxQueuePrerollSeconds || end <= 0) return false;
+                queueOnlyPreroll = true;
+            }
             latestStart = Math.Max(latestStart, offset);
             latestEnd = Math.Max(latestEnd, end);
             return true;
@@ -53,14 +62,18 @@ internal sealed class TftLocalMatchCapture
 
         if (clip.ClipType == ClipType.AutoHighlight)
         {
-            if (highlightSessionStart != start || clip.Metadata.Chapters is not { Count: > 0 } parts ||
-                !parts.All(part => AddRange(part.RecordedAtUtc, part.EndSeconds - part.StartSeconds))) return;
+            if (highlightSessionStart != start || clip.Metadata.Chapters is not { Count: > 0 } parts) return;
+            for (var i = 0; i < parts.Count; i++)
+            {
+                var part = parts[i];
+                if (!AddRange(part.RecordedAtUtc, part.EndSeconds - part.StartSeconds, allowEntryOverlap: i == 0)) return;
+            }
         }
         else if (clip.ClipType is not (ClipType.FullMatch or ClipType.ManualReplay) ||
                  clip.Metadata.RecordingMode == RecordingMode.FullGame ||
                  !AddRange(clip.Metadata.RecordedAtUtc, clip.DurationSeconds)) return;
 
-        _clips.Add(clip.Id, new(latestStart, latestEnd, clip.ClipType == ClipType.AutoHighlight));
+        _clips.Add(clip.Id, new(latestStart, latestEnd, clip.ClipType == ClipType.AutoHighlight, queueOnlyPreroll));
     }
 
     internal (TftLocalMatchLink Link, string[] ClipIds)? TakeCompleted(MatchResultInfo result) => TakeCompleted(result, out _);
@@ -74,12 +87,18 @@ internal sealed class TftLocalMatchCapture
             (observation.StartedAtUtc != start || link is not { GameId: > 0, QueueId: > 0 })) return null;
 
         var duration = (result.TimestampUtc - start).TotalSeconds;
-        var linked = _clips.Where(entry => entry.Value.LatestEnd <= duration).Select(entry => entry.Key).ToArray();
-        var lateIds = _clips.Where(entry => entry.Value.LatestEnd <= duration ||
-            entry.Value is { Stitched: true } extent && extent.LatestStart < duration &&
-            extent.LatestEnd <= duration + StitchedSegmentEndPaddingSeconds).Select(entry => entry.Key).ToArray();
-        if (lateIds.Length > 0 && TftQueueMode.Known(result.ConfirmedTftQueueMode) is { } mode)
-            queueMode = new(start, mode, lateIds);
+        var linked = _clips.Where(entry => !entry.Value.QueueOnlyPreroll && entry.Value.LatestEnd <= duration)
+            .Select(entry => entry.Key).ToArray();
+        bool FitsCompletedCapture(CaptureExtent extent) => extent.LatestEnd <= duration ||
+            extent.Stitched && extent.LatestStart < duration &&
+            extent.LatestEnd <= duration + StitchedSegmentEndPaddingSeconds;
+        var lateIds = _clips.Where(entry => !entry.Value.QueueOnlyPreroll && FitsCompletedCapture(entry.Value))
+            .Select(entry => entry.Key).ToArray();
+        if (TftQueueMode.Known(result.ConfirmedTftQueueMode) is { } mode)
+        {
+            var queueIds = _clips.Where(entry => FitsCompletedCapture(entry.Value)).Select(entry => entry.Key).ToArray();
+            if (queueIds.Length > 0) queueMode = new(start, mode, queueIds);
+        }
         _completed = result.Metadata?.TftFinalBoard is null && lateIds.Length > 0
             ? new(start, result.TimestampUtc, link, lateIds) : null;
         _start = null;
