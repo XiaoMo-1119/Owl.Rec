@@ -200,7 +200,11 @@ public sealed record TftTwoStarRerollReview(
 
 public sealed record TftShopEarlierOfferReview(
     double FirstObservedAtSeconds, int EarlierConfirmedRerolls, int EarlierCompleteRerolls,
-    int EarlierUnmatchedInputs, string Scope, TftShopEqualTierReference? EqualTierReference = null);
+    int EarlierUnmatchedInputs, string Scope, TftShopEqualTierReference? EqualTierReference = null)
+{
+    // Index 0 is level 1. Counts describe confirmed complete shops, never stage averages.
+    public IReadOnlyList<int>? CompleteShopLevels { get; init; }
+}
 
 public sealed record TftShopLuckTarget(
     string ChampionId, string Name, IReadOnlyDictionary<string, string> Names, int Cost,
@@ -221,6 +225,7 @@ public sealed record TftShopLuckReview(
     public int? TwoStarAnalysisVersion { get; init; }
     public TftShopRerollPriceCoverage? PriceCoverage { get; init; }
     public string? EarlierOfferStatus { get; init; }
+    public IReadOnlyList<int>? CompleteShopLevels { get; init; }
 }
 
 public sealed record TftAugmentReview

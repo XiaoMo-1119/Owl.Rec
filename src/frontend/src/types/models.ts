@@ -310,6 +310,7 @@ export interface TftShopTwoStarReroll {
 }
 
 export interface TftShopEarlierOffer {
+  completeShopLevels?: readonly number[] | null;
   firstObservedAtSeconds: number;
   earlierConfirmedRerolls: number;
   earlierCompleteRerolls: number;
@@ -340,6 +341,7 @@ export interface TftShopRerollPriceCoverage {
 }
 
 export interface TftShopLuck {
+  completeShopLevels?: readonly number[] | null;
   earlierOfferStatus?: 'analyzed' | 'unsupportedRules' | 'editedClip' | null;
   priceCoverage?: TftShopRerollPriceCoverage | null;
   confirmedRerolls: number;

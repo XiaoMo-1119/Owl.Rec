@@ -978,6 +978,7 @@ export function ClipDetailPage({
                 onTimelineMarkers={reportTimelineMarkers}
                 finalBoard={clip.metadata?.tftFinalBoard}
                 shopInputs={clip.metadata?.tftShopActionHints}
+                queueMode={tftQueueMode}
                 spacious
               />
             </Suspense>

@@ -5,6 +5,7 @@ import { TftAugmentReviewStandaloneView } from '../src/components/TftAugmentTool
 import { ClipDetailPage } from '../src/pages/ClipDetailPage';
 import type { AppLanguage, ClipRecord, TftAugmentReview, TftFinalTrait, TftShopTwoStarReroll } from '../src/types/models';
 import { useSelectionExports } from '../src/utils/useSelectionExports';
+import { levelReceiptFixture } from './fixtures/tft-level-receipts.mjs';
 import '../src/styles/theme.css';
 
 const params = new URLSearchParams(window.location.search);
@@ -281,6 +282,13 @@ if (params.has('chronology') && review.shopLuck?.targets.length) {
       earlierCompleteRerolls: noPrior ? 0 : 2, earlierUnmatchedInputs: 2, scope: 'stitched',
       equalTierReference: noPrior ? null : { expectedCopies: 3 / 11, sameTierSlots: 3, ordinaryChampionCount: 11, catalogVersion: '16.24.1' } },
   } : target);
+}
+if (luckFixture === 'archiveLevels' && clip.metadata && fixtureBoard) {
+  const sample = levelReceiptFixture();
+  clip.metadata.tftQueueMode = 'ranked';
+  fixtureBoard.units = ['DA_Alune19', 'DA_Locke19'].map(championId => ({ championId, stars:2, itemIds:[] }));
+  review.shopRounds = sample.rounds;
+  review.shopLuck = sample.luck;
 }
 if (luckFixture === 'shopProofOld' || luckFixture === 'shopProofNew') {
   const hasProof = luckFixture === 'shopProofNew';

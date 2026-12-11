@@ -29,7 +29,10 @@ internal static partial class TftShopLuckAnalyzer
         int UnmatchedInputRerolls, int ConfirmedPaidGold, int SampledRerolls, int SampledSlots,
         int? OfferedCopies, EqualTierReference? EqualTierReference);
     internal sealed record EarlierOffer(double FirstObservedAtSeconds, int EarlierConfirmedRerolls,
-        int EarlierCompleteRerolls, int EarlierUnmatchedInputs, string Scope, EqualTierReference? EqualTierReference);
+        int EarlierCompleteRerolls, int EarlierUnmatchedInputs, string Scope, EqualTierReference? EqualTierReference)
+    {
+        public int[]? CompleteShopLevels { get; init; }
+    }
     internal sealed record Target(string ChampionId, string Name, IReadOnlyDictionary<string, string> Names, int Cost,
         int? OfferedCopies, int? AcquiredCopies = null, double? ExpectedCopies = null, EqualTierReference? EqualTierReference = null)
     {
@@ -45,6 +48,7 @@ internal static partial class TftShopLuckAnalyzer
         public int? TwoStarAnalysisVersion { get; init; }
         public RerollPriceCoverage? PriceCoverage { get; init; }
         public string? EarlierOfferStatus { get; init; }
+        public int[]? CompleteShopLevels { get; init; }
     }
 
     internal readonly record struct ButtonPrice(double ObservedAtSeconds, int Gold, int? GoldBalance = null,
@@ -88,6 +92,7 @@ internal static partial class TftShopLuckAnalyzer
         var timeline = new List<MatchedRoll>();
         var offers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var ordinaryTierSlots = new int[6];
+        var sampleLevels = new int[11];
         var consumed = new HashSet<int>();
         var confirmed = 0;
         var sampled = 0;
@@ -113,6 +118,7 @@ internal static partial class TftShopLuckAnalyzer
         var pricedActions = canTrackPrices ? new Dictionary<long, int>() : null;
         var distinctVisualInputs = segmented ? new HashSet<long>() : null;
         var distinctSamples = segmented ? new Dictionary<long, TftShopReviewer.ObservedSlot[]?>() : null;
+        var distinctLevels = segmented ? new Dictionary<long, int?>() : null;
         // No completed owner upgrade is required to measure match-wide price evidence.
         var priceIndex = canTrackPrices && buttonPrices is { Count: > 0 }
             ? new Lazy<PriceEvidenceIndex>(() => new(frames, clip.Metadata?.TftShopActionHints ?? []))
@@ -140,13 +146,15 @@ internal static partial class TftShopLuckAnalyzer
                         matches.Select(card => card.Slot).Distinct().Count() == SlotsPerShop)
                     {
                         sample = matches;
-                        if (distinctSamples is null) AddCompleteSample(matches);
+                        if (distinctLevels is not null && !distinctLevels.TryAdd(actionKey, after.Level) &&
+                            distinctLevels[actionKey] != after.Level) distinctLevels[actionKey] = null;
+                        if (distinctSamples is null) AddCompleteSample(matches, after.Level);
                         else if (!distinctSamples.TryAdd(actionKey, matches) && distinctSamples[actionKey] is { } earlier &&
                             !earlier.OrderBy(s => s.Slot).Select(s => s.ExactChampionId).SequenceEqual(
                                 matches.OrderBy(s => s.Slot).Select(s => s.ExactChampionId), StringComparer.OrdinalIgnoreCase))
                             distinctSamples[actionKey] = null; // A conflicting replay copy cannot provide a clean draw.
                     }
-                    earlierOfferRolls?.Add(new(input, after.OffsetSeconds, matches, sample.Length == SlotsPerShop));
+                    earlierOfferRolls?.Add(new(input, after.OffsetSeconds, matches, sample.Length == SlotsPerShop, after.Level));
                 }
                 if (!unsupportedMode && (canTrackPrices || milestones.Count > 0))
                 {
@@ -167,8 +175,8 @@ internal static partial class TftShopLuckAnalyzer
         }
 
         if (distinctSamples is not null)
-            foreach (var draw in distinctSamples.Values)
-                if (draw is not null) AddCompleteSample(draw);
+            foreach (var (key, draw) in distinctSamples)
+                if (draw is not null) AddCompleteSample(draw, distinctLevels!.GetValueOrDefault(key));
 
         if (verifiedSet19 && sampled > 0)
         {
@@ -224,12 +232,14 @@ internal static partial class TftShopLuckAnalyzer
             PlayedChampionIds = played is { Length: > 0 } ? played : null,
             TwoStarAnalysisVersion = 1,
             PriceCoverage = coverage,
-            EarlierOfferStatus = earlierOfferStatus
+            EarlierOfferStatus = earlierOfferStatus,
+            CompleteShopLevels = earlierOfferStatus == "analyzed" && sampled > 0 ? sampleLevels : null
         };
 
-        void AddCompleteSample(TftShopReviewer.ObservedSlot[] slots)
+        void AddCompleteSample(TftShopReviewer.ObservedSlot[] slots, int? level)
         {
             sampled++;
+            if (level is >= 1 and <= 11) sampleLevels[level.Value - 1]++;
             foreach (var card in slots)
             {
                 offers[card.ExactChampionId!] = offers.GetValueOrDefault(card.ExactChampionId!) + 1;

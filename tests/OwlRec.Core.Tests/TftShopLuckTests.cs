@@ -257,7 +257,7 @@ public sealed class TftShopLuckTests
             Read(4, "DA_Kayle19"), Read(5, "DA_Bard19") };
         var result = TftShopLuckAnalyzer.Analyze(clip, [
             Before, After(noAhri), At(12, [Read(1, "DA_Ziggs19")]), At(14, [Read(5, "DA_19_Ahri")]),
-            At(16, CompleteSlots)
+            At(16, CompleteSlots) with { Level = 9 }
         ], Catalog);
         var ahri = Assert.Single(result.Targets, t => t.ChampionId == "DA_19_Ahri");
         var earlier = Assert.IsType<TftShopLuckAnalyzer.EarlierOffer>(ahri.EarlierOffer);
@@ -281,13 +281,16 @@ public sealed class TftShopLuckTests
         Assert.NotNull(persisted);
         Assert.Equal(14, persisted.FirstObservedAtSeconds);
         Assert.Equal(2, persisted.EqualTierReference!.SameTierSlots);
+        Assert.Equal(new[] { 0,0,0,0,0,0,0,1,1,0,0 }, cached.ShopLuck.CompleteShopLevels);
+        Assert.Equal(new[] { 0,0,0,0,0,0,0,1,0,0,0 }, persisted.CompleteShopLevels);
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public void ConfirmedChapterClocksDeduplicateRepeatedRerollsAndRejectConflictingEvidence(bool clockConflict, bool readConflict)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public void ConfirmedChapterClocksDeduplicateRepeatedRerollsAndRejectConflictingEvidence(bool clockConflict, bool readConflict, bool levelConflict)
     {
         var clip = Clip([]);
         var epoch = DateTimeOffset.UnixEpoch.AddDays(1);
@@ -305,7 +308,7 @@ public sealed class TftShopLuckTests
         var duplicate = noAhri.ToArray();
         if (readConflict) duplicate[2] = Read(3, "DA_Bard19");
         var result = TftShopLuckAnalyzer.Analyze(clip, [
-            At(6, []), At(8, noAhri), At(10, noAhri), At(14, []), At(16, duplicate), At(18, CompleteSlots)
+            At(6, []), At(8, noAhri), At(10, noAhri), At(14, []), At(16, duplicate) with { Level = levelConflict ? 9 : 8 }, At(18, CompleteSlots)
         ], Catalog);
         var ahri = Assert.Single(result.Targets, t => t.ChampionId == "DA_19_Ahri");
         var earlier = Assert.IsType<TftShopLuckAnalyzer.EarlierOffer>(ahri.EarlierOffer);
@@ -315,6 +318,13 @@ public sealed class TftShopLuckTests
         Assert.Equal(clockConflict || readConflict ? 1 : 2, earlier.EarlierCompleteRerolls);
         Assert.Equal(clockConflict ? 0 : 1, earlier.EarlierUnmatchedInputs);
         Assert.Equal(clockConflict || readConflict ? 2 : 4, earlier.EqualTierReference?.SameTierSlots);
+        if (levelConflict)
+        {
+            Assert.Equal(3, result.SampledRerolls); // Offers agree; both OCR level readings for one physical shop cannot be true.
+            Assert.Equal(2, result.CompleteShopLevels!.Sum());
+            Assert.Equal(2, earlier.EarlierCompleteRerolls);
+            Assert.Equal(1, earlier.CompleteShopLevels!.Sum());
+        }
     }
 
     [Fact]

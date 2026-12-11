@@ -4,6 +4,7 @@
   "tftAugmentReplayEvents.ts",
   "tftShopTwoStar.ts",
   "tftShopSampleOdds.ts",
+  "tftShopLevelOdds.ts",
   "tftReviewPresentation.ts",
   "tftContentReference.ts",
   "useTftContentReference.ts",

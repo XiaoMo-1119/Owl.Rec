@@ -5,7 +5,7 @@ namespace OwlRec.Core.Games;
 internal static partial class TftShopLuckAnalyzer
 {
     private sealed record EarlierOfferRoll(ButtonEvidence Button, double ObservedAt,
-        IReadOnlyList<TftShopReviewer.ObservedSlot> ExactOffers, bool Complete);
+        IReadOnlyList<TftShopReviewer.ObservedSlot> ExactOffers, bool Complete, int? Level);
     private sealed record OfferAttempt(bool Confirmed, EarlierOfferRoll? Read);
     private sealed record ChapterInput(ButtonEvidence Button, HighlightChapter Chapter);
 
@@ -65,6 +65,7 @@ internal static partial class TftShopLuckAnalyzer
             var complete = 0;
             var unmatched = 0;
             var earlierTierSlots = new int[6];
+            var earlierLevels = new int[11];
             foreach (var attempt in attempts)
             {
                 if (!attempt.Confirmed)
@@ -81,11 +82,12 @@ internal static partial class TftShopLuckAnalyzer
                         // Write every first positive before adding this shop to the prefix.
                         // The hit's own reroll cannot count toward an earlier-hit chance.
                         results.TryAdd(id, new(current.ObservedAt, confirmed, complete, unmatched, scope,
-                            getReference(target, complete, earlierTierSlots)));
+                            getReference(target, complete, earlierTierSlots)) { CompleteShopLevels = (int[])earlierLevels.Clone() });
                     }
                     if (current.Complete)
                     {
                         complete++;
+                        if (current.Level is >= 1 and <= 11) earlierLevels[current.Level.Value - 1]++;
                         foreach (var exact in current.ExactOffers)
                         {
                             var tier = TftShopSet19Reference.OrdinaryTier(exact.ExactChampionId!);
@@ -135,6 +137,9 @@ internal static partial class TftShopLuckAnalyzer
         if (reads.Length == 0) return new(false, null);
         var contradictory = reads.SelectMany(roll => roll.ExactOffers).GroupBy(card => card.Slot)
             .Any(group => group.Select(card => card.ExactChampionId).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any());
-        return new(true, contradictory ? null : reads[0]);
+        if (contradictory) return new(true, null);
+        var best = reads[0];
+        return new(true, best.Complete && reads.Any(r => r.Complete && r.Level != best.Level)
+            ? best with { Level = null } : best);
     }
 }

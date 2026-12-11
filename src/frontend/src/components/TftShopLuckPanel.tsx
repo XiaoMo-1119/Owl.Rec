@@ -1,13 +1,52 @@
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { formatDuration } from '../api/bridge';
 import { useI18n, type TranslationKey } from '../i18n';
-import type { TftFinalBoard, TftShopEarlierOffer, TftShopLuck, TftShopLuckTarget, TftShopTwoStarReroll } from '../types/models';
+import type { TftFinalBoard, TftShopEarlierOffer, TftShopLuck, TftShopLuckTarget, TftShopRound, TftShopTwoStarReroll } from '../types/models';
 import { TftPortrait } from './TftBoardVisuals';
 import { cachedTftBoardPortrait, exactTftBoardUnitName } from './tftBoardAssetPaths';
 import {
   getTftPlayedRoster, summarizeTftRosterOffers, supportsTftTwoStarAnalysis, tftTwoStarOfferComparison, tftTwoStarWindow, toggleTftRosterFocus,
 } from './tftShopTwoStar';
 import { modelEqualTierShopSample, modelShopSample, parseShopSlotRate, validatedEarlierShopOffer, verifiedShopSampleSlots } from './tftShopSampleOdds';
+import { levelSampleModel, levelTableScope, observedTierCopies, recoverArchiveSampleLevels, referenceUnit, sampleLevelHistogram, set19LevelOdds } from './tftShopLevelOdds';
+
+function LevelOddsSummary({ rule, name, levels, scope, luck }: {
+  rule: NonNullable<ReturnType<typeof referenceUnit>>; name: string;
+  levels: readonly number[] | null; scope: 'matched' | 'reference'; luck: TftShopLuck;
+}) {
+  const { t, language } = useI18n();
+  const model = levelSampleModel(levels, rule.tier);
+  const actual = model && model.shops === luck.sampledRerolls ? observedTierCopies(luck, rule.tier) : null;
+  const named = model && model.shops === luck.sampledRerolls && rule.ordinaryCount
+    ? levelSampleModel(levels, rule.tier, rule.ordinaryCount) : null;
+  const number = new Intl.NumberFormat(language, { maximumFractionDigits: 2 });
+  const pct = new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 1 });
+  return <div data-testid="tft-shop-level-odds" className="space-y-1 rounded-md border border-[#82DBF7]/20 bg-[#121A28] px-2.5 py-2 text-[11px] leading-relaxed text-[#C2CDDF]">
+    <p className="text-xs font-semibold text-white">{t('tftShopLevel.title', { tier: rule.tier })}</p>
+    {model && levels ? <>
+      <p data-testid="tft-shop-level-mix">{levels.flatMap((n, i) => n ? [t('tftShopLevel.mix', {
+        level: i+1, n, rate: pct.format(set19LevelOdds[i][rule.tier-1]/100),
+      })] : []).join(' · ')}</p>
+      <p data-testid="tft-shop-tier-expected" className="font-medium text-[#82DBF7]">{t('tftShopLevel.expected', {
+        slots: model.shops*5, tier: rule.tier, n: number.format(model.expectedCopies),
+      })}{actual != null && ' · '}{actual != null && t('tftShopLevel.observed', { n: actual })}</p>
+      <p>{t('tftShopLevel.coverage', { used: model.shops, complete: luck.sampledRerolls, total: luck.confirmedRerolls })}</p>
+      {named && <p data-testid="tft-shop-level-named">{t('tftShopLevel.named', { name, n: number.format(named.expectedCopies),
+        chance: pct.format(named.atLeastOne) })}</p>}
+    </> : <p>{t('tftShopLevel.noLevels')}</p>}
+    {rule.ordinaryCount == null && <p data-testid="tft-shop-unlock-rule">{t('tftShopLevel.unlock', { name })}</p>}
+    <p className="text-[#A8B6CB]">{t(scope === 'matched' ? 'tftShopLevel.matched' : 'tftShopLevel.reference')}</p>
+    <details>
+      <summary className="w-fit cursor-pointer rounded text-[#C2E9F5] focus-visible:outline focus-visible:outline-[#82DBF7]">{t('tftShopLevel.table')}</summary>
+      <table className="mt-1 w-full table-fixed text-right tabular-nums">
+        <thead><tr><th scope="col" className="text-left">{t('tftShopLevel.level')}</th>
+          {[1,2,3,4,5].map(v => <th key={v} scope="col">{t('tftShopLevel.cost', { n:v })}</th>)}</tr></thead>
+        <tbody>{set19LevelOdds.map((r,i) => <tr key={i} className={levels?.[i] ? 'bg-[#82DBF7]/10 text-white' : ''}>
+          <th scope="row" className="text-left">Lv. {i+1}</th>{r.map((v,j) => <td key={j}>{pct.format(v/100)}</td>)}</tr>)}</tbody>
+      </table>
+    </details>
+  </div>;
+}
 
 function TwoStarRerollSummary({ window, name, onSeek }: {
   window: TftShopTwoStarReroll;
@@ -82,17 +121,20 @@ function TwoStarRerollSummary({ window, name, onSeek }: {
   );
 }
 
-function EarlierShopOfferSummary({ offer, usingScenario, rate, onSeek }: {
+function EarlierShopOfferSummary({ offer, usingScenario, rate, levelModel, ordinaryCount, tableScope, onSeek }: {
   offer: TftShopEarlierOffer;
   usingScenario: boolean;
   rate: number | null;
+  levelModel?: ReturnType<typeof levelSampleModel>;
+  ordinaryCount?: number | null;
+  tableScope?: ReturnType<typeof levelTableScope>;
   onSeek?: (seconds: number) => void;
 }) {
   const { t, language } = useI18n();
   const priorSlots = offer.earlierCompleteRerolls * 5;
   const reference = offer.equalTierReference;
   const model = usingScenario ? rate === null ? null : modelShopSample(priorSlots, rate)
-    : modelEqualTierShopSample(reference, priorSlots);
+    : levelModel ?? (ordinaryCount === null ? null : modelEqualTierShopSample(reference, priorSlots));
   const time = formatDuration(offer.firstObservedAtSeconds);
   const scope: TranslationKey = offer.scope === 'stitched' ? 'tftShopEarlier.stitched'
     : offer.scope === 'segment' ? 'tftShopEarlier.segment' : 'tftShopEarlier.scope';
@@ -111,9 +153,11 @@ function EarlierShopOfferSummary({ offer, usingScenario, rate, onSeek }: {
             {t('tftShopEarlier.probability', { chance: new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 1 }).format(model.atLeastOne) })}
           </p>
           {usingScenario ? <p>{t('tftShopEarlier.manualAssumption', { slots: priorSlots })}</p>
+            : levelModel && ordinaryCount ? <p>{t('tftShopLevel.ordinary', { n: ordinaryCount })}</p>
             : reference && <p>{t('tftShopLuck.equalTierAssumption', {
               slots: reference.sameTierSlots, n: reference.ordinaryChampionCount, version: reference.catalogVersion,
             })}</p>}
+          {levelModel && !usingScenario && tableScope && <p>{t(tableScope === 'matched' ? 'tftShopLevel.matched' : 'tftShopLevel.reference')}</p>}
         </>
       ) : <p data-testid="tft-shop-earlier-no-estimate">{t(offer.earlierCompleteRerolls === 0 ? 'tftShopEarlier.noSamples' : 'tftShopEarlier.noModel')}</p>}
       <p data-testid="tft-shop-earlier-coverage">{t('tftShopEarlier.coverage', {
@@ -124,8 +168,10 @@ function EarlierShopOfferSummary({ offer, usingScenario, rate, onSeek }: {
   );
 }
 
-export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBaseUrl, finalBoard }: {
+export function TftShopLuckPanel({ luck, rounds, queueMode, compact = false, onSeek, mediaServerBaseUrl, finalBoard }: {
   luck: TftShopLuck;
+  rounds: readonly TftShopRound[];
+  queueMode?: string | null;
   compact?: boolean;
   onSeek?: (seconds: number) => void;
   mediaServerBaseUrl: string;
@@ -173,15 +219,25 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBas
     && target.offeredCopies >= 0 && target.offeredCopies <= sampledSlots ? target.offeredCopies : null;
   const scenarioAvailable = baselineExpected == null && observed !== null && luck.baselineStatus !== 'unsupportedRules';
   const usingScenario = scenarioAvailable && rateText.trim() !== '';
-  const equalTierReference = scenarioAvailable && !usingScenario ? target?.equalTierReference : null;
+  const tableScope = levelTableScope(finalBoard, queueMode, luck);
+  const rule = tableScope && target ? referenceUnit(target.championId, target.cost) : null;
+  const archive = useMemo(() => tableScope && (luck.completeShopLevels == null || luck.targets.some(x =>
+    x.earlierOffer && x.earlierOffer.completeShopLevels == null)) ? recoverArchiveSampleLevels(luck, rounds) : null,
+    [tableScope, luck, rounds]);
+  const levels = tableScope ? sampleLevelHistogram(luck, archive) : null;
+  const levelCandidate = rule?.ordinaryCount ? levelSampleModel(levels, rule.tier, rule.ordinaryCount) : null;
+  const levelModel = scenarioAvailable && !usingScenario && levelCandidate?.shops === luck.sampledRerolls ? levelCandidate : null;
+  const equalTierReference = scenarioAvailable && !usingScenario && !levelModel && (!rule || rule.ordinaryCount) ? target?.equalTierReference : null;
   const equalTierModel = modelEqualTierShopSample(equalTierReference, sampledSlots);
   const equalTier = equalTierModel ? equalTierReference : null;
-  const model = usingScenario && rate !== null && sampledSlots !== null ? modelShopSample(sampledSlots, rate) : equalTierModel;
+  const model = usingScenario && rate !== null && sampledSlots !== null ? modelShopSample(sampledSlots, rate) : levelModel ?? equalTierModel;
   const expected = baselineExpected ?? model?.expectedCopies;
   const hitChance = model ? new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 1 })
     .format(model.atLeastOne) : null;
   const earlierOffer = luck.earlierOfferStatus === 'analyzed'
     ? validatedEarlierShopOffer(target?.earlierOffer, luck.confirmedRerolls) : null;
+  const prefixModel = earlierOffer && rule?.ordinaryCount ? levelSampleModel(
+    sampleLevelHistogram(luck, archive, earlierOffer), rule.tier, rule.ordinaryCount) : null;
   const earlierUnavailable: TranslationKey = luck.earlierOfferStatus === 'analyzed' ? 'tftShopEarlier.noOffer'
     : luck.earlierOfferStatus === 'editedClip' ? 'tftShopEarlier.editedClip'
       : luck.earlierOfferStatus === 'unsupportedRules' ? 'tftShopLuck.unsupportedRules' : 'tftShopEarlier.oldCache';
@@ -193,7 +249,7 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBas
   const metrics = [
     { key: 'rerolls', title: t('tftShopLuck.confirmed'), value: t('tftShop.rollsUnit', { count: luck.confirmedRerolls }) },
     { key: 'offers', title: t('tftShopLuck.offered'), value: format(observed) },
-    { key: 'expected', title: t(usingScenario ? 'tftShopLuck.customExpected' : equalTier ? 'tftShopLuck.equalTierExpected' : 'tftShopLuck.expected'),
+    { key: 'expected', title: t(usingScenario ? 'tftShopLuck.customExpected' : levelModel ? 'tftShopLevel.namedExpected' : equalTier ? 'tftShopLuck.equalTierExpected' : 'tftShopLuck.expected'),
       value: format(expected, 3) },
     { key: 'acquired', title: t('tftShopLuck.acquired'), value: format(target?.acquiredCopies) },
   ];
@@ -244,9 +300,12 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBas
         <p>{t('tftShopLuck.coverage', {
           n: luck.sampledRerolls, total: luck.confirmedRerolls, slots: luck.sampledSlots,
         })}{luck.confirmedFreeRerolls != null && luck.confirmedFreeRerolls > 0 ? ` ${t('tftShopLuck.free', { n: luck.confirmedFreeRerolls })}` : ''}</p>
-        {target && <p>{equalTier ? t('tftShopLuck.equalTierAssumption', {
+        {target && <p>{levelModel && rule?.ordinaryCount ? t('tftShopLevel.ordinary', { n: rule.ordinaryCount }) : equalTier ? t('tftShopLuck.equalTierAssumption', {
           slots: equalTier.sameTierSlots, n: equalTier.ordinaryChampionCount, version: equalTier.catalogVersion,
-        }) : t(baselineExpected == null ? baselineWhy : 'tftShopLuck.assumptions')}
+        }) : tableScope && rule && baselineExpected == null ? t(usingScenario
+          ? (tableScope === 'matched' ? 'tftShopLevel.matched' : 'tftShopLevel.reference')
+          : (rule.ordinaryCount == null ? 'tftShopLevel.noNamed' : 'tftShopLevel.noExact'))
+          : t(baselineExpected == null ? baselineWhy : 'tftShopLuck.assumptions')}
           {baselineExpected != null && luck.baselinePatch ? ` ${t('tftShopLuck.patch', { patch: luck.baselinePatch })}` : ''}
           {` ${t(target.acquiredCopies == null ? 'tftShopLuck.acquiredUnknown' : 'tftShopLuck.acquiredScope')}`}</p>}
       </div>
@@ -315,7 +374,7 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBas
               <p>{t('tftTwoStar.fullSample', { shops: luck.sampledRerolls, slots: luck.sampledSlots })}</p>
               {summary.actual === null ? <p>{t('tftTwoStar.lineupCoverage', { n: summary.compared, total: summary.total })}</p>
                 : summary.expected === null ? <p>{t('tftTwoStar.lineupObserved', { n: summary.actual })}
-                  {' '}{t('tftTwoStar.lineupNoReference')}</p>
+                  {' '}{t(tableScope ? 'tftShopLevel.lineup' : 'tftTwoStar.lineupNoReference')}</p>
                   : <p className="font-medium text-[#82DBF7]">
                     {t('tftTwoStar.lineupCompared', { actual: summary.actual, expected: formatReference.format(summary.expected) })}
                     {summary.delta !== null && summary.delta !== 0 && <> · {t(summary.delta > 0 ? 'tftTwoStar.lineupAbove' : 'tftTwoStar.lineupBelow',
@@ -331,8 +390,11 @@ export function TftShopLuckPanel({ luck, compact = false, onSeek, mediaServerBas
           {targetPicker}
         </div>
       ))}
+      {tableScope && rule && chosenName && <LevelOddsSummary rule={rule} name={chosenName} levels={levels} scope={tableScope} luck={luck} />}
       {chosenName && (earlierOffer
-        ? <EarlierShopOfferSummary offer={earlierOffer} usingScenario={usingScenario} rate={rate} onSeek={onSeek} />
+        ? <EarlierShopOfferSummary offer={earlierOffer} usingScenario={usingScenario} rate={rate}
+          levelModel={prefixModel && prefixModel.shops === earlierOffer.earlierCompleteRerolls ? prefixModel : null}
+          ordinaryCount={rule?.ordinaryCount} tableScope={tableScope} onSeek={onSeek} />
         : <p data-testid="tft-shop-earlier-unavailable" className="text-[11px] leading-relaxed text-[#B9C5DB]">
           {t(earlierUnavailable)}
         </p>)}

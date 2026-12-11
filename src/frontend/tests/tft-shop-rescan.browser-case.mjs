@@ -34,6 +34,28 @@ export async function verifyShopOdds({ cdp, js, until, button, fixture, resize }
   await js(`(() => { const control=${panel}.querySelector('select'); control.value='DA_19_Ahri'; control.dispatchEvent(new Event('change',{bubbles:true})); })()`);
   await until(() => js(`!${earlier} && !!${proof('tft-shop-earlier-no-estimate')}`), 'missing all earlier complete shops never shows 0%');
   console.log('PASS: real Review → Shop distinguishes earlier-hit odds from whole-sample odds, seeks to first verified offer, and suppresses estimates for unread earlier shops.');
+
+  for (const suffix of ['', '&window=standalone']) {
+    const levels = fixture + '?plugin=ready&language=en&luck=archiveLevels'+suffix;
+    await cdp('Page.navigate', {url:levels});
+    await until(() => js(`location.href===${JSON.stringify(levels)} && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Shop / Roll-Down (1)')`), 'level reference shop');
+    await button('Shop / Roll-Down (1)');
+    const choose = id => js(`document.querySelector('[data-testid=tft-shop-luck-roster] [data-champion-id="'+${JSON.stringify(id)}+'"]').click();true`);
+    await until(() => js(`!!${proof('tft-shop-luck-roster')}?.querySelector('button[data-champion-id]')`), 'real lineup picker');
+    await choose('DA_Alune19');
+    await until(() => js(`${proof('tft-shop-tier-expected')}?.textContent.includes('2 tier-4')`), 'old unpatched archive exposes tier reference');
+    assert.match(await js(`${proof('tft-shop-level-odds')}.innerText`),/Lv\. 7 × 4 \(10% per slot\)/);
+    assert.match(await js(`${proof('tft-shop-tier-expected')}.innerText`),/0 observed/);
+    assert.equal(await js(`!!${proof('tft-shop-level-named')}`),false,'unlock never receives a named estimate');
+    assert.match(await js(`${proof('tft-shop-unlock-rule')}.innerText`),/Alune requires an unlock/);
+    assert.match(await js(`${proof('tft-shop-level-odds')}.innerText`),/patch unknown/i);
+    await choose('DA_Locke19');
+    const percent = new Intl.NumberFormat('en',{style:'percent',maximumFractionDigits:1}).format(1-(1-0.1/13)**15);
+    await until(() => js(`${earlier}?.textContent.includes(${JSON.stringify(percent)})`),'15 earlier slots, not whole sample');
+    assert.match(await js(`${proof('tft-shop-earlier-offer')}.innerText`),/patch unknown/i);
+    assert.equal(await js(`!!${proof('tft-shop-level-named')}`),true);
+  }
+  console.log('PASS: both clip detail and standalone review recover level odds without rescanning, distinguish a tier from an unlocked unit, and use the strictly earlier sample.');
 }
 
 export async function verifyShopRescan({ cdp, js, until, button, fixture, resize }) {
