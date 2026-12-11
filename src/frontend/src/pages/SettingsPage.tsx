@@ -1360,6 +1360,8 @@ export function SettingsPage({
             enabled={settings.tftAugmentReviewEnabled === true}
             compSource={settings.tftCompSource === 'both' || settings.tftCompSource === 'tftacademy' ? settings.tftCompSource : 'chokomkp'}
             onCompSource={(tftCompSource) => onSaveSettings((prev) => ({ ...prev, tftCompSource }))}
+            titleLanguage={settings.tftCompTitleLanguage === 'zh' || settings.tftCompTitleLanguage === 'en' ? settings.tftCompTitleLanguage : 'auto'}
+            onTitleLanguage={(tftCompTitleLanguage) => onSaveSettings((prev) => ({ ...prev, tftCompTitleLanguage }))}
             rerollHotkey={settings.tftRerollHotkey ?? 'D'}
             buyXpHotkey={settings.tftBuyXpHotkey ?? 'F'}
             onEnable={(tftAugmentReviewEnabled) => onSaveSettings((prev) => ({ ...prev, tftAugmentReviewEnabled }))}

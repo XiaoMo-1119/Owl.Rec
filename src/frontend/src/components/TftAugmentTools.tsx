@@ -35,6 +35,7 @@ import type {
   TftAugmentReview,
   TftAugmentReviewProgress,
   TftCompSource,
+  TftCompTitleLanguage,
   TftCompProvider,
   TftCompProviderReview,
   TftFinalBoard,
@@ -128,6 +129,8 @@ export function TftAugmentSettings({
   enabled,
   compSource,
   onCompSource,
+  titleLanguage,
+  onTitleLanguage,
   rerollHotkey = 'D',
   buyXpHotkey = 'F',
   onEnable,
@@ -136,6 +139,8 @@ export function TftAugmentSettings({
   enabled: boolean;
   compSource: TftCompSource;
   onCompSource: (value: TftCompSource) => Promise<void>;
+  titleLanguage: TftCompTitleLanguage;
+  onTitleLanguage: (value: TftCompTitleLanguage) => Promise<void>;
   rerollHotkey?: string;
   buyXpHotkey?: string;
   onEnable: (value: boolean) => Promise<void>;
@@ -143,6 +148,7 @@ export function TftAugmentSettings({
 }) {
   const { t } = useI18n();
   const sourceGroupId = useId();
+  const titleLanguageId = useId();
 
   return (
     <fieldset className="dpm-glass min-w-0 space-y-3 rounded-md border border-white/[0.08] px-5 py-4">
@@ -170,6 +176,22 @@ export function TftAugmentSettings({
         </div>
         <p className="text-[10px] leading-relaxed text-[#9B9C9E]">{t('tftComp.nextReview')}</p>
       </fieldset>
+      <div className="space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.02] p-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor={titleLanguageId} className="text-[11px] font-semibold text-[#E8E8E8]">{t('tftComp.titleLanguage')}</label>
+          <select id={titleLanguageId} value={titleLanguage} aria-describedby={titleLanguageId + '-help'}
+            className="min-w-28 max-w-full rounded border border-white/[0.12] bg-[#141926] px-2 py-1.5 text-xs text-white focus-visible:outline focus-visible:outline-[#82DBF7]"
+            onChange={event => {
+              const value = event.currentTarget.value;
+              if (value === 'auto' || value === 'zh' || value === 'en') void onTitleLanguage(value);
+            }}>
+            <option value="auto">{t('tftComp.titleLanguageAuto')}</option>
+            <option value="zh">{t('tftComp.titleLanguageZh')}</option>
+            <option value="en">{t('tftComp.titleLanguageEn')}</option>
+          </select>
+        </div>
+        <p id={titleLanguageId + '-help'} className="text-[10px] leading-relaxed text-[#9B9C9E]">{t('tftComp.titleLanguageHelp')}</p>
+      </div>
       {onUpdateHotkeys && (
         <div className="space-y-1.5 rounded-md border border-white/[0.08] bg-white/[0.02] p-2.5">
           <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#E8E8E8]">

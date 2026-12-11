@@ -233,6 +233,22 @@ try {
   await load('tft-settings-fixture.html?language=en&plugin=ready', gear + '?.disabled === false');
   await openSettings();
   assert.equal(await js(planner + '.querySelector("input[value=bottomLeft]").checked'), true, 'saved planner position survives reload');
+  const titleLanguage = 'document.querySelector("dialog select:has(option[value=auto]):has(option[value=zh]):has(option[value=en])")';
+  assert.equal(await js(titleLanguage + '.labels[0].textContent'), 'Automatic title language');
+  assert.equal(await js(titleLanguage + '.value'), 'auto');
+  const chooseTitleLanguage = value => js(`(() => {
+    const field = ${titleLanguage};
+    field.value = ${JSON.stringify(value)};
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await chooseTitleLanguage('zh');
+  await until(() => js("sessionStorage.getItem('fixture-title-language')==='zh'"), 'Chinese preference saved');
+  await chooseTitleLanguage('en');
+  await until(() => js("sessionStorage.getItem('fixture-title-language')==='en'"), 'English preference saved');
+  await load('tft-settings-fixture.html?language=en&plugin=ready', gear + '?.disabled === false');
+  await openSettings();
+  assert.equal(await js(titleLanguage + '.value'), 'en', 'saved title language survives reload');
+  assert.equal(await js('document.querySelector("dialog input[value=both]").checked'), true, 'naming never changes which guides are displayed');
   console.log('PASS: installed-only plugin gear, host-owned modal, settings persistence, native focus and dismissal, and real shortcut editors across three languages.');
 
   for (const [language, notice] of [

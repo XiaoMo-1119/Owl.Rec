@@ -163,6 +163,7 @@ export type TftPlannerPosition = 'underOsd' | 'topLeft' | 'bottomLeft' | 'bottom
 export interface AppSettings {
   tftAugmentReviewEnabled?: boolean;
   tftCompSource?: TftCompSource;
+  tftCompTitleLanguage?: TftCompTitleLanguage;
   tftDesktopPlannerShortcut?: string;
   tftPlannerPosition?: TftPlannerPosition;
   tftPluginPromptDismissed?: boolean;
@@ -392,6 +393,7 @@ export interface TftReviewToolUpdateStatus {
 
 export type TftCompProvider = 'chokomkp' | 'tftacademy';
 export type TftCompSource = TftCompProvider | 'both';
+export type TftCompTitleLanguage = 'auto' | 'zh' | 'en';
 export type TftCompCatalogStatus = 'live' | 'cached' | 'stale' | 'unavailable' | 'notAnalyzed';
 export interface TftCompProviderReview {
   provider: TftCompProvider;

@@ -167,7 +167,46 @@ public sealed class TftPostgameTitleTests : IDisposable
         Assert.Equal("Rival guide", view.CompProviderReviews![1].Match?.Name);
         Assert.Equal(expected, view.DetectedComp?.CompId is null ? null : view.DetectedComp.Name);
         Assert.Equal(expected, analysis.MatchForAutoTitle([Measured], catalogs, Traits, [], board)?.Name);
+        Assert.Equal(expected, analysis.MatchForPreferredAutoTitle([Measured], catalogs, Traits, [], board, "zh")?.Name);
         Assert.Equal("Queued", view.State);
+    }
+
+    [Theory]
+    [InlineData("zh", "K/DA 妮可")]
+    [InlineData("en", "Neeko reroll")]
+    public async Task PreferredNameUsesActualLanguageAndFallsBackOnlyWhenNeeded(string language, string expected)
+    {
+        var paths = new AppPaths(Path.Combine(_root, "localized-profile"));
+        await using var host = new OwlRecOrchestrator(paths);
+        host.CurrentSettings.TftCompTitleLanguage = language;
+        var clip = new ClipRecord { Id = "localized-title", GameId = "tft", Title = DefaultTitle, Metadata = new() { TftFinalBoard = Board } };
+        await host.Repository.InsertClipAsync(clip);
+        var phase = typeof(OwlRecOrchestrator).GetMethod("TryApplyCompletedTftTitleAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var composition = new TftPluginCompAnalysis();
+        TftCompCatalogEntry Guide(string name, string provider) => new(provider, name, "A", 19,
+            ["DA_Jax19"], [new() { ["Jazz"] = 2 }], [["DA_Jax19", "DA_Bard19"]], false, null, provider);
+        // The provider is deliberately opposite of the string's language.
+        var zh = new TftCompCatalogResult(TftCompSources.Academy, "live", [Guide("K/DA 妮可", TftCompSources.Academy)]);
+        var en = new TftCompCatalogResult(TftCompSources.Choko, "cached", [Guide("Neeko reroll", TftCompSources.Choko)]);
+        TftFinalTrait[] evidence = [Measured];
+        TftAugmentReview review = new("Ready", [], FinalTraits: evidence);
+        Task Apply(params TftCompCatalogResult[] catalogs) => (Task)phase.Invoke(host,
+            [clip, review, composition, catalogs, Traits, Champions, Board, CancellationToken.None])!;
+        await Apply(zh, en);
+        Assert.Equal(expected, (await host.Repository.GetClipByIdAsync(clip.Id))?.Title);
+        var (preferred, alternate, alternateName) = language == "zh" ? (zh, en, "Neeko reroll") : (en, zh, "K/DA 妮可");
+        await Apply(preferred with { Status = "unavailable" }, alternate);
+        Assert.Equal(alternateName, (await host.Repository.GetClipByIdAsync(clip.Id))?.Title);
+        await Apply(preferred with { Status = "stale" }, alternate);
+        Assert.Equal(alternateName, (await host.Repository.GetClipByIdAsync(clip.Id))?.Title);
+        await Apply(preferred with { Entries = [preferred.Entries[0], preferred.Entries[0] with { Id = "another-match" }] }, alternate);
+        Assert.Equal(alternateName, (await host.Repository.GetClipByIdAsync(clip.Id))?.Title);
+        Assert.Null(composition.MatchForPreferredAutoTitle(evidence, [preferred with { Status = "stale" }, alternate with { Entries = [] }],
+            Traits, Champions, Board, language));
+        Assert.Null(composition.MatchForPreferredAutoTitle([], [zh, en], Traits, Champions, Board, language));
+        await host.Repository.UpdateClipTitleAsync(clip.Id, "My own title");
+        await Apply(zh, en);
+        Assert.Equal("My own title", (await host.Repository.GetClipByIdAsync(clip.Id))?.Title);
     }
 
     [Fact]

@@ -4675,8 +4675,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                     projection = TftCompSources.WithCatalogRefresh(
                         composition.Analyze(seed, catalogs, traits, champions, anchor, board), catalogs);
                     var evidence = TftPostgameTitlePhase.VerifiedTraits(full);
-                    await TryApplyTftAutoCompTitleAsync(clip, composition,
-                        composition.MatchForAutoTitle(evidence, catalogs, traits, champions, board), evidence, ct);
+                    await MatchAndApplyTftTitleAsync(clip, composition, catalogs, traits, champions, board, evidence, ct);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
@@ -4821,9 +4820,9 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                             earlyAttempted = true;
                             catalogs = await GetCatalogsAsync();
                             phaseToken.ThrowIfCancellationRequested();
-                            var comp = composition.MatchForAutoTitle(observed, catalogs, traits, champions, checkpointBoard);
                             if (!_pendingTftReviewScopes.ContainsKey(id) && !IsTftReviewPausedByActiveMatch)
-                                await TryApplyTftAutoCompTitleAsync(clip, composition, comp, observed, phaseToken);
+                                await MatchAndApplyTftTitleAsync(clip, composition, catalogs, traits, champions,
+                                    checkpointBoard, observed, phaseToken);
                             PublishPartialForBoard(checkpoint, checkpointBoard);
                         }
                         catch (Exception ex) when (!phaseToken.IsCancellationRequested)
@@ -4916,8 +4915,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             if (finalBoard?.Units is not { Count: >= 2 }) return;
             var evidence = TftPostgameTitlePhase.VerifiedTraits(finalTraits);
             if (evidence.Length == 0) return;
-            var comp = composition.MatchForAutoTitle(evidence, catalogs, traits, champions, finalBoard);
-            await TryApplyTftAutoCompTitleAsync(clip, composition, comp, evidence, ct);
+            await MatchAndApplyTftTitleAsync(clip, composition, catalogs, traits, champions, finalBoard, evidence, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -4925,8 +4923,35 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
+    private string TftTitleLanguage => _settings.TftCompTitleLanguage is "zh" or "en" ? _settings.TftCompTitleLanguage : "auto";
+
+    private async Task MatchAndApplyTftTitleAsync(ClipRecord clip, ITftPluginCompAnalysis composition,
+        IReadOnlyList<TftCompCatalogResult> catalogs, IReadOnlyList<TftTraitCatalogItem> traits,
+        IReadOnlyList<TftChampionInfo> champions, TftFinalBoard board, IReadOnlyList<TftFinalTrait> evidence,
+        CancellationToken ct)
+    {
+        if (evidence.Count == 0 || clip.Metadata?.TftTitleManuallyEdited == true || IsTftReviewPausedByActiveMatch) return;
+        var language = TftTitleLanguage;
+        TftDetectedComp? comp;
+        if (language == "auto")
+        {
+            comp = composition.MatchForAutoTitle(evidence, catalogs, traits, champions, board);
+        }
+        else
+        {
+            // Naming may consult both sources without changing the review's
+            // visible sources or persisting an extra provider result.
+            if (composition is not ITftPluginLocalizedTitles localized) return;
+            var missing = TftCompSources.SelectedProviders("both").Where(provider => catalogs.All(c => c.Provider != provider));
+            var extra = await Task.WhenAll(missing.Select(provider => _tftAugmentCatalog.LoadCompsAsync(provider, champions, ct)));
+            if (language != TftTitleLanguage || ct.IsCancellationRequested || IsTftReviewPausedByActiveMatch) return;
+            comp = localized.MatchForPreferredAutoTitle(evidence, [.. catalogs, .. extra], traits, champions, board, language);
+        }
+        await TryApplyTftAutoCompTitleAsync(clip, composition, comp, evidence, language, ct);
+    }
+
     private async Task TryApplyTftAutoCompTitleAsync(ClipRecord clip, ITftPluginCompAnalysis composition,
-        TftDetectedComp? comp, IReadOnlyList<TftFinalTrait> evidence, CancellationToken ct)
+        TftDetectedComp? comp, IReadOnlyList<TftFinalTrait> evidence, string language, CancellationToken ct)
     {
         try
         {
@@ -4943,7 +4968,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                 return;
             }
 
-            if (IsTftReviewPausedByActiveMatch || _pendingTftReviewScopes.ContainsKey(clip.Id) ||
+            if (language != TftTitleLanguage || IsTftReviewPausedByActiveMatch || _pendingTftReviewScopes.ContainsKey(clip.Id) ||
                 !await _clipRepo.TryUpdateTftAutoTitleAsync(freshClip.Id, freshClip.Title,
                     freshClip.Metadata?.TftAutoCompTitle, autoTitle, ct)) return;
             var updated = await _clipRepo.GetClipByIdAsync(freshClip.Id, ct);

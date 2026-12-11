@@ -512,6 +512,7 @@ public sealed class AppSettings
     public int SettingsSchemaVersion { get; set; } = 13;
     public string Language { get; set; } = DetectDefaultLanguage();
     public string TftCompSource { get; set; } = "chokomkp";
+    public string TftCompTitleLanguage { get; set; } = "auto";
     public string TftDesktopPlannerShortcut { get; set; } = DesktopPlannerShortcut.Default;
     public string TftPlannerPosition { get; set; } = "underOsd";
     public bool TftAugmentReviewEnabled { get; set; }

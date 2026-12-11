@@ -184,12 +184,14 @@ function Fixture() {
   const [settings, setSettings] = useState(() => ({ tftAugmentReviewEnabled: true, tftCompSource: 'both', resolution: 'P1080', fps: 60,
     tftDesktopPlannerShortcut: sessionStorage.getItem('fixture-planner-shortcut') ?? 'F10',
     tftPlannerPosition: sessionStorage.getItem('fixture-planner-position') ?? undefined,
+    tftCompTitleLanguage: sessionStorage.getItem('fixture-title-language') ?? undefined,
     uiZoomPercent: 100, startWithWindows: params.get('startup') !== 'off', startMinimizedToTray: false }) as AppSettings);
   const save = async (next: AppSettings | ((current: AppSettings) => AppSettings)) => {
     const updated = typeof next === 'function' ? next(settings) : next;
     setSettings(updated);
     sessionStorage.setItem('fixture-planner-shortcut', updated.tftDesktopPlannerShortcut ?? 'F10');
     sessionStorage.setItem('fixture-planner-position', updated.tftPlannerPosition ?? 'underOsd');
+    sessionStorage.setItem('fixture-title-language', updated.tftCompTitleLanguage ?? 'auto');
   };
   const [section, setSection] = useState<'general' | 'about' | 'tft'>(params.get('section') === 'general' ? 'general' : params.get('section') === 'about' ? 'about' : 'tft');
   const fixtureStatus = { availableEncoders: [] } as unknown as RecorderStatusSnapshot;

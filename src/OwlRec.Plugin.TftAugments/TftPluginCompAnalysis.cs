@@ -1,9 +1,10 @@
+using System.Text;
 using OwlRec.Core.Models;
 using OwlRec.Core.Plugins;
 
 namespace OwlRec.Core.Games;
 
-internal sealed class TftPluginCompAnalysis : ITftPluginCompAnalysis, ITftPluginBoardPreview
+internal sealed class TftPluginCompAnalysis : ITftPluginCompAnalysis, ITftPluginBoardPreview, ITftPluginLocalizedTitles
 {
 
     public TftAugmentReview Analyze(
@@ -33,6 +34,31 @@ internal sealed class TftPluginCompAnalysis : ITftPluginCompAnalysis, ITftPlugin
             TftCompMatcher.MatchBestComp(observed, null, null, catalog.Entries, traits, champions, finalBoard)))
             .Where(p => p.Match?.Source == p.Provider && p.Match is not null).ToArray();
         return SelectConfidentPrimary(proposals, observed, catalogs, traits, champions, finalBoard);
+    }
+
+    public TftDetectedComp? MatchForPreferredAutoTitle(IReadOnlyList<TftFinalTrait> observed,
+        IReadOnlyList<TftCompCatalogResult> catalogs, IReadOnlyList<TftTraitCatalogItem> traits,
+        IReadOnlyList<TftChampionInfo> champions, TftFinalBoard finalBoard, string language)
+    {
+        // Titles use the language of the actual guide name, not the origin of
+        // the guide (a Chinese provider can still publish an English title).
+        var candidates = catalogs.Where(c => c.Status is "live" or "cached")
+            .Select(c => new TftCompProviderReview(c.Provider, c.Status,
+                TftCompMatcher.MatchBestComp(observed, null, null, c.Entries, traits, champions, finalBoard,
+                    requireConfidentTitle: true)))
+            .Where(p => p.Match is { } match && match.Source == p.Provider && TitleLanguage(match.Name) is not null)
+            .ToArray();
+        // A language choice must not turn conflicting compositions into aliases.
+        if (HasCoreDisagreement(candidates, catalogs, champions, finalBoard)) return null;
+        var preferred = candidates.Where(p => TitleLanguage(p.Match!.Name) == language);
+        return (preferred.Any() ? preferred : candidates).MaxBy(p => p.Match!.Confidence)?.Match;
+    }
+
+    private static string? TitleLanguage(string name)
+    {
+        if (name.EnumerateRunes().Any(r => r.Value is >= 0x3400 and <= 0x4DBF or >= 0x4E00 and <= 0x9FFF
+            or >= 0xF900 and <= 0xFAFF or >= 0x20000 and <= 0x323AF)) return "zh";
+        return name.Any(char.IsAsciiLetter) ? "en" : null;
     }
 
     private static TftDetectedComp? SelectConfidentPrimary(
