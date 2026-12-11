@@ -12,15 +12,17 @@ internal static partial class TftShopReviewer
     internal const int MaxInlineRereadSamples = 3;
     internal static readonly TimeSpan InlineRereadBudgetLimit = TimeSpan.FromMilliseconds(1200);
 
-    // Reuse the decoder's next three 2-fps frames. A reroll, new stage or an
+    // Reuse only the next three decoded frames. A reroll, new stage or a
     // possible stitched-cut boundary closes the window before new pictures can vote.
-    internal static double InlineRereadEnd(double anchor, double duration, IReadOnlyList<double> boundaries)
+    internal static double InlineRereadEnd(double anchor, double duration, IReadOnlyList<double> boundaries,
+        bool densePair = false)
     {
-        var end = Math.Min(duration, anchor + MaxInlineRereadSamples / (double)SampleRate);
+        var rate = densePair ? ShopRerollSampling.FocusRate : SampleRate;
+        var end = Math.Min(duration, anchor + MaxInlineRereadSamples / (double)rate);
         foreach (var boundary in boundaries)
         {
             if (boundary <= anchor) continue;
-            return Math.Min(end, boundary - .26);
+            return Math.Min(end, boundary - (densePair ? ShopRerollSampling.BurstTrailingGuard : .26));
         }
         return end;
     }
@@ -53,38 +55,47 @@ internal static partial class TftShopReviewer
         private readonly TftShopChampionMatcher _catalog;
         private readonly (int Slot, InlineLabelEvidence Evidence)[] _missing;
         private readonly double _end;
+        private readonly InlineOcrBudget _budget;
+        private readonly bool _retryContrast;
         private int _samples;
 
         internal InlineShopReread(MutableShopFrame shop, int[] missing, OcrEngine engine,
-            TftShopChampionMatcher catalog, byte[] anchor, double end)
+            TftShopChampionMatcher catalog, byte[] anchor, double end, InlineOcrBudget budget, bool retryContrast)
         {
             _shop = shop;
             _engine = engine;
             _catalog = catalog;
             _end = end;
+            _budget = budget;
+            _retryContrast = retryContrast;
             _missing = missing.Select(slot => (slot, new InlineLabelEvidence(HashShopLabel(anchor, slot)))).ToArray();
         }
 
         // Return false once there can be no more votes for this accepted shop.
         internal async Task<bool> ObserveAsync(double offset, byte[] crop, bool[] occupied, byte[][] signatures,
-            InlineOcrBudget budget, CancellationToken ct)
+            CancellationToken ct)
         {
             if (offset > _end || _shop.InitialOccupancy is not { } original ||
-                !MatchesRereadAnchor(original, _shop.Signatures, occupied, signatures) || !budget.HasTime)
+                !MatchesRereadAnchor(original, _shop.Signatures, occupied, signatures) || !_budget.HasTime)
                 return false;
 
             ++_samples;
             foreach (var (slot, evidence) in _missing)
             {
                 ct.ThrowIfCancellationRequested();
-                if (!budget.HasTime) return false;
+                if (!_budget.HasTime) return false;
                 var hash = HashShopLabel(crop, slot);
                 if (!evidence.TryStartRead(hash)) continue;
                 try
                 {
-                    var text = await budget.ReadAsync(token => OcrSlotNameAsync(crop, slot, _engine, token), ct);
-                    if (text is not null)
-                        evidence.Observe(_samples, _catalog.MatchRecovery(TftShopChampionMatcher.Parse(text)));
+                    var text = await _budget.ReadAsync(token => OcrSlotNameAsync(crop, slot, _engine, token), ct);
+                    var match = text is null ? null : _catalog.MatchRecovery(TftShopChampionMatcher.Parse(text));
+                    if (match is null && _retryContrast)
+                    {
+                        text = await _budget.ReadAsync(token => OcrSlotNameAsync(crop, slot, _engine, token, enhanceContrast: true), ct);
+                        if (text is not null) match = _catalog.MatchRecovery(TftShopChampionMatcher.Parse(text));
+                    }
+                    evidence.Observe(_samples, match);
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or System.Runtime.InteropServices.ExternalException)
                 {
@@ -92,7 +103,7 @@ internal static partial class TftShopReviewer
                     return false;
                 }
             }
-            return _samples < MaxInlineRereadSamples && budget.HasTime;
+            return _samples < MaxInlineRereadSamples && _budget.HasTime;
         }
 
         internal void Complete()

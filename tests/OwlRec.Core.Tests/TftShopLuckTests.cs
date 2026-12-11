@@ -96,6 +96,93 @@ public sealed class TftShopLuckTests
         Assert.Equal(0, Assert.Single(result.Targets, t => t.ChampionId == "DA_Ziggs19").OfferedCopies);
     }
 
+    [Theory]
+    [InlineData("delayed", 1, 1)]
+    [InlineData("no-level", 1, 0)]
+    [InlineData("fuzzy", 0, 0)]
+    [InlineData("same", 0, 0)]
+    [InlineData("sparse", 0, 0)]
+    [InlineData("two-inputs", 0, 0)]
+    [InlineData("after-change", 0, 0)]
+    [InlineData("too-early", 0, 0)]
+    [InlineData("round-opening", 0, 0)]
+    [InlineData("round-tail", 0, 0)]
+    [InlineData("cut", 0, 0)]
+    public void ExtendDenseShopResponseOnlyWithOneInputAndVerifiedChangedCards(string kind, int confirmed, int complete)
+    {
+        var clip = Clip(kind switch
+        {
+            "two-inputs" => [10.51, 10.6], "after-change" => [10.92], "too-early" => [10.45], _ => [10.52]
+        });
+        if (kind == "round-opening")
+            clip.Events.Add(new("stage", "clip", TimelineEventType.Objective, "Stage 3-3", 10.48, DateTimeOffset.UnixEpoch));
+        if (kind == "round-tail")
+            clip.Events.Add(new("stage", "clip", TimelineEventType.Objective, "Stage 3-3", 11.2, DateTimeOffset.UnixEpoch));
+        if (kind == "cut") clip.Metadata!.Chapters = [new("cut", "", 10.58, 16)];
+        var oldCards = CompleteSlots.ToArray();
+        oldCards[0] = Read(1, "DA_Leona19");
+        oldCards[1] = Read(2, "DA_Bard19");
+        var newCards = CompleteSlots.ToArray();
+        if (kind == "fuzzy") newCards[0] = newCards[0] with { ExactChampionId = null };
+        if (kind == "same") newCards = oldCards.ToArray();
+        var before = Before with { Slots = oldCards, OffsetSeconds = 10.2, LastMatchingVisualOffset = 10.8 };
+        var after = After(newCards, kind == "no-level" ? null : 8) with
+        {
+            OffsetSeconds = 10.95, FirstMatchingVisualOffset = 10.9, LastMatchingVisualOffset = 11.05,
+            HasFocusedRerollFrames = kind != "sparse"
+        };
+        var result = TftShopLuckAnalyzer.Analyze(clip, [before, after], Catalog);
+        Assert.Equal(confirmed, result.ConfirmedRerolls);
+        Assert.Equal(complete, result.SampledRerolls);
+        Assert.Equal(complete * 5, result.SampledSlots);
+        Assert.Null(result.ConfirmedFreeRerolls);
+    }
+
+    [Theory]
+    [InlineData(11.03, true, 1)]  // 80 ms after two different frames, too late to cause either.
+    [InlineData(11.03, false, 0)] // Duplicate/unproven second frame keeps old guard.
+    [InlineData(11.005, true, 0)] // Still inside the input/frame clock margin.
+    public void ConfirmRapidInputsOnlyWithDistinctNativePicturesBeforeTheNextInput(
+        double nextInput, bool distinct, int confirmed)
+    {
+        var prevCards = CompleteSlots.ToArray();
+        prevCards[0] = Read(1, "DA_Leona19");
+        prevCards[1] = Read(2, "DA_Bard19");
+        var before = Before with { Slots = prevCards, OffsetSeconds = 10.2, LastMatchingVisualOffset = 10.8 };
+        var after = After(CompleteSlots) with
+        {
+            OffsetSeconds = 10.95, FirstMatchingVisualOffset = 10.9, LastMatchingVisualOffset = 10.95,
+            HasFocusedRerollFrames = true, HasDistinctBurstPair = distinct
+        };
+        var result = TftShopLuckAnalyzer.Analyze(Clip([10.52,nextInput]), [before,after], Catalog);
+        Assert.Equal(confirmed,result.ConfirmedRerolls);
+        Assert.Equal(confirmed * 5,result.SampledSlots);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RevealingASlotOnTheSameShopCannotConsumeTheNextD(bool realNewShop)
+    {
+        var before = Before with { OffsetSeconds = 10, LastMatchingVisualOffset = 10.15,
+            Slots = [Read(3, "DA_Ziggs19"), Read(4, "DA_Leona19")] };
+        var same = After([Read(3, "DA_Ziggs19"), Read(4, "DA_Leona19"), Read(5, "DA_Kayle19")]) with
+        {
+            OffsetSeconds = 10.3, FirstMatchingVisualOffset = 10.25, LastMatchingVisualOffset = 10.45,
+            HasFocusedRerollFrames = true, HasDistinctBurstPair = true
+        };
+        var next = After(CompleteSlots) with
+        {
+            OffsetSeconds = 10.55, FirstMatchingVisualOffset = 10.5, LastMatchingVisualOffset = 10.95,
+            HasFocusedRerollFrames = true, HasDistinctBurstPair = true
+        };
+        var result = TftShopLuckAnalyzer.Analyze(Clip([10.24]), realNewShop ? [before, same, next] : [before, same], Catalog);
+        Assert.Equal(realNewShop ? 1 : 0, result.ConfirmedRerolls);
+        Assert.Equal(realNewShop ? 1 : 0, result.SampledRerolls);
+        if (realNewShop)
+            Assert.Equal(10.55, result.Targets.Single(t => t.ChampionId == "DA_19_Ahri").EarlierOffer!.FirstObservedAtSeconds);
+    }
+
     [Fact]
     public void FullDrawStillHasNoAuthoritativeExpectationWithoutTheRecordedSet()
     {

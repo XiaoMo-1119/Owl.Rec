@@ -20,6 +20,10 @@ internal static partial class TftShopLuckAnalyzer
     private const double MaxGapBetweenVisualsSeconds = 2.0;
     private const double StageMarkerDelaySeconds = 2.0;
     private const double UpgradeBoundarySeconds = 0.75;
+    // A real D (or shop button) is recorded before the server's response.
+    // The previous shop can remain plainly visible for several dense frames.
+    private const double FocusedShopResponseSeconds = 0.42;
+    private const double FocusedStageOpeningGuard = 0.75;
 
     // These plugin-local DTOs are reflected/converted at the host boundary.
     // Old hosts can still load the analyzer without referencing new host types.
@@ -129,6 +133,14 @@ internal static partial class TftShopLuckAnalyzer
         foreach (var after in frames)
         {
             if (after.IsXpOnlyUpdate) continue;
+            if (previous is { } old && IsFocusedPartialReappearance(old, after))
+            {
+                // Moving the pointer off a card can uncover a previously hidden
+                // slot without refreshing the shop. Keep the old identity/clock
+                // so that flicker cannot claim the D before the real new shop.
+                previous = old with { LastMatchingVisualOffset = after.LastMatchingVisualOffset };
+                continue;
+            }
             if (previous is { } before && TryMatchButton(before, after, buttons, visibleStageOffsets, editOffsets) is { } input &&
                 consumed.Add(input.Index))
             {
@@ -483,26 +495,71 @@ internal static partial class TftShopLuckAnalyzer
         // A denser timestamp window can separate nearby inputs only if both
         // changed-shop frames were actually sampled inside it, with a nearby
         // stable pre-input observation. Fall back to the ordinary 2-fps guard.
-        var tolerance = after.HasFocusedRerollFrames && firstAfter - lastBefore <= .35
-            ? TftShopReviewer.ShopRerollSampling.FocusTolerance : FpsWindowTolerance;
-        var start = Math.Max(before.OffsetSeconds, lastBefore - tolerance);
+        var focused = after.HasFocusedRerollFrames && firstAfter - lastBefore <= .35;
+        var tolerance = focused ? TftShopReviewer.ShopRerollSampling.FocusTolerance : FpsWindowTolerance;
+        var corroborated = focused && HasCorroboratedChangedCards(before, after);
+        var from = corroborated
+            ? Math.Min(lastBefore - tolerance, firstAfter - FocusedShopResponseSeconds) : lastBefore - tolerance;
+        var trailingGuard = corroborated && after.HasDistinctBurstPair && end - firstAfter <= TftShopReviewer.ShopRerollSampling.BurstSpacing
+            ? TftShopReviewer.ShopRerollSampling.BurstTrailingGuard : tolerance;
+        var start = Math.Max(before.OffsetSeconds, from);
         var i = LowerBound(buttons, start);
         if (i >= buttons.Count) return null;
         var candidate = buttons[i];
         if (candidate.Offset <= before.OffsetSeconds || candidate.Offset > firstAfter ||
             end - candidate.Offset > MaxInputToVisualSeconds ||
-            i + 1 < buttons.Count && buttons[i + 1].Offset <= end + tolerance)
+            i + 1 < buttons.Count && buttons[i + 1].Offset <= end + trailingGuard)
             return null;
 
         // A new round can mimic a manual refresh. Live stage markers may arrive
         // late; never credit a D near that transition or across a stitched cut.
         var stageIndex = Array.BinarySearch(stages, start);
-        if (stageIndex >= 0 || ~stageIndex == 0 ||
-            (~stageIndex < stages.Length && stages[~stageIndex] <= end + StageMarkerDelaySeconds) ||
+        if (stageIndex >= 0) return null;
+        var nextStage = ~stageIndex;
+        if (nextStage == 0 ||
+            (nextStage < stages.Length && stages[nextStage] <= end + StageMarkerDelaySeconds) ||
+            (candidate.Offset < lastBefore - tolerance && candidate.Offset - stages[nextStage - 1] <= FocusedStageOpeningGuard) ||
             HasBoundary(edits, start, end + FpsWindowTolerance))
             return null;
 
         return candidate;
+    }
+
+    private static bool IsFocusedPartialReappearance(TftShopReviewer.ObservedShopFrame before,
+        TftShopReviewer.ObservedShopFrame after)
+    {
+        if (!after.HasFocusedRerollFrames || after.StartsNewShopObservation ||
+            before.LastMatchingVisualOffset is not double last || after.FirstMatchingVisualOffset is not double first ||
+            after.LastMatchingVisualOffset is not double end || !(last < first && first < after.OffsetSeconds) ||
+            !(first - last <= .21 && end >= after.OffsetSeconds) ||
+            after.Slots.Count(card => card.ExactChampionId is not null) >= SlotsPerShop)
+            return false;
+        var (same, changed) = CompareCorroboratedCards(before, after);
+        return same >= 2 && changed == 0;
+    }
+
+    private static bool HasCorroboratedChangedCards(TftShopReviewer.ObservedShopFrame before,
+        TftShopReviewer.ObservedShopFrame after) => !after.StartsNewShopObservation &&
+        CompareCorroboratedCards(before, after).Changed >= 2;
+
+    private static (int Same, int Changed) CompareCorroboratedCards(TftShopReviewer.ObservedShopFrame before,
+        TftShopReviewer.ObservedShopFrame after)
+    {
+        if (before.Slots.Select(card => card.Slot).Distinct().Count() != before.Slots.Count ||
+            after.Slots.Select(card => card.Slot).Distinct().Count() != after.Slots.Count) return default;
+        // Fuzzy matches, purchased/hidden gaps or a different slot can't establish
+        // that the same position kept (or replaced) its prior offer.
+        var (same, changed) = (0, 0);
+        for (var slot = 1; slot <= SlotsPerShop; slot++)
+        {
+            if (before.Slots.FirstOrDefault(card => card.Slot == slot) is { ExactChampionId: { } a } &&
+                after.Slots.FirstOrDefault(card => card.Slot == slot) is { ExactChampionId: { } b })
+            {
+                if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) same++;
+                else changed++;
+            }
+        }
+        return (same, changed);
     }
 
     private static bool HasBoundary(double[] boundaries, double start, double end)

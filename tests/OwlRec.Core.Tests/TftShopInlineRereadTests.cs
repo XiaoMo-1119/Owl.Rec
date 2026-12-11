@@ -6,6 +6,13 @@ namespace OwlRec.Core.Tests;
 
 public sealed class TftShopInlineRereadTests
 {
+    [Fact]
+    public void DenseRereadUsesExistingFramesAndStopsBeforeTheNextBoundary()
+    {
+        Assert.Equal(10.19, TftShopReviewer.InlineRereadEnd(10, 30, [10.255], densePair: true), 8);
+        Assert.Equal(10.3, TftShopReviewer.InlineRereadEnd(10, 30, [11.0], densePair: true), 8);
+        Assert.Equal(10.05, TftShopReviewer.InlineRereadEnd(10, 10.05, [15.0], densePair: true), 8);
+    }
     private static readonly TftChampionInfo Ekko = new("Ekko", "Ekko", 2, "en_US");
     private static readonly TftChampionInfo Mel = new("Mel", "Mel", 4, "en_US");
 

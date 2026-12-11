@@ -53,6 +53,40 @@ public sealed class TftShopRerollSamplingTests
     }
 
     [Fact]
+    public void NativeFrameRateDInputsGetBoundedTwentyFpsWithoutDensifyingIdleOrXpVideo()
+    {
+        var clip = new ClipRecord { DurationSeconds = 10, Metadata = new ClipMetadata
+        {
+            Fps = 60, TftShopActionHints =
+            [
+                new(2.5, DateTimeOffset.UnixEpoch, "reroll", "key"),
+                new(6.55, DateTimeOffset.UnixEpoch.AddSeconds(4), "buy_xp", "click")
+            ]
+        }};
+        var sampling = new TftShopReviewer.ShopRerollSampling(clip);
+        Assert.Equal("fps=20:start_time=0,select='not(mod(n,10))+not(mod(n,2))*(between(n,42,66)+between(n,122,146))+between(n,45,60)'", sampling.Filter);
+        var frames = Enumerable.Range(0, 80).Select(_ => sampling.Next()).ToArray();
+        Assert.Contains(frames, f => f is (2.25, true, false));
+        Assert.Contains(frames, f => f is (2.5, true, true));
+        Assert.Contains(frames, f => f is (2.55, true, false));
+        Assert.DoesNotContain(frames, f => f.Offset == 3.05 || f.Offset == 6.55);
+        Assert.Contains(frames, f => f is (6.6, false, false));
+        Assert.DoesNotContain(frames, f => f.Offset > 3.5 && f.Offset < 6 && f.Offset % .5 != 0);
+    }
+
+    [Fact]
+    public void RepeatedSourceFrameCannotProveASecondNativeBurstPicture()
+    {
+        var initial = new byte[640];
+        var next = (byte[])initial.Clone();
+        Assert.Equal(TftShopReviewer.ShopRerollSampling.BurstFrameFingerprint(initial),
+            TftShopReviewer.ShopRerollSampling.BurstFrameFingerprint(next));
+        next[208] = 127;
+        Assert.NotEqual(TftShopReviewer.ShopRerollSampling.BurstFrameFingerprint(initial),
+            TftShopReviewer.ShopRerollSampling.BurstFrameFingerprint(next));
+    }
+
+    [Fact]
     public void RebasedOrAbsentHintsKeepTheOriginalTwoFramePerSecondScan()
     {
         var clip = new ClipRecord { DurationSeconds = 5, Metadata = new ClipMetadata

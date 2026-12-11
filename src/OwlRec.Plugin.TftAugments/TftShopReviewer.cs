@@ -98,7 +98,8 @@ internal static partial class TftShopReviewer
         double? LastMatchingVisualOffset = null,
         double? FirstMatchingVisualOffset = null,
         bool StartsNewShopObservation = false,
-        bool HasFocusedRerollFrames = false);
+        bool HasFocusedRerollFrames = false,
+        bool HasDistinctBurstPair = false);
 
     internal sealed record ShopAnalysis(IReadOnlyList<TftShopRound> Rounds, TftShopLuckAnalyzer.Result? Luck);
 
@@ -118,6 +119,7 @@ internal static partial class TftShopReviewer
         public bool[]? InitialOccupancy { get; init; }
         public bool StartsNewShopObservation { get; init; }
         public bool HasFocusedRerollFrames { get; init; }
+        public bool HasDistinctBurstPair { get; init; }
         public bool NeedsOpeningShopConfirmation { get; set; }
         public bool HasVerifiedShopNames { get; init; }
         public bool UsesBrightShopBar { get; init; }
@@ -281,6 +283,9 @@ internal static partial class TftShopReviewer
             MutableShopFrame? prevActive = null;
             InlineShopReread? reread = null;
             var rereadBudget = new InlineOcrBudget(InlineRereadBudgetLimit);
+            // A long game must not spend every retry on natural/opening shops
+            // before the first roll-down. Reserve a separate bounded postgame budget.
+            var focusRereadBudget = new InlineOcrBudget(InlineRereadBudgetLimit);
             var hudRecovery = new HudRecoveryBudget(durationSeconds, rereadBoundaries);
             var numericEngine = engines.FirstOrDefault(pair => pair.Locale == "en_US").Engine;
             // Some installed WinRT readers resolve the CJK button and coin
@@ -298,6 +303,7 @@ internal static partial class TftShopReviewer
             bool[]? pendingOccupied = null;
             double pendingVisualOffset = 0;
             bool pendingFocused = false;
+            ulong pendingFocusFingerprint = 0;
             var needShopAnchor = observationBoundaries.HasStartingStage;
             var brightStageProbe = new BrightShopOpeningProbe();
             brightStageProbe.Reset(observationBoundaries.HasStartingStage, 0);
@@ -409,7 +415,7 @@ internal static partial class TftShopReviewer
                         PickEngine(engines, preferredLocale).Engine, alternatePriceEngine, economy, ct);
                 }
 
-                if (reread is not null && !await reread.ObserveAsync(offsetSeconds, buffer, occupied, sigs, rereadBudget, ct))
+                if (reread is not null && !await reread.ObserveAsync(offsetSeconds, buffer, occupied, sigs, ct))
                 {
                     reread.Complete();
                     reread = null;
@@ -551,6 +557,7 @@ internal static partial class TftShopReviewer
                         pendingOccupied = occupied;
                         pendingVisualOffset = offsetSeconds;
                         pendingFocused = focused;
+                        if (focused && sampling.HasBurstWindows) pendingFocusFingerprint = ShopRerollSampling.BurstFrameFingerprint(buffer);
                         continue;
                     }
                 }
@@ -569,12 +576,16 @@ internal static partial class TftShopReviewer
                     pendingOccupied = occupied;
                     pendingVisualOffset = offsetSeconds;
                     pendingFocused = focused;
+                    if (focused && sampling.HasBurstWindows) pendingFocusFingerprint = ShopRerollSampling.BurstFrameFingerprint(buffer);
                     continue;
                 }
 
                 var firstMatchingVisualOffset = pendingSigs is null ? offsetSeconds : pendingVisualOffset;
                 var confirmedWithFocusedFrames = pendingSigs is not null && pendingFocused && focused &&
                     offsetSeconds - pendingVisualOffset is > 0 and <= .21;
+                var distinctBurstPair = confirmedWithFocusedFrames && sampling.HasBurstWindows &&
+                    offsetSeconds - pendingVisualOffset <= ShopRerollSampling.BurstSpacing &&
+                    pendingFocusFingerprint != ShopRerollSampling.BurstFrameFingerprint(buffer);
                 pendingSigs = null;
                 pendingOccupied = null;
 
@@ -713,6 +724,7 @@ internal static partial class TftShopReviewer
                     InitialOccupancy = occupied,
                     StartsNewShopObservation = needShopAnchor,
                     HasFocusedRerollFrames = confirmedWithFocusedFrames,
+                    HasDistinctBurstPair = distinctBurstPair,
                     NeedsOpeningShopConfirmation = quickAnchor,
                     UsesBrightShopBar = brightShopBar,
                     HasVerifiedShopNames = parsedSlots.Count(card => card?.ExactChampionId is not null) >= 2
@@ -733,12 +745,15 @@ internal static partial class TftShopReviewer
                 if (shopLocale is { } readLocale &&
                     catalogs.Find(readLocale) is { } readCatalog)
                 {
-                    var end = InlineRereadEnd(offsetSeconds, durationSeconds, rereadBoundaries);
+                    var fast = collectLuck && distinctBurstPair;
+                    var end = InlineRereadEnd(offsetSeconds, durationSeconds, rereadBoundaries, fast);
                     var missingSlots = StillMissingShopSlots(nextFrame, collectLuck).ToArray();
-                    if (missingSlots.Length > 0 && end - offsetSeconds >= 2d / SampleRate && rereadBudget.TryStartWindow())
+                    var budget = fast ? focusRereadBudget : rereadBudget;
+                    var minWindow = fast ? .10 : 2d / SampleRate;
+                    if (missingSlots.Length > 0 && end - offsetSeconds >= minWindow - 1e-9 && budget.TryStartWindow())
                     {
                         var readEngine = engines.First(e => e.Locale == readLocale).Engine;
-                        reread = new(nextFrame, missingSlots, readEngine, readCatalog, buffer, end);
+                        reread = new(nextFrame, missingSlots, readEngine, readCatalog, buffer, end, budget, fast);
                     }
                 }
                 if (gold.HasValue) lastHudGold = gold;
@@ -812,7 +827,9 @@ internal static partial class TftShopReviewer
     private static List<ObservedShopFrame> FinalizeFrames(List<MutableShopFrame> frames) =>
         frames
             .Select(f => new ObservedShopFrame(
-                Math.Round(f.OffsetSeconds, 1),
+                // Match the dense frame clock before presentation formats a time.
+                // Rounding 50 ms samples to tenths can reorder the two visual anchors.
+                Math.Round(f.OffsetSeconds, 2),
                 f.Gold,
                 f.Level,
                 f.Slots.OfType<ObservedSlot>().ToArray(),
@@ -825,7 +842,8 @@ internal static partial class TftShopReviewer
                 f.LastMatchingVisualOffset,
                 f.FirstMatchingVisualOffset,
                 f.StartsNewShopObservation,
-                f.HasFocusedRerollFrames))
+                f.HasFocusedRerollFrames,
+                f.HasDistinctBurstPair))
             .ToList();
 
     private static bool IsDuplicateShop(MutableShopFrame prev, ObservedSlot?[] nextSlots, bool[] nextOccupied) =>
