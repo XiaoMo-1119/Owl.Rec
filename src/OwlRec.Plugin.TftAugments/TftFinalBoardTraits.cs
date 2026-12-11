@@ -124,6 +124,12 @@ internal static partial class TftFinalBoardTraits
             if (isKda ? count >= 21 : count > 15 || (compare.Equals(id, "DA_IonicSpark19") && count >= 10))
                 return null;
             var (style, next) = PluginTraitEvidence.Breakpoint(trait, count);
+            // The 19.1 HUD shows the 7-star song tier as silver (same badge as
+            // three Renegades). Generated catalog styles rank it gold because
+            // it is the third numerical breakpoint. The count and next song are unchanged.
+            if (isKda && count is >= 7 and < 10 && next == 10 &&
+                tiers.Any(t => t.MinUnits == 7))
+                style = 2;
             if (style > 0)
                 result.Add(new(id, trait.Name, count, style, next, Math.Round(offset, 1), Source, trait.IconFile)
                 { Breakpoints = tiers.Select(t => t.MinUnits).ToArray() });

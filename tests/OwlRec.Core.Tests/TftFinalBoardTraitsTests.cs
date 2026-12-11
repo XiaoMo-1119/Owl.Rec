@@ -184,6 +184,57 @@ public sealed class TftFinalBoardTraitsTests
     }
 
     [Fact]
+    public async Task RealSet19BoardCountsAllThreeEquippedEmblemsAndMatchesHudTier()
+    {
+        TftChampionInfo[] champions =
+        [
+            new("DA_Qiyana19", "Qiyana", 2, "en_US", Traits: ["TrueDamage", "Renegade"]),
+            new("DA_Ekko19", "Ekko", 2, "en_US", Traits: ["TrueDamage", "Juggernaut", "Prodigy"]),
+            new("DA_Nasus19", "Nasus", 2, "en_US", Traits: ["Classical", "Bodyguard"]),
+            new("DA_Gragas19", "Gragas", 2, "en_US", Traits: ["KDA", "Juggernaut"]),
+            new("DA_Evelynn19", "Evelynn", 1, "en_US", Traits: ["KDA", "Renegade"]),
+            new("DA_Akali_TrueDamage19", "Akali", 4, "en_US", Traits: ["TrueDamage", "Freestyle"])
+        ];
+        TftTraitCatalogItem[] traits =
+        [
+            new("DA_KDA19", "KDA", "en_US", Breakpoints: [new(3, 1), new(5, 2), new(7, 3), new(10, 4)]),
+            new("DA_Renegade19", "Renegade", "en_US", Breakpoints: [new(2, 1), new(3, 2), new(4, 3)]),
+            new("DA_Virtuosos19", "Classical", "en_US", Breakpoints: [new(2, 1), new(4, 2)]),
+            new("DA_TrueDamage19", "TrueDamage", "en_US", Breakpoints: [new(3, 1)]),
+            new("DA_Juggernaut19", "Juggernaut", "en_US", Breakpoints: [new(2, 1)]),
+            new("DA_Prodigy19", "Prodigy", "en_US", Breakpoints: [new(2, 1)]),
+            new("DA_Bodyguard19", "Bodyguard", "en_US", Breakpoints: [new(2, 1)]),
+            new("DA_Akali_TrueDamage19_UniqueTrait", "Freestyle", "en_US", Breakpoints: [new(1, 3)])
+        ];
+        var board = new TftFinalBoard(
+        [
+            new("DA_Qiyana19", 2, []),
+            new("DA_Ekko19", 2, ["DA_Renegade19_Emblem", "DA_KDA19_Emblem"]),
+            new("DA_Nasus19", 2, []),
+            new("DA_Gragas19", 3, []),
+            new("DA_Evelynn19", 2, ["DA_Virtuosos19_Emblem"]),
+            new("DA_Akali_TrueDamage19", 1, [])
+        ], 19);
+        var clip = new ClipRecord { GameId = "tft", FilePath = "no-video.mp4", DurationSeconds = 60,
+            Metadata = new() { TftFinalBoard = board } };
+        var reviewed = await new TftAugmentPluginEntry().AnalyzeAsync(clip, "no-ffmpeg", [], champions,
+            traits, null, new(false, false, true), null, CancellationToken.None);
+
+        Assert.Equal("Ready", reviewed.State);
+        Assert.Equal(6, reviewed.FinalTraits!.Count);
+        var kda = Assert.Single(reviewed.FinalTraits!, x => x.ApiName == "DA_KDA19");
+        Check(kda, "DA_KDA19", 7, 10);
+        Assert.Equal(2, kda.ActiveStyle);
+        Check(Assert.Single(reviewed.FinalTraits!, x => x.ApiName == "DA_Renegade19"), "DA_Renegade19", 3, 4);
+        Check(Assert.Single(reviewed.FinalTraits!, x => x.ApiName == "DA_Virtuosos19"), "DA_Virtuosos19", 2, 4);
+        var without = board with { Units = board.Units.Select(x => x with { ItemIds = [] }).ToArray() };
+        var baseTraits = TftFinalBoardTraits.Resolve(without, champions, traits, 60)!;
+        Assert.Equal(5, Assert.Single(baseTraits, x => x.ApiName == "DA_KDA19").Count);
+        Assert.Equal(2, Assert.Single(baseTraits, x => x.ApiName == "DA_Renegade19").Count);
+        Assert.DoesNotContain(baseTraits, x => x.ApiName == "DA_Virtuosos19");
+    }
+
+    [Fact]
     public void UnknownBandChoiceStillRequiresTheHudBecauseItCanChangeKda()
     {
         const string id = "DA_Sona19";
