@@ -31,9 +31,9 @@ internal static class TftPostgameTitlePhase
                               t.ActiveStyle is >= 1 and <= 5 &&
                               !string.IsNullOrWhiteSpace(t.ApiName)).ToArray() ?? [];
 
-    // At completion the actual Riot final roster can corroborate traits without OCR.
+    // The actual Riot final roster can corroborate traits even before OCR.
     // Never promote shop inferences or an ambiguous provider suggestion into a title.
-    internal static TftFinalTrait[] CompletedTraits(IReadOnlyList<TftFinalTrait>? traits)
+    internal static TftFinalTrait[] VerifiedTraits(IReadOnlyList<TftFinalTrait>? traits)
     {
         var boardTraits = traits?.Where(t => t.Source == "final_board" && t.Count > 0 &&
             t.ActiveStyle is >= 1 and <= 5 && !string.IsNullOrWhiteSpace(t.ApiName)).ToArray() ?? [];

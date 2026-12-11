@@ -229,6 +229,16 @@ try {
     'real Library tooltip names the K/DA total from the board');
   assert.match(await evaluate(() =>
     document.querySelector('[role=tooltip]:not([hidden]) tr[aria-current=true] th')?.textContent ?? ''), /^13\b/);
+  await load(true, '&details=tier-effects&evidence=pentakill-board');
+  await moveToFirstTrait();
+  await eventually(async () => (await tooltipText())?.includes('已開啟'), 'active tier label on the library badge');
+  assert.deepEqual(await evaluate(() => {
+    const trigger = document.querySelector('[data-testid=tft-visible-traits] button');
+    const tip = document.getElementById(trigger.getAttribute('aria-describedby'));
+    return [...tip.querySelectorAll('tr[aria-current=true]')]
+      .map(row => [row.cells[0].firstChild.textContent, getComputedStyle(row).backgroundColor, row.innerText.includes('35% → 40%')]);
+  }),
+    [['7', 'rgb(34, 61, 80)', true]], 'only the reached Pentakill 7 row is shaded');
   const reviewUrl = base+'/tests/tft-library-fixture.html?plugin=ready&content=exact&preview=contentReview&language=en';
   await cdp('Page.navigate',{url:reviewUrl});
   await eventually(() => evaluate(() => document.body.innerText.includes('Verified augment r1')), 'enriched augment in standalone review');
@@ -361,7 +371,7 @@ try {
   const frontman = await evaluate(() => {
     const tip = document.querySelector('[role=tooltip]');
     return {
-      rows: [...tip.querySelectorAll('tbody tr')].map(row => [...row.cells].map(cell => cell.innerText)),
+      rows: [...tip.querySelectorAll('tbody tr')].map(row => [...row.cells].map(cell => cell.firstChild?.textContent)),
       marked: tip.querySelector('[aria-current=true] th')?.textContent,
     };
   });

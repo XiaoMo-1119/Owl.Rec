@@ -199,6 +199,10 @@ if (params.get('evidence') === 'kda-board') {
   traits[0] = { apiName: 'DA_KDA19', name: 'K/DA', count: 13, activeStyle: 4, offsetSeconds: 58,
     source: 'final_board', nextBreakpoint: 15 };
 }
+if (params.get('evidence') === 'pentakill-board') {
+  traits[0] = { apiName: 'DA_Pentakill19', name: '殺五社', count: 7, activeStyle: 4, offsetSeconds: 58,
+    source: 'final_board' };
+}
 if (params.get('details') === 'all-effects') {
   const samples: [string, string, number][] = [
     ['DA_KDA19', 'K/DA', 3], ['DA_Garen19_UniqueTrait', '合成波', 1],

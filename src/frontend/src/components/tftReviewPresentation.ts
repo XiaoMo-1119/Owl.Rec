@@ -1,4 +1,20 @@
 import type { TftCompCatalogStatus, TftFinalBoard, TftFinalTrait } from '../types/models';
+import type { TftReferenceEffects } from './tftOfficialTraitReference';
+
+export function tftActiveEffectTier(trait: TftFinalTrait, effects: TftReferenceEffects, matchingReference: boolean): number | null {
+  if (!matchingReference || !Number.isInteger(trait.count) || trait.count <= 0 || !(trait.activeStyle > 0)) return null;
+  // A recorded sidebar tier is highlighted only on an exact match. A final
+  // board stores the roster total, which may sit between two effect tiers.
+  if (effects.basis === 'units' && trait.source === 'left_bar') {
+    return effects.rows.some(row => row.at === trait.count) ? trait.count : null;
+  }
+  if (trait.source !== 'final_board' ||
+      !(effects.basis === 'units' || (effects.basis === 'stars' && trait.apiName.toLowerCase() === 'da_kda19'))) return null;
+  if ((trait.nextBreakpoint ?? 0) > 0 && trait.nextBreakpoint! <= trait.count) return null;
+  const thresholds = trait.breakpoints?.length ? trait.breakpoints : effects.rows.map(row => row.at);
+  const reached = thresholds.reduce((highest, at) => at <= trait.count ? Math.max(highest, at) : highest, 0);
+  return reached > 0 && effects.rows.some(row => row.at === reached) ? reached : null;
+}
 
 // Verified Set 19 solo traits with one catalog tier, not a rule for all [1]
 // entries. The IDs also cover the Library projection, which omits breakpoints.

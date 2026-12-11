@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hasComparableTftBoard, tftProviderHasCatalog, tftTraitBadgeCount } from '../src/components/tftReviewPresentation.ts';
+import { hasComparableTftBoard, tftProviderHasCatalog, tftTraitBadgeCount, tftActiveEffectTier } from '../src/components/tftReviewPresentation.ts';
 import { getTftTraitReference } from '../src/components/tftOfficialTraitReference.ts';
 import { set19EffectDetails } from '../src/components/tftSet19EffectDetails.ts';
 import { readFileSync } from 'node:fs';
@@ -10,6 +10,25 @@ const rail = (apiName, count, extra = {}) => ({
   ...extra,
 });
 const board = (...championIds) => ({ units: championIds.map(championId => ({ championId, stars: 1 })) });
+
+test('effect table highlights the highest reached verified board tier, not a lower or unknown tier', () => {
+  const id = 'DA_Pentakill19';
+  const effects = getTftTraitReference(id, 'zh-TW', 19).effects;
+  const trait = rail(id, 7, { source: 'final_board', activeStyle: 4, breakpoints: null });
+  assert.equal(tftActiveEffectTier(trait, effects, true), 7);
+  assert.equal(tftActiveEffectTier({ ...trait, count: 6, nextBreakpoint: 7 }, effects, true), 5);
+  assert.equal(tftActiveEffectTier({ ...trait, breakpoints: [3, 5, 6] }, effects, true), null);
+  assert.equal(tftActiveEffectTier({ ...trait, nextBreakpoint: 7 }, effects, true), null);
+  assert.equal(tftActiveEffectTier({ ...trait, activeStyle: 0 }, effects, true), null);
+  assert.equal(tftActiveEffectTier(trait, effects, false), null);
+  assert.equal(tftActiveEffectTier({ ...trait, source: 'deduced' }, effects, true), null);
+  assert.equal(tftActiveEffectTier({ ...trait, source: 'left_bar', count: 6 }, effects, true), null);
+  assert.equal(tftActiveEffectTier({ ...trait, source: 'left_bar' }, effects, true), 7);
+  const kda = getTftTraitReference('DA_KDA19', 'zh-TW', 19).effects;
+  const stars = { ...trait, count: 13, apiName: 'DA_KDA19' };
+  assert.equal(tftActiveEffectTier(stars, kda, true), 13);
+  assert.equal(tftActiveEffectTier({ ...stars, source: 'left_bar' }, kda, true), null);
+});
 
 test('verified canonical solo traits are unnumbered without changing observed evidence', () => {
   for (const id of ['DA_Malzahar19_UniqueTrait', 'DA_Garen19_UniqueTrait', 'DA_Nunu19_UniqueTrait', 'DA_Teemo19_UniqueTrait']) {

@@ -31,10 +31,17 @@ public sealed class TftPostgameTitleTests : IDisposable
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finishTitle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var checkpoints = 0;
-        var fixture = new ClipRecord { Id = "synthetic", GameId = "tft", Title = DefaultTitle, FilePath = Path.Combine(_root, "does-not-exist.mp4") };
+        var fixture = new ClipRecord { Id = "synthetic", GameId = "tft", Title = DefaultTitle,
+            FilePath = Path.Combine(_root, "does-not-exist.mp4"), DurationSeconds = 30,
+            Metadata = new() { TftFinalBoard = Board } };
+        TftChampionInfo[] champions = Champions.Select(c => c with { Traits = ["Jazz"] }).ToArray();
+        TftTraitCatalogItem[] traits = [new("DA_Jazz19", "Jazz", "en_US", Breakpoints: [new(2, 1)])];
+        TftCompCatalogEntry guide = new("jazz-test", "Jazz comp", "A", 19, ["DA_Jax19"],
+            [new() { ["Jazz"] = 2 }], [["DA_Jax19", "DA_Bard19"]], false, null, TftCompSources.Choko);
+        var composition = new TftPluginCompAnalysis();
         var repo = new SqliteClipRepository(Path.Combine(_root, "clips.db"));
         await repo.InsertClipAsync(fixture);
-        var analysis = invoke(fixture, "not-used", [], Champions, Traits, null, new(false, true, true),
+        var analysis = invoke(fixture, "not-used", [], champions, traits, null, new(false, true, true),
             _ => progress.Enqueue("TraitsPreview"), async (checkpoint, token) =>
             {
                 Interlocked.Increment(ref checkpoints);
@@ -43,20 +50,26 @@ public sealed class TftPostgameTitleTests : IDisposable
                 progress.Enqueue("TitleCheckpoint");
                 entered.TrySetResult();
                 await finishTitle.Task.WaitAsync(token);
-                Assert.True(await repo.TryUpdateTftAutoTitleAsync(fixture.Id, DefaultTitle, null, "示範陣容 · 第 1 名", token));
+                var evidence = TftPostgameTitlePhase.VerifiedTraits(checkpoint.FinalTraits);
+                Assert.Equal("final_board", Assert.Single(evidence).Source);
+                var match = composition.MatchForAutoTitle(evidence, [new(TftCompSources.Choko, "cached", [guide])],
+                    traits, champions, Board);
+                var title = composition.TryBuildAutoTitle(fixture, match, evidence);
+                Assert.Equal("Jazz comp", title);
+                Assert.True(await repo.TryUpdateTftAutoTitleAsync(fixture.Id, DefaultTitle, null, title!, token));
                 progress.Enqueue("TitleCommitted");
             }, CancellationToken.None, tick => progress.Enqueue(tick.Phase));
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.False(analysis.IsCompleted);
-            Assert.Equal(["AnalyzingTraits", "TraitsPreview", "TitleCheckpoint"], progress.ToArray());
+            Assert.Equal(["ReadingFinalBoard", "TraitsPreview", "TitleCheckpoint"], progress.ToArray());
         }
         finally { finishTitle.TrySetResult(); }
         Assert.Equal("Ready", (await analysis.WaitAsync(TimeSpan.FromSeconds(5))).State);
         Assert.Equal(1, checkpoints);
-        Assert.Equal(["AnalyzingTraits", "TraitsPreview", "TitleCheckpoint", "TitleCommitted", "AnalyzingShop", "Done"], progress.ToArray());
-        Assert.Equal("示範陣容 · 第 1 名", (await repo.GetClipByIdAsync(fixture.Id))?.Title);
+        Assert.Equal(["ReadingFinalBoard", "TraitsPreview", "TitleCheckpoint", "TitleCommitted", "AnalyzingShop", "Done"], progress.ToArray());
+        Assert.Equal("Jazz comp", (await repo.GetClipByIdAsync(fixture.Id))?.Title);
         Assert.Null(TftPostgameTitlePhase.Bind(new LegacyAnalyzer()));
     }
 
