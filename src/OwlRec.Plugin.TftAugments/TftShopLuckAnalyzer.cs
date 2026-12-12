@@ -492,6 +492,12 @@ internal static partial class TftShopLuckAnalyzer
         // Use the changed shop's own fresh post-action HUD; no missing
         // balance/XP is imputed. An exact button frame can prove the prior HUD.
         if (!after.GoldIsFresh || after.Gold is not int afterGold || !after.XpIsFresh) return null;
+        // A zero can already describe the NEXT roll when the HUD has
+        // debited this one before the input timestamp. Reject a recent
+        // independent balance change, even if the last two readings agree.
+        if (price.Gold == 0 && before.GoldIsFresh && before.Gold is int earlier &&
+            input.Offset - before.OffsetSeconds <= 1.25 && earlier != afterGold)
+            return null;
         double from;
         if (price is { GoldBalance: int preGold, Level: int preLevel, XpCur: int preXp, XpMax: int preMax })
         {
@@ -510,11 +516,17 @@ internal static partial class TftShopLuckAnalyzer
             from = Math.Min(hudBefore.OffsetSeconds, price.ObservedAtSeconds);
         }
         var until = after.OffsetSeconds;
+        // Only two distinct burst frames justify narrowing the post-input
+        // guard. Sparse samples and all chapter boundaries retain 260 ms.
+        var hintGuard = after.HasFocusedRerollFrames && after.HasDistinctBurstPair &&
+            after.FirstMatchingVisualOffset is double first && first > input.Offset &&
+            until > first && until - first <= TftShopReviewer.ShopRerollSampling.BurstSpacing
+                ? TftShopReviewer.ShopRerollSampling.FocusTolerance : FpsWindowTolerance;
         // A matching priced button is necessary even with identical gold.
         // Overlapping hints, purchases, phase/cut boundaries all make price unknown.
         if (HasBoundary(stages, from, until + StageMarkerDelaySeconds) ||
             HasBoundary(edits, from, until + FpsWindowTolerance) ||
-            !evidence.Value.HasExactlyOneHint(from, until + FpsWindowTolerance) ||
+            !evidence.Value.HasExactlyOneHint(from, until + hintGuard) ||
             evidence.Value.HasPurchase(from, until))
             return null;
         return price.Gold;

@@ -64,15 +64,19 @@ export function TftRecordedShopActions({ inputs }: { inputs?: TftRecordedShopInp
   );
 }
 
-export function TftShopEvidenceSummary({ rounds, luck, finalBoard, compact }: {
+export function TftShopEvidenceSummary({ rounds, luck, finalBoard, compact, analyzing = false }: {
   rounds: TftShopRound[];
   luck?: TftShopLuck | null;
   finalBoard?: TftFinalBoard | null;
   compact?: boolean;
+  analyzing?: boolean;
 }) {
   const { t } = useI18n();
   const coverage = luck?.priceCoverage;
   const paidGold = coverage?.confirmedPaidGold ?? 0;
+  const estimate = rounds.reduce((sum, round) => sum + (round.rollGoldSpent ?? 0), 0);
+  const complete = coverage && coverage.unknownPriceRerolls === 0 && coverage.unmatchedInputRerolls === 0 &&
+    (coverage.confirmedPaidRerolls > 0 || coverage.confirmedFreeRerolls > 0);
   const unitCounts = (units: readonly { stars: number }[]) => ({
     two: units.filter(unit => unit.stars === 2).length,
     three: units.filter(unit => unit.stars === 3).length,
@@ -84,19 +88,24 @@ export function TftShopEvidenceSummary({ rounds, luck, finalBoard, compact }: {
   }
   if (luck) {
     const confirmed = coverage ? coverage.confirmedPaidRerolls + coverage.confirmedFreeRerolls + coverage.unknownPriceRerolls : luck.confirmedRerolls;
-    effort.push({ label: t(coverage ? 'tftShopProof.confirmed' : 'tftShopProof.savedObservations'), value: confirmed > 0 ? t('tftShop.rollsUnit', { count: confirmed }) : t('tftShopProof.unverified'), accent: 'text-[#82DBF7]' });
+    effort.push({ label: t(coverage ? 'tftShopProof.confirmed' : 'tftShopProof.savedObservations'), value: confirmed > 0 ? t('tftShop.rollsUnit', { count: confirmed }) : t(analyzing ? 'tftShopProof.pending' : 'tftShopProof.noMatch'), accent: 'text-[#82DBF7]' });
   }
-  if (rounds.length || luck) effort.push({
+  if (paidGold > 0 || complete || (analyzing && !estimate)) effort.push({
     label: t('tftShopProof.paidGold'),
-    value: paidGold > 0 ? t('tftShopProof.atLeast', { n: paidGold }) : t('tftShopProof.unverified'),
+    value: complete ? t('tftShop.goldUnit', { gold: paidGold })
+      : paidGold > 0 ? t('tftShopProof.atLeast', { n: paidGold })
+      : t(analyzing ? 'tftShopProof.pending' : 'tftShopProof.noPrice'),
     accent: 'text-amber-200',
+  });
+  if (!complete && estimate > paidGold) effort.push({
+    label: t('tftShopProof.estimatedSpend'), value: t('tftShop.goldUnit', { gold: estimate }),
   });
   const xp = rounds.reduce((sum, round) => sum + (round.xpGoldSpent ?? 0), 0);
   if (xp > 0) effort.push({ label: t('tftShopProof.xpEstimate'), value: t('tftShop.goldUnit', { gold: xp }) });
   if (finalBoard?.units.length) effort.push({ label: t('tftShopProof.finalStars'), value: t('tftShopProof.stars', unitCounts(finalBoard.units)), accent: 'text-emerald-200' });
-  if (rounds.length || luck || finalBoard?.units.length) effort.push({
+  if (hits.length) effort.push({
     label: t('tftShopProof.timedStars'),
-    value: hits.length ? t('tftShopProof.stars', unitCounts(hits.map(hit => ({ stars: hit.starLevel })))) : t('tftShopProof.unverified'),
+    value: t('tftShopProof.stars', unitCounts(hits.map(hit => ({ stars: hit.starLevel })))),
     accent: 'text-emerald-200',
   });
   if (effort.length === 0) return null;

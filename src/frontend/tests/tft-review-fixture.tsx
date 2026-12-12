@@ -333,6 +333,7 @@ if (luckFixture === 'waves' && fixtureBoard && clip.metadata) {
   fixtureBoard.gamePatch = '19.1';
   const ahri = 'DA_19_Ahri', bard = 'DA_Bard19';
   fixtureBoard.units = [{championId:ahri,stars:3,itemIds:[]}];
+  clip.events.push({id:'wave-loss',eventType:'TftRoundNonWin',label:'Stage 4-1',offsetSeconds:16.5,timestampUtc:clip.createdAtUtc});
   review.replayLosses = [{stage:'4-1',offsetSeconds:16.5}];
   review.shopRounds = [{
     stage:'4-1', offsetSeconds:10, isRollDown:true, rollCount:5, rollGoldSpent:4, xpBuyCount:0,

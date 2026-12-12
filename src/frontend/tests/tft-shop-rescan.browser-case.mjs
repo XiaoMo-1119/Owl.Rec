@@ -92,11 +92,14 @@ export async function verifyShopWaves({ cdp, js, until, button, fixture, resize 
     await cdp('Page.navigate',{url});
     await until(() => js(`location.href===${JSON.stringify(url)} && ${panel}?.textContent.includes('What if')`), 'wave panel');
     assert.match(await inside('return panel.innerText'),/Paid 2 · Free 1 · Unknown 2 · Complete 2\/5/);
-    assert.match(await inside('return panel.innerText'),/Last recorded loss/);
-    assert.match(await inside('return panel.innerText'),/Ahri 3★/);
+    assert.match(await inside('return panel.querySelector("[data-kind=loss]").getAttribute("aria-label")'),/Confirmed loss/);
+    assert.equal(await inside('return panel.querySelectorAll(".wave-draws li").length'),5);
+    assert.equal(await inside('return panel.querySelectorAll(".wave-draws li:first-child .wave-slot").length'),5);
+    assert.equal(await inside('return panel.querySelector(".wave-notes").open'),false);
+    assert.match(await inside('return panel.querySelector(".wave-goals").textContent'),/Ahri 3★/);
     await expand('Possible skip');
     assert.match(await inside('return panel.innerText'),/Ahri · Slot 1 · 4g · 25g at reveal/);
-    await inside("panel.querySelector('li button').click()");
+    await inside("[...panel.querySelectorAll('details')].find(d=>d.querySelector('summary').textContent.startsWith('Possible skip')).querySelector('li button').click()");
     await until(() => js(standalone
       ? "JSON.parse(document.documentElement.dataset.reviewSeek || '{}').offsetSeconds===7.5"
       : "Math.abs(document.querySelector('video').currentTime-7.5)<.2"), '3-second skip preroll');

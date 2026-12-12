@@ -311,6 +311,19 @@ public sealed class TftTwoStarRerollTests
         Assert.Equal(expected, TftShopReviewer.DecodeRerollButtonPrice(text));
 
     [Fact]
+    public void NextFreeChargeCannotHideAnEarlyDebit()
+    {
+        var stamps = Prices();
+        stamps[11.18] = new(11, 0, 16, 8, 4, 40);
+        stamps.Remove(13.18);
+        var frames = Replay();
+        frames[2] = frames[2] with { Gold = 16 };
+        var result = TftShopLuckAnalyzer.Analyze(Clip(), frames, Catalog, stamps);
+        Assert.Equal(0, result.PriceCoverage!.ConfirmedFreeRerolls);
+        Assert.Equal(1, result.PriceCoverage.ConfirmedPaidRerolls);
+    }
+
+    [Fact]
     public void SpacedChinesePriceStillRequiresAConfirmedRefreshAndMatchingDebit()
     {
         var clip = Clip();

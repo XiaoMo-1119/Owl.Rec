@@ -1040,6 +1040,7 @@ function formatLevelTransition(round: TftShopRound): { text: string; leveledUp: 
 function TftShopReviewView({
   shopRounds,
   shopLuck,
+  analyzing,
   queueMode,
   finalBoard,
   mediaServerBaseUrl,
@@ -1049,6 +1050,7 @@ function TftShopReviewView({
 }: {
   shopRounds: TftShopRound[];
   shopLuck?: TftShopLuck | null;
+  analyzing: boolean;
   queueMode?: string | null;
   finalBoard?: TftFinalBoard | null;
   mediaServerBaseUrl: string;
@@ -1061,8 +1063,8 @@ function TftShopReviewView({
   if (shopRounds.length === 0) {
     return (
       <div className="space-y-2">
-        <TftShopEvidenceSummary rounds={shopRounds} luck={shopLuck} finalBoard={finalBoard} compact={compact} />
-        {shopLuck && <TftShopLuckPanel luck={shopLuck} rounds={shopRounds} queueMode={queueMode} compact={compact} onSeek={canSeek ? onSeek : undefined}
+        <TftShopEvidenceSummary rounds={shopRounds} analyzing={analyzing} luck={shopLuck} finalBoard={finalBoard} compact={compact} />
+        {!analyzing && shopLuck && <TftShopLuckPanel luck={shopLuck} rounds={shopRounds} queueMode={queueMode} compact={compact} onSeek={canSeek ? onSeek : undefined}
           finalBoard={finalBoard} mediaServerBaseUrl={mediaServerBaseUrl} />}
         <div className={compact ? 'text-[11px] text-[#9B9C9E]' : 'dpm-glass rounded-lg border border-white/[0.09] p-6 text-center text-xs text-[#9B9C9E]'}>
           {t('tftShop.empty')}
@@ -1076,9 +1078,9 @@ function TftShopReviewView({
 
   return (
     <div className={compact ? 'space-y-3' : 'space-y-5'}>
-      <TftShopEvidenceSummary rounds={shopRounds} luck={shopLuck} finalBoard={finalBoard} compact={compact} />
+      <TftShopEvidenceSummary rounds={shopRounds} analyzing={analyzing} luck={shopLuck} finalBoard={finalBoard} compact={compact} />
 
-      {shopLuck && <TftShopLuckPanel luck={shopLuck} rounds={shopRounds} queueMode={queueMode} compact={compact} onSeek={canSeek ? onSeek : undefined}
+      {!analyzing && shopLuck && <TftShopLuckPanel luck={shopLuck} rounds={shopRounds} queueMode={queueMode} compact={compact} onSeek={canSeek ? onSeek : undefined}
         finalBoard={finalBoard} mediaServerBaseUrl={mediaServerBaseUrl} />}
 
       {/* Key Roll-Down Highlights */}
@@ -1489,7 +1491,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
 
       {isAnalyzing && <AnalysisProgressBar progress={progress} reviewState={review.state} />}
 
-      <TftWavePanel key={clipId} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing}
+      <TftWavePanel mediaServerBaseUrl={mediaServerBaseUrl} key={clipId} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing}
           events={recordedEvents} recorded={recordedTimelineOffset}
           board={finalBoard} queue={queueMode}
           seek={canSeek ? onSeek : undefined}
@@ -1551,7 +1553,8 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
         <TftShopReviewView
           key={`shop:${clipId}`}
           shopRounds={shopRounds}
-          shopLuck={isAnalyzing ? null : review.shopLuck}
+          analyzing={isAnalyzing}
+          shopLuck={review.shopLuck}
           queueMode={queueMode}
           finalBoard={finalBoard}
           mediaServerBaseUrl={mediaServerBaseUrl}
@@ -1881,7 +1884,7 @@ export function TftAugmentReviewStandaloneView({
 
         {isAnalyzing && <AnalysisProgressBar progress={progress} reviewState={review?.state} />}
 
-        {review && <TftWavePanel key={clipId} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing}
+        {review && <TftWavePanel mediaServerBaseUrl={mediaServerBaseUrl} key={clipId} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing}
           events={selectedClip?.recordedEvents} recorded={offset => !!selectedClip && offset <= selectedClip.durationSeconds}
           board={selectedClip?.finalBoard} queue={selectedClip?.queueMode}
           seek={seekClip}
@@ -1941,7 +1944,8 @@ export function TftAugmentReviewStandaloneView({
           <TftShopReviewView
             key={`shop:${clipId}`}
             shopRounds={shopRounds}
-            shopLuck={isAnalyzing ? null : review?.shopLuck}
+            analyzing={isAnalyzing}
+            shopLuck={review?.shopLuck}
             queueMode={selectedClip?.queueMode}
             finalBoard={selectedClip?.finalBoard}
             mediaServerBaseUrl={mediaServerBaseUrl}

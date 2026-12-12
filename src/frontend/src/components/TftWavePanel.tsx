@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { RefreshCw, Coins, Crosshair, Dices, Clock, Sparkles, Swords, ArrowDown, ArrowUp, Star, ArrowRight } from 'lucide-react';
+import { TftPortrait } from './TftBoardVisuals';
+import { cachedTftBoardPortrait } from './tftBoardAssetPaths';
 import { api, formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { TftAugmentReview, TftFinalBoard, TftWaveGoal, TftShopLuckTarget, TimelineEvent } from '../types/models';
@@ -9,7 +12,8 @@ import { chaseModel, highlights, shopWaves, targetOdds, passedOffers, reviewMome
 
 const button = 'rounded border border-white/15 px-2 py-1 text-sky-200 hover:bg-white/10 disabled:opacity-50';
 const input = 'rounded border border-white/15 bg-[#141825] p-1 text-white';
-export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, events, recorded}: {
+export function TftWavePanel({mediaServerBaseUrl, clipId, review, board, queue, seek, rescan, busy, events, recorded}: {
+  mediaServerBaseUrl: string;
   events?: readonly TimelineEvent[]; recorded?: (offset: number) => boolean;
   clipId: string; review: TftAugmentReview; board?: TftFinalBoard | null; queue?: string | null;
   seek?: (time: number) => void; rescan: () => void; busy: boolean;
@@ -50,7 +54,7 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, 
       }
     }).catch(() => { if (active) setLoadFailed(true); });
     return () => { active = false; };
-  }, [clipId, waves.length, retry]);
+  }, [clipId, waves.length, retry, luck]);
   useEffect(() => {
     if (editingKey != null && !waves.some(w => w.key === editingKey)) setDraft(null);
   }, [editingKey, waves]);
@@ -59,6 +63,24 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, 
   const locale = language === 'en' ? 'en_US' : language.replace('-', '_');
   const name = (u: TftShopLuckTarget) => u.names?.[locale] || u.name;
   const catalog = new Map(luck?.targets.map(u => [u.championId,u]));
+  const art = useMemo(() => {
+    const images = new Map<string,string>();
+    for (const round of review.shopRounds ?? []) {
+      for (const snap of round.snapshots ?? []) for (const card of snap.cards) {
+        if (card.imageFile && /^DA_[A-Za-z0-9_]+_Splash\.png$/i.test(card.imageFile))
+          images.set(card.imageFile.replace(/_Splash\.png$/i,''),card.imageFile);
+      }
+    }
+    return images;
+  },[review.shopRounds]);
+  const portrait = (unit: TftShopLuckTarget, label = name(unit)) => (
+    <span className="wave-face" data-cost={unit.cost} title={label}>
+      <TftPortrait name={name(unit)} championId={unit.championId} small
+        source={mediaServerBaseUrl && art.has(unit.championId) && (board?.setNumber == null || board.setNumber === 19)
+          ? mediaServerBaseUrl.replace(/\/$/,'')+'/tft-champion-icon/'+encodeURIComponent(art.get(unit.championId)!)
+          : cachedTftBoardPortrait(mediaServerBaseUrl,unit.championId,board?.setNumber)} />
+    </span>
+  );
   const defaults = wave?.defaults ?? [];
   const custom = saved?.[wave?.key];
   const level = wave?.first.level;
@@ -83,100 +105,126 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, 
   const skips = wave ? passedOffers(wave,goals,catalog) : [];
   const moments = reviewMoments(review,waves,w =>
     w.key === wave?.key ? goals : saved?.[w.key]?.length ? saved[w.key] : waves.find(item => item.key === w.key)?.defaults ?? [],catalog,events,recorded);
-  const timeline = moments.length ? <div className="space-y-1 text-xs">
-    <strong className="text-white">{t('tftLuck.moments')}</strong>
-    <div className="flex max-h-32 flex-wrap gap-1 overflow-auto">
-      {moments.map((m,i) => <button key={i} className={button} disabled={!seek || (!!draft && m.key != null && m.key !== editingKey)}
-        onClick={() => {
-          if (m.key != null && !draft) setSelected(m.key);
-          seek?.(Math.max(0,m.at-3));
-        }}>
-        {m.stage} · {formatDuration(m.at)} · {t(`tftLuck.${m.kind}`)}{m.secondary && ` · ${t(`tftLuck.${m.secondary}`)}`} {m.detail}
-      </button>)}
+  const estimates = rounds.flatMap(r => r.starHits ?? []).filter(h => h.source === 'shop' &&
+    (h.starLevel === 2 || h.starLevel === 3) && Number.isFinite(h.offsetSeconds) && h.offsetSeconds >= 0 &&
+    (!recorded || recorded(h.offsetSeconds))).sort((a,b)=>a.offsetSeconds-b.offsetSeconds);
+  const timeline = moments.length ? <div className="wave-moments">
+    <strong>{t('tftLuck.moments')}</strong>
+    <div className="flex flex-wrap gap-1.5">
+      {moments.map((m,i) => {
+        const Icon = {loss:Swords,upgrade:Star,passed:ArrowRight,best:ArrowUp,worst:ArrowDown,costliest:Coins}[m.kind];
+        const label = [m.stage,formatDuration(m.at),t(`tftLuck.${m.kind}`),m.secondary && t(`tftLuck.${m.secondary}`),m.detail].filter(Boolean).join(' · ');
+        return <button key={i} data-kind={m.kind} title={label} aria-label={label}
+          disabled={!seek || (!!draft && m.key != null && m.key !== editingKey)} onClick={() => {
+            if (m.key != null && !draft) setSelected(m.key);
+            seek?.(Math.max(0,m.at-3));
+          }}>
+          <Icon size={14} aria-hidden/><b>{m.stage}</b><time>{formatDuration(m.at)}</time>
+          {m.kind !== 'loss' && <span>{t(`tftLuck.${m.kind}`)} {m.detail}</span>}
+        </button>;
+      })}
     </div>
+    {moments.some(m=>m.kind==='loss') && <span className="inline-flex items-center gap-1 text-rose-300"><Swords size={13}/>{t('tftWave.lossShort')}</span>}
   </div> : null;
   if (!luck) return timeline;
-  return <section data-testid="tft-waves" className="min-w-0 space-y-2 rounded-lg border border-sky-300/15 bg-sky-300/[.04] p-3 text-xs leading-relaxed text-slate-300">
-    <div className="flex flex-wrap items-center justify-between gap-1">
-      <strong className="text-white">{t('tftLuck.waves')}</strong>
-      <span>{t('tftLuck.summary',{n:waves.length,samples:luck.sampledRerolls,total:luck.confirmedRerolls})}</span>
+  return <section data-testid="tft-waves" className="wave-review min-w-0 rounded-lg border border-sky-300/15 bg-sky-300/[.04] p-3 text-xs text-slate-300">
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <strong className="inline-flex items-center gap-2 text-sm text-white"><Dices className="text-sky-300" size={17}/>{t('tftLuck.waves')}</strong>
+      <span className="inline-flex items-center gap-1.5" title={t('tftLuck.summary',{n:waves.length,samples:luck.sampledRerolls,total:luck.confirmedRerolls})}>
+        <Sparkles size={14}/>{t('tftWave.read')} <b>{luck.sampledRerolls}/{luck.confirmedRerolls}</b>
+      </span>
+    </header>
+    <div className="wave-result">
+      <div><span>{t('tftLuck.match')}</span><strong className="text-sky-200">{t(`tftLuck.${match?.verdict ?? 'limited'}`)}</strong></div>
+      {match && <>
+        <div><span>{t('tftWave.actual')}</span><strong className="text-white">{match.actual}</strong></div>
+        <div><span>{t('tftWave.expected')}</span><strong>{match.expected.toFixed(1)}</strong></div>
+        <div><span>{t('tftWave.range')}</span><strong>{match.low}–{match.high}</strong></div>
+      </>}
     </div>
-    <div className="flex flex-wrap gap-x-2 text-sky-200">
-      <strong>{t('tftLuck.match')} · {t(`tftLuck.${match?.verdict ?? 'limited'}`)}</strong>
-      {match && <span>{t('tftLuck.result',{actual:match.actual,low:match.low,high:match.high,expected:match.expected.toFixed(1)})}</span>}
-    </div>
-    <p>{t('tftLuck.chaseScope',{n:match?.shops ?? 0})}</p>
     {match && <details>
       <summary className="cursor-pointer text-sky-200">{t('tftLuck.breakdown')}</summary>
       <ul className="mt-1 max-h-48 divide-y divide-white/10 overflow-auto">
         {match.breakdown.map(row => <li key={row.unit.championId + '/' + row.stars}
           className="flex flex-wrap justify-between gap-x-2 py-1">
-          <span className="text-white">{name(row.unit)} {row.stars}★</span>
+          <span className="inline-flex items-center gap-2 text-white">{portrait(row.unit)}{name(row.unit)} {row.stars}★</span>
           <span className="font-mono-stats">{t('tftLuck.compare', {
             samples:row.shops, actual:row.actual, expected:row.expected.toFixed(2),
           })}</span>
         </li>)}
       </ul>
     </details>}
-    {match?.verdict === 'limited' && <p>{t('tftLuck.minimum')}</p>}
+
     {!match && !scope && <p>{t('tftLuck.unsupported')}</p>}
     {match && luck.sampledRerolls * 2 < luck.confirmedRerolls + (luck.priceCoverage?.unmatchedInputRerolls ?? 0) && <p className="text-amber-200">{t('tftLuck.lowCoverage')}</p>}
-    {scope === 'reference' && <p>{t('tftLuck.reference')}</p>}
+
     {luck.draws == null && luck.earlierOfferStatus !== 'unsupportedRules' && luck.earlierOfferStatus !== 'editedClip'
       ? <div>{t('tftLuck.old')} <button disabled={busy || !seek} className={button} onClick={rescan}>{t('tftLuck.rescan')}</button></div>
-      : <p>{!wave && t('tftLuck.noWave')} {t('tftLuck.criteria')}</p>}
+      : !wave && <p>{t('tftLuck.noWave')}</p>}
     {timeline}
     {(failed || loadFailed) && <p role="alert" className="text-amber-200">
       {t('tftLuck.error')} {loadFailed && <button className={button} disabled={pending}
         onClick={() => setRetry(attempt => attempt + 1)}>{t('clip.retryLoad')}</button>}
     </p>}
     {wave && <>
-      <div className="flex max-h-36 flex-wrap gap-1 overflow-auto">
+      <div className="wave-tabs">
+        <b className="inline-flex items-center gap-1"><RefreshCw size={15}/>{t('tftWave.rolls')}</b>
         {waves.map(w => <button key={w.key} disabled={pending || !!draft} aria-pressed={wave.key === w.key}
-          className={button + (w.key === wave.key ? ' bg-sky-400/20' : '')} onClick={() => setSelected(w.key)}>
-          {w.first.stage} · {formatDuration(w.first.input)} · {w.group.length}×
-          {tags.get(w.key)?.map(tag => <span key={tag} className="ml-1 text-amber-200">{t(`tftLuck.${tag}`)}</span>)}
+          title={[formatDuration(w.first.input),...(tags.get(w.key) ?? []).map(tag=>t(`tftLuck.${tag}`))].join(' · ')} onClick={() => setSelected(w.key)}>
+          <b>{w.first.stage}</b> <span>×{w.group.length}</span>
         </button>)}
       </div>
-      <div className="rounded-md bg-black/20 p-2">
+      <div className="wave-body">
         <div className="flex flex-wrap items-center gap-2">
           <b>{wave.first.stage} · {level ? t('tftLuck.level',{n:level}) : t('tftLuck.unknown')}</b> {stamp(wave.first.input)} – {formatDuration(wave.end)}
-          <span className="text-amber-200">{wave.unknown === wave.group.length ? t('tftLuck.spendUnknown') : t('tftLuck.spent',{n:wave.gold})}</span>
+          {(wave.unknown === 0 || wave.gold > 0) && <span className="inline-flex items-center gap-1 text-amber-200"><Coins size={14}/>{wave.unknown ? '≥' : ''}{wave.gold}g</span>}
         </div>
         <p>{t('tftLuck.price',{paid:wave.paid,free:wave.free,unknown:wave.unknown,samples:wave.samples.length,total:wave.group.length})}</p>
-        {round.length === 1 && round[0].xpGoldSpent != null && <p>{t('tftLuck.xp',{n:round[0].xpGoldSpent})}</p>}
-        {wave.score && <p>{t('tftLuck.compare',{samples:wave.score.shops,actual:wave.score.actual,expected:wave.score.expected.toFixed(2)})} · {t(`tftLuck.${wave.score.verdict}`)}</p>}
-        <details className="mt-1">
+        {round.length === 1 && (round[0].xpGoldSpent ?? 0) > 0 && <p>{t('tftLuck.xp',{n:round[0].xpGoldSpent!})}</p>}
+        {wave.score && <p>{t('tftLuck.compare',{samples:wave.score.shops,actual:wave.score.actual,expected:wave.score.expected.toFixed(2)})}{wave.score.verdict !== 'limited' && <> · {t(`tftLuck.${wave.score.verdict}`)}</>}</p>}
+        <details open className="wave-draws">
           <summary className="cursor-pointer text-sky-200">{t('tftLuck.details')}</summary>
-          <ol className="max-h-44 overflow-auto">
-            {wave.group.map(d => <li key={d.input} className="border-t border-white/10 py-1">
-              {stamp(d.seen)} · {d.price == null ? '?' : d.price === 0 ? t('tftLuck.freeRoll') : d.price + 'g'} · {d.slots.map((id,i) => {
+          <ol key={wave.key}>
+            {wave.group.map(d => <li key={d.input}>
+              {stamp(d.seen)}
+              <span className="wave-price" data-price={d.price ?? 'missing'} title={d.price == null ? t('tftWave.noDebit') : undefined}>{d.price == null ? '—' : d.price === 0 ? t('tftLuck.freeRoll') : d.price+'g'}</span>
+              {Array.from({length:5},(_,i) => {
+                const id = d.slots[i];
                 const unit = id && catalog.get(id);
-                return unit ? (d.recoveredSlots?.includes(i+1) ? t('tftLuck.recovered',{name:name(unit)}) : name(unit)) : '—';
-              }).join(' / ')}
+                const recovered = d.recoveredSlots?.includes(i+1);
+                const label = unit ? (recovered ? t('tftLuck.recovered',{name:name(unit)}) : name(unit)) : t('tftWave.missing');
+                return <span key={i} className="wave-slot" title={label} aria-label={label} data-goal={goals.some(g=>g.championId===id)}>
+                  {unit ? portrait(unit,label) : <span className="wave-face">—</span>}
+                  <span>{unit ? name(unit) : '—'}</span>
+                  {recovered && <Sparkles size={11} aria-hidden/>}
+                </span>;
+              })}
             </li>)}
           </ol>
         </details>
         <button className={button+' mt-1'} disabled={busy || pending || !!draft || !seek}
           onClick={() => { setSelected(wave.key); void run(() => api.refineWave(clipId,wave.first.input,wave.end)); }}>{t('tftLuck.refine')}</button>
       </div>
-      <details className="rounded-md bg-black/15 p-2">
+      {skips.length > 0 && <details className="rounded-md bg-black/15 p-2">
         <summary className="cursor-pointer text-amber-200">{t('tftLuck.passed')} · {skips.length}</summary>
-        {skips.length ? <>
           <p>{t('tftLuck.passedNote')}</p>
           <ul className="max-h-36 overflow-auto">{skips.map(item =>
             <li key={item.at+'-'+item.slot} className="border-t border-white/10 py-1">
               {stamp(item.at)} · {name(item.unit)} · {t('tftLuck.slot',{n:item.slot})} · {item.unit.cost}g · {item.gold == null
                 ? t('tftLuck.unknownGold') : t('tftLuck.balance',{n:item.gold})}
             </li>)}</ul>
-        </> : <p>{t('tftLuck.noPassed')}</p>}
-      </details>
+      </details>}
       {scope && <RollScenario key={wave.key} wave={wave} goals={goals} catalog={catalog} name={name}/>}
       <details onToggle={e => { if (!e.currentTarget.open && !pending) setDraft(null); }}>
-      <summary className="cursor-pointer font-semibold text-white">{t('tftLuck.goals')} · {goals.map(g => {
-        const unit = catalog.get(g.championId);
-        return (unit ? name(unit) : g.championId) + ' ' + g.stars + '★';
-      }).join(' / ')}</summary>
+      <summary className="wave-goals">
+        <span><Crosshair size={15}/>{t('tftLuck.goals')}</span>
+        {goals.map(g => {
+          const unit = catalog.get(g.championId);
+          return <span key={g.championId} title={unit ? name(unit) : g.championId}>
+            {unit && portrait(unit)}<span>{unit ? name(unit) : g.championId} <b>{g.stars}★</b></span>
+          </span>;
+        })}
+      </summary>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-1">
         {custom?.length ? <span>{t('tftLuck.autoFirst')}</span> : null}
         {!draft && <button className={button} disabled={busy || pending || !saved || loadFailed}
@@ -244,8 +292,29 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, 
         </div>
       </fieldset>}
       </details>
-      <p className="text-slate-400">{t('tftLuck.note')} {t('tftLuck.grade')} {t('tftLuck.rankHint')}</p>
     </>}
+    {estimates.length > 0 && <details className="wave-estimates">
+      <summary>{t('tftWave.estimates')} · {estimates.length}</summary>
+      <p className="my-1 text-slate-400">{t('tftShopProof.shopOnly')}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {estimates.map((hit,i)=>{
+          const unit = luck.targets.find(u => u.name === hit.unitName || u.championId === hit.unitName ||
+            Object.values(u.names ?? {}).includes(hit.unitName));
+          return <button key={i} className={button+' inline-flex items-center gap-1.5'} disabled={!seek}
+            onClick={()=>seek?.(Math.max(0,hit.offsetSeconds-3))}>
+            {unit && portrait(unit)}{unit ? name(unit) : hit.unitName} {hit.starLevel}★ · {formatDuration(hit.offsetSeconds)}
+          </button>;
+        })}
+      </div>
+    </details>}
+    <details className="wave-notes">
+      <summary><Clock size={14}/>{t('tftWave.explain')}</summary>
+      <p>{t('tftLuck.chaseScope',{n:match?.shops ?? 0})}</p>
+      {match?.verdict === 'limited' && <p>{t('tftLuck.minimum')}</p>}
+      {scope === 'reference' && <p>{t('tftLuck.reference')}</p>}
+      <p>{t('tftLuck.criteria')}</p>
+      <p>{t('tftLuck.note')} {t('tftLuck.grade')} {t('tftLuck.rankHint')}</p>
+    </details>
   </section>;
 }
 

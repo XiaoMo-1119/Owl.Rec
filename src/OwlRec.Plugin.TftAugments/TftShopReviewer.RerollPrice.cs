@@ -7,9 +7,8 @@ namespace OwlRec.Core.Games;
 
 internal static partial class TftShopReviewer
 {
-    // The same 1920x1080 normalized rectangle used by MapScreenPointToShopAction
-    // for the lower reroll button (not Buy XP or the first shop card).
-    private const int RerollPriceX = 10, RerollPriceY = 125, RerollPriceW = 202, RerollPriceH = 76;
+    // Exclude the arrow and the independent counter on the right of the button.
+    private const int PriceLabelX = 26, PriceLabelY = 134, PriceLabelW = 105, PriceLabelH = 63;
     private const int MaxRerollPriceReads = 72;
     private const string RefreshText = @"(?:refresh|reroll|刷新商店|刷新|重抽|重新抽牌|重新整理|重骰)";
     private const string HotkeySuffix = @"(?:\s*\([A-Za-z]\)|\s*\[[A-Za-z]\])?";
@@ -33,6 +32,31 @@ internal static partial class TftShopReviewer
         if (FreeRerollText.IsMatch(normalized)) return 0;
         var match = RerollPriceText.Match(normalized);
         return match.Success ? match.Groups["price"].Value == "2" ? 2 : 0 : null;
+    }
+
+    // Normalized 1080p shop. Only accept the coin + price below the refresh
+    // label, never the number of charges beside the refresh arrow. An exact
+    // before/after HUD and an isolated input are still required by VerifyPrice.
+    internal static int? ReadRerollCoinPrice(byte[] frame)
+    {
+        if (frame.Length != FrameBytes) return null;
+        int Ink(int x, int y, int w, int h, int threshold = 150)
+        {
+            int n = 0;
+            for (int j = y; j < y+h; j++)
+            for (int i = x; i < x+w; i++)
+                if (frame[j * CropWidth + i] >= threshold) n++;
+            return n;
+        }
+
+        if (Ink(40, 143, 40, 21) is < 74 or > 530 || Ink(42, 174, 10, 9, 110) is < 23 or > 84 ||
+            Ink(53, 172, 5, 14) > 5 || Ink(70, 172, 5, 14) > 5 ||
+            Ink(59, 172, 10, 3) < 9 || Ink(59, 183, 10, 3) < 10) return null;
+        int left = Ink(59, 178, 3, 5), right = Ink(66, 178, 3, 5);
+        int center = Ink(62, 178, 4, 5);
+        if (left >= 8 && right >= 8 && center <= 3 && Ink(62, 175, 3, 3) <= 3) return 0;
+        if (left <= 3 && right <= 6 && center >= 6 && Ink(60, 184, 9, 2) >= 14) return 2;
+        return null;
     }
 
     internal readonly record struct FrameEconomy(int? Gold, int? Level, (int Cur, int Max)? Xp);
@@ -95,26 +119,37 @@ internal static partial class TftShopReviewer
                     string.Equals(hint.Source, "click", StringComparison.OrdinalIgnoreCase)))
             .Select(hint => hint.OffsetSeconds).Distinct().Order().ToArray();
         private int _attempts;
+        private readonly HashSet<double> _ocrAttempts = [];
         internal Dictionary<double, TftShopLuckAnalyzer.ButtonPrice> Evidence { get; } = [];
 
         internal double? FindCandidate(double offset)
         {
-            if (_attempts >= MaxRerollPriceReads || _buttons.Length == 0) return null;
+            if (_buttons.Length == 0) return null;
             var next = Array.BinarySearch(_buttons, offset);
             next = next < 0 ? ~next : next + 1;
-            return next >= _buttons.Length || _buttons[next] - offset > .55 || Evidence.ContainsKey(_buttons[next])
+            // The next price can change with every reroll. The prior shop's
+            // stale button is especially common during a burst of key presses.
+            return next >= _buttons.Length || _buttons[next] - offset > .22 ||
+                (next > 0 && offset - _buttons[next - 1] < .30) || Evidence.ContainsKey(_buttons[next])
                 ? null : _buttons[next];
         }
 
         internal async Task TryReadAsync(double offset, double button, byte[] frame, OcrEngine engine,
             OcrEngine? alternate, PerFrameEconomyRead<OcrEngine> economy, CancellationToken ct)
         {
-            _attempts++;
             try
             {
                 async Task<int?> ReadPriceAsync(OcrEngine reader) => DecodeRerollButtonPrice(
-                    await OcrCropUpscaled2xAsync(frame, RerollPriceX, RerollPriceY, RerollPriceW, RerollPriceH, reader, ct));
-                var price = await ReadPriceAsync(engine);
+                    await OcrCropUpscaled2xAsync(frame, PriceLabelX, PriceLabelY, PriceLabelW, PriceLabelH, reader, ct));
+                var price = ReadRerollCoinPrice(frame);
+                if (price is null)
+                {
+                    // Spend at most one OCR retry per action. Later frames can
+                    // still recover the price visually after the OCR budget runs out.
+                    if (_attempts >= MaxRerollPriceReads || !_ocrAttempts.Add(button)) return;
+                    _attempts++;
+                    price = await ReadPriceAsync(engine);
+                }
                 if (price is null && alternate is not null && !ReferenceEquals(alternate, engine))
                     price = await ReadPriceAsync(alternate);
                 if (price is int gold)

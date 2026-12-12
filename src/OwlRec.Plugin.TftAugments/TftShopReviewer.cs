@@ -1535,13 +1535,15 @@ internal static partial class TftShopReviewer
                             championImages.TryGetValue(key, out cardImg);
                         }
 
-                        if (nextCount == 3 || nextCount == 6)
+                        if (nextCount is 3 or 6 or 9)
                         {
-                            roundStarHits.Add(new TftStarHit(card.Name, 2, card.Cost, frame.OffsetSeconds, "shop", cardImg));
-                        }
-                        else if (nextCount == 9)
-                        {
-                            roundStarHits.Add(new TftStarHit(card.Name, 3, card.Cost, frame.OffsetSeconds, "shop", cardImg));
+                            // A purchase milestone is a review hint, never evidence
+                            // of ownership. A player can sell or obtain extra copies.
+                            var at = card.PurchasedAt is double purchase && double.IsFinite(purchase) &&
+                                purchase >= frame.OffsetSeconds && purchase < hintEnd
+                                ? purchase : frame.OffsetSeconds;
+                            roundStarHits.Add(new TftStarHit(card.Name, nextCount == 9 ? 3 : 2,
+                                card.Cost, at, "shop", cardImg));
                         }
                     }
 

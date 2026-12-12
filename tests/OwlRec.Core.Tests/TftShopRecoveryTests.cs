@@ -7,6 +7,39 @@ namespace OwlRec.Core.Tests;
 
 public sealed class TftShopRecoveryTests
 {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void PriceUsesCoinDigitNotTheRemainingRollBadge(int gold)
+    {
+        var pixels = new byte[1260 * 208];
+        void Fill(int x, int y, int w, int h, byte color = 205)
+        {
+            for (var j = y; j < y + h; j++) Array.Fill(pixels, color, j * 1260 + x, w);
+        }
+        Fill(42, 145, 22, 7);
+        Fill(44, 175, 7, 6);
+        Fill(145, 144, 10, 14);
+        Assert.Null(TftShopReviewer.ReadRerollCoinPrice(pixels));
+        Fill(60, 172, 8, 2);
+        Fill(60, 184, 9, 2);
+        if (gold == 0) { Fill(59, 174, 2, 10); Fill(67, 174, 2, 10); }
+        else { Fill(66, 174, 2, 5); Fill(63, 178, 2, 4); Fill(61, 182, 2, 2); }
+        Assert.Equal(gold, TftShopReviewer.ReadRerollCoinPrice(pixels));
+        Fill(42, 174, 10, 9, 0);
+        Assert.Null(TftShopReviewer.ReadRerollCoinPrice(pixels));
+    }
+
+    [Fact]
+    public void ThirdCopyUsesPurchaseTimeAndStaysAnEstimate()
+    {
+        var frames = Enumerable.Range(1,3).Select(i => new TftShopReviewer.ObservedShopFrame(
+            i, 20, 4, [new(1,"Ahri",1,true,PurchasedAt:i + .25)])).ToArray();
+        var hit = Assert.Single(TftShopReviewer.BuildShopRounds(frames, []).SelectMany(r=>r.StarHits));
+        Assert.Equal(3.25, hit.OffsetSeconds);
+        Assert.Equal("shop", hit.Source);
+    }
+
     private static readonly TftChampionInfo Ahri = new("TFT_Ahri", "Ahri", 1, "en_US");
     private static readonly TftChampionInfo Ekko = new("TFT_Ekko", "Ekko", 2, "en_US");
 

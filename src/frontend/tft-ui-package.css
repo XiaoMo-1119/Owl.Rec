@@ -1,4 +1,5 @@
 @import "tailwindcss" source(none);
+@import "./src/components/tftWavePanel.css";
 @source "./src/components/TftAugmentTools.tsx";
 @source "./src/components/TftBoardVisuals.tsx";
 @source "./src/components/TftDesktopCompanionSettings.tsx";
