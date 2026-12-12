@@ -148,8 +148,14 @@ test('passed targets need direct evidence within the same wave and a matching ne
 test('verified upgrades and final recorded loss can be navigated without shop data', () => {
   const hit = {unitName:'Mel',starLevel:2,offsetSeconds:9,source:'ownedLog'};
   const moments = reviewMoments({replayLosses:[{stage:'4-2',offsetSeconds:22},{stage:'4-1',offsetSeconds:16}],
-    shopRounds:[{stage:'3-2',starHits:[hit,{...hit,offsetSeconds:17},{...hit,starLevel:3,source:'estimate'}]}]},[],()=>[],new Map());
+    shopRounds:[{stage:'3-2',starHits:[hit,{...hit,offsetSeconds:17},{...hit,starLevel:3,source:'estimate'}]}]},[],()=>[],new Map(),
+    [{eventType:'TftRoundNonWin',label:'Stage 4-2',offsetSeconds:22}]);
   assert.deepEqual(moments.map(m => [m.kind,m.at]),[['upgrade',9],['loss',22]]);
+  const review = {replayLosses:[{stage:'4-2',offsetSeconds:22}]};
+  const anchor = {eventType:'TftRoundNonWin',label:'Stage 4-2',offsetSeconds:22};
+  assert.deepEqual(reviewMoments(review,[],()=>[],new Map()),[]);
+  assert.deepEqual(reviewMoments(review,[],()=>[],new Map(),[anchor],n => n < 22),[]);
+  assert.deepEqual(reviewMoments(review,[],()=>[],new Map(),[{...anchor,label:'Stage 4-1'}]),[]);
 });
 const roll = (input, extra = {}) => ({input,seen:input+.3,stage:'4-2',segment:1,level:8,
   slots:Array(5).fill(ziggs.championId), ...extra});

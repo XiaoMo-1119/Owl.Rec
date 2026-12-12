@@ -51,6 +51,7 @@ internal static partial class TftShopLuckAnalyzer
     {
         public int? Gold { get; init; }
         public int[]? PassedSlots { get; init; }
+        public int[]? RecoveredSlots { get; init; }
         public double? NextInput { get; init; }
     }
     internal sealed record Result(int ConfirmedRerolls, int? ConfirmedFreeRerolls, int SampledRerolls, int SampledSlots,
@@ -181,7 +182,10 @@ internal static partial class TftShopLuckAnalyzer
             {
                 if (input.Offset < start || input.Offset > end) { previous = after; continue; }
                 var slots = new string?[SlotsPerShop];
-                foreach (var card in ReadVerifiedSlots(after, units)) slots[card.Slot - 1] = card.ExactChampionId;
+                var verified = ReadVerifiedSlots(after, units);
+                foreach (var card in verified) slots[card.Slot - 1] = card.ExactChampionId;
+                var recovered = verified.Where(c => c.PortraitConfirmed || c.SameShopOcrConfirmed)
+                    .Select(c => c.Slot).Order().ToArray();
                 var price = priceIndex is not null && buttonPrices!.TryGetValue(input.Offset, out var shownPrice)
                     ? VerifyPrice(input, before, after, priceIndex, visibleStageOffsets, editOffsets, shownPrice)
                     : null;
@@ -190,7 +194,8 @@ internal static partial class TftShopLuckAnalyzer
                 var draw = new Draw(input.Offset, after.OffsetSeconds, stage ?? "", editOffsets.Count(t => t <= input.Offset),
                     level, price, slots, after.RecoveredDisplaySlots?.Any(s => s.PortraitConfirmed) == true ? "portrait" : after.HasFocusedRerollFrames ? "focused" : "video")
                 {
-                    Gold = after.GoldIsFresh && after.Gold is >= 0 and <= 999 ? after.Gold : null
+                    Gold = after.GoldIsFresh && after.Gold is >= 0 and <= 999 ? after.Gold : null,
+                    RecoveredSlots = recovered.Length > 0 ? recovered : null
                 };
                 // Require the original, still occupied shop at the next confirmed
                 // input. A missing purchase receipt alone proves nothing.
@@ -745,8 +750,9 @@ internal static partial class TftShopLuckAnalyzer
             shop.Slots.Select(card => card.Slot).Distinct().Count() != shop.Slots.Count)
             return [];
         var exact = shop.Slots.Where(HasIdentity).ToArray();
-        if (shop.RecoveredDisplaySlots is not { Count: > 0 } supplemental)
+        if (shop.RecoveredDisplaySlots is not { Count: > 0 } && shop.OriginalOffers is not { Count: > 0 })
             return exact;
+        var supplemental = (shop.RecoveredDisplaySlots ?? []).Concat(shop.OriginalOffers ?? []);
         return exact.Concat(supplemental.Where(card => (card.SameShopOcrConfirmed || card.PortraitConfirmed) && !card.Purchased &&
                 card.PurchasedAt is null && card.VerifiedBuyClick is null && HasIdentity(card) &&
                 exact.All(original => original.Slot != card.Slot))

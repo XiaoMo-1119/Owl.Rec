@@ -1,5 +1,5 @@
-import { isVerifiedTftUpgrade } from './tftAugmentReplayEvents.ts';
-import type { TftAugmentReview, TftShopDraw, TftShopLuckTarget, TftWaveGoal } from '../types/models';
+import { buildTftReplayLossMarkers, isVerifiedTftUpgrade } from './tftAugmentReplayEvents.ts';
+import type { TftAugmentReview, TftShopDraw, TftShopLuckTarget, TftWaveGoal, TimelineEvent } from '../types/models';
 import { offerRange, referenceUnit, set19LevelOdds } from './tftShopLevelOdds.ts';
 
 const complete = (d: TftShopDraw) => d.slots.length === 5 && d.slots.every(Boolean)
@@ -113,7 +113,8 @@ export function passedOffers(wave: Wave, goals: TftWaveGoal[], catalog: Map<stri
 }
 
 export function reviewMoments(review: TftAugmentReview, waves: Wave[], goalsFor: (w: Wave) => TftWaveGoal[],
-  catalog: Map<string,TftShopLuckTarget>) {
+  catalog: Map<string,TftShopLuckTarget>, events?: readonly TimelineEvent[],
+  recorded: (offset: number) => boolean = () => true) {
   type Moment = { at:number; stage:string; kind:'loss'|'upgrade'|'passed'|'best'|'worst'|'costliest';
     detail?:string; key?:number; secondary?:'best'|'worst'|'costliest' };
   const moments: Moment[] = [];
@@ -125,13 +126,14 @@ export function reviewMoments(review: TftAugmentReview, waves: Wave[], goalsFor:
     if (first) moments.push({at:first.at,stage:wave.first.stage,kind:'passed',key:wave.key});
   }
   const upgrades = (review.shopRounds ?? []).flatMap(r => (r.starHits ?? []).filter(isVerifiedTftUpgrade)
-    .filter(h => h.unitName?.trim()).map(h => ({at:h.offsetSeconds, stage:r.stage, kind:'upgrade' as const,
+    .filter(h => typeof h.unitName === 'string' && h.unitName.trim() && recorded(h.offsetSeconds))
+    .map(h => ({at:h.offsetSeconds, stage:r.stage, kind:'upgrade' as const,
       detail:h.unitName + ' ' + h.starLevel + '★', stars:h.starLevel})));
   // Repeated evidence for the same upgrade should keep the first confirmed timestamp.
   const unique = new Map(upgrades.sort((a,b) => b.at-a.at).map(u => [u.detail,u]));
   moments.push(...[...unique.values()].sort((a,b) => b.stars-a.stars || b.at-a.at).slice(0,3));
-  const loss = review.replayLosses?.filter(l => Number.isFinite(l.offsetSeconds) && l.offsetSeconds >= 0)
+  const loss = buildTftReplayLossMarkers(review.replayLosses, events, recorded)
     .sort((a,b) => b.offsetSeconds-a.offsetSeconds)[0];
-  if (loss) moments.push({kind:'loss',at:loss.offsetSeconds,stage:loss.stage});
-  return moments.sort((a,b) => a.at-b.at);
+  if (loss) moments.push({kind:'loss',at:loss.offsetSeconds,stage:loss.label.slice('Stage '.length)});
+  return moments.filter(m => Number.isFinite(m.at) && m.at >= 0 && recorded(m.at)).sort((a,b) => a.at-b.at);
 }

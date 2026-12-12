@@ -1490,6 +1490,7 @@ export function TftAugmentReviewPanel({ clipId, mediaServerBaseUrl, onSeek, canS
       {isAnalyzing && <AnalysisProgressBar progress={progress} reviewState={review.state} />}
 
       <TftWavePanel key={clipId} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing}
+          events={recordedEvents} recorded={recordedTimelineOffset}
           board={finalBoard} queue={queueMode}
           seek={canSeek ? onSeek : undefined}
           rescan={() => void confirmReanalyze({ includeAugments: false, includeShop: true, includeTraits: false })} />
@@ -1746,7 +1747,7 @@ export function TftAugmentReviewStandaloneView({
   const { t } = useI18n();
   const titleBarGestures = useWindowTitleBarGestures();
   const [clipId, setClipId] = useState(initialClipId);
-  const [clipInfo, setClipInfo] = useState<{ id: string; title: string; finalBoard?: TftFinalBoard | null; queueMode?: string | null; shopInputs?: TftRecordedShopInput[] | null; recordedEvents?: TimelineEvent[] } | null>(null);
+  const [clipInfo, setClipInfo] = useState<{ id: string; title: string; durationSeconds: number; finalBoard?: TftFinalBoard | null; queueMode?: string | null; shopInputs?: TftRecordedShopInput[] | null; recordedEvents?: TimelineEvent[] } | null>(null);
   const selectedClip = clipInfo?.id === clipId ? clipInfo : null;
   const [activeTab, setActiveTab] = useState<'augments' | 'shop'>('augments');
 
@@ -1760,13 +1761,13 @@ export function TftAugmentReviewStandaloneView({
   useEffect(() => {
     let cancelled = false;
     void api.getClip(clipId).then((clip) => {
-      if (!cancelled) setClipInfo(clip?.id === clipId ? { id: clipId, title: clip.title, finalBoard: clip.metadata?.tftFinalBoard, queueMode: clip.metadata?.tftQueueMode, shopInputs: clip.metadata?.tftShopActionHints, recordedEvents: clip.events } : null);
+      if (!cancelled) setClipInfo(clip?.id === clipId ? { id: clipId, title: clip.title, durationSeconds: clip.durationSeconds, finalBoard: clip.metadata?.tftFinalBoard, queueMode: clip.metadata?.tftQueueMode, shopInputs: clip.metadata?.tftShopActionHints, recordedEvents: clip.events } : null);
     }).catch(() => {
       if (!cancelled) setClipInfo(null);
     });
     const offClipUpdated = bridge.on<ClipRecord>('clip:updated', (updated) => {
       if (!cancelled && updated?.id === clipId) {
-        setClipInfo({ id: clipId, title: updated.title ?? '', finalBoard: updated.metadata?.tftFinalBoard, queueMode: updated.metadata?.tftQueueMode, shopInputs: updated.metadata?.tftShopActionHints, recordedEvents: updated.events });
+        setClipInfo({ id: clipId, title: updated.title ?? '', durationSeconds: updated.durationSeconds, finalBoard: updated.metadata?.tftFinalBoard, queueMode: updated.metadata?.tftQueueMode, shopInputs: updated.metadata?.tftShopActionHints, recordedEvents: updated.events });
       }
     });
     return () => {
@@ -1881,6 +1882,7 @@ export function TftAugmentReviewStandaloneView({
         {isAnalyzing && <AnalysisProgressBar progress={progress} reviewState={review?.state} />}
 
         {review && <TftWavePanel key={clipId} clipId={clipId} review={review} busy={isAnalyzing || reanalyzing}
+          events={selectedClip?.recordedEvents} recorded={offset => !!selectedClip && offset <= selectedClip.durationSeconds}
           board={selectedClip?.finalBoard} queue={selectedClip?.queueMode}
           seek={seekClip}
           rescan={() => void confirmReanalyze({ includeAugments: false, includeShop: true, includeTraits: false })} />}

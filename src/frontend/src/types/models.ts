@@ -343,6 +343,7 @@ export interface TftShopRerollPriceCoverage {
 }
 
 export interface TftShopDraw {
+  recoveredSlots?: number[] | null;
   gold?: number | null;
   passedSlots?: number[] | null;
   nextInput?: number | null;

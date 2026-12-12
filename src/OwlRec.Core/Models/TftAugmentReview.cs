@@ -223,6 +223,7 @@ public sealed record TftShopDraw(double Input, double Seen, string Stage, int Se
 {
     public int? Gold { get; init; }
     public IReadOnlyList<int>? PassedSlots { get; init; }
+    public IReadOnlyList<int>? RecoveredSlots { get; init; }
     public double? NextInput { get; init; }
 }
 public sealed record TftWaveGoal(string ChampionId, int Stars, int Owned);

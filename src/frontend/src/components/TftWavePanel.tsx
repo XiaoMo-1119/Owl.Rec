@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
-import type { TftAugmentReview, TftFinalBoard, TftWaveGoal, TftShopLuckTarget } from '../types/models';
+import type { TftAugmentReview, TftFinalBoard, TftWaveGoal, TftShopLuckTarget, TimelineEvent } from '../types/models';
 import { highTierLuck, levelTableScope, recoverArchiveSampleLevels, sampleLevelHistogram } from './tftShopLevelOdds';
 import { supportsTftTwoStarAnalysis, tftTwoStarWindow } from './tftShopTwoStar';
 import { isVerifiedTftUpgrade } from './tftAugmentReplayEvents';
@@ -9,7 +9,8 @@ import { highlights, shopWaves, targetOdds, passedOffers, reviewMoments, simulat
 
 const button = 'rounded border border-white/15 px-2 py-1 text-sky-200 hover:bg-white/10 disabled:opacity-50';
 const input = 'rounded border border-white/15 bg-[#141825] p-1 text-white';
-export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy}: {
+export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, events, recorded}: {
+  events?: readonly TimelineEvent[]; recorded?: (offset: number) => boolean;
   clipId: string; review: TftAugmentReview; board?: TftFinalBoard | null; queue?: string | null;
   seek?: (time: number) => void; rescan: () => void; busy: boolean;
 }) {
@@ -75,7 +76,7 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy}:
   const round = rounds.filter(r => r.stage === wave?.first.stage);
   const skips = wave ? passedOffers(wave,goals,catalog) : [];
   const moments = reviewMoments(review,waves,w =>
-    w.key === wave?.key ? goals : saved?.[w.key]?.length ? saved[w.key] : defaults,catalog);
+    w.key === wave?.key ? goals : saved?.[w.key]?.length ? saved[w.key] : defaults,catalog,events,recorded);
   const timeline = moments.length ? <div className="space-y-1 text-xs">
     <strong className="text-white">{t('tftLuck.moments')}</strong>
     <div className="flex max-h-32 flex-wrap gap-1 overflow-auto">
@@ -130,9 +131,9 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy}:
           <summary className="cursor-pointer text-sky-200">{t('tftLuck.details')}</summary>
           <ol className="max-h-44 overflow-auto">
             {wave.group.map(d => <li key={d.input} className="border-t border-white/10 py-1">
-              {stamp(d.seen)} · {d.price == null ? '?' : d.price === 0 ? t('tftLuck.freeRoll') : d.price + 'g'} · {d.slots.map(id => {
+              {stamp(d.seen)} · {d.price == null ? '?' : d.price === 0 ? t('tftLuck.freeRoll') : d.price + 'g'} · {d.slots.map((id,i) => {
                 const unit = id && catalog.get(id);
-                return unit ? name(unit) : '—';
+                return unit ? (d.recoveredSlots?.includes(i+1) ? t('tftLuck.recovered',{name:name(unit)}) : name(unit)) : '—';
               }).join(' / ')}
             </li>)}
           </ol>

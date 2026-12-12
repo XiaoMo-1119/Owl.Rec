@@ -106,6 +106,41 @@ public sealed class TftShopLuckTests
     }
 
     [Fact]
+    public void InitialLabelEvidenceCompletesOnlyTheOfferAndSurvivesSerialization()
+    {
+        var first = After(CompleteSlots[..4]) with
+        {
+            OriginalOffers = [Read(5, "DA_Bard19") with { PortraitConfirmed = true }]
+        };
+        var result = TftShopLuckAnalyzer.Analyze(Clip([9.18]), [Before, first], Catalog);
+        var saved = TftAugmentPluginEntry.WithShopLuck(new("Ready", []), result).ShopLuck!;
+        Assert.Equal(1, saved.SampledRerolls);
+        Assert.Equal(new[] { 5 }, saved.Draws![0].RecoveredSlots);
+        Assert.Null(saved.Draws[0].PassedSlots);
+        Assert.Null(saved.Targets.Single(t => t.ChampionId == "DA_Bard19").AcquiredCopies);
+        var conflicting = first with { RecoveredDisplaySlots = [Read(5, "DA_Mel19") with { SameShopOcrConfirmed = true }] };
+        Assert.Equal(0, TftShopLuckAnalyzer.Analyze(Clip([9.18]), [Before, conflicting], Catalog).SampledRerolls);
+    }
+
+    [Fact]
+    public void LabelComparisonExcludesPricesAndRejectsBlankOrDifferentText()
+    {
+        var frame = new byte[1260*208];
+        var blank = TftShopReviewer.ReadLabelMask(frame, 0);
+        Assert.False(TftShopReviewer.SameLabel(blank, blank));
+        for (var row = 170; row < 182; row++)
+        {
+            Array.Fill(frame, (byte)210, row*1260+235, 24);
+            Array.Fill(frame, (byte)220, row*1260+235+202, 24);
+            Array.Fill(frame, (byte)240, row*1260+235+202+150, 14);
+            Array.Fill(frame, (byte)230, row*1260+235+404+20, 24);
+        }
+        var first = TftShopReviewer.ReadLabelMask(frame, 0);
+        Assert.True(TftShopReviewer.SameLabel(first, TftShopReviewer.ReadLabelMask(frame, 1)));
+        Assert.False(TftShopReviewer.SameLabel(first, TftShopReviewer.ReadLabelMask(frame, 2)));
+    }
+
+    [Fact]
     public void LevelMasksRejectBlankAndDifferentDigits()
     {
         var glyph = new byte[256];

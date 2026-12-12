@@ -99,7 +99,8 @@ internal static partial class TftShopReviewer
         double? FirstMatchingVisualOffset = null,
         bool StartsNewShopObservation = false,
         bool HasFocusedRerollFrames = false,
-        bool HasDistinctBurstPair = false);
+        bool HasDistinctBurstPair = false,
+        IReadOnlyList<ObservedSlot>? OriginalOffers = null);
 
     internal sealed record ShopAnalysis(IReadOnlyList<TftShopRound> Rounds, TftShopLuckAnalyzer.Result? Luck);
 
@@ -109,6 +110,8 @@ internal static partial class TftShopReviewer
         public int? Gold { get; set; }
         public int? Level { get; set; }
         public byte[]? LevelGlyph { get; init; }
+        public ulong[][]? LabelMasks { get; init; }
+        public List<ObservedSlot>? OriginalOffers { get; set; }
         public int? XpCur { get; set; }
         public int? XpMax { get; set; }
         public bool IsXpOnlyUpdate { get; set; }
@@ -195,6 +198,7 @@ internal static partial class TftShopReviewer
         {
             RecoverVisualLevels(baseline);
             RecoverShopPortraits(baseline, ct);
+            RecoverOriginalOffers(baseline, ct);
         }
         return BuildAnalysis(FinalizeFrames(baseline));
     }
@@ -728,6 +732,8 @@ internal static partial class TftShopReviewer
                     Gold = gold,
                     Level = level,
                     LevelGlyph = collectLuck ? ReadLevelGlyph(buffer) : null,
+                    LabelMasks = collectLuck && shopLocale != null
+                        ? Enumerable.Range(0, 5).Select(s => ReadLabelMask(buffer, s)).ToArray() : null,
                     XpCur = xp?.Cur,
                     XpMax = xp?.Max,
                     IsXpOnlyUpdate = false,
@@ -858,7 +864,7 @@ internal static partial class TftShopReviewer
                 f.FirstMatchingVisualOffset,
                 f.StartsNewShopObservation,
                 f.HasFocusedRerollFrames,
-                f.HasDistinctBurstPair))
+                f.HasDistinctBurstPair, f.OriginalOffers))
             .ToList();
 
     private static bool IsDuplicateShop(MutableShopFrame prev, ObservedSlot?[] nextSlots, bool[] nextOccupied) =>
@@ -1048,6 +1054,71 @@ internal static partial class TftShopReviewer
                 var receipt = new ObservedSlot(s + 1, card.Name, card.Cost, false, card.ImageFile,
                     ExactChampionId: card.ExactChampionId, PortraitConfirmed: true);
                 shop.RecoveredDisplaySlots = [.. shop.RecoveredDisplaySlots ?? [], receipt];
+            }
+        }
+    }
+
+    // Keep only the foreground of the original name strip, excluding the coin
+    // and price. One bit per pixel, transient and scoped to this recording.
+    internal static ulong[] ReadLabelMask(byte[] frame, int slot)
+    {
+        var mask = new ulong[56]; // 128 x 28
+        var left = FirstSlotX + SlotStride * slot + NameOffsetX;
+        for (int y = 0; y < 28; y++)
+        {
+            int row = (NameY + 10 + y) * CropWidth + left;
+            for (int x = 0; x < 128; x++)
+                if (frame[row + x] >= 165) mask[2*y + x/64] |= 1UL << (x % 64);
+        }
+        return mask;
+    }
+
+    internal static bool SameLabel(ulong[] a, ulong[] b)
+    {
+        if (a.Length != 56 || b.Length != 56) return false;
+        int union = 0, diff = 0;
+        for (int i = 0; i < a.Length; i++)
+        {
+            union += System.Numerics.BitOperations.PopCount(a[i] | b[i]);
+            diff += System.Numerics.BitOperations.PopCount(a[i] ^ b[i]);
+        }
+        return union is >= 90 and <= 1350 && diff * 5 <= union;
+    }
+
+    private static void RecoverOriginalOffers(List<MutableShopFrame> frames, CancellationToken ct)
+    {
+        var anchors = frames.Where(f => f.HasVerifiedShopNames && f.LabelMasks != null)
+            .SelectMany(f => f.Slots.OfType<ObservedSlot>()
+                .Where(c => c.ExactChampionId != null && f.RereadConflicts?.Contains(c.Slot - 1) != true)
+                .Select(c => (Shop: f, Card: c, Index: c.Slot - 1))).ToArray();
+        foreach (var shop in frames)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!shop.HasFocusedRerollFrames || !shop.HasVerifiedShopNames ||
+                shop.LabelMasks == null || shop.InitialOccupancy == null) continue;
+            for (int i = 0; i < 5; i++)
+            {
+                if (!shop.InitialOccupancy[i] || shop.Slots[i]?.ExactChampionId != null ||
+                    shop.RereadConflicts?.Contains(i) == true ||
+                    shop.RecoveredDisplaySlots?.Any(c => c.Slot == i + 1) == true) continue;
+                ObservedSlot? match = null;
+                foreach (var anchor in anchors)
+                {
+                    if (anchor.Shop == shop || anchor.Shop.ShopLocale != shop.ShopLocale ||
+                        ComputeL1Diff(shop.Signatures[i], anchor.Shop.Signatures[anchor.Index]) > 16 ||
+                        !SameLabel(shop.LabelMasks[i], anchor.Shop.LabelMasks![anchor.Index])) continue;
+                    if (match != null && match.ExactChampionId != anchor.Card.ExactChampionId)
+                    {
+                        match = null;
+                        break;
+                    }
+                    match = anchor.Card;
+                }
+                if (match == null || shop.Slots[i] is { } fuzzy && fuzzy.Cost != match.Cost) continue;
+                // Initial pixels precede any purchase. Do not restore a card to
+                // the current shop, or infer a purchase or skip from this match.
+                (shop.OriginalOffers ??= []).Add(new(i + 1, match.Name, match.Cost, false,
+                    ExactChampionId: match.ExactChampionId, PortraitConfirmed: true));
             }
         }
     }
