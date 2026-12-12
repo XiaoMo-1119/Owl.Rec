@@ -15,17 +15,20 @@ public sealed class TftCandidateMarkersTests
             pixels[9 + i, y + i] = true;
             pixels[9 + i, y - i] = true;
         }
-        Assert.Equal(3, TftCandidateMarkers.Count((x, y) => pixels[x, y]));
-        Assert.Equal(0, TftCandidateMarkers.Count((_, _) => true));
-        Assert.Equal(0, TftCandidateMarkers.Count((_, _) => false));
+        Assert.Equal(new[] {12, 252, 583}, TftCandidateMarkers.FindCenters((x, y) => pixels[x, y]));
+        Assert.Empty(TftCandidateMarkers.FindCenters((_, _) => true));
+        Assert.Empty(TftCandidateMarkers.FindCenters((_, _) => false));
     }
 
     [Fact]
     public void OnlyReportsStablePlausibleCounts()
     {
-        Assert.Empty(TftCandidateMarkers.Caption(4, 3));
-        Assert.Empty(TftCandidateMarkers.Caption(2, 2));
-        Assert.Empty(TftCandidateMarkers.Caption(8, 8));
-        Assert.Contains("25%", TftCandidateMarkers.Caption(4, 4));
+        int[] rows = [12, 252, 583];
+        Assert.Empty(TftCandidateMarkers.Caption([], rows));
+        Assert.Empty(TftCandidateMarkers.Caption([12, 332, 583], rows));
+        Assert.Empty(TftCandidateMarkers.Caption([12, 583], [12, 583]));
+        Assert.Empty(TftCandidateMarkers.Caption(new int[8], new int[8]));
+        Assert.StartsWith("≈33", TftCandidateMarkers.Caption(rows, rows));
+        Assert.Equal("≈25%", TftCandidateMarkers.Caption([12, 92, 252, 583], [12, 92, 252, 583]));
     }
 }

@@ -6,16 +6,17 @@ internal static class TftCandidateMarkers
 {
     internal const int Width = 18, Height = 660;
 
-    internal static int Count(Func<int, int, bool> bright)
+    internal static int[] FindCenters(Func<int, int, bool> bright)
     {
-        int count = 0;
+        var centers = new List<int>(7);
         for (int row = 0; row < 8; row++)
         {
             // Rows below the local player's larger portrait shift down by 11px.
             int top = 12 + 80 * row;
-            if (Match(top) || Match(top + 11)) count++;
+            if (Match(top)) centers.Add(top);
+            else if (Match(top + 11)) centers.Add(top + 11);
         }
-        return count;
+        return centers.ToArray();
 
         bool Match(int y)
         {
@@ -39,7 +40,8 @@ internal static class TftCandidateMarkers
         }
     }
 
-    internal static string Caption(int previous, int current) =>
-        current == previous && current is >= 3 and <= 7
-            ? $"1 / {current}  ≈  {100d / current:0.#}%" : "";
+    // Matching counts alone are insufficient when the standings reorder.
+    internal static string Caption(ReadOnlySpan<int> previous, ReadOnlySpan<int> current) =>
+        current.Length is >= 3 and <= 7 && previous.SequenceEqual(current)
+            ? $"≈{100d / current.Length:0.#}%" : "";
 }
