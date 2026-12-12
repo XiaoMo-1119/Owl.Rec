@@ -248,7 +248,7 @@ public sealed partial class TftAugmentPluginEntry : ITftAugmentAnalyzer
             }
         }
 
-        var replayLosses = runAugments ? await TftReplayLossReviewer.AnalyzeAsync(clip, ffmpegPath, ct) : null;
+        var replayLosses = runAugments || runShop ? await TftReplayLossReviewer.AnalyzeAsync(clip, ffmpegPath, ct) : null;
         onProgress?.Invoke(new TftAugmentReviewProgress(clip.Id, "Done", 100, null, 0, 0));
 
         var finalState = runAugments && augmentReview.State == "OcrUnavailable" &&

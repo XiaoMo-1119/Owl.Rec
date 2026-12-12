@@ -1374,6 +1374,27 @@ export function SettingsPage({
             position={settings.tftPlannerPosition ?? 'underOsd'}
             onPosition={(tftPlannerPosition) => onSaveSettings((prev) => ({ ...prev, tftPlannerPosition }))}
           />
+          <label className="dpm-glass flex items-center justify-between gap-4 rounded-md p-5 text-xs cursor-pointer">
+            <span>
+              <strong className="text-[#91D8FF]">{t('tft.lens')}</strong>
+              <span className="block mt-1 text-[#9B9C9E]">{t('tft.lensHint')}</span>
+            </span>
+            <input type="checkbox" className="accent-[#91D8FF]" checked={settings.tftOpponentLensEnabled === true}
+              onChange={(event) => {
+                const tftOpponentLensEnabled = event.currentTarget.checked;
+                void onSaveSettings(prev => ({ ...prev, tftOpponentLensEnabled }));
+              }} />
+          </label>
+          {settings.tftOpponentLensEnabled && (
+            <label className="flex cursor-pointer items-center justify-between gap-4 px-5 py-2 text-xs">
+              <span>{t('tft.lensPinned')}</span>
+              <input type="checkbox" className="accent-[#91D8FF]" checked={settings.tftOpponentLensPinned === true}
+                onChange={(event) => {
+                  const tftOpponentLensPinned = event.currentTarget.checked;
+                  void onSaveSettings(prev => ({ ...prev, tftOpponentLensPinned }));
+                }} />
+            </label>
+          )}
           <TftAssistanceCredits />
         </TftPluginManager>
       )}

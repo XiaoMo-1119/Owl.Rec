@@ -166,6 +166,8 @@ export interface AppSettings {
   tftCompSource?: TftCompSource;
   tftCompTitleLanguage?: TftCompTitleLanguage;
   tftDesktopPlannerShortcut?: string;
+  tftOpponentLensPinned?: boolean;
+  tftOpponentLensEnabled?: boolean;
   tftPlannerPosition?: TftPlannerPosition;
   tftPluginPromptDismissed?: boolean;
   tftRerollHotkey?: string;

@@ -6,8 +6,7 @@ using OwlRec.Core.Models;
 
 namespace OwlRec.Core.Games;
 
-// Review-only. A red round glyph is an anchor, not proof: two visible sides
-// must independently settle as local red / the previously VS-tagged rival green.
+// Confirm a red anchor with a settled VS pair or a complete eight-player result.
 internal static class TftReplayLossReviewer
 {
     private const int W = 200, H = 760, Fps = 2;
@@ -26,6 +25,7 @@ internal static class TftReplayLossReviewer
         var hits = new List<TftReplayLoss>();
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(42));
+        var retries = new List<(double Start, double End, string Stage)>();
         try
         {
             foreach (var anchor in clip.Events.Where(e => e.EventType == TimelineEventType.TftRoundNonWin).Take(30))
@@ -45,15 +45,25 @@ internal static class TftReplayLossReviewer
                     start = Math.Max(start, containing[0].StartSeconds + 0.15);
                 }
                 if (end - start < 6) continue;
-                if (await ReadWindowAsync(clip.FilePath, ffmpeg, start, end, limit.Token))
+                // Give every round a settlement pass before spending the
+                // remaining decode budget on long opponent tracking windows.
+                var tail = Math.Max(start, end - 11);
+                if (await ReadWindowAsync(clip.FilePath, ffmpeg, tail, end, limit.Token))
                     hits.Add(new(label[6..], end));
+                else if (tail > start)
+                    retries.Add((start, end, label[6..]));
+            }
+            foreach (var retry in retries)
+            {
+                if (await ReadWindowAsync(clip.FilePath, ffmpeg, retry.Start, retry.End, limit.Token))
+                    hits.Add(new(retry.Stage, retry.End));
             }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or Win32Exception)
         { Debug.WriteLine($"TFT optional loss review: {ex.GetType().Name}"); }
         ct.ThrowIfCancellationRequested();
-        return hits.DistinctBy(h => h.Stage).ToArray();
+        return hits.DistinctBy(h => h.Stage).OrderBy(h => h.OffsetSeconds).ToArray();
     }
 
     internal static async Task<bool> ReadWindowAsync(string file, string ffmpeg, double start, double end, CancellationToken ct)
@@ -73,6 +83,7 @@ internal static class TftReplayLossReviewer
             var drain = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
             var frames = new List<Scan>(68);
             var buffer = new byte[W * H * 3];
+            var boards = new Dictionary<int,int>();
             var priorPixels = new byte[buffer.Length];
             var stdout = process.StandardOutput.BaseStream;
             for (int n = 0; n < 68; ++n)
@@ -81,6 +92,18 @@ internal static class TftReplayLossReviewer
                 if (read != buffer.Length) break;
                 if (n > 0 && buffer.AsSpan().SequenceEqual(priorPixels)) continue;
                 buffer.CopyTo(priorPixels, 0);
+                var mask = start + n / (double)Fps >= end - 11 ? SettledBoard(buffer) : 0;
+                if (mask != 0)
+                {
+                    if (boards.TryGetValue(mask, out var prior) && n - prior >= Fps)
+                    {
+                        Stop(process);
+                        await process.WaitForExitAsync(ct);
+                        await drain;
+                        return true;
+                    }
+                    boards.TryAdd(mask, n);
+                }
                 if (ReadFrame(buffer, n) is { } frame) frames.Add(frame);
             }
             await process.WaitForExitAsync(ct);
@@ -88,6 +111,45 @@ internal static class TftReplayLossReviewer
             return process.ExitCode == 0 && Confirm(frames);
         }
         finally { Stop(process); }
+    }
+
+    // Standard 1080p leaderboard. The local row is taller and shifts every
+    // row below it. Only a full board with four wins and four losses rules
+    // out a tied pair without a VS tag. Never guess from the local X alone.
+    internal static int SettledBoard(byte[] pixels)
+    {
+        if (pixels.Length != W * H * 3) return 0;
+        int result = 0;
+        for (int local = 0; local < 8; local++)
+        {
+            int y = 55 + 80 * local;
+            if (Count(pixels, 96, y + 24, 13, 13, 1) < 25 ||
+                Count(pixels, 96, y + 24, 13, 13, 2) >= 6) continue;
+            int dark = 0;
+            for (int dy = -14; dy <= 14; dy++)
+            for (int x = 65; x < 108; x++)
+            {
+                int offset = ((y + dy) * W + x) * 3;
+                if (pixels[offset] < 65 && pixels[offset+1] < 65 && pixels[offset+2] < 75) dark++;
+            }
+            if (dark < 800 || Count(pixels, 115, y + 7, 13, 13, 2) >= 10 ||
+                Count(pixels, 115, y + 7, 13, 13, 1) >= 10) continue;
+            int wins = 0, losses = 0;
+            for (int row = 0; row < 8; row++)
+            {
+                if (row == local) continue;
+                int top = (row < local ? 68 : 80) + row * 80 - 6;
+                int red = Count(pixels, 115, top, 13, 13, 1);
+                int green = Count(pixels, 115, top, 13, 13, 2);
+                if (green is >= 12 and <= 65 && red < 6) wins |= 1 << row;
+                else if (red is >= 12 and <= 65 && green < 6) losses++;
+                else break;
+            }
+            if (losses != 3 || System.Numerics.BitOperations.PopCount((uint)wins) != 4) continue;
+            if (result != 0) return 0;
+            result = ((local + 1) << 8) | wins;
+        }
+        return result;
     }
 
     private static bool Confirm(List<Scan> frames)

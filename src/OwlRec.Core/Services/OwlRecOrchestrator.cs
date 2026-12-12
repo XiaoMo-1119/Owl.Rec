@@ -3572,6 +3572,8 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         }
     }
 
+    public bool HasActiveTftMatch => IsCurrentGame("tft") &&
+        _recorder.GameMatchClock is { GameId: "tft", DurationSeconds: null };
     public bool TftPluginFeaturesAvailable => GetTftPluginLifetime() is not null;
     public bool TftAugmentCatalogInstalled => _tftAugmentCatalog.IsExplicitlyInstalled;
 
@@ -4206,7 +4208,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
 
         // Loss confirmation is independent of augment OCR. A missing or
         // partially obscured replay must not erase earlier paired evidence.
-        if (scope.IncludeAugments && previous.ReplayLosses is { Count: > 0 } priorLosses)
+        if ((scope.IncludeAugments || scope.IncludeShop) && previous.ReplayLosses is { Count: > 0 } priorLosses)
             result = result with
             {
                 ReplayLosses = (result.ReplayLosses ?? []).Concat(priorLosses)
@@ -4255,7 +4257,8 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             ? incoming.DetectedComp
             : (incoming.DetectedComp ?? existing.DetectedComp);
         return incoming with { Rounds = rounds, ShopRounds = shopRounds, ShopLuck = shopLuck, FinalTraits = finalTraits,
-            ReplayLosses = scope.IncludeAugments ? incoming.ReplayLosses : existing.ReplayLosses,
+            ReplayLosses = (scope.IncludeAugments || scope.IncludeShop) && incoming.ReplayLosses != null
+                ? incoming.ReplayLosses : existing.ReplayLosses,
             TraitOverflowCount = traitOverflow, DetectedComp = detectedComp };
     }
 

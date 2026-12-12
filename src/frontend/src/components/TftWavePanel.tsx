@@ -54,7 +54,6 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, 
   useEffect(() => {
     if (editingKey != null && !waves.some(w => w.key === editingKey)) setDraft(null);
   }, [editingKey, waves]);
-  if (!luck && !review.replayLosses?.length && !review.shopRounds?.some(r => r.starHits?.some(isVerifiedTftUpgrade))) return null;
   const tags = highlights(waves);
   const wave = waves.find(w => w.key === (draft ? editingKey : selected)) ?? waves.find(w => tags.has(w.key)) ?? waves[0];
   const locale = language === 'en' ? 'en_US' : language.replace('-', '_');

@@ -515,6 +515,8 @@ public sealed class AppSettings
     public string TftCompSource { get; set; } = "chokomkp";
     public string TftCompTitleLanguage { get; set; } = "auto";
     public string TftDesktopPlannerShortcut { get; set; } = DesktopPlannerShortcut.Default;
+    public bool TftOpponentLensPinned { get; set; }
+    public bool TftOpponentLensEnabled { get; set; }
     public string TftPlannerPosition { get; set; } = "underOsd";
     public bool TftAugmentReviewEnabled { get; set; }
     public bool TftPluginPromptDismissed { get; set; }

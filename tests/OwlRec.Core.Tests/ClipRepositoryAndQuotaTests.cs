@@ -81,6 +81,12 @@ public sealed class ClipRepositoryAndQuotaTests : IDisposable
         var combined = OwlRecOrchestrator.ProtectTftRescan(old, retry, TftReviewScope.All);
         Assert.Equal(new[] { 20.0, 31.0, 45.0 }, combined.ReplayLosses!.Select(x => x.OffsetSeconds));
         Assert.Single(combined.Rounds);
+        var shop = new TftReviewScope(false, true, false);
+        var merged = OwlRecOrchestrator.MergeTftReviewWithScope(old, retry, shop);
+        var shopRetry = OwlRecOrchestrator.ProtectTftRescan(old, merged, shop);
+        Assert.Equal(combined.ReplayLosses, shopRetry.ReplayLosses);
+        Assert.Same(old.ReplayLosses, OwlRecOrchestrator.MergeTftReviewWithScope(old,
+            retry with { ReplayLosses = null }, shop).ReplayLosses);
         Assert.Same(retry, OwlRecOrchestrator.ProtectTftRescan(old with { State = "Failed" }, retry, TftReviewScope.All));
     }
 

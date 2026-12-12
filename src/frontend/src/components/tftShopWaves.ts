@@ -196,8 +196,18 @@ export function reviewMoments(review: TftAugmentReview, waves: Wave[], goalsFor:
   // Repeated evidence for the same upgrade should keep the first confirmed timestamp.
   const unique = new Map(upgrades.sort((a,b) => b.at-a.at).map(u => [u.detail,u]));
   moments.push(...[...unique.values()].sort((a,b) => b.stars-a.stars || b.at-a.at).slice(0,3));
-  const loss = buildTftReplayLossMarkers(review.replayLosses, events, recorded)
-    .sort((a,b) => b.offsetSeconds-a.offsetSeconds)[0];
-  if (loss) moments.push({kind:'loss',at:loss.offsetSeconds,stage:loss.label.slice('Stage '.length)});
+  // Only explicit personal losses and corroborated replay results are
+  // eligible. A red round icon alone can also be a draw.
+  const losses = new Map<string, number>();
+  for (const event of [...(events ?? []).filter(e => e.eventType === 'TftRoundLoss'),
+      ...buildTftReplayLossMarkers(review.replayLosses, events, recorded)]) {
+    const stage = /^Stage ([2-8]-[12356])$/.exec(event.label)?.[1];
+    if (!stage || losses.has(stage) || !Number.isFinite(event.offsetSeconds) ||
+        event.offsetSeconds < 0 || !recorded(event.offsetSeconds)) continue;
+    if (events?.some(e => e.label === event.label &&
+        (e.eventType === 'TftRoundDraw' || e.eventType === 'TftRoundWin' || e.eventType === 'TftRoundHudWin'))) continue;
+    losses.set(stage,event.offsetSeconds);
+  }
+  for (const [stage,at] of losses) moments.push({kind:'loss',at,stage});
   return moments.filter(m => Number.isFinite(m.at) && m.at >= 0 && recorded(m.at)).sort((a,b) => a.at-b.at);
 }

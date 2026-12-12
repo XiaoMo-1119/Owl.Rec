@@ -145,7 +145,7 @@ test('passed targets need direct evidence within the same wave and a matching ne
   assert.deepEqual(check({nextInput:2,passedSlots:[1,1,3],gold:4}).map(x => x.slot),[1,3]);
 });
 
-test('verified upgrades and final recorded loss can be navigated without shop data', () => {
+test('verified upgrades and recorded losses can be navigated without shop data', () => {
   const hit = {unitName:'Mel',starLevel:2,offsetSeconds:9,source:'ownedLog'};
   const moments = reviewMoments({replayLosses:[{stage:'4-2',offsetSeconds:22},{stage:'4-1',offsetSeconds:16}],
     shopRounds:[{stage:'3-2',starHits:[hit,{...hit,offsetSeconds:17},{...hit,starLevel:3,source:'estimate'}]}]},[],()=>[],new Map(),
@@ -250,4 +250,13 @@ test('low-cost target offers can rate hot without high tiers and cold with only 
   assert.equal(model.score(low,()=>[{...goals[0],championId:mel.championId}]).actual,0);
   assert.equal(model.score([roll(1,{slots:[null,...Array(4).fill(ziggs.championId)]})],()=>goals),null);
   assert.equal(model.score(low,()=>[]),null);
+});
+
+test('all confirmed losses are navigable once, excluding conflicted and unverified rounds', () => {
+  const event = (stage,offsetSeconds,eventType='TftRoundNonWin') => ({label:'Stage '+stage,offsetSeconds,eventType});
+  const events = [event('2-1',12),event('2-2',22),event('2-3',32),event('2-5',52),
+    event('2-3',31,'TftRoundDraw'),event('2-6',62,'TftRoundLoss'),event('2-6',63,'TftRoundLoss')];
+  const review = {replayLosses:events.slice(0,3).map(e=>({stage:e.label.slice(6),offsetSeconds:e.offsetSeconds}))};
+  assert.deepEqual(reviewMoments(review,[],()=>[],new Map(),events).map(m=>[m.stage,m.at]),
+    [['2-1',12],['2-2',22],['2-6',62]]);
 });

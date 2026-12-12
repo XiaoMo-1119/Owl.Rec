@@ -59,6 +59,8 @@ public partial class MainWindow : Window
     private Action? _pauseDesktopPlannerPreparation;
     private Func<string?, string[]>? _describeDesktopPlanner;
     private bool _desktopPlannerShortcutRegistered;
+    private bool _lensMatchActive;
+    private readonly TftOpponentLens _opponentLens = new();
     private int _desktopPlannerPluginOperations;
     private DesktopForegroundScope? _desktopPlannerFocus;
     private readonly DesktopPlannerForegroundTransition _desktopPlannerForeground = new();
@@ -410,9 +412,22 @@ public partial class MainWindow : Window
         else _ = Dispatcher.InvokeAsync(RefreshDesktopPlannerRegistration, System.Windows.Threading.DispatcherPriority.Send);
     }
 
+    private void RefreshOpponentLens()
+    {
+        if (_isExiting) return;
+        var settings = _orchestrator.CurrentSettings;
+        _lensMatchActive = _orchestrator.HasActiveTftMatch;
+        var pinned = settings.TftOpponentLensPinned;
+        _opponentLens.SetEnabled(_desktopPlannerPluginOperations == 0 &&
+            settings.TftOpponentLensEnabled && settings.TftAugmentReviewEnabled &&
+            _orchestrator.TftPluginFeaturesAvailable &&
+            (pinned ? _lensMatchActive : _orchestrator.GetStatusSnapshot().ActiveGameId == "tft"), pinned);
+    }
+
     internal void RefreshDesktopPlannerRegistration()
     {
         if (_isExiting) return;
+        RefreshOpponentLens();
         if (_desktopPlannerCaptureTimer is not null)
         {
             if (!_orchestrator.TftPluginFeaturesAvailable) EndDesktopPlannerShortcutCapture();
@@ -520,6 +535,7 @@ public partial class MainWindow : Window
     internal void BeginDesktopPluginOperation()
     {
         _desktopPlannerPluginOperations++;
+        _opponentLens.SetEnabled(false);
         EndDesktopPlannerShortcutCapture();
         StopDesktopPlannerShortcut();
         ClearDesktopPlanner();
@@ -1224,10 +1240,13 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             _trayService.UpdateStatus(status, _orchestrator.CurrentSettings.ReplayBufferSeconds);
+            if (_orchestrator.CurrentSettings.TftOpponentLensPinned && _lensMatchActive != _orchestrator.HasActiveTftMatch)
+                RefreshOpponentLens();
             if (_desktopPlannerLastGameId != status.ActiveGameId)
             {
                 _desktopPlannerLastGameId = status.ActiveGameId;
-                if (_desktopPlannerFocus is not null) RefreshDesktopPlannerRegistration();
+                if (_desktopPlannerFocus is not null || _orchestrator.CurrentSettings.TftOpponentLensEnabled)
+                    RefreshDesktopPlannerRegistration();
             }
         });
     }
@@ -1533,6 +1552,7 @@ public partial class MainWindow : Window
         if (_isExiting) return;
         PersistWindowBoundsNow();
         _isExiting = true;
+        _opponentLens.SetEnabled(false);
         EndDesktopPlannerShortcutCapture();
         _hwndSource?.RemoveHook(WindowProcHook);
         StopDesktopPlannerShortcut();
