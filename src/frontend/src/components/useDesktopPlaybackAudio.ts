@@ -12,6 +12,8 @@ function connectAudioTrack(context: AudioContext, media: CapturableMedia, gain: 
   let track: MediaStreamTrack | undefined;
   let source: MediaStreamAudioSourceNode | undefined;
   const update = () => {
+    // The normal player displays the video. Only its audio is forwarded to Windows.
+    for (const videoTrack of stream.getVideoTracks()) videoTrack.stop();
     const next = stream.getAudioTracks()[0];
     if (track === next) return;
     source?.disconnect();

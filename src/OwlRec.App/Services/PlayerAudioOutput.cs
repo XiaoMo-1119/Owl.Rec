@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Windows.Threading;
+using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
 namespace OwlRec.App.Services;
@@ -7,15 +8,10 @@ namespace OwlRec.App.Services;
 /// <summary>Plays decoded video audio in the Owl.Rec process's Windows audio session.</summary>
 internal sealed class PlayerAudioOutput(Dispatcher dispatcher) : IDisposable
 {
-    private const int PacketBytes = 960 * 2 * sizeof(short);
-    private static readonly WaveFormat Format = new(48000, 16, 2);
+    private const int PacketBytes = PlayerAudioBuffer.PacketBytes;
     private readonly byte[] _packet = new byte[PacketBytes];
-    private readonly BufferedWaveProvider _buffer = new(Format)
-    {
-        BufferDuration = TimeSpan.FromMilliseconds(120),
-        ReadFully = true,
-    };
-    private WaveOutEvent? _output;
+    private PlayerAudioBuffer? _buffer;
+    private WasapiOut? _output;
     private Guid _session;
 
     public event Action<Guid>? Failed;
@@ -23,19 +19,23 @@ internal sealed class PlayerAudioOutput(Dispatcher dispatcher) : IDisposable
     public bool Open(Guid session)
     {
         Dispose();
-        var output = new WaveOutEvent { DesiredLatency = 40, NumberOfBuffers = 2 };
+        WasapiOut? output = null;
         try
         {
-            output.Init(_buffer);
+            var device = new WasapiOut(AudioClientShareMode.Shared, useEventSync: true, latency: 40);
+            output = device;
+            var buffer = new PlayerAudioBuffer(() => dispatcher.BeginInvoke(() => HandleFailure(device, null)));
+            device.Init(buffer);
             _session = session;
-            _output = output;
-            output.PlaybackStopped += OnPlaybackStopped;
+            _output = device;
+            _buffer = buffer;
+            device.PlaybackStopped += OnPlaybackStopped;
             return true;
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"Could not start player audio: {ex.Message}");
-            if (_output is null) output.Dispose();
+            if (_output is null) output?.Dispose();
             else Dispose();
             return false;
         }
@@ -43,20 +43,17 @@ internal sealed class PlayerAudioOutput(Dispatcher dispatcher) : IDisposable
 
     public void Write(Guid session, string? pcm)
     {
-        if (_output is not { } output || _session != session || pcm?.Length != (PacketBytes / 3) * 4 ||
+        if (_output is not { } output || _buffer is not { } buffer || _session != session || pcm?.Length != (PacketBytes / 3) * 4 ||
             !Convert.TryFromBase64String(pcm, _packet, out int bytes) || bytes != PacketBytes) return;
 
-        // Recover from scheduling stalls without leaving sound behind the video.
-        if (_buffer.BufferedBytes + bytes > _buffer.BufferLength) _buffer.ClearBuffer();
-        _buffer.AddSamples(_packet, 0, bytes);
-        if (output.PlaybackState != PlaybackState.Stopped || _buffer.BufferedBytes < 2 * PacketBytes) return;
+        if (!buffer.WritePacket(_packet) || output.PlaybackState != PlaybackState.Stopped) return;
         try { output.Play(); }
         catch (Exception ex) { HandleFailure(output, ex); }
     }
 
     public void Flush(Guid session)
     {
-        if (_session == session) _buffer.ClearBuffer();
+        if (_session == session) _buffer?.Flush();
     }
 
     public void Close(Guid session)
@@ -84,7 +81,7 @@ internal sealed class PlayerAudioOutput(Dispatcher dispatcher) : IDisposable
             output.PlaybackStopped -= OnPlaybackStopped;
             output.Dispose();
         }
-        _buffer.ClearBuffer();
+        _buffer = null;
         _session = Guid.Empty;
     }
 }

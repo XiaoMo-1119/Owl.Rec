@@ -26,6 +26,7 @@
     <Compile Include="..\..\src\OwlRec.App\Overlay\RecorderOsdGeometry.cs" Link="App\RecorderOsdGeometry.cs" />
     <Compile Include="..\..\src\OwlRec.App\Overlay\TftCandidateMarkers.cs" Link="App\TftCandidateMarkers.cs" />
     <Compile Include="..\..\src\OwlRec.App\Services\GlobalHotkeyService.cs" Link="App\GlobalHotkeyService.cs" />
+    <Compile Include="..\..\src\OwlRec.App\Services\PlayerAudioBuffer.cs" Link="App\PlayerAudioBuffer.cs" />
     <Compile Include="..\..\src\OwlRec.App\Services\TftBridgePolicy.cs" Link="App\TftBridgePolicy.cs" />
     <Compile Include="..\..\src\OwlRec.App\Services\TftOptionalUiRequestPolicy.cs" Link="App\TftOptionalUiRequestPolicy.cs" />
     <Compile Include="..\..\src\OwlRec.App\Services\WindowCenterGeometry.cs" Link="App\WindowCenterGeometry.cs" />
