@@ -141,6 +141,39 @@ public sealed class TftShopLuckTests
     }
 
     [Fact]
+    public void ShortNamesNeedACompleteRepeatedLineAndOneExactIdentity()
+    {
+        TftChampionInfo[] names =
+        [
+            new("Jhin", "燼", 4, "zh_TW"),
+            new("Swain", "斯溫", 3, "zh_TW"),
+            new("Jax", "賈克斯", 2, "zh_TW")
+        ];
+        var matcher = new TftShopChampionMatcher(names);
+        Assert.Equal("Jhin", TftShopReviewer.MatchShortLabel("燼 燼 燼 燼", 52, matcher)?.Id);
+        Assert.Equal("Swain", TftShopReviewer.MatchShortLabel("斯 溫 斯 溫 斯 溫 斯 溫", 52, matcher)?.Id);
+        Assert.Equal("Jax", TftShopReviewer.MatchShortLabel("賈克斯賈克斯賈克斯賈克斯", 72, matcher)?.Id);
+        Assert.Null(TftShopReviewer.MatchShortLabel("燼 燼 燼", 52, matcher));
+        Assert.Null(TftShopReviewer.MatchShortLabel("燼 燼 燼 汎", 52, matcher));
+        Assert.Null(TftShopReviewer.MatchShortLabel("燼燼燼燼", 72, matcher));
+        Assert.Null(TftShopReviewer.MatchShortLabel("燼燼燼燼", 52,
+            new TftShopChampionMatcher([.. names, names[0] with { Id = "other" }])));
+    }
+
+    [Fact]
+    public void ShortNameCropDoesNotTruncateLongLabels()
+    {
+        var pixels = new byte[128 * 36];
+        Assert.Equal(0, TftShopReviewer.ShortLabelWidth(pixels));
+        for (var y = 8; y < 22; y++) Array.Fill(pixels, (byte)210, y * 128 + 5, 34);
+        Assert.Equal(52, TftShopReviewer.ShortLabelWidth(pixels));
+        for (var y = 8; y < 22; y++) Array.Fill(pixels, (byte)210, y * 128 + 49, 12);
+        Assert.Equal(72, TftShopReviewer.ShortLabelWidth(pixels));
+        pixels[8 * 128 + 80] = pixels[9 * 128 + 80] = 210;
+        Assert.Equal(0, TftShopReviewer.ShortLabelWidth(pixels));
+    }
+
+    [Fact]
     public void LevelMasksRejectBlankAndDifferentDigits()
     {
         var glyph = new byte[256];

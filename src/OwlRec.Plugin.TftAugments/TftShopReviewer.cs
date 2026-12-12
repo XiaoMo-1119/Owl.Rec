@@ -112,6 +112,7 @@ internal static partial class TftShopReviewer
         public byte[]? LevelGlyph { get; init; }
         public ulong[][]? LabelMasks { get; init; }
         public List<ObservedSlot>? OriginalOffers { get; set; }
+        public List<(int Slot, byte[] First, byte[] Second)>? ShortLabels { get; set; }
         public int? XpCur { get; set; }
         public int? XpMax { get; set; }
         public bool IsXpOnlyUpdate { get; set; }
@@ -199,6 +200,7 @@ internal static partial class TftShopReviewer
             RecoverVisualLevels(baseline);
             RecoverShopPortraits(baseline, ct);
             RecoverOriginalOffers(baseline, ct);
+            await RecoverShortLabelsAsync(baseline, engines, catalogs, ct);
         }
         return BuildAnalysis(FinalizeFrames(baseline));
     }
@@ -293,6 +295,7 @@ internal static partial class TftShopReviewer
         {
             var stdout = process.StandardOutput.BaseStream;
             var buffer = new byte[FrameBytes];
+            var pendingCrop = collectLuck && sampling.HasFocusedWindows ? new byte[FrameBytes] : null;
             var frameIndex = 0;
             MutableShopFrame? active = null;
             MutableShopFrame? prevActive = null;
@@ -575,6 +578,7 @@ internal static partial class TftShopReviewer
                         pendingOccupied = occupied;
                         pendingVisualOffset = offsetSeconds;
                         pendingFocused = focused;
+                        if (focused && pendingCrop != null) buffer.CopyTo(pendingCrop, 0);
                         if (focused && sampling.HasBurstWindows) pendingFocusFingerprint = ShopRerollSampling.BurstFrameFingerprint(buffer);
                         continue;
                     }
@@ -594,6 +598,7 @@ internal static partial class TftShopReviewer
                     pendingOccupied = occupied;
                     pendingVisualOffset = offsetSeconds;
                     pendingFocused = focused;
+                    if (focused && pendingCrop != null) buffer.CopyTo(pendingCrop, 0);
                     if (focused && sampling.HasBurstWindows) pendingFocusFingerprint = ShopRerollSampling.BurstFrameFingerprint(buffer);
                     continue;
                 }
@@ -755,6 +760,14 @@ internal static partial class TftShopReviewer
                     nextFrame.Slots[s] = parsedSlots[s];
                     nextFrame.Occupied[s] = occupied[s];
                     nextFrame.Signatures[s] = sigs[s];
+                    if (pendingCrop != null && confirmedWithFocusedFrames && nextFrame.HasVerifiedShopNames &&
+                        shopLocale is "zh_TW" or "zh_CN" && occupied[s] && parsedSlots[s]?.ExactChampionId == null)
+                    {
+                        var first = ShortLabelCrop(pendingCrop, s);
+                        var second = ShortLabelCrop(buffer, s);
+                        if (!first.AsSpan().SequenceEqual(second))
+                            (nextFrame.ShortLabels ??= []).Add((s, first, second));
+                    }
                 }
 
                 frames.Add(nextFrame);
