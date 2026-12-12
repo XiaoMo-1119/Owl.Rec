@@ -10,21 +10,34 @@ internal sealed class DarktideLocalCharacter
     private static readonly Regex Selection = new(
         @"\[StateMainMenu\]\s+(?:Starting|Rejoining) the game with selected character (?<id>[a-f0-9-]{36})\b",
         MatchOptions);
+    // Trust the mod's confirmed local switch, not a chat message or a pending request.
+    private static readonly Regex ConfirmedModSwitch = new(
+        @"^(?:\d{2}:\d{2}:\d{2}\.\d{3}\s+)?\[Lua\]\s+\[MOD\]\[InstantCharacterChange\]\[ECHO\]\s+\[InstantCharacterChange\]\s+Switch applied \u2014 now playing as .+ \((?<role>[a-z][a-z _-]{0,40}), lv \d+\)\s*$",
+        MatchOptions);
     private static readonly Regex FlatRecord = new(@"\{(?<fields>[^{}]{1,2048})\}", MatchOptions);
     private static readonly Regex CharacterId = new(@"\bcharacter_id\s*=\s*""(?<id>[a-f0-9-]{36})""", MatchOptions);
     private static readonly Regex Archetype = new(@"\barchetype\s*=\s*""(?<role>[a-z][a-z _-]{0,40})""", MatchOptions);
 
-    private volatile string? _selectedId;
-    public string? SelectedId => _selectedId;
+    internal sealed record CharacterSelection(string? Id, string? Archetype = null);
+    private volatile CharacterSelection _current = new(null);
+    public string? SelectedId => _current.Id;
+    public CharacterSelection Current => _current;
 
     public void ObserveLogLine(string line)
     {
         var selection = Selection.Match(line);
         if (selection.Success)
-            _selectedId = Guid.TryParseExact(selection.Groups["id"].Value, "D", out var id) ? id.ToString("D") : null;
+        {
+            _current = new(Guid.TryParseExact(selection.Groups["id"].Value, "D", out var id) ? id.ToString("D") : null);
+            return;
+        }
+
+        var modSwitch = ConfirmedModSwitch.Match(line);
+        if (modSwitch.Success)
+            _current = new(null, NormalizeArchetype(modSwitch.Groups["role"].Value));
     }
 
-    public void Reset() => _selectedId = null;
+    public void Reset() => _current = new(null);
 
     public static string? ReadArchetype(string settingsPath, string? selectedId)
     {

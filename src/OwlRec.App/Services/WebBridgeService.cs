@@ -27,6 +27,7 @@ public sealed class WebBridgeService
     private readonly Action? _closeTftAugmentWindow;
     private readonly Action? _requestHideToTray;
     private readonly TftOptionalUiRequests _tftOptionalUi;
+    private readonly PlayerAudioOutput _playerAudio;
     private readonly object _viewsLock = new();
     private readonly List<(Window Window, CoreWebView2 WebView)> _secondaryViews = [];
     private volatile bool _primaryWindowActive = true;
@@ -56,6 +57,7 @@ public sealed class WebBridgeService
         _tftOptionalUi = new(Path.Combine(AppContext.BaseDirectory, "wwwroot"),
             path => orchestrator.GetInstalledTftUiAsset(path, GetAppVersion()));
         _mediaServer = mediaServer;
+        _playerAudio = new(window.Dispatcher);
         _iconExtractor = iconExtractor;
         _updateService = updateService;
         _window = window;
@@ -66,6 +68,7 @@ public sealed class WebBridgeService
         _openTftAugmentWindow = openTftAugmentWindow;
         _requestHideToTray = requestHideToTray;
         _closeTftAugmentWindow = closeTftAugmentWindow;
+        _playerAudio.Failed += session => PushEvent("playerAudio:failed", session);
 
         _orchestrator.StatusChanged += status =>
         {
@@ -154,18 +157,24 @@ public sealed class WebBridgeService
         DetachPrimary();
         _webView = webView;
         _webView.WebMessageReceived += OnWebMessageReceived;
+        _webView.NavigationStarting += OnPrimaryNavigationStarting;
         return _tftOptionalUi.Attach(webView);
     }
 
     public void DetachPrimary()
     {
+        _playerAudio.Dispose();
         if (_webView is { } current)
         {
             try { current.WebMessageReceived -= OnWebMessageReceived; } catch { }
+            try { current.NavigationStarting -= OnPrimaryNavigationStarting; } catch { }
             try { _tftOptionalUi.Detach(current); } catch { }
             _webView = null;
         }
     }
+
+    private void OnPrimaryNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e) =>
+        _playerAudio.Dispose();
 
     public bool AttachSecondary(Window window, CoreWebView2 webView)
     {
@@ -200,6 +209,7 @@ public sealed class WebBridgeService
     public void SetPrimarySuspended(bool suspended)
     {
         _primarySuspended = suspended;
+        if (suspended) _playerAudio.Dispose();
         if (!suspended && _webView is not null)
         {
             PushEvent("status:updated", _orchestrator.GetStatusSnapshot());
@@ -266,6 +276,28 @@ public sealed class WebBridgeService
             requestId = root.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
             var method = root.TryGetProperty("method", out var mEl) ? mEl.GetString() : null;
             var hasParams = root.TryGetProperty("params", out var paramsEl);
+
+            if (method is "playerAudio:open" or "playerAudio:write" or "playerAudio:flush" or "playerAudio:close")
+            {
+                var allowed = sender is CoreWebView2 playerView && ReferenceEquals(playerView, _webView) &&
+                    IsTrustedDesktopPlannerPage(e.Source) && !_primarySuspended;
+                var session = Guid.Empty;
+                allowed = allowed && hasParams && paramsEl.ValueKind == JsonValueKind.Object &&
+                    paramsEl.TryGetProperty("session", out var sessionEl) && sessionEl.ValueKind == JsonValueKind.String &&
+                    sessionEl.TryGetGuid(out session) && session != Guid.Empty;
+                if (method == "playerAudio:open" && requestId is not null)
+                    SendResponse(senderWindow, targetWebView, requestId, allowed && _playerAudio.Open(session), null);
+                else if (allowed)
+                {
+                    if (method == "playerAudio:write" && paramsEl.TryGetProperty("pcm", out var pcmEl) && pcmEl.ValueKind == JsonValueKind.String)
+                        _playerAudio.Write(session, pcmEl.GetString());
+                    else if (method == "playerAudio:flush")
+                        _playerAudio.Flush(session);
+                    else if (method == "playerAudio:close")
+                        _playerAudio.Close(session);
+                }
+                return;
+            }
 
             if (string.IsNullOrWhiteSpace(method) || string.IsNullOrWhiteSpace(requestId))
             {

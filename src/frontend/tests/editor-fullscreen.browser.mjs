@@ -119,7 +119,7 @@ try {
           res.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><path fill="#334464" d="M0 0h160v90H0z"/></svg>');
           return;
         }
-        if (req.url !== '/video/fixture-editor-video') return next();
+        if (req.url !== '/media/fixture-editor-video') return next();
         const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
         const first = range ? Number(range[1]) : 0;
         const last = range?.[2] ? Math.min(Number(range[2]), media.length - 1) : media.length - 1;

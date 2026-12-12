@@ -58,6 +58,58 @@ public sealed class DarktideLogParserTests
         Assert.Null(character.SelectedId);
     }
 
+    [Fact]
+    public void ModSwitchRequiresConfirmedLocalEchoAndClearsPreviousSelection()
+    {
+        const string selected = "b01f3648-e1b2-43ee-9131-15bc0adc2139";
+        var character = new DarktideLocalCharacter();
+        character.ObserveLogLine($"[Lua] INFO [StateMainMenu] Starting the game with selected character {selected}");
+        character.ObserveLogLine("08:10:28.841 [Lua] [MOD][InstantCharacterChange][ECHO] [InstantCharacterChange] Backend accepted selected-character change. Switch ARMED: Test Player (dauntless, lv 30)");
+        character.ObserveLogLine("[Party] 08:10:28.842 [Lua] [MOD][InstantCharacterChange][ECHO] [InstantCharacterChange] Switch applied \u2014 now playing as Test Player (dauntless, lv 30)");
+        Assert.Equal(selected, character.Current.Id);
+        Assert.Null(character.Current.Archetype);
+
+        character.ObserveLogLine(ModSwitch("dauntless"));
+        Assert.Null(character.Current.Id);
+        Assert.Equal("dauntless", character.Current.Archetype);
+
+        character.ObserveLogLine(ModSwitch("not a known class"));
+        Assert.Null(character.Current.Id);
+        Assert.Null(character.Current.Archetype);
+
+        character.ObserveLogLine(ModSwitch("zealot"));
+        character.ObserveLogLine($"[Lua] INFO [StateMainMenu] Rejoining the game with selected character {selected}");
+        Assert.Equal(selected, character.Current.Id);
+        Assert.Null(character.Current.Archetype);
+        character.ObserveLogLine(ModSwitch("dauntless"));
+        character.Reset();
+        Assert.Null(character.Current.Archetype);
+    }
+
+    [Fact]
+    public void ModSwitchIsAppliedToTheNextMissionAndNotToAnActiveMission()
+    {
+        var integration = new DarktideIntegration("missing-patterns.json");
+        var classAtStart = new List<string?>();
+        var classAtEnd = new List<string?>();
+        integration.MatchStarted += match => classAtStart.Add(match.Metadata?.CharacterName);
+        integration.MatchEnded += match => classAtEnd.Add(match.Metadata?.CharacterName);
+        const string start = "[Lua] INFO [PresenceManager] Activity changed loading -> mission";
+        const string end = "[Lua] INFO [MechanismManager] Change mechanism <none>->\"left_session\"";
+        integration.ProcessObservedLine(ModSwitch("dauntless"), bootstrap: true);
+        integration.ProcessObservedLine(start);
+        integration.ProcessObservedLine(ModSwitch("psyker"));
+        Assert.Equal("dauntless", integration.CurrentArchetype);
+        integration.ProcessObservedLine(end);
+        integration.ProcessObservedLine(start);
+        integration.ProcessObservedLine(end);
+        Assert.Equal(new[] { "dauntless", "psyker" }, classAtStart);
+        Assert.Equal(new[] { "dauntless", "psyker" }, classAtEnd);
+    }
+
+    private static string ModSwitch(string classId) =>
+        $"08:10:28.842 [Lua] [MOD][InstantCharacterChange][ECHO] [InstantCharacterChange] Switch applied \u2014 now playing as \u898B\u7FD2 (Veteran) ({classId}, lv 30)";
+
     [Theory]
     [InlineData("true", "Win")]
     [InlineData("false", "Lose")]

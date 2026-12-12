@@ -201,19 +201,18 @@ public sealed class DarktideIntegration : IGameIntegration
     private CancellationTokenSource? _cts;
     private Task? _tailTask;
     private string? _activeLogFile;
-    private sealed record MissionCharacter(string? Id, string? Archetype = null);
-    private volatile MissionCharacter? _missionCharacter;
+    private volatile DarktideLocalCharacter.CharacterSelection? _missionCharacter;
 
     public string GameId => "darktide";
     public string? ActiveLogFile => _activeLogFile;
     internal string? CurrentArchetype => _missionCharacter is { } mission
         ? ResolveMissionArchetype(mission)
-        : DarktideLocalCharacter.ReadArchetype(CharacterSettingsPath, _character.SelectedId);
+        : ResolveMissionArchetype(_character.Current);
 
     private static string CharacterSettingsPath =>
         Path.Combine(Path.GetDirectoryName(GetDefaultConsoleLogsDirectory())!, "user_settings.config");
 
-    private static string? ResolveMissionArchetype(MissionCharacter? mission) =>
+    private static string? ResolveMissionArchetype(DarktideLocalCharacter.CharacterSelection? mission) =>
         mission?.Archetype ?? DarktideLocalCharacter.ReadArchetype(CharacterSettingsPath, mission?.Id);
 
     public event Action<MatchInfo>? MatchStarted;
@@ -339,13 +338,7 @@ public sealed class DarktideIntegration : IGameIntegration
                         using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
                         string? line;
                         while ((line = await sr.ReadLineAsync(ct)) is not null)
-                        {
-                            _character.ObserveLogLine(line);
-                            var outcome = _parser.ProcessLine(line);
-                            if (outcome.IsMissionStart) _missionCharacter = new(_character.SelectedId);
-                            if (!bootstrap) HandleParsedLine(line, outcome);
-                            if (outcome.IsMissionEnd) _missionCharacter = null;
-                        }
+                            ProcessObservedLine(line, bootstrap);
                         offset = fs.Position;
                         if (bootstrap)
                         {
@@ -375,6 +368,15 @@ public sealed class DarktideIntegration : IGameIntegration
                 break;
             }
         }
+    }
+
+    internal void ProcessObservedLine(string line, bool bootstrap = false)
+    {
+        _character.ObserveLogLine(line);
+        var outcome = _parser.ProcessLine(line);
+        if (outcome.IsMissionStart) _missionCharacter = _character.Current;
+        if (!bootstrap) HandleParsedLine(line, outcome);
+        if (outcome.IsMissionEnd) _missionCharacter = null;
     }
 
     private void HandleParsedLine(string line, DarktideLineOutcome outcome)

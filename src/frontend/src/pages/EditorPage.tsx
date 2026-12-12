@@ -31,6 +31,7 @@ import { EditableNumberValue } from '../components/EditableNumberValue';
 import { GameIcon } from '../components/GameIcon';
 import { SelectDropdown } from '../components/SelectDropdown';
 import { useVideoFullscreenControls } from '../components/useVideoFullscreenControls';
+import { useDesktopPlaybackAudio } from '../components/useDesktopPlaybackAudio';
 import { useI18n } from '../i18n';
 import type {
   ClipRecord,
@@ -294,8 +295,9 @@ export function EditorPage({
 
   // Sync <video> source when activeMapped segment changes
   const activeVideoSrc = activeMapped
-    ? `${mediaServerBaseUrl}/video/${activeMapped.segment.clipId}`
+    ? `${mediaServerBaseUrl}/media/${activeMapped.segment.clipId}`
     : '';
+  useDesktopPlaybackAudio(videoRef, activeVideoSrc, { volume, muted });
   const { fullscreen: isFullscreen, controlsHidden } = useVideoFullscreenControls(
     playerContainerRef, playerControlsRef, videoRef, !playing || !activeVideoSrc, activeVideoSrc,
   );
@@ -307,8 +309,7 @@ export function EditorPage({
       activeMapped.segment.trimStartSeconds + Math.max(0, globalTime - activeMapped.globalStart);
 
     // If the URL didn't change (consecutive segment from the same clipId), seek right away
-    const expectedSuffix = `/video/${activeMapped.segment.clipId}`;
-    if (video.currentSrc.endsWith(expectedSuffix) && video.readyState >= 1) {
+    if (video.currentSrc === activeVideoSrc && video.readyState >= 1) {
       pendingSeekRef.current = null;
       if (Math.abs(video.currentTime - localTarget) > 0.08) {
         video.currentTime = localTarget;
@@ -823,8 +824,8 @@ export function EditorPage({
               <>
                 <video
                   ref={videoRef}
+                  crossOrigin="anonymous"
                   src={activeVideoSrc}
-                  muted={muted}
                   onClick={togglePlay}
                   onLoadedMetadata={handleVideoLoadedMetadata}
                   onTimeUpdate={handleVideoTimeUpdate}
@@ -962,7 +963,6 @@ export function EditorPage({
                   const v = Number(e.target.value);
                   setVolume(v);
                   setMuted(v === 0);
-                  if (videoRef.current) videoRef.current.volume = v;
                 }}
                 className="w-16 accent-[#A6B0F2] cursor-pointer"
               />
@@ -977,7 +977,6 @@ export function EditorPage({
                   const v = pct / 100;
                   setVolume(v);
                   setMuted(v === 0);
-                  if (videoRef.current) videoRef.current.volume = v;
                 }}
               />
               <button

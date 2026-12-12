@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Maximize2,
@@ -15,6 +15,7 @@ import {
 import { formatDuration } from '../api/bridge';
 import { EditableNumberValue } from '../components/EditableNumberValue';
 import { useI18n } from '../i18n';
+import { useDesktopPlaybackAudio } from './useDesktopPlaybackAudio';
 import { useVideoFullscreenControls } from './useVideoFullscreenControls';
 
 interface VideoPlayerProps {
@@ -160,12 +161,7 @@ export function VideoPlayer({
     autoVerifiedSrcRef.current = null;
   }, [src, fileMissing]);
 
-  // Apply before playback can start, including a separate microphone track when present.
-  useLayoutEffect(() => {
-    for (const media of [videoRef.current, microphoneRef.current]) {
-      if (media) { media.volume = volume; media.muted = muted; }
-    }
-  }, [volume, muted, videoRef, src, microphoneSrc, fileMissing]);
+  useDesktopPlaybackAudio(videoRef, fileMissing ? undefined : src, { volume, muted }, microphoneRef, microphoneSrc);
 
   useEffect(() => { timeUpdateRef.current = onTimeUpdate; }, [onTimeUpdate]);
 
@@ -278,6 +274,7 @@ export function VideoPlayer({
     >
       <video
         ref={videoRef}
+        crossOrigin="anonymous"
         src={fileMissing ? undefined : src}
         onClick={onTogglePlayback}
         onDoubleClick={() => void toggleFullscreen()}
@@ -305,7 +302,7 @@ export function VideoPlayer({
         className={`w-full h-full object-contain cursor-pointer ${isFullscreen ? 'max-h-screen' : compactControlSizing ? '' : 'max-h-[calc(100vh-240px)]'}`}
       />
       {!fileMissing && microphoneSrc && (
-        <audio ref={microphoneRef} src={microphoneSrc} preload="metadata" />
+        <audio ref={microphoneRef} crossOrigin="anonymous" src={microphoneSrc} preload="metadata" />
       )}
 
       {showMissingOverlay && (
