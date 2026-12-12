@@ -147,12 +147,19 @@ public sealed class TftShopLuckTests
         [
             new("Jhin", "燼", 4, "zh_TW"),
             new("Swain", "斯溫", 3, "zh_TW"),
-            new("Jax", "賈克斯", 2, "zh_TW")
+            new("Jax", "賈克斯", 2, "zh_TW"),
+            new("Renekton", "雷尼克頓", 2, "zh_TW")
         ];
         var matcher = new TftShopChampionMatcher(names);
         Assert.Equal("Jhin", TftShopReviewer.MatchShortLabel("燼 燼 燼 燼", 52, matcher)?.Id);
         Assert.Equal("Swain", TftShopReviewer.MatchShortLabel("斯 溫 斯 溫 斯 溫 斯 溫", 52, matcher)?.Id);
         Assert.Equal("Jax", TftShopReviewer.MatchShortLabel("賈克斯賈克斯賈克斯賈克斯", 72, matcher)?.Id);
+        const string four = "雷尼克頓雷尼克頓雷尼克頓雷尼克頓";
+        Assert.Equal("Renekton", TftShopReviewer.MatchShortLabel(four, 92, matcher)?.Id);
+        Assert.Null(TftShopReviewer.MatchShortLabel(four, 72, matcher));
+        Assert.Null(TftShopReviewer.MatchShortLabel("賈克斯賈克斯賈克斯賈克斯", 92, matcher));
+        Assert.Equal("Jhin", TftShopReviewer.MatchShortLabel("燼 燼 燼 燼", 28, matcher)?.Id);
+        Assert.Null(TftShopReviewer.MatchShortLabel("斯溫斯溫斯溫斯溫", 28, matcher));
         Assert.Null(TftShopReviewer.MatchShortLabel("燼 燼 燼", 52, matcher));
         Assert.Null(TftShopReviewer.MatchShortLabel("燼 燼 燼 汎", 52, matcher));
         Assert.Null(TftShopReviewer.MatchShortLabel("燼燼燼燼", 72, matcher));
@@ -161,11 +168,26 @@ public sealed class TftShopLuckTests
     }
 
     [Fact]
+    public void FaintSingleGlyphAndFourGlyphCropsStillNeedSufficientInk()
+    {
+        var pixels = new byte[128 * 36];
+        for (var y = 8; y < 12; y++) Array.Fill(pixels, (byte)210, y * 128 + 5, 13);
+        Assert.Equal(52, TftShopReviewer.ShortLabelWidth(pixels));
+        for (var y = 8; y < 12; y++) Array.Fill(pixels, (byte)210, y * 128 + 68, 10);
+        Assert.Equal(92, TftShopReviewer.ShortLabelWidth(pixels));
+        pixels[8 * 128 + 89] = pixels[9 * 128 + 89] = 210;
+        Assert.Equal(0, TftShopReviewer.ShortLabelWidth(pixels));
+    }
+
+    [Fact]
     public void ShortNameCropDoesNotTruncateLongLabels()
     {
         var pixels = new byte[128 * 36];
         Assert.Equal(0, TftShopReviewer.ShortLabelWidth(pixels));
+        for (var y = 8; y < 22; y++) Array.Fill(pixels, (byte)210, y * 128 + 5, 16);
+        Assert.Equal(28, TftShopReviewer.ShortLabelWidth(pixels, compact: true));
         for (var y = 8; y < 22; y++) Array.Fill(pixels, (byte)210, y * 128 + 5, 34);
+        Assert.Equal(52, TftShopReviewer.ShortLabelWidth(pixels, compact: true));
         Assert.Equal(52, TftShopReviewer.ShortLabelWidth(pixels));
         for (var y = 8; y < 22; y++) Array.Fill(pixels, (byte)210, y * 128 + 49, 12);
         Assert.Equal(72, TftShopReviewer.ShortLabelWidth(pixels));
@@ -344,6 +366,54 @@ public sealed class TftShopLuckTests
         Assert.Equal(complete, result.SampledRerolls);
         Assert.Equal(complete * 5, result.SampledSlots);
         Assert.Null(result.ConfirmedFreeRerolls);
+    }
+
+    [Theory]
+    [InlineData(10.44, 10.99, true, true, 1)]
+    [InlineData(10.44, 10.98, true, true, 0)]
+    [InlineData(10.44, 10.99, false, true, 0)]
+    [InlineData(10.44, 10.99, true, false, 0)]
+    [InlineData(10.39, 10.99, true, true, 0)]
+    public void FineClockRequiresDistinctPicturesAndThreeDirectReplacements(
+        double input, double next, bool distinct, bool third, int expected)
+    {
+        var old = CompleteSlots.ToArray();
+        old[0] = Read(1, "DA_Leona19");
+        old[1] = Read(2, "DA_Bard19");
+        if (third) old[2] = Read(3, "DA_Ziggs19");
+        var before = Before with { Slots = old, OffsetSeconds = 10.2, LastMatchingVisualOffset = 10.86 };
+        var after = After(CompleteSlots) with
+        {
+            OffsetSeconds = 10.93, FirstMatchingVisualOffset = 10.9, LastMatchingVisualOffset = 10.95,
+            HasFocusedRerollFrames = true, HasDistinctBurstPair = distinct
+        };
+        Assert.Equal(expected, TftShopLuckAnalyzer.Analyze(Clip([input, next]), [before, after], Catalog).ConfirmedRerolls);
+    }
+
+    [Theory]
+    [InlineData(10.0, 10.2, 11.1, 1)]
+    [InlineData(10.0, 9.9, 11.1, 0)] // only a pre-round anchor
+    [InlineData(10.3, 10.4, 11.1, 0)] // input too close to automatic shop
+    [InlineData(10.0, 10.2, 10.96, 0)] // cut inside timestamp margin
+    [InlineData(10.0, 10.2, 10.89, 0)] // cut within response
+    [InlineData(10.0, 10.2, 10.45, 0)] // input and shop straddle a cut
+    public void DenseOpeningNeedsAPostStageAnchorAndCannotBridgeEdits(
+        double stage, double anchor, double cut, int expected)
+    {
+        var clip = Clip([10.60]);
+        clip.Events.Add(new("stage", "clip", TimelineEventType.Objective, "Stage 3-3", stage, DateTimeOffset.UnixEpoch));
+        clip.Metadata!.Chapters = [new("first", "", 0, cut)];
+        var before = Before with
+        {
+            Slots = [Read(1, "DA_Leona19"), Read(2, "DA_Bard19"), Read(3, "DA_Ziggs19")],
+            OffsetSeconds = anchor, FirstMatchingVisualOffset = anchor - .03, LastMatchingVisualOffset = 10.86
+        };
+        var after = After(CompleteSlots) with
+        {
+            OffsetSeconds = 10.93, FirstMatchingVisualOffset = 10.9, LastMatchingVisualOffset = 10.95,
+            HasFocusedRerollFrames = true, HasDistinctBurstPair = true
+        };
+        Assert.Equal(expected, TftShopLuckAnalyzer.Analyze(clip, [before, after], Catalog).ConfirmedRerolls);
     }
 
     [Theory]

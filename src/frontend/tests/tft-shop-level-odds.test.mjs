@@ -115,7 +115,7 @@ test('new mixed-level histograms use independent products, not mean level, not c
   assert.equal(sampleLevelHistogram({...luck,completeShopLevels:levels.map(n=>n*2)},null),null);
 });
 
-import { shopWaves, targetOdds, highlights, simulateBudget, passedOffers, reviewMoments } from '../src/components/tftShopWaves.ts';
+import { chaseModel, shopWaves, targetOdds, highlights, simulateBudget, passedOffers, reviewMoments } from '../src/components/tftShopWaves.ts';
 
 const mel = {championId:'DA_Mel19',cost:4};
 const ziggs = {championId:'DA_Ziggs19',cost:1};
@@ -136,7 +136,7 @@ test('budget simulation reserves copies, caps paid rolls, and never assumes unkn
 test('passed targets need direct evidence within the same wave and a matching next roll', () => {
   const catalog = new Map([[mel.championId,mel]]);
   const check = extra => {
-    const [w] = shopWaves([roll(1,{slots:Array(5).fill(mel.championId),...extra}),roll(2),roll(3)],[mel,ziggs],true);
+    const [w] = shopWaves([roll(1,{slots:Array(5).fill(mel.championId),...extra}),roll(2),roll(3)],scoreTeam);
     return passedOffers(w,[goalMel],catalog);
   };
   assert.equal(check({}).length,0);
@@ -157,13 +157,16 @@ test('verified upgrades and final recorded loss can be navigated without shop da
   assert.deepEqual(reviewMoments(review,[],()=>[],new Map(),[anchor],n => n < 22),[]);
   assert.deepEqual(reviewMoments(review,[],()=>[],new Map(),[{...anchor,label:'Stage 4-1'}]),[]);
 });
+const lineup = [mel,...['Leona','Garen','Yone'].map(name => ({championId:'DA_'+name+'19',cost:4}))];
+const teamModel = chaseModel({targets:lineup,playedChampionIds:lineup.map(u=>u.championId)},null,[]);
+const scoreTeam = samples => teamModel.score(samples,()=>teamModel.defaults(0));
 const roll = (input, extra = {}) => ({input,seen:input+.3,stage:'4-2',segment:1,level:8,
   slots:Array(5).fill(ziggs.championId), ...extra});
 
 test('waves use confirmed inputs, split on boundaries, and never infer a missing price', () => {
   const data = [roll(1,{price:2}),roll(1),roll(9,{price:0}),roll(17),roll(25.1),
     roll(26,{level:9}),roll(27,{level:9}),roll(28,{segment:2}),roll(29,{segment:2}),roll(30,{stage:'4-3'})];
-  const waves = shopWaves(data,[mel,ziggs],true);
+  const waves = shopWaves(data,scoreTeam);
   assert.equal(waves.length,1);
   const [w] = waves;
   assert.deepEqual([w.key,w.end,w.gold,w.paid,w.free,w.unknown],[1000,17,2,1,1,1]);
@@ -172,7 +175,7 @@ test('waves use confirmed inputs, split on boundaries, and never infer a missing
 });
 
 test('starting copies, incomplete slots, unsupported modes and never seen ordinary targets', () => {
-  const [wave] = shopWaves([roll(1),roll(2),roll(3,{slots:[mel.championId,null,null,null,null]})],[ziggs,mel],true);
+  const [wave] = shopWaves([roll(1),roll(2),roll(3,{slots:[mel.championId,null,null,null,null]})],scoreTeam);
   const goal = {championId:mel.championId,owned:7,stars:3};
   const result = targetOdds(wave,mel,goal,true);
   const p = .30/13;
@@ -189,7 +192,7 @@ test('starting copies, incomplete slots, unsupported modes and never seen ordina
 test('best and most expensive wave share one link, unknown levels never contribute to ranking', () => {
   const waves=shopWaves(Array.from({length:10},(_,i) => i+1)
     .flatMap(n => [roll(n),roll(10+n,{level:9,price:2,slots:Array(5).fill(mel.championId)}),
-      roll(20+n,{level:null})]),[ziggs,mel],true);
+      roll(20+n,{level:null})]),scoreTeam);
   assert.equal(waves.length,3);
   assert.equal(waves[2].score,null);
   assert.deepEqual([...highlights(waves)],[[11000,['costliest','best']],[1000,['worst']]]);
@@ -201,10 +204,50 @@ test('best and most expensive wave share one link, unknown levels never contribu
 test('short or sparse waves may show a spend highlight, but cannot be ranked as lucky', () => {
   const rolls=Array.from({length:10},(_,i) => roll(30+i));
   const sparse=Array.from({length:21},(_,i) => roll(60+i,{slots:Array(5).fill(i<10 ? mel.championId : null)}));
-  const waves=shopWaves([roll(1,{price:2}),roll(2),roll(3),...rolls,...sparse],[ziggs,mel],true);
+  const waves=shopWaves([roll(1,{price:2}),roll(2),roll(3),...rolls,...sparse],scoreTeam);
   assert.equal(waves[0].score.verdict,'limited');
   assert.equal(waves[2].score.verdict,'hot');
   assert.deepEqual([...highlights(waves)],[[1000,['costliest']]]);
   for(const invalid of [{stage:''},{seen:NaN},{seen:1}])
-    assert.deepEqual(shopWaves([roll(1),roll(2,invalid),roll(3)],[ziggs,mel],true),[]);
+    assert.deepEqual(shopWaves([roll(1),roll(2,invalid),roll(3)],scoreTeam),[]);
+});
+
+test('one-cost three-star chase and normal two-star front line stop independently', () => {
+  const model = chaseModel({targets:[mel,ziggs]}, {units:[{...mel,stars:2},{...ziggs,stars:3}]}, [
+    {starHits:[
+      {unitName:ziggs.championId,starLevel:2,source:'ownedLog',offsetSeconds:1},
+      {unitName:mel.championId,starLevel:2,source:'ownedHudFeed',offsetSeconds:2},
+      {unitName:ziggs.championId,starLevel:3,source:'unknown',offsetSeconds:2},
+      {unitName:ziggs.championId,starLevel:3,source:'ownedLog',offsetSeconds:3},
+    ]},
+  ]);
+  const goals = model.defaults(0);
+  assert.deepEqual(goals.map(g=>g.stars),[3,2]);
+  assert.deepEqual(model.defaults(2),[goals[0]]);
+  assert.deepEqual(model.defaults(3),[]);
+  const result = model.score([roll(1),roll(2),roll(3)],()=>goals);
+  assert.equal(result.shops,2);
+  assert.equal(result.actual,10);
+  assert.deepEqual(result.breakdown.map(r => [r.unit.championId,r.stars,r.shops,r.actual]),
+    [[ziggs.championId,3,2,10],[mel.championId,2,1,0]]);
+  const [wave] = shopWaves([roll(1),roll(2),roll(3)],scoreTeam);
+  const odds = targetOdds(wave,ziggs,goals[0],true,model.active);
+  assert.equal(odds.shops,2);
+  assert.equal(odds.offers,10);
+  assert.ok(Math.abs(result.expected - 5*(.15/14*2+.30/13)) < 1e-9);
+});
+
+test('low-cost target offers can rate hot without high tiers and cold with only high tiers', () => {
+  const model = chaseModel({targets:[mel,ziggs],playedChampionIds:[ziggs.championId]},null,[]);
+  const goals = model.defaults(0);
+  assert.equal(goals[0].stars,2);
+  const rolls = Array.from({length:24},(_,i)=>roll(i,{level:5,slots:Array(5).fill(mel.championId)}));
+  const cold = model.score(rolls,()=>goals);
+  assert.equal(cold.verdict,'cold');
+  assert.ok(Math.abs(cold.expected-120*.45/14)<1e-9);
+  const low = rolls.map(d=>({...d,slots:[ziggs.championId,...Array(4).fill('DA_Olaf19')]}));
+  assert.equal(model.score(low,()=>[...goals,...goals]).verdict,'hot');
+  assert.equal(model.score(low,()=>[{...goals[0],championId:mel.championId}]).actual,0);
+  assert.equal(model.score([roll(1,{slots:[null,...Array(4).fill(ziggs.championId)]})],()=>goals),null);
+  assert.equal(model.score(low,()=>[]),null);
 });

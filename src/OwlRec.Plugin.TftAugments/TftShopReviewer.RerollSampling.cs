@@ -39,7 +39,7 @@ internal static partial class TftShopReviewer
             return value;
         }
 
-        internal ShopRerollSampling(ClipRecord clip, double start = 0, double? end = null)
+        internal ShopRerollSampling(ClipRecord clip, double start = 0, double? end = null, bool retry = false)
         {
             var inputs = clip.Metadata is { HasRebasedChapters: false, TftShopActionHints: { } hints } &&
                 double.IsFinite(clip.DurationSeconds) && clip.DurationSeconds is > 0 and <= 86400
@@ -50,11 +50,11 @@ internal static partial class TftShopReviewer
             double[] Find(string action) => inputs.Where(h => string.Equals(h.Action, action, StringComparison.OrdinalIgnoreCase))
                 .Select(h => h.OffsetSeconds).Distinct().Order().Take(MaxTriggers).ToArray();
             _triggers = Find("reroll");
-            _rate = _triggers.Length > 0 && clip.Metadata?.Fps >= 30 ? BurstRate : FocusRate;
+            _rate = _triggers.Length > 0 && clip.Metadata?.Fps >= 30 ? (retry ? 30 : BurstRate) : FocusRate;
             _rerollWindows = BuildWindows(_triggers, FocusRate, .40, .75);
             _windows = BuildWindows(_triggers.Concat(Find("buy_xp")).Distinct().Order(), FocusRate, .40, .75);
             _firstTick = _index = (long)start * (HasFocusedWindows ? _rate : SampleRate);
-            _bursts = _rate == BurstRate ? BuildWindows(_triggers, BurstRate, .25, .50) : [];
+            _bursts = _rate >= BurstRate ? BuildWindows(_triggers, _rate, .25, .50) : [];
 
             (long First, long Last)[] BuildWindows(IEnumerable<double> times, int rate, double lead, double tail)
             {

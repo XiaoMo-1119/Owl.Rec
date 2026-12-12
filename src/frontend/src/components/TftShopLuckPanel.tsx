@@ -342,17 +342,13 @@ export function TftShopLuckPanel({ luck, rounds, queueMode, compact = false, onS
       </div>
       <div data-testid="tft-match-luck" className="space-y-1 rounded-md border border-white/10 bg-[#101723] px-3 py-2.5 text-[11px] leading-relaxed text-[#C2CDDF]">
         <div className="flex flex-wrap items-baseline justify-between gap-1">
-          <h6 className="font-semibold text-white">{t('tftLuck.match')}</h6>
-          <strong className={(match?.verdict === 'lucky' || match?.verdict === 'hot') ? 'text-emerald-300' : (match?.verdict === 'unlucky' || match?.verdict === 'cold') ? 'text-amber-200' : 'text-[#B3DAFA]'}>
-            {t(match ? `tftLuck.${match.verdict}` : 'tftLuck.limited')}
-          </strong>
+          <h6 className="font-semibold text-white">{t('tftLuck.highTierStats')}</h6>
         </div>
         {match ? <>
           <p className="font-mono-stats text-xs text-white">{t('tftLuck.result', {
             actual: match.actual, expected: decimal.format(match.expected), low: match.low, high: match.high,
           })}</p>
           <p>{t('tftLuck.split', { four: match.four, five: match.five, n: luck.sampledRerolls, total: match.attempts })}</p>
-          {match.verdict === 'limited' && <p>{t('tftLuck.minimum')}</p>}
           {match.lowCoverage && <p className="text-amber-200">{t('tftLuck.lowCoverage')}</p>}
           <p className="text-[#A4AEC1]">{t('tftLuck.method')}</p>
           {tableScope === 'reference' && <p className="text-amber-200">{t('tftLuck.reference')}</p>}

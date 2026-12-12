@@ -1,12 +1,77 @@
 import { buildTftReplayLossMarkers, isVerifiedTftUpgrade } from './tftAugmentReplayEvents.ts';
-import type { TftAugmentReview, TftShopDraw, TftShopLuckTarget, TftWaveGoal, TimelineEvent } from '../types/models';
+import type { TftAugmentReview, TftShopDraw, TftShopRound, TftFinalBoard, TftShopLuck, TftShopLuckTarget, TftWaveGoal, TimelineEvent } from '../types/models';
 import { offerRange, referenceUnit, set19LevelOdds } from './tftShopLevelOdds.ts';
 
-const complete = (d: TftShopDraw) => d.slots.length === 5 && d.slots.every(Boolean)
+const complete = (d: TftShopDraw) => Array.isArray(d.slots) && d.slots.length === 5 && d.slots.every(Boolean)
   && d.level != null && Number.isInteger(d.level) && d.level >= 1 && d.level <= 11;
 
-export function shopWaves(draws: readonly TftShopDraw[], targets: readonly TftShopLuckTarget[], supported: boolean) {
-  const tiers = new Map(targets.map(t => [t.championId, referenceUnit(t.championId, t.cost)?.tier]));
+// Targets inferred from the final board are a retrospective comparison.
+// A shop offer is not a purchase. Only observed upgrades end the chase.
+export function chaseModel(luck: TftShopLuck, board: TftFinalBoard | null | undefined, rounds: readonly TftShopRound[]) {
+  const catalog = new Map(luck.targets.map(t => [t.championId,t]));
+  const hits = rounds.flatMap(r => r.starHits ?? []).filter(isVerifiedTftUpgrade);
+  const finished = new Map<string, number>();
+  for (const unit of luck.targets) {
+    const names = new Set([unit.championId, unit.name, ...Object.values(unit.names ?? {})].filter(Boolean));
+    for (const stars of [2,3]) {
+      const times = hits.filter(h => h.starLevel >= stars && names.has(h.unitName)).map(h => h.offsetSeconds);
+      const first = unit.twoStarReroll?.firstObservedAtSeconds;
+      if (stars === 2 && first != null && Number.isFinite(first) && first >= 0) times.push(first);
+      if (times.length) finished.set(unit.championId + '/' + stars, Math.min(...times));
+    }
+  }
+  const active = (g: TftWaveGoal, at: number) => (finished.get(g.championId + '/' + g.stars) ?? Infinity) > at;
+  const lineup = board?.units?.length ? board.units.map(u => u.championId) : luck.playedChampionIds;
+  const inferred = [...new Set(lineup)].filter(id => catalog.has(id)).map(championId => ({
+    championId, owned: 0, stars: finished.has(championId + '/3') ||
+      board?.units?.some(u => u.championId === championId && u.stars === 3) ? 3 : 2,
+  })).sort((a,b) => b.stars - a.stars);
+  const defaults = (at: number) => inferred.filter(g => active(g,at)).slice(0,5);
+  function score(draws: readonly TftShopDraw[], goalsFor: (d:TftShopDraw) => TftWaveGoal[]) {
+    const groups: {slots:number; p:number}[] = [];
+    const seen = new Set<number>();
+    const breakdown = new Map<string, { unit:TftShopLuckTarget; stars:number; shops:number; actual:number; expected:number }>();
+    let actual = 0;
+    for (const d of draws) {
+      if (!complete(d) || !Number.isFinite(d.input) || d.input < 0 || !Number.isFinite(d.seen) || d.seen < d.input ||
+          seen.has(d.input)) continue;
+      seen.add(d.input);
+      const ids = new Set<string>();
+      let p = 0;
+      for (const goal of goalsFor(d)) {
+        if (!active(goal,d.seen) || ids.has(goal.championId)) continue;
+        const unit = catalog.get(goal.championId);
+        const model = unit && goalModel(unit,goal,true);
+        if (!model) continue;
+        const rate = set19LevelOdds[d.level! - 1][model.tier - 1];
+        if (!rate && d.slots.includes(goal.championId)) return null;
+        if (!rate || !unit) continue;
+        ids.add(goal.championId);
+        const chance = rate / 100 / model.divisor;
+        p += chance;
+        const key = unit.championId + '/' + goal.stars;
+        const row = breakdown.get(key) ?? { unit, stars:goal.stars, shops:0, actual:0, expected:0 };
+        row.shops++;
+        row.expected += 5 * chance;
+        row.actual += d.slots.filter(id => id === goal.championId).length;
+        breakdown.set(key,row);
+      }
+      if (!ids.size) continue;
+      const offers = d.slots.filter(id => ids.has(id!)).length;
+      actual += offers;
+      groups.push({slots:5,p});
+      if (groups.length > 500) return null;
+    }
+    const range = groups.length ? offerRange(groups,actual,groups.length) : null;
+    return range && {...range, shops:groups.length, breakdown:[...breakdown.values()]};
+  }
+  return {defaults,score,active};
+}
+
+type WaveScore = (NonNullable<ReturnType<typeof offerRange>> & { shops: number }) | null;
+
+export function shopWaves(draws: readonly TftShopDraw[],
+  scoreWave: (samples: TftShopDraw[], first: TftShopDraw) => WaveScore) {
   const groups: TftShopDraw[][] = [];
   for (const d of [...draws].sort((a,b) => a.input - b.input)) {
     if (!Number.isFinite(d.input) || d.input < 0 || !Number.isFinite(d.seen) || d.seen < d.input ||
@@ -19,11 +84,7 @@ export function shopWaves(draws: readonly TftShopDraw[], targets: readonly TftSh
   }
   return groups.filter(g => g.length >= 3).map(group => {
     const first = group[0], samples = group.filter(complete);
-    const slots = samples.flatMap(d => d.slots.map(id => tiers.get(id!)));
-    const odds = set19LevelOdds[(first.level ?? 0) - 1];
-    const score = supported && odds && slots.length && samples.length <= 500 && slots.every(Boolean)
-      ? offerRange([{ slots: slots.length, p: (odds[3] + odds[4]) / 100 }],
-          slots.filter(tier => tier! >= 4).length, samples.length) : null;
+    const score = scoreWave(samples, first);
     const paid = group.filter(d => (d.price ?? 0) > 0);
     return { group, samples, first, score, key: Math.round(first.input * 1000), end: group.at(-1)!.input,
       gold: paid.reduce((n,d) => n + d.price!, 0), paid: paid.length,
@@ -74,14 +135,17 @@ function probability(model: NonNullable<ReturnType<typeof goalModel>>, levels: n
   return { needed, expected, chance: Math.min(1, distribution[needed]) };
 }
 
-export function targetOdds(wave: Wave, target: TftShopLuckTarget, goal: TftWaveGoal, supported: boolean) {
+export function targetOdds(wave: Wave, target: TftShopLuckTarget, goal: TftWaveGoal, supported: boolean,
+  active?: (goal:TftWaveGoal, at:number) => boolean) {
   const model = goalModel(target,goal,supported);
-  if (!model || !wave.samples.length) return null;
+  const eligible = (d:TftShopDraw) => !active || active(goal,d.seen);
+  const samples = wave.samples.filter(eligible);
+  if (!model || !samples.length) return null;
   const count = (draws: TftShopDraw[]) => draws.reduce((sum,d) =>
     sum + d.slots.filter(id => id === target.championId).length, 0);
-  const offers = count(wave.samples);
-  const extra = count(wave.group) - offers;
-  return { ...probability(model,wave.samples.map(d => d.level!)), offers, extra };
+  const offers = count(samples);
+  const extra = count(wave.group.filter(eligible)) - offers;
+  return { ...probability(model,samples.map(d => d.level!)), offers, extra, shops:samples.length };
 }
 
 // Reserve the full purchase price. This is a fixed-level budget scenario,

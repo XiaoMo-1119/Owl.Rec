@@ -195,14 +195,101 @@ internal static partial class TftShopReviewer
         ct.ThrowIfCancellationRequested();
         await RecoverShopSlotsAsync(clip, ffmpegPath, baseline, engines, catalogs, collectLuck, prior != null, ct);
 
+        // Freeze direct OCR observations before the first recovery pass.
+        var levelAnchors = baseline.Where(f => f.LevelGlyph != null && f.Level is >= 1 and <= 11 &&
+            f.HasVerifiedShopNames).ToArray();
         if (collectLuck)
         {
-            RecoverVisualLevels(baseline);
+            RecoverVisualLevels(baseline, levelAnchors);
             RecoverShopPortraits(baseline, ct);
             RecoverOriginalOffers(baseline, ct);
             await RecoverShortLabelsAsync(baseline, engines, catalogs, ct);
         }
-        return BuildAnalysis(FinalizeFrames(baseline));
+        var observed = FinalizeFrames(baseline);
+        var result = BuildAnalysis(observed);
+        if (prior != null || clip.Metadata?.Fps is not >= 30 || result.Luck?.Draws is not { } draws ||
+            clip.Metadata.TftShopActionHints is not { Count: > 0 } actions) return result;
+
+        var inputs = actions.Where(h => h.Action == "reroll" && h.Source is "key" or "click")
+            .Select(h => h.OffsetSeconds).Where(t => t >= start && t <= end && t < clip.DurationSeconds)
+            .Distinct().Order().Take(192).ToArray();
+        var combined = draws.ToDictionary(d => d.Input);
+        var improved = false;
+        foreach (var (fromSec, toSec) in RetryWindows(inputs, draws, clip.DurationSeconds))
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var extra = await ScanVideoShopAsync(clip.FilePath, clip.DurationSeconds, ffmpegPath, engines,
+                    catalogs, null, ct, true, ShopRereadBoundaries(clip, includeTriggers: true),
+                    new ShopObservationBoundaries(clip), new ShopRerollSampling(clip, fromSec, toSec, retry: true),
+                    null, null, fromSec, toSec);
+                RecoverVisualLevels(extra, levelAnchors);
+                RecoverShopPortraits(extra, ct);
+                RecoverOriginalOffers(extra, ct, baseline);
+                await RecoverShortLabelsAsync(extra, engines, catalogs, ct);
+                var retry = TftShopLuckAnalyzer.Analyze(clip, FinalizeFrames(extra), champions, priceProbe?.Evidence,
+                    start: fromSec, end: toSec);
+                foreach (var d in retry?.Draws ?? [])
+                {
+                    if (!inputs.Contains(d.Input)) continue;
+                    if (combined.TryGetValue(d.Input, out var saved))
+                    {
+                        if (saved.Slots.All(s => s != null) || d.Slots.Any(s => s == null) ||
+                            Math.Abs(saved.Seen - d.Seen) > .12) continue;
+                        var better = TftShopLuckAnalyzer.ImproveDraw(saved, d);
+                        if (better == saved) continue;
+                        combined[d.Input] = better;
+                    }
+                    else if (AcceptRetry(d, combined.Values))
+                        combined.Add(d.Input, d with { PassedSlots = null, NextInput = null });
+                    else continue;
+                    improved = true;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Runtime.InteropServices.ExternalException)
+            {
+                ct.ThrowIfCancellationRequested();
+            }
+        }
+        if (!improved) return result;
+        // Keep the original chronology for purchases, upgrades and economy.
+        var merged = result.Luck with { Draws = combined.Values.ToArray() };
+        return result with { Luck = TftShopLuckAnalyzer.Analyze(clip, observed, champions, priceProbe?.Evidence, merged, start, end) };
+    }
+
+    internal static bool AcceptRetry(TftShopLuckAnalyzer.Draw d, IEnumerable<TftShopLuckAnalyzer.Draw> known)
+    {
+        if (d.Level == null || d.Slots.Length != 5 || d.Slots.Any(string.IsNullOrEmpty)) return false;
+        foreach (var old in known)
+        {
+            if (Math.Abs(old.Input - d.Input) < .25 || old.Input <= d.Seen && d.Input <= old.Seen) return false;
+            if (Math.Abs(old.Input - d.Input) < 1.5 &&
+                old.Slots.Zip(d.Slots).Count(x => x.First != null && x.First != x.Second) < 2) return false;
+        }
+        return true;
+    }
+
+    internal static IEnumerable<(double Start, double End)> RetryWindows(double[] inputs,
+        TftShopLuckAnalyzer.Draw[] draws, double duration)
+    {
+        var windows = new List<(double Start, double End)>();
+        foreach (var t in inputs.Where(t => draws.All(d => Math.Abs(d.Input - t) >= .25 ||
+                     d.Input == t && d.Slots.Any(s => s == null))))
+        {
+            var left = Math.Max(0, Math.Floor(t - .6));
+            var right = Math.Min(duration, t + .85);
+            if (windows.Count > 0 && windows[^1].End >= left)
+                windows[^1] = (windows[^1].Start, right);
+            else windows.Add((left, right));
+        }
+        double budget = 30;
+        foreach (var window in windows.OrderByDescending(w => inputs.Count(t => t >= w.Start && t < w.End)))
+        {
+            if (window.End - window.Start > budget) continue;
+            budget -= window.End - window.Start;
+            yield return window;
+        }
     }
 
     private static Dictionary<string, int> BuildCostLookup(IReadOnlyList<TftChampionInfo> champions)
@@ -765,7 +852,7 @@ internal static partial class TftShopReviewer
                     {
                         var first = ShortLabelCrop(pendingCrop, s);
                         var second = ShortLabelCrop(buffer, s);
-                        if (!first.AsSpan().SequenceEqual(second))
+                        if (distinctBurstPair || !first.AsSpan().SequenceEqual(second))
                             (nextFrame.ShortLabels ??= []).Add((s, first, second));
                     }
                 }
@@ -1098,9 +1185,10 @@ internal static partial class TftShopReviewer
         return union is >= 90 and <= 1350 && diff * 5 <= union;
     }
 
-    private static void RecoverOriginalOffers(List<MutableShopFrame> frames, CancellationToken ct)
+    private static void RecoverOriginalOffers(List<MutableShopFrame> frames, CancellationToken ct,
+        List<MutableShopFrame>? reference = null)
     {
-        var anchors = frames.Where(f => f.HasVerifiedShopNames && f.LabelMasks != null)
+        var anchors = frames.Concat(reference ?? []).Where(f => f.HasVerifiedShopNames && f.LabelMasks != null)
             .SelectMany(f => f.Slots.OfType<ObservedSlot>()
                 .Where(c => c.ExactChampionId != null && f.RereadConflicts?.Contains(c.Slot - 1) != true)
                 .Select(c => (Shop: f, Card: c, Index: c.Slot - 1))).ToArray();
@@ -1136,11 +1224,9 @@ internal static partial class TftShopReviewer
         }
     }
 
-    private static void RecoverVisualLevels(List<MutableShopFrame> frames)
+    private static void RecoverVisualLevels(List<MutableShopFrame> frames, MutableShopFrame[] anchors)
     {
         // Only direct readings may vote. Never propagate a recovered level.
-        var anchors = frames.Where(f => f.LevelGlyph != null && f.Level is >= 1 and <= 11 &&
-            f.HasVerifiedShopNames).ToArray();
         foreach (var frame in frames.Where(f => f.LevelGlyph != null && f.Level == null && f.HasVerifiedShopNames))
         {
             var matches = anchors.Where(a => a.ShopLocale == frame.ShopLocale &&

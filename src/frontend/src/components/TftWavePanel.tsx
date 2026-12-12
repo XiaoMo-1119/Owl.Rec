@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, formatDuration } from '../api/bridge';
 import { useI18n } from '../i18n';
 import type { TftAugmentReview, TftFinalBoard, TftWaveGoal, TftShopLuckTarget, TimelineEvent } from '../types/models';
-import { highTierLuck, levelTableScope, recoverArchiveSampleLevels, sampleLevelHistogram } from './tftShopLevelOdds';
+import { levelTableScope } from './tftShopLevelOdds';
 import { supportsTftTwoStarAnalysis, tftTwoStarWindow } from './tftShopTwoStar';
 import { isVerifiedTftUpgrade } from './tftAugmentReplayEvents';
-import { highlights, shopWaves, targetOdds, passedOffers, reviewMoments, simulateBudget, type Wave } from './tftShopWaves';
+import { chaseModel, highlights, shopWaves, targetOdds, passedOffers, reviewMoments, simulateBudget, type Wave } from './tftShopWaves';
 
 const button = 'rounded border border-white/15 px-2 py-1 text-sky-200 hover:bg-white/10 disabled:opacity-50';
 const input = 'rounded border border-white/15 bg-[#141825] p-1 text-white';
@@ -26,9 +26,19 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, 
   const [loadFailed, setLoadFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const scope = luck && levelTableScope(board, queue, luck);
-  const waves = useMemo(() => shopWaves(luck?.draws ?? [], luck?.targets ?? [], !!scope), [luck, scope]);
-  const match = useMemo(() => luck && scope && highTierLuck(luck, sampleLevelHistogram(luck,
-    luck.completeShopLevels ? null : recoverArchiveSampleLevels(luck, review.shopRounds ?? []))), [luck, scope, review]);
+  const {waves, match, activeGoal} = useMemo(() => {
+    const model = luck && chaseModel(luck,board,review.shopRounds ?? []);
+    const selectedGoals = new Map<number,TftWaveGoal[]>();
+    const waves = shopWaves(luck?.draws ?? [], (samples, first) => {
+      const key = Math.round(first.input*1000);
+      const goals = saved?.[key]?.length ? saved[key] : model?.defaults(first.input) ?? [];
+      for (const d of samples) selectedGoals.set(d.input,goals);
+      return scope && model ? model.score(samples, () => goals) : null;
+    }).map(w => ({...w, defaults:model?.defaults(w.first.input) ?? []}));
+    const match = scope && model && luck ? model.score(luck.draws ?? [],
+      d => selectedGoals.get(d.input) ?? model.defaults(d.input)) : null;
+    return {waves, match, activeGoal:model?.active};
+  }, [luck, board, review.shopRounds, scope, saved]);
   useEffect(() => {
     if (!waves.length) return;
     let active = true;
@@ -40,7 +50,7 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, 
       }
     }).catch(() => { if (active) setLoadFailed(true); });
     return () => { active = false; };
-  }, [clipId, waves, retry]);
+  }, [clipId, waves.length, retry]);
   useEffect(() => {
     if (editingKey != null && !waves.some(w => w.key === editingKey)) setDraft(null);
   }, [editingKey, waves]);
@@ -50,10 +60,7 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, 
   const locale = language === 'en' ? 'en_US' : language.replace('-', '_');
   const name = (u: TftShopLuckTarget) => u.names?.[locale] || u.name;
   const catalog = new Map(luck?.targets.map(u => [u.championId,u]));
-  const defaults = [...new Set(board?.units?.length ? board.units.map(u => u.championId) : luck?.playedChampionIds)]
-    .filter(id => catalog.has(id)).slice(0,5).map(championId => ({
-      championId, owned: 0, stars: board?.units?.some(u => u.championId === championId && u.stars === 3) ? 3 : 2
-    }));
+  const defaults = wave?.defaults ?? [];
   const custom = saved?.[wave?.key];
   const level = wave?.first.level;
   const goals = (editingKey === wave?.key ? draft : null) ?? (custom?.length ? custom : defaults);
@@ -76,7 +83,7 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, 
   const round = rounds.filter(r => r.stage === wave?.first.stage);
   const skips = wave ? passedOffers(wave,goals,catalog) : [];
   const moments = reviewMoments(review,waves,w =>
-    w.key === wave?.key ? goals : saved?.[w.key]?.length ? saved[w.key] : defaults,catalog,events,recorded);
+    w.key === wave?.key ? goals : saved?.[w.key]?.length ? saved[w.key] : waves.find(item => item.key === w.key)?.defaults ?? [],catalog,events,recorded);
   const timeline = moments.length ? <div className="space-y-1 text-xs">
     <strong className="text-white">{t('tftLuck.moments')}</strong>
     <div className="flex max-h-32 flex-wrap gap-1 overflow-auto">
@@ -99,9 +106,22 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, 
       <strong>{t('tftLuck.match')} · {t(`tftLuck.${match?.verdict ?? 'limited'}`)}</strong>
       {match && <span>{t('tftLuck.result',{actual:match.actual,low:match.low,high:match.high,expected:match.expected.toFixed(1)})}</span>}
     </div>
+    <p>{t('tftLuck.chaseScope',{n:match?.shops ?? 0})}</p>
+    {match && <details>
+      <summary className="cursor-pointer text-sky-200">{t('tftLuck.breakdown')}</summary>
+      <ul className="mt-1 max-h-48 divide-y divide-white/10 overflow-auto">
+        {match.breakdown.map(row => <li key={row.unit.championId + '/' + row.stars}
+          className="flex flex-wrap justify-between gap-x-2 py-1">
+          <span className="text-white">{name(row.unit)} {row.stars}★</span>
+          <span className="font-mono-stats">{t('tftLuck.compare', {
+            samples:row.shops, actual:row.actual, expected:row.expected.toFixed(2),
+          })}</span>
+        </li>)}
+      </ul>
+    </details>}
     {match?.verdict === 'limited' && <p>{t('tftLuck.minimum')}</p>}
     {!match && !scope && <p>{t('tftLuck.unsupported')}</p>}
-    {match?.lowCoverage && <p className="text-amber-200">{t('tftLuck.lowCoverage')}</p>}
+    {match && luck.sampledRerolls * 2 < luck.confirmedRerolls + (luck.priceCoverage?.unmatchedInputRerolls ?? 0) && <p className="text-amber-200">{t('tftLuck.lowCoverage')}</p>}
     {scope === 'reference' && <p>{t('tftLuck.reference')}</p>}
     {luck.draws == null && luck.earlierOfferStatus !== 'unsupportedRules' && luck.earlierOfferStatus !== 'editedClip'
       ? <div>{t('tftLuck.old')} <button disabled={busy || !seek} className={button} onClick={rescan}>{t('tftLuck.rescan')}</button></div>
@@ -126,7 +146,7 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, 
         </div>
         <p>{t('tftLuck.price',{paid:wave.paid,free:wave.free,unknown:wave.unknown,samples:wave.samples.length,total:wave.group.length})}</p>
         {round.length === 1 && round[0].xpGoldSpent != null && <p>{t('tftLuck.xp',{n:round[0].xpGoldSpent})}</p>}
-        {wave.score && <p>{t('tftLuck.compare',{samples:wave.samples.length,actual:wave.score.actual,expected:wave.score.expected.toFixed(2)})}</p>}
+        {wave.score && <p>{t('tftLuck.compare',{samples:wave.score.shops,actual:wave.score.actual,expected:wave.score.expected.toFixed(2)})} · {t(`tftLuck.${wave.score.verdict}`)}</p>}
         <details className="mt-1">
           <summary className="cursor-pointer text-sky-200">{t('tftLuck.details')}</summary>
           <ol className="max-h-44 overflow-auto">
@@ -156,7 +176,7 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, 
       <details onToggle={e => { if (!e.currentTarget.open && !pending) setDraft(null); }}>
       <summary className="cursor-pointer font-semibold text-white">{t('tftLuck.goals')} · {goals.map(g => {
         const unit = catalog.get(g.championId);
-        return unit ? name(unit) : g.championId;
+        return (unit ? name(unit) : g.championId) + ' ' + g.stars + '★';
       }).join(' / ')}</summary>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-1">
         {custom?.length ? <span>{t('tftLuck.autoFirst')}</span> : null}
@@ -167,7 +187,7 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, 
       {goals.map(goal => {
         const unit = catalog.get(goal.championId);
         const replace = (change: Partial<TftWaveGoal>) => setDraft(goals.map(g => g === goal ? {...g,...change} : g));
-        const odds = unit && targetOdds(wave,unit,goal,!!scope);
+        const odds = unit && targetOdds(wave,unit,goal,!!scope,activeGoal);
         const visible = wave.group.flatMap(d => d.slots).filter(id => id === goal.championId).length;
         const first = luck.draws?.find(d => d.slots?.includes(goal.championId));
         const twoStar = supportsTftTwoStarAnalysis(luck.twoStarAnalysisVersion) && tftTwoStarWindow(unit?.twoStarReroll);
@@ -190,7 +210,7 @@ export function TftWavePanel({clipId, review, board, queue, seek, rescan, busy, 
             </> : <span>{goal.owned} → {goal.stars}★</span>}
             {unit?.acquiredCopies ? <span>{t('tftLuck.bought',{n:unit.acquiredCopies})}</span> : null}
           </div>
-          <p>{odds ? t('tftLuck.odds',{samples:wave.samples.length,n:odds.offers,expected:odds.expected.toFixed(2),need:odds.needed,
+          <p>{odds ? t('tftLuck.odds',{samples:odds.shops,n:odds.offers,expected:odds.expected.toFixed(2),need:odds.needed,
             p:new Intl.NumberFormat(language,{style:'percent',maximumSignificantDigits:3}).format(odds.chance)})
             : t('tftLuck.visible',{n:visible})}</p>
           {odds && odds.extra > 0 && <p className="text-amber-200">{t('tftLuck.outsideSample',{n:odds.extra})}</p>}

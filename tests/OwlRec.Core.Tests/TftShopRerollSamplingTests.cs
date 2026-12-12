@@ -75,6 +75,36 @@ public sealed class TftShopRerollSamplingTests
     }
 
     [Fact]
+    public void RetryOnlyDensifiesNativeRerollWindowsAndRespectsDecodeBudget()
+    {
+        var clip = new ClipRecord { DurationSeconds = 10, Metadata = new ClipMetadata
+        {
+            Fps = 30, TftShopActionHints = [new(2.5, DateTimeOffset.UnixEpoch, "reroll", "key")]
+        }};
+        var retry = new TftShopReviewer.ShopRerollSampling(clip, 1, 4, retry: true);
+        Assert.StartsWith("fps=30:", retry.Filter);
+        var frames = Enumerable.Range(0, 40).Select(_ => retry.Next()).ToArray();
+        Assert.Contains(frames, f => f.Offset == 76d / 30 && f.Focused);
+        Assert.DoesNotContain(frames, f => f.Offset > 1 && f.Offset < 1.5);
+        var windows = TftShopReviewer.RetryWindows(Enumerable.Range(1, 80).Select(i => i * 4d).ToArray(), [], 330).ToArray();
+        Assert.NotEmpty(windows);
+        Assert.True(windows.Sum(w => w.End - w.Start) <= 30);
+    }
+
+    [Fact]
+    public void RetryRejectsDuplicateShopsAndPartialOrOverlappingEvidence()
+    {
+        var original = new TftShopLuckAnalyzer.Draw(1, 1.3, "2-1", 0, 5, 2, ["A","B","C","D","E"], "video");
+        var next = original with { Input = 1.6, Seen = 1.9 };
+        Assert.Empty(TftShopReviewer.RetryWindows([1,1.1], [original], 10));
+        Assert.False(TftShopReviewer.AcceptRetry(next, [original]));
+        Assert.False(TftShopReviewer.AcceptRetry(next with { Slots = ["F","G","C","D",null] }, [original]));
+        next = next with { Slots = ["F","G","C","D","E"] };
+        Assert.False(TftShopReviewer.AcceptRetry(next with { Input = 1.28 }, [original]));
+        Assert.True(TftShopReviewer.AcceptRetry(next, [original]));
+    }
+
+    [Fact]
     public void RepeatedSourceFrameCannotProveASecondNativeBurstPicture()
     {
         var initial = new byte[640];

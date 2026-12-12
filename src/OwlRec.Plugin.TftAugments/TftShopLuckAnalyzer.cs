@@ -618,10 +618,17 @@ internal static partial class TftShopLuckAnalyzer
         var focused = after.HasFocusedRerollFrames && firstAfter - lastBefore <= .35;
         var tolerance = focused ? TftShopReviewer.ShopRerollSampling.FocusTolerance : FpsWindowTolerance;
         var corroborated = focused && HasCorroboratedChangedCards(before, after);
+        // Only the 30 fps retry can supply a distinct pair this close.
+        // Require three direct replacements before using its finer clock.
+        var dense = corroborated && after.HasDistinctBurstPair && end - firstAfter <= .04 &&
+            CompareCorroboratedCards(before, after).Changed >= 3;
+        var response = dense ? .50 : FocusedShopResponseSeconds;
         var from = corroborated
-            ? Math.Min(lastBefore - tolerance, firstAfter - FocusedShopResponseSeconds) : lastBefore - tolerance;
+            ? Math.Min(lastBefore - tolerance, firstAfter - response) : lastBefore - tolerance;
         var trailingGuard = corroborated && after.HasDistinctBurstPair && end - firstAfter <= TftShopReviewer.ShopRerollSampling.BurstSpacing
             ? TftShopReviewer.ShopRerollSampling.BurstTrailingGuard : tolerance;
+        // 25 ms input poll + 17 ms half-frame + timestamp rounding.
+        if (dense) trailingGuard = .055;
         var start = Math.Max(before.OffsetSeconds, from);
         var i = LowerBound(buttons, start);
         if (i >= buttons.Count) return null;
@@ -636,10 +643,14 @@ internal static partial class TftShopLuckAnalyzer
         var stageIndex = Array.BinarySearch(stages, start);
         if (stageIndex >= 0) return null;
         var nextStage = ~stageIndex;
+        // A stable post-opening shop must already exist before D and
+        // remain visible after it. Never bridge a stage or an edit.
+        var anchoredOpening = dense && nextStage > 0 && before.OffsetSeconds >= stages[nextStage - 1] &&
+            candidate.Offset - before.OffsetSeconds >= .10 && lastBefore - candidate.Offset >= .15;
         if (nextStage == 0 ||
             (nextStage < stages.Length && stages[nextStage] <= end + StageMarkerDelaySeconds) ||
-            (candidate.Offset < lastBefore - tolerance && candidate.Offset - stages[nextStage - 1] <= FocusedStageOpeningGuard) ||
-            HasBoundary(edits, start, end + FpsWindowTolerance))
+            (candidate.Offset < lastBefore - tolerance && candidate.Offset - stages[nextStage - 1] <= (anchoredOpening ? .35 : FocusedStageOpeningGuard)) ||
+            HasBoundary(edits, start, end + (dense ? trailingGuard : FpsWindowTolerance)))
             return null;
 
         return candidate;
