@@ -494,7 +494,7 @@ export function SettingsPage({
             </div>
           </section>
 
-          {/* Startup Section */}
+          {/* Startup Section (keep only launch-at-startup toggles here) */}
           <section className="dpm-glass neon-edge-bottom neon-edge-bottom--cyan rounded-md p-5 space-y-4 text-xs">
             <h2 className="text-[11px] font-bold text-[#82DBF7] uppercase tracking-[0.08em]">{t('settings.startupSection')}</h2>
 
@@ -506,7 +506,10 @@ export function SettingsPage({
                 <input
                   type="checkbox"
                   checked={settings.startWithWindows}
-                  onChange={(e) => patch({ startWithWindows: e.target.checked })}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    patch({ startWithWindows: checked });
+                  }}
                   className="w-4 h-4 shrink-0 accent-[#A6B0F2] disabled:opacity-60"
                 />
               </label>
@@ -530,7 +533,14 @@ export function SettingsPage({
                   className="w-4 h-4 shrink-0 accent-[#A6B0F2] disabled:opacity-60"
                 />
               </label>
+            </div>
+          </section>
 
+          {/* During Recording Section */}
+          <section className="dpm-glass neon-edge-bottom neon-edge-bottom--indigo rounded-md p-5 space-y-4 text-xs overflow-visible">
+            <h2 className="text-[11px] font-bold text-[#A6B0F2] uppercase tracking-[0.08em]">{t('settings.duringRecordingSection')}</h2>
+
+            <div data-testid="settings-during-recording-grid" className="settings-halves gap-3">
               <label className="card-hover-lift flex min-w-0 items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
                 <div className="min-w-0">
                   <p className="font-semibold text-white">{t('settings.autoHideToTrayOnRecording')}</p>
@@ -563,7 +573,23 @@ export function SettingsPage({
                 />
               </label>
 
-              <label className="col-span-full card-hover-lift flex min-w-0 items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+              <label className="card-hover-lift flex min-w-0 items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+                <div className="min-w-0">
+                  <p className="font-semibold text-white">{t('settings.autoRestoreMainOnGameEnd')}</p>
+                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.autoRestoreMainOnGameEndDesc')}</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.autoRestoreMainOnGameEnd ?? true}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    patch({ autoRestoreMainOnGameEnd: checked });
+                  }}
+                  className="w-4 h-4 shrink-0 accent-[#A6B0F2] disabled:opacity-60"
+                />
+              </label>
+
+              <label className="card-hover-lift flex min-w-0 items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
                 <div className="min-w-0">
                   <p className="font-semibold text-white">{t('settings.enableMiniDashboard')}</p>
                   <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.enableMiniDashboardDesc')}</p>
@@ -578,6 +604,22 @@ export function SettingsPage({
                   className="w-4 h-4 shrink-0 accent-[#A6B0F2] disabled:opacity-60"
                 />
               </label>
+
+              <div className={`col-span-full card-hover-lift p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] space-y-1.5 ${(settings.enableMiniDashboard ?? true) ? '' : 'opacity-60'}`}>
+                <span className="text-[#9B9C9E] block">{t('settings.miniDashboardMonitor')}</span>
+                <SelectDropdown
+                  value={settings.miniDashboardMonitorIndex ?? -1}
+                  disabled={!(settings.enableMiniDashboard ?? true)}
+                  options={[
+                    { value: -1, label: t('settings.miniDashboardMonitorAuto') },
+                    ...monitors.map((m) => ({
+                      value: m.index,
+                      label: `#${m.index + 1} ${m.name}${m.isPrimary ? ` ${t('settings.primaryMonitor')}` : ''}`,
+                    })),
+                  ]}
+                  onChange={(val) => patch({ miniDashboardMonitorIndex: val })}
+                />
+              </div>
             </div>
           </section>
 

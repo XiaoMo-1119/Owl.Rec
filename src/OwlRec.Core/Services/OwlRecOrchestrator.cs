@@ -213,6 +213,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         _paths.EnsureDirectories();
         _settingsStore = new SettingsStore(_paths);
         _settings = _settingsStore.Load();
+        _lastSavedMiniDashboardMonitorIndex = _settings.MiniDashboardMonitorIndex;
         _editorProjectStore = new EditorProjectStore(_paths);
         _clipRepo = new SqliteClipRepository(_paths.DatabasePath);
         _tftAugmentCatalog = tftAugmentCatalog ??
@@ -400,6 +401,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
     }
 
     private readonly object _windowBoundsGate = new();
+    private int _lastSavedMiniDashboardMonitorIndex = -1;
 
     private async Task<AppSettings> SaveSettingsInternalAsync(
         AppSettings updated,
@@ -414,6 +416,16 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                 updated.WindowWidth = _settings.WindowWidth;
                 updated.WindowHeight = _settings.WindowHeight;
                 updated.WindowMaximized = _settings.WindowMaximized;
+                if (updated.MiniDashboardMonitorIndex != _lastSavedMiniDashboardMonitorIndex)
+                {
+                    updated.MiniDashboardLeft = null;
+                    updated.MiniDashboardTop = null;
+                }
+                else
+                {
+                    updated.MiniDashboardLeft = _settings.MiniDashboardLeft;
+                    updated.MiniDashboardTop = _settings.MiniDashboardTop;
+                }
             }
         }
         foreach (var profile in updated.GameProfiles)
@@ -431,6 +443,10 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             _settings.VideoCodec != updated.VideoCodec;
         var previousCs2Path = ConfiguredCs2Executable(_settings);
         _settings = _settingsStore.Save(updated);
+        lock (_windowBoundsGate)
+        {
+            _lastSavedMiniDashboardMonitorIndex = _settings.MiniDashboardMonitorIndex;
+        }
         var cs2Path = ConfiguredCs2Executable(_settings);
         if (!string.Equals(previousCs2Path, cs2Path, StringComparison.OrdinalIgnoreCase))
             Cs2Integration.TryEnsureGsiConfigFile(cs2Path);
@@ -609,7 +625,11 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                     current.StartMinimizedToTray = defaults.StartMinimizedToTray;
                     current.ReleaseWebViewOnTray = defaults.ReleaseWebViewOnTray;
                     current.AutoHideToTrayOnRecording = defaults.AutoHideToTrayOnRecording;
+                    current.AutoRestoreMainOnGameEnd = defaults.AutoRestoreMainOnGameEnd;
                     current.EnableMiniDashboard = defaults.EnableMiniDashboard;
+                    current.MiniDashboardMonitorIndex = defaults.MiniDashboardMonitorIndex;
+                    current.MiniDashboardLeft = null;
+                    current.MiniDashboardTop = null;
                     current.EnableSoundFeedback = defaults.EnableSoundFeedback;
                     current.SoundFeedbackVolume = defaults.SoundFeedbackVolume;
                     current.EnableManualToastOverlay = defaults.EnableManualToastOverlay;
@@ -5089,6 +5109,26 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             _settings.WindowWidth = clampedW;
             _settings.WindowHeight = clampedH;
             _settings.WindowMaximized = maximized;
+            _settingsStore.Save(_settings);
+        }
+    }
+
+    public void SaveMiniDashboardPosition(double leftPx, double topPx)
+    {
+        if (!double.IsFinite(leftPx) || !double.IsFinite(topPx)) return;
+        var clampedL = Math.Clamp(Math.Round(leftPx), -32768, 32768);
+        var clampedT = Math.Clamp(Math.Round(topPx), -32768, 32768);
+
+        lock (_windowBoundsGate)
+        {
+            if (_settings.MiniDashboardLeft is { } prevL && Math.Abs(prevL - clampedL) < 1 &&
+                _settings.MiniDashboardTop is { } prevT && Math.Abs(prevT - clampedT) < 1)
+            {
+                return;
+            }
+
+            _settings.MiniDashboardLeft = clampedL;
+            _settings.MiniDashboardTop = clampedT;
             _settingsStore.Save(_settings);
         }
     }

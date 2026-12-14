@@ -81,7 +81,9 @@ public partial class MainWindow : Window
     private bool _isExiting;
     private bool _isHiddenToTray;
     private bool _wasRecordingActive;
+    private bool _wasGameRecording;
     private bool _miniDashboardDismissedForSession;
+    private int _lastMiniDashboardMonitorIndex = -1;
     private RecorderStatusSnapshot? _lastStatusSnapshot;
     private bool _isWebViewInitializing;
     private int _webViewGeneration;
@@ -103,6 +105,7 @@ public partial class MainWindow : Window
         _paths = paths;
         _orchestrator = new OwlRecOrchestrator(_paths);
         _lastAppliedZoomPercent = _orchestrator.CurrentSettings.UiZoomPercent;
+        _lastMiniDashboardMonitorIndex = _orchestrator.CurrentSettings.MiniDashboardMonitorIndex;
         _windowBoundsSaveTimer = new System.Windows.Threading.DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(400)
@@ -119,6 +122,7 @@ public partial class MainWindow : Window
         _modePickerWindow = new ModePickerWindow();
         _miniDashboardWindow = new MiniDashboardWindow();
         _miniDashboardWindow.OpenMainRequested += () => Dispatcher.BeginInvoke(() => RestoreFromTray());
+        _miniDashboardWindow.PositionCommitted += (leftPx, topPx) => _orchestrator.SaveMiniDashboardPosition(leftPx, topPx);
         _miniDashboardWindow.DismissRequested += () => Dispatcher.BeginInvoke(() =>
         {
             _miniDashboardDismissedForSession = true;
@@ -1312,6 +1316,11 @@ public partial class MainWindow : Window
         StartupManager.SetStartWithWindows(settings.StartWithWindows, settings.StartMinimizedToTray);
         _trayService.SetLanguage(settings.Language);
         ApplyZoomFactor(settings.UiZoomPercent, resizeWindow: true);
+        if (settings.MiniDashboardMonitorIndex != _lastMiniDashboardMonitorIndex)
+        {
+            _lastMiniDashboardMonitorIndex = settings.MiniDashboardMonitorIndex;
+            _miniDashboardWindow.ResetSessionPosition();
+        }
         UpdateMiniDashboard(_lastStatusSnapshot);
     }
 
@@ -1321,6 +1330,14 @@ public partial class MainWindow : Window
         {
             _lastStatusSnapshot = status;
             var isRecording = status.State is RecorderState.Buffering or RecorderState.RecordingMatch;
+            var isGameSession = isRecording &&
+                                !string.IsNullOrWhiteSpace(status.ActiveGameId) &&
+                                !string.Equals(status.ActiveGameId, "manual", StringComparison.OrdinalIgnoreCase);
+            if (isGameSession)
+            {
+                _wasGameRecording = true;
+            }
+
             if (isRecording && !_wasRecordingActive)
             {
                 _miniDashboardDismissedForSession = false;
@@ -1332,6 +1349,12 @@ public partial class MainWindow : Window
             else if (!isRecording && _wasRecordingActive)
             {
                 _miniDashboardDismissedForSession = false;
+                var endedGameSession = _wasGameRecording;
+                _wasGameRecording = false;
+                if (endedGameSession && _orchestrator.CurrentSettings.AutoRestoreMainOnGameEnd && _isHiddenToTray && !_isExiting)
+                {
+                    RestoreFromTray();
+                }
             }
             _wasRecordingActive = isRecording;
 
@@ -1369,17 +1392,21 @@ public partial class MainWindow : Window
         int? capturedMonitorIdx = settings.CaptureSource == CaptureSourceMode.SpecificMonitorDxgi
             ? settings.MonitorIndex
             : null;
-        var secondary = SecondaryMonitorLayout.SelectSecondaryMonitor(monitors, gameMonitorHandle, capturedMonitorIdx);
+        var target = SecondaryMonitorLayout.SelectDashboardMonitor(
+            monitors,
+            settings.MiniDashboardMonitorIndex,
+            gameMonitorHandle,
+            capturedMonitorIdx);
 
         if (SecondaryMonitorLayout.ShouldShowMiniDashboard(
                 settings.EnableMiniDashboard,
                 _isHiddenToTray,
                 isRecording,
                 _miniDashboardDismissedForSession,
-                secondary.HasValue) &&
-            secondary is { } targetMonitor)
+                target.HasValue) &&
+            target is { } targetMonitor)
         {
-            _miniDashboardWindow.UpdateAndShow(status, settings, targetMonitor);
+            _miniDashboardWindow.UpdateAndShow(status, settings, targetMonitor, monitors);
         }
         else
         {

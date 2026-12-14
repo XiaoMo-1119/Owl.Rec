@@ -4,6 +4,7 @@ import { version as buildVersion } from '../package.json';
 import { useSelectionExports } from './utils/useSelectionExports';
 import { withExportCounts } from './utils/eventLabels';
 import { getCharacterDisplayName } from './utils/characterPortraits';
+import { formatClipDisplayTitle } from './utils/clipDisplayTitle';
 import { api, bridge } from './api/bridge';
 import { CloseConfirmModal } from './components/CloseConfirmModal';
 import { DisclaimerModal } from './components/DisclaimerModal';
@@ -860,7 +861,17 @@ function MainApp() {
   const titleBarTabs: TitleBarTabItem[] = workspaceTabs.map((item) => {
     if (item.nav === 'library') {
       if (item.selectedClip) {
-        return { id: item.id, nav: item.nav, title: item.selectedClip.title, isClip: true };
+        return {
+          id: item.id,
+          nav: item.nav,
+          title: formatClipDisplayTitle(
+            item.selectedClip,
+            settings.language,
+            titleBarLabels['library.victory'],
+            titleBarLabels['library.defeat'],
+          ),
+          isClip: true,
+        };
       }
       if (item.selectedSessionKey) {
         const rep = gameSessionRepresentative(
@@ -869,7 +880,14 @@ function MainApp() {
         return {
           id: item.id,
           nav: item.nav,
-          title: rep?.title ?? titleBarLabels['nav.library'],
+          title: rep
+            ? formatClipDisplayTitle(
+                rep,
+                settings.language,
+                titleBarLabels['library.victory'],
+                titleBarLabels['library.defeat'],
+              )
+            : titleBarLabels['nav.library'],
           isClip: true,
         };
       }

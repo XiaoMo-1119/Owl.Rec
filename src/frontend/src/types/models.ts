@@ -193,7 +193,11 @@ export interface AppSettings {
   startWithWindows: boolean;
   startMinimizedToTray: boolean;
   autoHideToTrayOnRecording?: boolean;
+  autoRestoreMainOnGameEnd?: boolean;
   enableMiniDashboard?: boolean;
+  miniDashboardMonitorIndex?: number;
+  miniDashboardLeft?: number | null;
+  miniDashboardTop?: number | null;
   releaseWebViewOnTray: boolean;
   enableSoundFeedback: boolean;
   soundFeedbackVolume: number;

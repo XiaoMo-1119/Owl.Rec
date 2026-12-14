@@ -41,23 +41,51 @@ public sealed class MiniDashboardAndTrayPolicyTests
         {
             await using var orchestrator = new OwlRecOrchestrator(new AppPaths(root));
             Assert.False(orchestrator.CurrentSettings.AutoHideToTrayOnRecording);
+            Assert.True(orchestrator.CurrentSettings.AutoRestoreMainOnGameEnd);
             Assert.True(orchestrator.CurrentSettings.EnableMiniDashboard);
+            Assert.Equal(-1, orchestrator.CurrentSettings.MiniDashboardMonitorIndex);
+            Assert.Null(orchestrator.CurrentSettings.MiniDashboardLeft);
+            Assert.Null(orchestrator.CurrentSettings.MiniDashboardTop);
+
+            orchestrator.SaveMiniDashboardPosition(120, 240);
+            Assert.Equal(120, orchestrator.CurrentSettings.MiniDashboardLeft);
+            Assert.Equal(240, orchestrator.CurrentSettings.MiniDashboardTop);
 
             var updated = orchestrator.CurrentSettings;
             updated.AutoHideToTrayOnRecording = true;
+            updated.AutoRestoreMainOnGameEnd = false;
             updated.EnableMiniDashboard = false;
             updated.Fps = 120;
             var saved = await orchestrator.SaveSettingsAsync(updated);
             Assert.True(saved.AutoHideToTrayOnRecording);
+            Assert.False(saved.AutoRestoreMainOnGameEnd);
             Assert.False(saved.EnableMiniDashboard);
+            // Saving unrelated settings while keeping the same monitor preserves the dragged position
+            Assert.Equal(120, saved.MiniDashboardLeft);
+            Assert.Equal(240, saved.MiniDashboardTop);
+
+            // Changing preferred monitor resets saved dragged coordinates
+            var monitorChanged = orchestrator.CurrentSettings;
+            monitorChanged.MiniDashboardMonitorIndex = 1;
+            var afterMonitorChange = await orchestrator.SaveSettingsAsync(monitorChanged);
+            Assert.Equal(1, afterMonitorChange.MiniDashboardMonitorIndex);
+            Assert.Null(afterMonitorChange.MiniDashboardLeft);
+            Assert.Null(afterMonitorChange.MiniDashboardTop);
 
             var reloaded = new SettingsStore(new AppPaths(root)).Load();
             Assert.True(reloaded.AutoHideToTrayOnRecording);
+            Assert.False(reloaded.AutoRestoreMainOnGameEnd);
             Assert.False(reloaded.EnableMiniDashboard);
+            Assert.Equal(1, reloaded.MiniDashboardMonitorIndex);
 
+            orchestrator.SaveMiniDashboardPosition(64, 96);
             var afterGeneralReset = await orchestrator.ResetSettingsSectionAsync("general");
             Assert.False(afterGeneralReset.AutoHideToTrayOnRecording);
+            Assert.True(afterGeneralReset.AutoRestoreMainOnGameEnd);
             Assert.True(afterGeneralReset.EnableMiniDashboard);
+            Assert.Equal(-1, afterGeneralReset.MiniDashboardMonitorIndex);
+            Assert.Null(afterGeneralReset.MiniDashboardLeft);
+            Assert.Null(afterGeneralReset.MiniDashboardTop);
             Assert.Equal(120, afterGeneralReset.Fps);
         }
         finally
@@ -141,7 +169,7 @@ public sealed class MiniDashboardAndTrayPolicyTests
             isHiddenToTray: true,
             isRecordingActive: true,
             dismissedForSession: false,
-            hasSecondaryMonitor: true));
+            hasTargetMonitor: true));
 
         Assert.False(SecondaryMonitorLayout.ShouldShowMiniDashboard(false, true, true, false, true));
         Assert.False(SecondaryMonitorLayout.ShouldShowMiniDashboard(true, false, true, false, true));
@@ -153,5 +181,52 @@ public sealed class MiniDashboardAndTrayPolicyTests
         Assert.Equal("00:00:00", SecondaryMonitorLayout.FormatElapsed(double.NaN));
         Assert.Equal("00:01:05", SecondaryMonitorLayout.FormatElapsed(65.9));
         Assert.Equal("01:01:01", SecondaryMonitorLayout.FormatElapsed(3661));
+    }
+
+    [Fact]
+    public void SelectDashboardMonitor_SupportsSingleMonitorAndExplicitMonitorSelection()
+    {
+        var primary = MakeMonitor(1, 0, 0, 1920, 1080, isPrimary: true);
+        var secondary = MakeMonitor(2, 1920, 0, 3840, 1080, isPrimary: false);
+
+        var single = SecondaryMonitorLayout.SelectDashboardMonitor([primary], -1, activeGameMonitorHandle: 1);
+        Assert.NotNull(single);
+        Assert.Equal(primary.Handle, single!.Value.Handle);
+
+        var autoDual = SecondaryMonitorLayout.SelectDashboardMonitor([primary, secondary], -1, activeGameMonitorHandle: 1);
+        Assert.NotNull(autoDual);
+        Assert.Equal(secondary.Handle, autoDual!.Value.Handle);
+
+        var explicitPrimary = SecondaryMonitorLayout.SelectDashboardMonitor([primary, secondary], 0, activeGameMonitorHandle: 1);
+        Assert.NotNull(explicitPrimary);
+        Assert.Equal(primary.Handle, explicitPrimary!.Value.Handle);
+
+        var explicitSecondary = SecondaryMonitorLayout.SelectDashboardMonitor([primary, secondary], 1, activeGameMonitorHandle: 2);
+        Assert.NotNull(explicitSecondary);
+        Assert.Equal(secondary.Handle, explicitSecondary!.Value.Handle);
+    }
+
+    [Fact]
+    public void ComputeTopLeftPlacement_And_ResolveSavedPlacement_HandleDpiAndBounds()
+    {
+        var leftHighDpi = MakeMonitor(10, -2560, 0, 0, 1440, isPrimary: false, dpi: 144);
+        var primary = MakeMonitor(11, 0, 0, 1920, 1080, isPrimary: true, dpi: 96);
+
+        var topLeft = SecondaryMonitorLayout.ComputeTopLeftPlacement(leftHighDpi, 368, 250, marginDip: 16);
+        Assert.NotNull(topLeft);
+        Assert.Equal(-2560 + 24, topLeft!.Value.X); // 16 * 1.5 = 24px
+        Assert.Equal(24, topLeft.Value.Y);
+        Assert.Equal(552, topLeft.Value.Width); // 368 * 1.5
+
+        var validSaved = SecondaryMonitorLayout.ResolveSavedPlacement([leftHighDpi, primary], 100, 120, 368, 250);
+        Assert.Equal((100, 120), validSaved);
+
+        // Saved near bottom-right taskbar clamps cleanly inside work area
+        var clampedBottomRight = SecondaryMonitorLayout.ResolveSavedPlacement([leftHighDpi, primary], 1850, 1000, 368, 250);
+        Assert.Equal((1920 - 368, 1040 - 250), clampedBottomRight);
+
+        // Saved on disconnected monitor falls back to null so top-left default is used
+        var disconnected = SecondaryMonitorLayout.ResolveSavedPlacement([primary], -1200, 100, 368, 250);
+        Assert.Null(disconnected);
     }
 }

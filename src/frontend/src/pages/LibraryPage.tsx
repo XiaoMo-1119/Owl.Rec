@@ -28,11 +28,10 @@ import { GameIcon } from '../components/GameIcon';
 import { useI18n } from '../i18n';
 import { useTftLibraryTraits } from '../utils/useTftLibraryTraits';
 import type { ClipRecord, DownloadProgress, GameProfile, RecorderStatusSnapshot, TftFinalTrait, TimelineEvent } from '../types/models';
-import { getCharacterDisplayName } from '../utils/characterPortraits';
 import { getClipTypeLabel } from '../utils/clipTypeLabel';
 import { groupGameSessionClips, type LibraryEntry } from '../utils/gameSessions';
 import { formatEventLabel } from '../utils/eventLabels';
-import { getRecordingTitle } from '../utils/recordingTitle';
+import { formatClipDisplayTitle, getClipCharacterLabel, getMatchResult } from '../utils/clipDisplayTitle';
 import { englishTftPlacement, getRecordedTftPlacement } from '../utils/tftRecordedPlacement';
 import { getRecordedTftQueueMode } from '../utils/tftRecordedQueueMode';
 
@@ -97,14 +96,6 @@ const typeTextColor = {
   FullMatch: 'text-[#82DBF7]',
   ManualReplay: 'text-violet-300',
 };
-
-function getMatchResult(clip: ClipRecord): 'Win' | 'Lose' | undefined {
-  const result = clip.metadata?.result?.trim().toLowerCase();
-  if (result === 'win' || result === 'victory') return 'Win';
-  if (result === 'lose' || result === 'loss' || result === 'defeat') return 'Lose';
-  if (!result && clip.events.some(event => event.eventType === 'Victory')) return 'Win';
-  return undefined;
-}
 
 function groupClipEvents(events: TimelineEvent[], gameId: string) {
   const groups = new Map<string, { sample: TimelineEvent; count: number }>();
@@ -179,10 +170,8 @@ function MatchRow({
   const result = getMatchResult(clip);
   const isWin = result === 'Win';
   const resultText = result ? t(isWin ? 'library.victory' : 'library.defeat') : '';
-  const characterLabel = (clip.gameId === 'lol' ? clip.metadata?.championName?.trim() : undefined)
-    || getCharacterDisplayName(clip.gameId, clip.metadata?.characterName, language)?.trim()
-    || '';
-  const displayTitle = getRecordingTitle(clip, characterLabel, resultText);
+  const characterLabel = getClipCharacterLabel(clip, language);
+  const displayTitle = formatClipDisplayTitle(clip, language, t('library.victory'), t('library.defeat'));
   // Older VALORANT recordings stored team round scores in the K/D fields, without assists.
   const hasKda = clip.metadata?.kills != null && (clip.gameId !== 'riot_valorant' || clip.metadata?.assists != null);
   const isTft = clip.gameId.toLowerCase() === 'tft';
@@ -1205,7 +1194,7 @@ export function LibraryPage({
         message={
           pendingFavDelete?.mode === 'single'
             ? t(trashRetentionDays === 0 ? 'library.favDeleteSinglePerm' : 'library.favDeleteSingle', {
-                title: pendingFavDelete.clip.title,
+                title: formatClipDisplayTitle(pendingFavDelete.clip, language, t('library.victory'), t('library.defeat')),
               })
             : pendingFavDelete?.mode === 'batch'
             ? t(trashRetentionDays === 0 ? 'library.favDeleteBatchPerm' : 'library.favDeleteBatch', {

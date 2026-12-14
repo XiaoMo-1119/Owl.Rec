@@ -27,6 +27,7 @@ import { VideoPlayer } from '../components/VideoPlayer';
 import { useI18n } from '../i18n';
 import type { ClipRecord } from '../types/models';
 import { getCharacterDisplayName } from '../utils/characterPortraits';
+import { formatClipDisplayTitle } from '../utils/clipDisplayTitle';
 import { ClipPortrait } from '../components/ClipPortrait';
 import { formatEventLabel, selectionNames, withoutDuplicateTftStages } from '../utils/eventLabels';
 import { useGameSessionPlayback } from '../utils/useGameSessionPlayback';
@@ -102,8 +103,9 @@ export function ClipDetailPage({
   }, []);
   const playbackSliceRef = useRef(0);
 
+  const displayTitle = formatClipDisplayTitle(clip, language, t('library.victory'), t('library.defeat'));
   const [editingTitle, setEditingTitle] = useState(false);
-  const [titleDraft, setTitleDraft] = useState(clip.title);
+  const [titleDraft, setTitleDraft] = useState(displayTitle);
 
   const recentButton = useRef<HTMLButtonElement>(null);
   const recentMenu = useRef<HTMLDivElement>(null);
@@ -420,7 +422,9 @@ export function ClipDetailPage({
     setTrimEnd(dur);
   }, [clip.id, clip.durationSeconds]);
 
-  useEffect(() => setTitleDraft(clip.title), [clip.id, clip.title]);
+  useEffect(() => {
+    if (!editingTitle) setTitleDraft(displayTitle);
+  }, [clip.id, displayTitle, editingTitle]);
 
 
   useEffect(() => {
@@ -502,7 +506,7 @@ export function ClipDetailPage({
 
   const handleSaveTitle = async () => {
     setEditingTitle(false);
-    if (!titleDraft.trim() || titleDraft.trim() === clip.title) return;
+    if (!titleDraft.trim() || titleDraft.trim() === displayTitle) return;
     const updated = await api.renameClip(clip.id, titleDraft.trim());
     onClipUpdated(updated);
   };
@@ -630,34 +634,37 @@ export function ClipDetailPage({
 
   const recentContents = () => <>
     {!recentExports.length && <p className="text-xs text-[#9B9C9E]">{t('clip.emptyRecent')}</p>}
-    {recentExports.map((item) => (
+    {recentExports.map((item) => {
+      const itemTitle = formatClipDisplayTitle(item, language, t('library.victory'), t('library.defeat'));
+      return (
       <div key={item.id} className="flex items-center rounded-md bg-white/[0.04] pr-1">
         <button type="button" onClick={() => {
           setRecentPosition(null);
           setInlineRecent(false);
           onOpenClip(item);
-        }} data-owl-tip={item.title} aria-label={t('clip.openNamed', { title: item.title })}
+        }} data-owl-tip={itemTitle} aria-label={t('clip.openNamed', { title: itemTitle })}
           disabled={deletingId === item.id}
           className="flex flex-1 min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 hover:bg-white/[0.08] text-left cursor-pointer">
           <span className="flex-1 min-w-0">
-            <span className="block truncate text-xs text-white">{item.title}</span>
+            <span className="block truncate text-xs text-white">{itemTitle}</span>
             <span className="block truncate text-[10px] text-[#82DBF7]">
               {new Date(item.createdAtUtc).toLocaleTimeString(language)} · {formatDuration(item.durationSeconds)} · {formatBytes(item.fileSizeBytes)}
             </span>
           </span>
         </button>
         <button type="button" onClick={() => void handleCopyFile(item.id)} disabled={deletingId === item.id}
-          data-owl-tip={t('clip.copyNamed', { title: item.title })} aria-label={t('clip.copyNamed', { title: item.title })}
+          data-owl-tip={t('clip.copyNamed', { title: itemTitle })} aria-label={t('clip.copyNamed', { title: itemTitle })}
           className="btn-press shrink-0 rounded-md p-2 text-[#A6B0F2] hover:bg-[#A6B0F2]/15 cursor-pointer disabled:opacity-40">
           <Copy size={14} />
         </button>
         <button type="button" onClick={() => handleDelete(item)} disabled={!!deletingId}
-          data-owl-tip={t('clip.delete')} aria-label={t('clip.deleteNamed', { title: item.title })}
+          data-owl-tip={t('clip.delete')} aria-label={t('clip.deleteNamed', { title: itemTitle })}
           className="btn-press shrink-0 rounded-md p-2 text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-40">
           <Trash2 size={14} />
         </button>
       </div>
-    ))}
+      );
+    })}
   </>;
   const recentOpen = tftReviewLayout ? inlineRecent : !!recentPosition;
   const shortcutFooter = (
@@ -726,7 +733,7 @@ export function ClipDetailPage({
               className="flex items-center gap-2 text-sm font-bold text-white hover:text-[#A6B0F2] truncate cursor-pointer"
               data-owl-tip={t('clip.renameTitle')} aria-label={t('clip.renameTitle')}
             >
-              <span className="truncate">{clip.title}</span>
+              <span className="truncate">{displayTitle}</span>
               <Edit3 className="w-3.5 h-3.5 text-[#686B6E] shrink-0" />
             </button>
           )}
@@ -1132,7 +1139,9 @@ export function ClipDetailPage({
             favCount: deleteTarget.members.filter(item => item.isFavorite).length,
           })
           : t(trashRetentionDays === 0 ? 'library.favDeleteSinglePerm' : 'library.favDeleteSingle', {
-            title: deleteTarget?.clip.title ?? '',
+            title: deleteTarget?.clip
+              ? formatClipDisplayTitle(deleteTarget.clip, language, t('library.victory'), t('library.defeat'))
+              : '',
           })}
         confirmLabel={t('library.favDeleteConfirm')}
         cancelLabel={t('library.cancel')}

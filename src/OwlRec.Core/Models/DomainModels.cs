@@ -542,7 +542,11 @@ public sealed class AppSettings
     public bool StartMinimizedToTray { get; set; } = true;
     public bool ReleaseWebViewOnTray { get; set; } = false;
     public bool AutoHideToTrayOnRecording { get; set; } = false;
+    public bool AutoRestoreMainOnGameEnd { get; set; } = true;
     public bool EnableMiniDashboard { get; set; } = true;
+    public int MiniDashboardMonitorIndex { get; set; } = -1;
+    public double? MiniDashboardLeft { get; set; }
+    public double? MiniDashboardTop { get; set; }
     public bool EnableSoundFeedback { get; set; } = true;
     public double SoundFeedbackVolume { get; set; } = 0.8;
     public bool EnableToastOverlay { get; set; } = true;
@@ -832,6 +836,13 @@ public sealed class AppSettings
             : null;
         WindowHeight = WindowHeight is { } wh && double.IsFinite(wh) && wh > 0
             ? Math.Clamp(wh, 400, 4320)
+            : null;
+        MiniDashboardMonitorIndex = MiniDashboardMonitorIndex < -1 ? -1 : MiniDashboardMonitorIndex;
+        MiniDashboardLeft = MiniDashboardLeft is { } mdl && double.IsFinite(mdl) && Math.Abs(mdl) <= 32768
+            ? mdl
+            : null;
+        MiniDashboardTop = MiniDashboardTop is { } mdt && double.IsFinite(mdt) && Math.Abs(mdt) <= 32768
+            ? mdt
             : null;
 
         NotificationScalePercent = Math.Clamp((int)(Math.Round(NotificationScalePercent / 25.0) * 25), 50, 300);

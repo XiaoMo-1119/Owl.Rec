@@ -33,6 +33,7 @@ import { SelectDropdown } from '../components/SelectDropdown';
 import { useVideoFullscreenControls } from '../components/useVideoFullscreenControls';
 import { useDesktopPlaybackAudio } from '../components/useDesktopPlaybackAudio';
 import { useI18n } from '../i18n';
+import { formatClipDisplayTitle } from '../utils/clipDisplayTitle';
 import type {
   ClipRecord,
   EditorProject,
@@ -65,15 +66,17 @@ function makeSegmentFromClip(
   clip: ClipRecord,
   trimStart = 0,
   trimEnd?: number,
-  labelOverride?: string
+  labelOverride?: string,
+  displayTitle?: string
 ): EditorSegment {
   const sourceDur = Math.max(0.5, clip.durationSeconds || 10);
   const s = Math.max(0, Math.min(trimStart, sourceDur - 0.2));
   const e = Math.min(sourceDur, Math.max(s + 0.2, trimEnd ?? sourceDur));
+  const resolvedTitle = displayTitle ?? clip.title;
   return {
     id: `${clip.id}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     clipId: clip.id,
-    clipTitle: labelOverride ? `${clip.title} · ${labelOverride}` : clip.title,
+    clipTitle: labelOverride ? `${resolvedTitle} · ${labelOverride}` : resolvedTitle,
     gameId: clip.gameId,
     gameName: clip.gameName,
     filePath: clip.filePath ?? '',
@@ -390,7 +393,8 @@ export function EditorPage({
 
   const handleImportSegment = (clip: ClipRecord, startSec = 0, endSec?: number, label?: string) => {
     if (!activeProject) return;
-    const seg = makeSegmentFromClip(clip, startSec, endSec, label);
+    const displayTitle = formatClipDisplayTitle(clip, language, t('library.victory'), t('library.defeat'));
+    const seg = makeSegmentFromClip(clip, startSec, endSec, label, displayTitle);
     commitSegments([...activeProject.segments, seg]);
     setSelectedSegId(seg.id);
   };
@@ -1236,6 +1240,7 @@ export function EditorPage({
                     ? `${mediaServerBaseUrl}/thumb/${clip.id}`
                     : '';
                   const chapters = clip.metadata?.chapters ?? [];
+                  const displayTitle = formatClipDisplayTitle(clip, language, t('library.victory'), t('library.defeat'));
                   return (
                     <div
                       key={clip.id}
@@ -1247,13 +1252,13 @@ export function EditorPage({
                             {thumbUrl && (
                               <img
                                 src={thumbUrl}
-                                alt={clip.title}
+                                alt={displayTitle}
                                 className="w-full h-full object-cover"
                               />
                             )}
                           </div>
                           <div className="min-w-0 space-y-1">
-                            <p className="text-xs font-bold text-white truncate">{clip.title}</p>
+                            <p className="text-xs font-bold text-white truncate">{displayTitle}</p>
                             <div className="flex items-center gap-1.5 text-[11px] text-[#9B9C9E]">
                               <GameIcon gameId={clip.gameId} size={13} />
                               <span>{clip.gameName}</span>

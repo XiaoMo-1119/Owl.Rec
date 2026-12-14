@@ -127,7 +127,12 @@ try {
       await view('general',language,width);
       row((await rects('.settings-thirds:first-of-type > *')).slice(0,3));
       const startup=await rects('[data-testid=settings-startup-grid] > *');
-      row(startup.slice(0,2)); assert.ok(startup[2].y>=startup[0].bottom);
+      assert.equal(startup.length,2);
+      row(startup.slice(0,2));
+      const duringRecording=await rects('[data-testid=settings-during-recording-grid] > *');
+      assert.equal(duringRecording.length,5);
+      row(duringRecording.slice(0,2)); row(duringRecording.slice(2,4));
+      assert.ok(duringRecording[4].y>=duringRecording[2].bottom);
       const notifications=await rects('section:last-of-type .settings-thirds > *');
       row(notifications.slice(0,3)); assert.ok(notifications[3].w>notifications[0].w*2);
       await view('recording',language,width);

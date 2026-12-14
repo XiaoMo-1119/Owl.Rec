@@ -21,6 +21,30 @@ internal static class SecondaryMonitorLayout
     private const uint MONITORINFOF_PRIMARY = 0x00000001;
     private const int MDT_EFFECTIVE_DPI = 0;
 
+    internal static DisplayMonitorBounds? SelectDashboardMonitor(
+        IReadOnlyList<DisplayMonitorBounds> monitors,
+        int preferredMonitorIndex,
+        IntPtr activeGameMonitorHandle,
+        int? capturedMonitorIndex = null)
+    {
+        if (monitors is null || monitors.Count == 0)
+        {
+            return null;
+        }
+
+        if (preferredMonitorIndex >= 0 && preferredMonitorIndex < monitors.Count)
+        {
+            return monitors[preferredMonitorIndex];
+        }
+
+        if (monitors.Count >= 2)
+        {
+            return SelectSecondaryMonitor(monitors, activeGameMonitorHandle, capturedMonitorIndex) ?? monitors[0];
+        }
+
+        return monitors[0];
+    }
+
     internal static DisplayMonitorBounds? SelectSecondaryMonitor(
         IReadOnlyList<DisplayMonitorBounds> monitors,
         IntPtr activeGameMonitorHandle,
@@ -113,13 +137,98 @@ internal static class SecondaryMonitorLayout
         return (x, y, pxW, pxH);
     }
 
+    internal static (int X, int Y, int Width, int Height)? ComputeTopLeftPlacement(
+        DisplayMonitorBounds monitor,
+        double widthDip,
+        double heightDip,
+        double marginDip = 16)
+    {
+        var workW = (long)monitor.WorkRight - monitor.WorkLeft;
+        var workH = (long)monitor.WorkBottom - monitor.WorkTop;
+        if (workW <= 0 || workW > int.MaxValue ||
+            workH <= 0 || workH > int.MaxValue ||
+            !double.IsFinite(widthDip) || widthDip <= 0 ||
+            !double.IsFinite(heightDip) || heightDip <= 0 ||
+            !double.IsFinite(marginDip))
+        {
+            return null;
+        }
+
+        var dpi = monitor.Dpi > 0 ? monitor.Dpi : 96u;
+        var scale = dpi / 96.0;
+        var pxW = (int)Math.Clamp(Math.Round(widthDip * scale, MidpointRounding.AwayFromZero), 1, workW);
+        var pxH = (int)Math.Clamp(Math.Round(heightDip * scale, MidpointRounding.AwayFromZero), 1, workH);
+        var marginPx = (int)Math.Max(0, Math.Round(marginDip * scale, MidpointRounding.AwayFromZero));
+        var maxX = Math.Max(monitor.WorkLeft, monitor.WorkRight - pxW);
+        var maxY = Math.Max(monitor.WorkTop, monitor.WorkBottom - pxH);
+        var x = Math.Clamp(monitor.WorkLeft + marginPx, monitor.WorkLeft, maxX);
+        var y = Math.Clamp(monitor.WorkTop + marginPx, monitor.WorkTop, maxY);
+        return (x, y, pxW, pxH);
+    }
+
+    internal static (int X, int Y)? ResolveSavedPlacement(
+        IReadOnlyList<DisplayMonitorBounds> monitors,
+        double? savedLeftPx,
+        double? savedTopPx,
+        int widthPx,
+        int heightPx)
+    {
+        if (monitors is null || monitors.Count == 0 ||
+            savedLeftPx is not { } rawX || !double.IsFinite(rawX) ||
+            savedTopPx is not { } rawY || !double.IsFinite(rawY) ||
+            widthPx <= 0 || heightPx <= 0)
+        {
+            return null;
+        }
+
+        var xInt = (int)Math.Round(rawX);
+        var yInt = (int)Math.Round(rawY);
+        var centerX = xInt + widthPx / 2;
+        var centerY = yInt + heightPx / 2;
+
+        DisplayMonitorBounds? owner = null;
+        for (var i = 0; i < monitors.Count; i++)
+        {
+            var m = monitors[i];
+            if (centerX >= m.Left && centerX < m.Right && centerY >= m.Top && centerY < m.Bottom)
+            {
+                owner = m;
+                break;
+            }
+        }
+
+        if (owner is null)
+        {
+            for (var i = 0; i < monitors.Count; i++)
+            {
+                var m = monitors[i];
+                if (xInt >= m.Left && xInt < m.Right && yInt >= m.Top && yInt < m.Bottom)
+                {
+                    owner = m;
+                    break;
+                }
+            }
+        }
+
+        if (owner is not { } target)
+        {
+            return null;
+        }
+
+        var maxX = Math.Max(target.WorkLeft, target.WorkRight - widthPx);
+        var maxY = Math.Max(target.WorkTop, target.WorkBottom - heightPx);
+        var clampedX = Math.Clamp(xInt, target.WorkLeft, maxX);
+        var clampedY = Math.Clamp(yInt, target.WorkTop, maxY);
+        return (clampedX, clampedY);
+    }
+
     internal static bool ShouldShowMiniDashboard(
         bool miniDashboardEnabled,
         bool isHiddenToTray,
         bool isRecordingActive,
         bool dismissedForSession,
-        bool hasSecondaryMonitor) =>
-        miniDashboardEnabled && isHiddenToTray && isRecordingActive && !dismissedForSession && hasSecondaryMonitor;
+        bool hasTargetMonitor) =>
+        miniDashboardEnabled && isHiddenToTray && isRecordingActive && !dismissedForSession && hasTargetMonitor;
 
     internal static string FormatElapsed(double seconds)
     {

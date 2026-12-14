@@ -15,8 +15,6 @@ namespace OwlRec.App.Overlay;
 
 public partial class MiniDashboardWindow : Window
 {
-    private const int GWL_EXSTYLE = -20;
-    private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int SW_SHOWNOACTIVATE = 4;
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOZORDER = 0x0004;
@@ -27,14 +25,14 @@ public partial class MiniDashboardWindow : Window
     private readonly DispatcherTimer _elapsedTimer;
     private DateTimeOffset _elapsedAnchorUtc = DateTimeOffset.UtcNow;
     private double _elapsedAnchorSeconds;
-    private IntPtr _lastTargetMonitorHandle;
-    private bool _userMovedWindow;
+    private bool _hasPositionedForSession;
     private bool _pinnedTopmost;
     private string _language = "zh-TW";
     private string _lastHotkeySignature = string.Empty;
 
     public event Action? OpenMainRequested;
     public event Action? DismissRequested;
+    public event Action<double, double>? PositionCommitted;
 
     public MiniDashboardWindow()
     {
@@ -47,12 +45,6 @@ public partial class MiniDashboardWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd != IntPtr.Zero)
-        {
-            var exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
-            SetWindowLong(hwnd, GWL_EXSTYLE, exStyle | WS_EX_TOOLWINDOW);
-        }
     }
 
     private void OnCardContentSizeChanged(object sender, SizeChangedEventArgs e)
@@ -64,7 +56,16 @@ public partial class MiniDashboardWindow : Window
             13);
     }
 
-    internal void UpdateAndShow(RecorderStatusSnapshot status, AppSettings settings, DisplayMonitorBounds targetMonitor)
+    internal void ResetSessionPosition()
+    {
+        _hasPositionedForSession = false;
+    }
+
+    internal void UpdateAndShow(
+        RecorderStatusSnapshot status,
+        AppSettings settings,
+        DisplayMonitorBounds targetMonitor,
+        IReadOnlyList<DisplayMonitorBounds> allMonitors)
     {
         _language = settings.Language switch
         {
@@ -73,19 +74,13 @@ public partial class MiniDashboardWindow : Window
             _ => "zh-TW"
         };
 
-        if (_lastTargetMonitorHandle != targetMonitor.Handle)
-        {
-            _lastTargetMonitorHandle = targetMonitor.Handle;
-            _userMovedWindow = false;
-        }
-
         ApplyLocalizedChrome();
         ApplyStatusContent(status, settings);
 
         var hwnd = new WindowInteropHelper(this).EnsureHandle();
         var wasVisible = IsVisible;
 
-        if (!_userMovedWindow && hwnd != IntPtr.Zero)
+        if (!_hasPositionedForSession && hwnd != IntPtr.Zero)
         {
             // Move hidden/repositioned HWND to target monitor first so WPF measures with its DPI.
             SetWindowPos(hwnd, IntPtr.Zero, targetMonitor.WorkLeft, targetMonitor.WorkTop, 0, 0,
@@ -93,15 +88,30 @@ public partial class MiniDashboardWindow : Window
             var content = (FrameworkElement)Content;
             content.Measure(new System.Windows.Size(Width, double.PositiveInfinity));
             var desiredHeightDip = Math.Max(180, content.DesiredSize.Height);
-            if (SecondaryMonitorLayout.ComputeCenteredPlacement(targetMonitor, Width, desiredHeightDip) is { } pos)
+
+            if (SecondaryMonitorLayout.ComputeTopLeftPlacement(targetMonitor, Width, desiredHeightDip, marginDip: 16) is { } topLeftPos)
             {
-                SetWindowPos(hwnd, IntPtr.Zero, pos.X, pos.Y, 0, 0,
+                var saved = SecondaryMonitorLayout.ResolveSavedPlacement(
+                    allMonitors,
+                    settings.MiniDashboardLeft,
+                    settings.MiniDashboardTop,
+                    topLeftPos.Width,
+                    topLeftPos.Height);
+
+                var (x, y) = saved is { } s ? (s.X, s.Y) : (topLeftPos.X, topLeftPos.Y);
+                SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0,
                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
+
+            _hasPositionedForSession = true;
         }
 
         if (!wasVisible)
         {
+            if (WindowState == WindowState.Minimized)
+            {
+                WindowState = WindowState.Normal;
+            }
             if (hwnd != IntPtr.Zero)
             {
                 ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -126,18 +136,11 @@ public partial class MiniDashboardWindow : Window
         {
             Hide();
         }
-        _userMovedWindow = false;
-        _lastTargetMonitorHandle = IntPtr.Zero;
+        _hasPositionedForSession = false;
     }
 
     private void ApplyLocalizedChrome()
     {
-        HeaderSubtitleText.Text = _language switch
-        {
-            "zh-CN" => "副屏迷你面板",
-            "en" => "Mini Dashboard",
-            _ => "副螢幕迷你面板"
-        };
         GameCaptionText.Text = _language switch
         {
             "zh-CN" => "当前游戏",
@@ -168,6 +171,12 @@ public partial class MiniDashboardWindow : Window
             "en" => "Open Owl.Rec main window",
             _ => "開啟 Owl.Rec 主視窗"
         };
+        MinimizeBtn.ToolTip = _language switch
+        {
+            "zh-CN" => "最小化",
+            "en" => "Minimize",
+            _ => "最小化"
+        };
         DismissBtn.ToolTip = _language switch
         {
             "zh-CN" => "本次录制隐藏面板",
@@ -178,6 +187,20 @@ public partial class MiniDashboardWindow : Window
 
     private void ApplyStatusContent(RecorderStatusSnapshot status, AppSettings settings)
     {
+        var resLabel = settings.Resolution switch
+        {
+            VideoResolutionPreset.Native => _language switch
+            {
+                "zh-CN" => "原生",
+                "en" => "Native",
+                _ => "原生"
+            },
+            VideoResolutionPreset.P720 => "720p",
+            VideoResolutionPreset.P1440 => "1440p",
+            VideoResolutionPreset.P2160 => "2160p",
+            _ => "1080p"
+        };
+        QualityBadgeText.Text = $"{resLabel} {settings.Fps}FPS";
         var gameName = !string.IsNullOrWhiteSpace(status.ActiveGameName)
             ? status.ActiveGameName
             : (_language switch
@@ -364,9 +387,13 @@ public partial class MiniDashboardWindow : Window
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero) return;
 
-        _userMovedWindow = true;
         ReleaseCapture();
         SendMessage(hwnd, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+        if (GetWindowRect(hwnd, out var rect))
+        {
+            _hasPositionedForSession = true;
+            PositionCommitted?.Invoke(rect.Left, rect.Top);
+        }
     }
 
     private void OnPinClick(object sender, RoutedEventArgs e)
@@ -382,13 +409,21 @@ public partial class MiniDashboardWindow : Window
 
     private void OnOpenMainClick(object sender, RoutedEventArgs e) => OpenMainRequested?.Invoke();
 
+    private void OnMinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
     private void OnDismissClick(object sender, RoutedEventArgs e) => DismissRequested?.Invoke();
 
-    [DllImport("user32.dll")]
-    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
 
     [DllImport("user32.dll")]
-    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
