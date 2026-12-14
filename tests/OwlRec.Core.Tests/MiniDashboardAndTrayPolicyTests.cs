@@ -41,18 +41,23 @@ public sealed class MiniDashboardAndTrayPolicyTests
         {
             await using var orchestrator = new OwlRecOrchestrator(new AppPaths(root));
             Assert.False(orchestrator.CurrentSettings.AutoHideToTrayOnRecording);
+            Assert.True(orchestrator.CurrentSettings.EnableMiniDashboard);
 
             var updated = orchestrator.CurrentSettings;
             updated.AutoHideToTrayOnRecording = true;
+            updated.EnableMiniDashboard = false;
             updated.Fps = 120;
             var saved = await orchestrator.SaveSettingsAsync(updated);
             Assert.True(saved.AutoHideToTrayOnRecording);
+            Assert.False(saved.EnableMiniDashboard);
 
             var reloaded = new SettingsStore(new AppPaths(root)).Load();
             Assert.True(reloaded.AutoHideToTrayOnRecording);
+            Assert.False(reloaded.EnableMiniDashboard);
 
             var afterGeneralReset = await orchestrator.ResetSettingsSectionAsync("general");
             Assert.False(afterGeneralReset.AutoHideToTrayOnRecording);
+            Assert.True(afterGeneralReset.EnableMiniDashboard);
             Assert.Equal(120, afterGeneralReset.Fps);
         }
         finally
@@ -132,7 +137,7 @@ public sealed class MiniDashboardAndTrayPolicyTests
     public void ShouldShowMiniDashboard_And_FormatElapsed_BehavePredictably()
     {
         Assert.True(SecondaryMonitorLayout.ShouldShowMiniDashboard(
-            autoHideEnabled: true,
+            miniDashboardEnabled: true,
             isHiddenToTray: true,
             isRecordingActive: true,
             dismissedForSession: false,

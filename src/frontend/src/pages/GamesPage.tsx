@@ -754,11 +754,12 @@ export function GamesPage({
               </div>
 
               <div className="max-w-full min-w-0 overflow-x-auto p-0.5 -m-0.5" data-testid="recording-mode-scroll">
-              <div className={gid === 'riot_valorant' ? "grid min-w-[32rem] grid-cols-4 gap-2" : "grid min-w-[40rem] grid-cols-5 gap-2"} data-testid="recording-mode-row">
-                {modeOptions.filter(({ value }) => gid !== 'riot_valorant' || value !== 'ReplayBufferAndHighlights').map((opt) => {
+              <div className="grid min-w-[40rem] grid-cols-5 gap-2" data-testid="recording-mode-row">
+                {modeOptions.map((opt) => {
                   const hasMatchBoundaries = (hasRichEvents || gid === 'darktide') && !['apex_legends', 'pubg', 'r6_siege'].includes(gid);
                   const tftFullGameUnsupported = gid === 'tft' && opt.value === 'FullGame';
-                  const unsupported = tftFullGameUnsupported ||
+                  const valorantHighlightsUnsupported = gid === 'riot_valorant' && opt.value === 'ReplayBufferAndHighlights';
+                  const unsupported = tftFullGameUnsupported || valorantHighlightsUnsupported ||
                     (opt.value === 'ReplayBufferAndHighlights' && !hasRichEvents && gid !== 'tft') ||
                     (opt.value === 'FullMatch' && !hasMatchBoundaries);
                   const active = (profile.recordingMode === opt.value ||
@@ -922,14 +923,12 @@ export function GamesPage({
                 </div>
               )}
 
-              {(gid === 'tft' || gid === 'riot_lor' || gid === 'apex_legends' || gid === 'overwatch2' || gid === 'cs2' || gid === 'pubg' || gid === 'r6_siege') &&
+              {(gid === 'riot_lor' || gid === 'apex_legends' || gid === 'overwatch2' || gid === 'cs2' || gid === 'pubg' || gid === 'r6_siege') &&
                 profile.recordingMode !== 'Disabled' && (
                   <p className="text-[11px] text-[#9B9C9E] flex items-center gap-1.5 pt-1 border-t border-white/[0.06]">
                     <Terminal className="w-3.5 h-3.5 text-[#82DBF7] shrink-0" />
                     <span>
-                      {gid === 'tft'
-                        ? t('games.tft.hint')
-                        : gid === 'riot_lor'
+                      {gid === 'riot_lor'
                         ? t('games.lor.hint')
                         : gid === 'apex_legends'
                         ? t('games.apex.hint')

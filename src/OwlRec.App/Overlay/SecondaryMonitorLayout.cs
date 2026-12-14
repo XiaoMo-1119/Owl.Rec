@@ -114,12 +114,12 @@ internal static class SecondaryMonitorLayout
     }
 
     internal static bool ShouldShowMiniDashboard(
-        bool autoHideEnabled,
+        bool miniDashboardEnabled,
         bool isHiddenToTray,
         bool isRecordingActive,
         bool dismissedForSession,
         bool hasSecondaryMonitor) =>
-        autoHideEnabled && isHiddenToTray && isRecordingActive && !dismissedForSession && hasSecondaryMonitor;
+        miniDashboardEnabled && isHiddenToTray && isRecordingActive && !dismissedForSession && hasSecondaryMonitor;
 
     internal static string FormatElapsed(double seconds)
     {

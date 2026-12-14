@@ -542,6 +542,7 @@ public sealed class AppSettings
     public bool StartMinimizedToTray { get; set; } = true;
     public bool ReleaseWebViewOnTray { get; set; } = false;
     public bool AutoHideToTrayOnRecording { get; set; } = false;
+    public bool EnableMiniDashboard { get; set; } = true;
     public bool EnableSoundFeedback { get; set; } = true;
     public double SoundFeedbackVolume { get; set; } = 0.8;
     public bool EnableToastOverlay { get; set; } = true;

@@ -1358,7 +1358,7 @@ public partial class MainWindow : Window
 
         var settings = _orchestrator.CurrentSettings;
         var isRecording = status?.State is RecorderState.Buffering or RecorderState.RecordingMatch;
-        if (!settings.AutoHideToTrayOnRecording || !_isHiddenToTray || !isRecording || _miniDashboardDismissedForSession || status is null)
+        if (!settings.EnableMiniDashboard || !_isHiddenToTray || !isRecording || _miniDashboardDismissedForSession || status is null)
         {
             _miniDashboardWindow.HideDashboard();
             return;
@@ -1372,7 +1372,7 @@ public partial class MainWindow : Window
         var secondary = SecondaryMonitorLayout.SelectSecondaryMonitor(monitors, gameMonitorHandle, capturedMonitorIdx);
 
         if (SecondaryMonitorLayout.ShouldShowMiniDashboard(
-                settings.AutoHideToTrayOnRecording,
+                settings.EnableMiniDashboard,
                 _isHiddenToTray,
                 isRecording,
                 _miniDashboardDismissedForSession,
@@ -1473,12 +1473,12 @@ public partial class MainWindow : Window
             _hotkeys?.RegisterModePickerHotkeys(supportsFullGame, supportsHighlights);
             _modePickerWindow.ShowPrompt(
                 prompt.GameName,
-                prompt.SupportsAutoEvents,
+                prompt.SupportsAutoEvents && supportsHighlights,
                 prompt.SupportsMatchBoundaries,
                 _orchestrator.CurrentSettings.Language,
                 supportsFullGame,
                 allowManualReplayBuffer: !supportsFullGame,
-                hideHighlights: !supportsHighlights);
+                hideHighlights: false);
         });
     }
 

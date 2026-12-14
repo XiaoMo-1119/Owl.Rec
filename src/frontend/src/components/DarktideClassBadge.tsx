@@ -20,7 +20,7 @@ export function DarktideClassBadge({ name, label, className }: {
       <img
         src={icons[role.id]}
         alt=""
-        className="h-[78%] w-[78%] object-contain select-none pointer-events-none"
+        className="h-[80%] w-[80%] object-contain select-none pointer-events-none"
         draggable={false}
       />
     </span>

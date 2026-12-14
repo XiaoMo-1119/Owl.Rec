@@ -609,6 +609,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                     current.StartMinimizedToTray = defaults.StartMinimizedToTray;
                     current.ReleaseWebViewOnTray = defaults.ReleaseWebViewOnTray;
                     current.AutoHideToTrayOnRecording = defaults.AutoHideToTrayOnRecording;
+                    current.EnableMiniDashboard = defaults.EnableMiniDashboard;
                     current.EnableSoundFeedback = defaults.EnableSoundFeedback;
                     current.SoundFeedbackVolume = defaults.SoundFeedbackVolume;
                     current.EnableManualToastOverlay = defaults.EnableManualToastOverlay;

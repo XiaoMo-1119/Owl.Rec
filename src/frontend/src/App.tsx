@@ -9,7 +9,7 @@ import { CloseConfirmModal } from './components/CloseConfirmModal';
 import { DisclaimerModal } from './components/DisclaimerModal';
 import { bumpGameIconVersion, configureGameIconServer } from './components/GameIcon';
 import { Sidebar, type NavTab } from './components/Sidebar';
-import { TitleBar } from './components/TitleBar';
+import { TitleBar, type TitleBarTabItem } from './components/TitleBar';
 import { canUseTftFeatures } from './utils/tftPluginAvailability';
 import { useTftPluginStatus } from './utils/useTftPluginStatus';
 import { useTftReviewToolUpdates } from './utils/useTftReviewToolUpdates';
@@ -117,7 +117,63 @@ function TftStandaloneUnavailable({ updateRequired, statusUnknown }: { updateReq
 }
 
 function MainApp() {
-  const [tab, setTab] = useState<NavTab>('library');
+  interface WorkspaceTabState {
+    id: string;
+    nav: NavTab;
+    selectedClip: ClipRecord | null;
+    selectedSessionKey?: string;
+  }
+
+  const nextWorkspaceTabSeq = useRef(2);
+  const [workspaceTabs, setWorkspaceTabs] = useState<WorkspaceTabState[]>([
+    { id: 'tab-1', nav: 'library', selectedClip: null, selectedSessionKey: undefined },
+  ]);
+  const [activeWorkspaceTabId, setActiveWorkspaceTabId] = useState('tab-1');
+  const activeWorkspaceTabIdRef = useRef('tab-1');
+  useEffect(() => {
+    activeWorkspaceTabIdRef.current = activeWorkspaceTabId;
+  }, [activeWorkspaceTabId]);
+
+  const activeWorkspaceTab = useMemo(
+    () => workspaceTabs.find((item) => item.id === activeWorkspaceTabId) ?? workspaceTabs[0],
+    [workspaceTabs, activeWorkspaceTabId],
+  );
+  const tab = activeWorkspaceTab.nav;
+  const selectedClip = activeWorkspaceTab.selectedClip;
+  const selectedSessionKey = activeWorkspaceTab.selectedSessionKey;
+
+  const updateActiveWorkspaceTab = useCallback(
+    (updater: (current: WorkspaceTabState) => WorkspaceTabState) => {
+      const currentId = activeWorkspaceTabIdRef.current;
+      setWorkspaceTabs((prev) => prev.map((item) => (item.id === currentId ? updater(item) : item)));
+    },
+    [],
+  );
+
+  const setTab = useCallback(
+    (nextNav: NavTab) => {
+      updateActiveWorkspaceTab((cur) => ({ ...cur, nav: nextNav }));
+    },
+    [updateActiveWorkspaceTab],
+  );
+
+  const setSelectedClip = useCallback(
+    (next: ClipRecord | null | ((prev: ClipRecord | null) => ClipRecord | null)) => {
+      updateActiveWorkspaceTab((cur) => ({
+        ...cur,
+        selectedClip: typeof next === 'function' ? next(cur.selectedClip) : next,
+      }));
+    },
+    [updateActiveWorkspaceTab],
+  );
+
+  const setSelectedSessionKey = useCallback(
+    (nextKey?: string) => {
+      updateActiveWorkspaceTab((cur) => ({ ...cur, selectedSessionKey: nextKey }));
+    },
+    [updateActiveWorkspaceTab],
+  );
+
   const [appVersion, setAppVersion] = useState(buildVersion);
   const [isLocalTestBuild, setIsLocalTestBuild] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -131,8 +187,6 @@ function MainApp() {
   const selectionExports = useSelectionExports();
   const [allKnownClips, setAllKnownClips] = useState<ClipRecord[]>([]);
   const [trashedClips, setTrashedClips] = useState<ClipRecord[]>([]);
-  const [selectedClip, setSelectedClip] = useState<ClipRecord | null>(null);
-  const [selectedSessionKey, setSelectedSessionKey] = useState<string>();
   const [selectedGame, setSelectedGame] = useState('all');
   const [selectedType, setSelectedType] = useState<LibraryFilterTab>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -320,7 +374,9 @@ function MainApp() {
     const offUpdated = bridge.on<ClipRecord>('clip:updated', (record) => {
       const updated = withExportCounts(record);
       setAllKnownClips((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-      setSelectedClip((cur) => (cur && cur.id === updated.id ? updated : cur));
+      setWorkspaceTabs((prev) =>
+        prev.map((item) => (item.selectedClip?.id === updated.id ? { ...item, selectedClip: updated } : item)),
+      );
     });
     const offDeleted = bridge.on('clip:deleted', () => void reloadAllClips());
     const offDl = bridge.on<DownloadProgress>('ffmpeg:downloadProgress', (dp) => {
@@ -619,7 +675,13 @@ function MainApp() {
     await api.setFavoriteBatch(clipIds, isFavorite);
     const idSet = new Set(clipIds);
     setAllKnownClips((prev) => prev.map((c) => (idSet.has(c.id) ? { ...c, isFavorite } : c)));
-    setSelectedClip(current => current && idSet.has(current.id) ? { ...current, isFavorite } : current);
+    setWorkspaceTabs((prev) =>
+      prev.map((item) =>
+        item.selectedClip && idSet.has(item.selectedClip.id)
+          ? { ...item, selectedClip: { ...item.selectedClip, isFavorite } }
+          : item,
+      ),
+    );
     const labels = labelsFor(settings?.language ?? 'zh-TW');
     notify(labels[isFavorite ? 'library.favoriteAddedCount' : 'library.favoriteRemovedCount']
       .replace('{n}', String(clipIds.length)));
@@ -633,7 +695,13 @@ function MainApp() {
       } else {
         await api.toggleFavorite(clip.id, nextFav);
         setAllKnownClips(prev => prev.map(c => c.id === clip.id ? { ...c, isFavorite: nextFav } : c));
-        setSelectedClip(cur => cur?.id === clip.id ? { ...cur, isFavorite: nextFav } : cur);
+        setWorkspaceTabs((prev) =>
+          prev.map((item) =>
+            item.selectedClip?.id === clip.id
+              ? { ...item, selectedClip: { ...item.selectedClip, isFavorite: nextFav } }
+              : item,
+          ),
+        );
       }
     } catch {
       notify(labelsFor(settings?.language ?? 'zh-TW')['library.favoriteFailed']);
@@ -663,7 +731,9 @@ function MainApp() {
     const res = await api.deleteClip(clip.id);
     setAllKnownClips((prev) => prev.filter((c) => c.id !== clip.id));
     setUsedStorageBytes(res.usedStorageBytes);
-    setSelectedClip((current) => current?.id === clip.id ? null : current);
+    setWorkspaceTabs((prev) =>
+      prev.map((item) => (item.selectedClip?.id === clip.id ? { ...item, selectedClip: null } : item)),
+    );
     await reloadAllClips();
   };
 
@@ -672,7 +742,9 @@ function MainApp() {
     const idSet = new Set(clipIds);
     setAllKnownClips((prev) => prev.filter((c) => !idSet.has(c.id)));
     setUsedStorageBytes(res.usedStorageBytes);
-    if (selectedClip && idSet.has(selectedClip.id)) setSelectedClip(null);
+    setWorkspaceTabs((prev) =>
+      prev.map((item) => (item.selectedClip && idSet.has(item.selectedClip.id) ? { ...item, selectedClip: null } : item)),
+    );
     await reloadAllClips();
     notify(`已將 ${res.deletedCount} 部影片移至最近刪除`);
   };
@@ -694,12 +766,56 @@ function MainApp() {
   const handlePermanentDeleteClip = async (clip: ClipRecord) => {
     const res = await api.permanentDeleteClip(clip.id);
     setUsedStorageBytes(res.usedStorageBytes);
-    if (selectedClip?.id === clip.id) setSelectedClip(null);
+    setWorkspaceTabs((prev) =>
+      prev.map((item) => (item.selectedClip?.id === clip.id ? { ...item, selectedClip: null } : item)),
+    );
     await reloadAllClips();
+  };
+
+  const handleNewWorkspaceTab = () => {
+    if (workspaceTabs.length >= 8) {
+      setActiveWorkspaceTabId(workspaceTabs[workspaceTabs.length - 1].id);
+      return;
+    }
+    pauseAllMedia();
+    const id = `tab-${nextWorkspaceTabSeq.current++}`;
+    setWorkspaceTabs((prev) => [
+      ...prev,
+      { id, nav: 'library', selectedClip: null, selectedSessionKey: undefined },
+    ]);
+    setActiveWorkspaceTabId(id);
+  };
+
+  const handleSelectWorkspaceTab = (id: string) => {
+    if (id === activeWorkspaceTabId) return;
+    pauseAllMedia();
+    setActiveWorkspaceTabId(id);
+  };
+
+  const handleCloseWorkspaceTab = (id: string) => {
+    if (id === activeWorkspaceTabId) {
+      pauseAllMedia();
+    }
+    setWorkspaceTabs((prev) => {
+      if (prev.length <= 1) {
+        return [{ ...prev[0], nav: 'library', selectedClip: null, selectedSessionKey: undefined }];
+      }
+      const idx = prev.findIndex((item) => item.id === id);
+      const nextTabs = prev.filter((item) => item.id !== id);
+      if (activeWorkspaceTabId === id && nextTabs.length > 0) {
+        const fallback = nextTabs[Math.min(idx, nextTabs.length - 1)];
+        setActiveWorkspaceTabId(fallback.id);
+      }
+      return nextTabs;
+    });
   };
 
   const handlePermanentDeleteClipsBatch = async (clipIds: string[]) => {
     const res = await api.permanentDeleteClipsBatch(clipIds);
+    const idSet = new Set(clipIds);
+    setWorkspaceTabs((prev) =>
+      prev.map((item) => (item.selectedClip && idSet.has(item.selectedClip.id) ? { ...item, selectedClip: null } : item)),
+    );
     setUsedStorageBytes(res.usedStorageBytes);
     await reloadAllClips();
     notify(`已永久刪除 ${res.deletedCount} 部影片`);
@@ -740,6 +856,38 @@ function MainApp() {
       ? 'about'
       : 'general';
 
+  const titleBarLabels = labelsFor(settings.language);
+  const titleBarTabs: TitleBarTabItem[] = workspaceTabs.map((item) => {
+    if (item.nav === 'library') {
+      if (item.selectedClip) {
+        return { id: item.id, nav: item.nav, title: item.selectedClip.title, isClip: true };
+      }
+      if (item.selectedSessionKey) {
+        const rep = gameSessionRepresentative(
+          allKnownClips.filter((clip) => !clip.deletedAtUtc && gameSessionKey(clip) === item.selectedSessionKey),
+        );
+        return {
+          id: item.id,
+          nav: item.nav,
+          title: rep?.title ?? titleBarLabels['nav.library'],
+          isClip: true,
+        };
+      }
+      return { id: item.id, nav: item.nav, title: titleBarLabels['nav.library'] };
+    }
+    const titleKey: Record<Exclude<NavTab, 'library'>, keyof typeof titleBarLabels> = {
+      editor: 'nav.editor',
+      games: 'nav.games',
+      'settings-general': 'nav.general',
+      'settings-recording': 'nav.recording',
+      'settings-storage': 'nav.storage',
+      'settings-tft': 'nav.plugins',
+      'settings-system': 'nav.system',
+      'settings-about': 'nav.about',
+    };
+    return { id: item.id, nav: item.nav, title: titleBarLabels[titleKey[item.nav]] };
+  });
+
   return (
     <I18nProvider language={settings.language}>
       <div className="h-full flex flex-col dpm-ambient-bg text-[#E8E8E8] overflow-hidden relative">
@@ -756,6 +904,11 @@ function MainApp() {
         <TitleBar
           status={status}
           settings={settings}
+          tabs={titleBarTabs}
+          activeTabId={activeWorkspaceTabId}
+          onSelectWorkspaceTab={handleSelectWorkspaceTab}
+          onNewWorkspaceTab={handleNewWorkspaceTab}
+          onCloseWorkspaceTab={handleCloseWorkspaceTab}
           onStartStandby={() => void api.startBuffer()}
           onStartScreenRec={() => void api.toggleRecording()}
           onTriggerReplayOrBookmark={() => void api.triggerReplayOrBookmark()}
@@ -802,8 +955,8 @@ function MainApp() {
 
             <div className="flex-1 min-h-0 overflow-hidden">
               <div
-                key={tab === 'library' ? selectedClip ? `clip-${selectedClip.id}`
-                  : selectedSessionClips.length ? `session-${selectedSessionKey}` : tab : tab}
+                key={`${activeWorkspaceTabId}:${tab === 'library' ? selectedClip ? `clip-${selectedClip.id}`
+                  : selectedSessionClips.length ? `session-${selectedSessionKey}` : tab : tab}`}
                 className="page-enter h-full w-full"
               >
                 {tab === 'library' && detailClip ? (
