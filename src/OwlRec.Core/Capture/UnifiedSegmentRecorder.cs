@@ -32,6 +32,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     private readonly object _eventsGate = new();
     private RingBufferManager.PinHandle? _fullMatchPin;
     private DateTimeOffset? _fullMatchStartUtc;
+    private DateTimeOffset? _sessionStartUtc;
     private string _currentGameId = "generic";
     private string _currentGameName = "通用遊戲";
     private RecordingMode _currentMode = RecordingMode.ReplayBufferAndHighlights;
@@ -49,6 +50,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
     public RecordingMode CurrentMode => _currentMode;
     public string CurrentSessionId => _sessionId;
     public DateTimeOffset? MatchStartUtc => _fullMatchStartUtc;
+    public DateTimeOffset? SessionStartUtc => _sessionStartUtc;
     internal sealed record MatchClock(string GameId, DateTimeOffset StartUtc, double? DurationSeconds = null);
     internal MatchClock? GameMatchClock { get; set; }
     internal (int PreRoll, int PostRoll) MinimumHighlightRoll { get; set; }
@@ -118,11 +120,13 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
             {
                 _fullMatchStartUtc = DateTimeOffset.UtcNow;
                 _fullMatchPin = _ringBuffer.PinFrom(_fullMatchStartUtc.Value);
+                _sessionStartUtc = _fullMatchStartUtc;
             }
             else
             {
                 _fullMatchStartUtc = null;
                 _fullMatchPin = null;
+                _sessionStartUtc = DateTimeOffset.UtcNow;
             }
 
             if (settings.CaptureSource == CaptureSourceMode.GameWindowWgc)
@@ -718,6 +722,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         _fullMatchPin?.Dispose();
         _fullMatchPin = null;
         _fullMatchStartUtc = null;
+        _sessionStartUtc = null;
         await CleanupBufferFilesAsync();
     }
 
@@ -776,6 +781,7 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
 
     private async Task CleanupPartialPipelineAsync()
     {
+        _sessionStartUtc = null;
         try { _ffmpegProcess?.Kill(entireProcessTree: true); } catch { }
         _ffmpegProcess?.Dispose();
         _ffmpegProcess = null;

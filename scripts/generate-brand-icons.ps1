@@ -164,23 +164,23 @@ function New-AppTileIconBitmap([int]$size, [System.Drawing.Bitmap]$owlSource, [S
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
 
     $u = $size / 128.0
-    $inset = 4.0 * $u
-    $rectSize = 120.0 * $u
-    $radius = 28.0 * $u
+    $inset = 0.75 * $u
+    $rectSize = 126.5 * $u
+    $radius = 27.0 * $u
 
     $tilePath = New-RoundedRectPath $inset $inset $rectSize $rectSize $radius
     try {
-        # Diagonal obsidian gradient matching Owl.Rec dark-neon palette
+        # Diagonal obsidian-navy gradient matching Owl.Rec dark-neon palette while filling taskbar bounds
         $bgBrush = [System.Drawing.Drawing2D.LinearGradientBrush]::new(
             [System.Drawing.PointF]::new($inset, $inset),
             [System.Drawing.PointF]::new($inset + $rectSize, $inset + $rectSize),
-            [System.Drawing.Color]::FromArgb(255, 0x13, 0x1B, 0x2E),
-            [System.Drawing.Color]::FromArgb(255, 0x07, 0x0A, 0x12))
+            [System.Drawing.Color]::FromArgb(255, 0x1A, 0x27, 0x44),
+            [System.Drawing.Color]::FromArgb(255, 0x0A, 0x0F, 0x1D))
         $blend = [System.Drawing.Drawing2D.ColorBlend]::new()
         $blend.Colors = @(
-            [System.Drawing.Color]::FromArgb(255, 0x13, 0x1B, 0x2E),
-            [System.Drawing.Color]::FromArgb(255, 0x0B, 0x0F, 0x1A),
-            [System.Drawing.Color]::FromArgb(255, 0x07, 0x0A, 0x12)
+            [System.Drawing.Color]::FromArgb(255, 0x1A, 0x27, 0x44),
+            [System.Drawing.Color]::FromArgb(255, 0x0F, 0x17, 0x2A),
+            [System.Drawing.Color]::FromArgb(255, 0x0A, 0x0F, 0x1D)
         )
         $blend.Positions = @([float]0.0, [float]0.55, [float]1.0)
         $bgBrush.InterpolationColors = $blend
@@ -210,7 +210,7 @@ function New-AppTileIconBitmap([int]$size, [System.Drawing.Bitmap]$owlSource, [S
         $g.ResetClip()
 
         # Gradient cyan -> violet neon outline
-        $ringWidth = [float][Math]::Max($(if ($size -le 24) { 1.35 } else { 1.6 }), 2.4 * $u)
+        $ringWidth = [float][Math]::Max($(if ($size -le 24) { 1.4 } else { 1.8 }), 2.8 * $u)
         $ringBrush = [System.Drawing.Drawing2D.LinearGradientBrush]::new(
             [System.Drawing.PointF]::new($inset, $inset),
             [System.Drawing.PointF]::new($inset + $rectSize, $inset + $rectSize),
@@ -225,8 +225,8 @@ function New-AppTileIconBitmap([int]$size, [System.Drawing.Bitmap]$owlSource, [S
         $tilePath.Dispose()
     }
 
-    # Composite trimmed exact in-app pure-white owl PNG at balanced fuller scale (~68-70% of tile)
-    $maxOwlDim = 82.0 * $u
+    # Composite trimmed exact in-app pure-white owl PNG at bold taskbar-filling scale (~75% of canvas)
+    $maxOwlDim = 96.0 * $u
     $aspect = $owlTrimRect.Width / [double]$owlTrimRect.Height
     if ($aspect -ge 1.0) {
         $destW = $maxOwlDim
@@ -241,9 +241,9 @@ function New-AppTileIconBitmap([int]$size, [System.Drawing.Bitmap]$owlSource, [S
     $destRect = [System.Drawing.RectangleF]::new([float]$destX, [float]$destY, [float]$destW, [float]$destH)
     $g.DrawImage($owlSource, $destRect, [System.Drawing.RectangleF]$owlTrimRect, [System.Drawing.GraphicsUnit]::Pixel)
 
-    # Subtle REC coral dot & soft glow tucked neatly at top-right
-    $dotCx = 104.0 * $u
-    $dotCy = 24.0 * $u
+    # Subtle REC coral dot & soft glow tucked neatly at top-right clear of ear tip
+    $dotCx = 110.5 * $u
+    $dotCy = 17.5 * $u
     $haloR = [Math]::Max(2.0, 6.8 * $u)
     $haloBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(58, 0xFB, 0x71, 0x85))
     $g.FillEllipse($haloBrush, [float]($dotCx - $haloR), [float]($dotCy - $haloR), [float](2 * $haloR), [float](2 * $haloR))
@@ -289,7 +289,7 @@ try {
         $docsBmp.Dispose()
     }
 
-    $icoSizes = @(256, 128, 64, 48, 32, 24, 16)
+    $icoSizes = @(256, 128, 64, 48, 40, 32, 24, 16)
     $frames = @()
     foreach ($sz in $icoSizes) {
         $frames += [pscustomobject]@{

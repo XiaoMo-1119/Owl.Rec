@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   CheckSquare,
   ChevronDown,
-  ChevronRight,
   Copy,
   RefreshCw,
   Ellipsis,
@@ -447,12 +446,6 @@ function MatchRow({
           )}
         </div>
       </div>
-
-      {!selectionMode && (
-        <div aria-hidden="true" className="match-arrow w-8 shrink-0 border-l border-white/[0.08] bg-white/[0.02] group-hover:bg-white/[0.06] flex items-center justify-center text-[#9B9C9E] group-hover:text-white transition-colors">
-          <ChevronRight className="w-4 h-4" />
-        </div>
-      )}
     </div>
   );
 

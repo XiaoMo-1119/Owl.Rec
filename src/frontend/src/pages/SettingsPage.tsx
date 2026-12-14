@@ -531,7 +531,23 @@ export function SettingsPage({
                 />
               </label>
 
-              <label className="col-span-full card-hover-lift flex min-w-0 items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+              <label className="card-hover-lift flex min-w-0 items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
+                <div className="min-w-0">
+                  <p className="font-semibold text-white">{t('settings.autoHideToTrayOnRecording')}</p>
+                  <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.autoHideToTrayOnRecordingDesc')}</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.autoHideToTrayOnRecording ?? false}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    patch({ autoHideToTrayOnRecording: checked });
+                  }}
+                  className="w-4 h-4 shrink-0 accent-[#A6B0F2] disabled:opacity-60"
+                />
+              </label>
+
+              <label className="card-hover-lift flex min-w-0 items-center justify-between gap-3 p-3.5 rounded-md bg-[#0A0D16]/75 border border-white/[0.09] cursor-pointer">
                 <div className="min-w-0">
                   <p className="font-semibold text-white">{t('settings.releaseWebViewOnTray')}</p>
                   <p className="text-[11px] text-[#686B6E] mt-0.5">{t('settings.releaseWebViewOnTrayDesc')}</p>

@@ -171,6 +171,7 @@ class OwlRecBridge {
           autoCleanStorage: true,
           startWithWindows: false,
           startMinimizedToTray: true,
+          autoHideToTrayOnRecording: false,
           releaseWebViewOnTray: false,
           enableSoundFeedback: true,
           soundFeedbackVolume: 0.8,

@@ -192,6 +192,7 @@ export interface AppSettings {
   autoCleanStorage: boolean;
   startWithWindows: boolean;
   startMinimizedToTray: boolean;
+  autoHideToTrayOnRecording?: boolean;
   releaseWebViewOnTray: boolean;
   enableSoundFeedback: boolean;
   soundFeedbackVolume: number;

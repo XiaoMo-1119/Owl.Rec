@@ -20,6 +20,11 @@ public partial class MainWindow : Window
     private const int WM_NCLBUTTONDOWN = 0x00A1;
     private const int HTCAPTION = 0x0002;
     private const int WM_GETMINMAXINFO = 0x0024;
+    private const int WM_SETICON = 0x0080;
+    private const int ICON_SMALL = 0;
+    private const int ICON_BIG = 1;
+    private const int SM_CXICON = 11;
+    private const int SM_CXSMICON = 49;
     private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
@@ -41,6 +46,7 @@ public partial class MainWindow : Window
     private readonly ToastWindow _toastWindow;
     private readonly ToastWindow _automaticToastWindow;
     private readonly ModePickerWindow _modePickerWindow;
+    private readonly MiniDashboardWindow _miniDashboardWindow;
     private readonly WebBridgeService _bridge;
     private WebView2? _webView;
     private TftAugmentReviewWindow? _tftAugmentReviewWindow;
@@ -69,9 +75,14 @@ public partial class MainWindow : Window
     private string? _lastCheckedPlannerShortcut;
     private System.Windows.Threading.DispatcherTimer? _desktopPlannerCaptureTimer;
     private string? _desktopPlannerLastGameId;
+    private System.Drawing.Icon? _taskbarBigIcon;
+    private System.Drawing.Icon? _taskbarSmallIcon;
     private HwndSource? _hwndSource;
     private bool _isExiting;
     private bool _isHiddenToTray;
+    private bool _wasRecordingActive;
+    private bool _miniDashboardDismissedForSession;
+    private RecorderStatusSnapshot? _lastStatusSnapshot;
     private bool _isWebViewInitializing;
     private int _webViewGeneration;
     private string? _pendingNavTab;
@@ -106,6 +117,13 @@ public partial class MainWindow : Window
         _toastWindow = new ToastWindow();
         _automaticToastWindow = new ToastWindow();
         _modePickerWindow = new ModePickerWindow();
+        _miniDashboardWindow = new MiniDashboardWindow();
+        _miniDashboardWindow.OpenMainRequested += () => Dispatcher.BeginInvoke(() => RestoreFromTray());
+        _miniDashboardWindow.DismissRequested += () => Dispatcher.BeginInvoke(() =>
+        {
+            _miniDashboardDismissedForSession = true;
+            _miniDashboardWindow.HideDashboard();
+        });
         _toastWindow.IsVisibleChanged += (_, _) => PositionToastWindows();
         _automaticToastWindow.IsVisibleChanged += (_, _) => PositionToastWindows();
         _modePickerWindow.IsVisibleChanged += (_, _) => PositionToastWindows();
@@ -285,6 +303,67 @@ public partial class MainWindow : Window
         _hotkeys.ApplySettings(_orchestrator.CurrentSettings.Hotkeys);
         RefreshDesktopPlannerRegistration();
         ApplyDwmWindowStyle();
+        ApplyDpiTaskbarIcons(hwnd);
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            ApplyDpiTaskbarIcons(hwnd);
+        }
+    }
+
+    private void ApplyDpiTaskbarIcons(IntPtr hwnd)
+    {
+        try
+        {
+            var dpi = GetDpiForWindow(hwnd);
+            if (dpi < 96) dpi = 96;
+            var bigSize = Math.Max(32, GetSystemMetricsForDpi(SM_CXICON, dpi));
+            var smallSize = Math.Max(16, GetSystemMetricsForDpi(SM_CXSMICON, dpi));
+
+            byte[]? icoBytes = null;
+            try
+            {
+                var sri = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/owlrec.ico"));
+                if (sri?.Stream is not null)
+                {
+                    using var ms = new MemoryStream();
+                    sri.Stream.CopyTo(ms);
+                    icoBytes = ms.ToArray();
+                }
+            }
+            catch { }
+
+            if (icoBytes is null)
+            {
+                var diskIco = Path.Combine(AppContext.BaseDirectory, "Assets", "owlrec.ico");
+                if (File.Exists(diskIco))
+                {
+                    icoBytes = File.ReadAllBytes(diskIco);
+                }
+            }
+
+            if (icoBytes is null) return;
+
+            var prevBig = _taskbarBigIcon;
+            var prevSmall = _taskbarSmallIcon;
+
+            using var bigStream = new MemoryStream(icoBytes);
+            using var smallStream = new MemoryStream(icoBytes);
+            _taskbarBigIcon = new System.Drawing.Icon(bigStream, bigSize, bigSize);
+            _taskbarSmallIcon = new System.Drawing.Icon(smallStream, smallSize, smallSize);
+
+            SendMessage(hwnd, WM_SETICON, (IntPtr)ICON_BIG, _taskbarBigIcon.Handle);
+            SendMessage(hwnd, WM_SETICON, (IntPtr)ICON_SMALL, _taskbarSmallIcon.Handle);
+
+            prevBig?.Dispose();
+            prevSmall?.Dispose();
+        }
+        catch { }
     }
 
     private async Task RunRecordingHotkeyAsync(bool saveReplay)
@@ -1233,13 +1312,31 @@ public partial class MainWindow : Window
         StartupManager.SetStartWithWindows(settings.StartWithWindows, settings.StartMinimizedToTray);
         _trayService.SetLanguage(settings.Language);
         ApplyZoomFactor(settings.UiZoomPercent, resizeWindow: true);
+        UpdateMiniDashboard(_lastStatusSnapshot);
     }
 
     private void OnStatusChanged(RecorderStatusSnapshot status)
     {
         Dispatcher.BeginInvoke(() =>
         {
+            _lastStatusSnapshot = status;
+            var isRecording = status.State is RecorderState.Buffering or RecorderState.RecordingMatch;
+            if (isRecording && !_wasRecordingActive)
+            {
+                _miniDashboardDismissedForSession = false;
+                if (_orchestrator.CurrentSettings.AutoHideToTrayOnRecording && !_isHiddenToTray && !_isExiting)
+                {
+                    HideToTray();
+                }
+            }
+            else if (!isRecording && _wasRecordingActive)
+            {
+                _miniDashboardDismissedForSession = false;
+            }
+            _wasRecordingActive = isRecording;
+
             _trayService.UpdateStatus(status, _orchestrator.CurrentSettings.ReplayBufferSeconds);
+            UpdateMiniDashboard(status);
             if (_orchestrator.CurrentSettings.TftOpponentLensPinned && _lensMatchActive != _orchestrator.HasActiveTftMatch)
                 RefreshOpponentLens();
             if (_desktopPlannerLastGameId != status.ActiveGameId)
@@ -1249,6 +1346,45 @@ public partial class MainWindow : Window
                     RefreshDesktopPlannerRegistration();
             }
         });
+    }
+
+    private void UpdateMiniDashboard(RecorderStatusSnapshot? status)
+    {
+        if (_isExiting)
+        {
+            _miniDashboardWindow.HideDashboard();
+            return;
+        }
+
+        var settings = _orchestrator.CurrentSettings;
+        var isRecording = status?.State is RecorderState.Buffering or RecorderState.RecordingMatch;
+        if (!settings.AutoHideToTrayOnRecording || !_isHiddenToTray || !isRecording || _miniDashboardDismissedForSession || status is null)
+        {
+            _miniDashboardWindow.HideDashboard();
+            return;
+        }
+
+        var monitors = SecondaryMonitorLayout.EnumerateActiveMonitors();
+        var gameMonitorHandle = SecondaryMonitorLayout.GetMonitorHandleForWindow(_orchestrator.ActiveGameWindowHandle);
+        int? capturedMonitorIdx = settings.CaptureSource == CaptureSourceMode.SpecificMonitorDxgi
+            ? settings.MonitorIndex
+            : null;
+        var secondary = SecondaryMonitorLayout.SelectSecondaryMonitor(monitors, gameMonitorHandle, capturedMonitorIdx);
+
+        if (SecondaryMonitorLayout.ShouldShowMiniDashboard(
+                settings.AutoHideToTrayOnRecording,
+                _isHiddenToTray,
+                isRecording,
+                _miniDashboardDismissedForSession,
+                secondary.HasValue) &&
+            secondary is { } targetMonitor)
+        {
+            _miniDashboardWindow.UpdateAndShow(status, settings, targetMonitor);
+        }
+        else
+        {
+            _miniDashboardWindow.HideDashboard();
+        }
     }
 
     private void OnToastRequested(ToastNotificationEvent toast)
@@ -1393,6 +1529,7 @@ public partial class MainWindow : Window
             try { core.IsMuted = false; } catch { }
             _bridge.SetPrimarySuspended(false);
             UpdateBridgeWindowVisibility();
+            UpdateMiniDashboard(_lastStatusSnapshot);
             ApplyZoomFactor(_orchestrator.CurrentSettings.UiZoomPercent, resizeWindow: false);
             if (_pendingNavTab is { } pending)
             {
@@ -1404,6 +1541,7 @@ public partial class MainWindow : Window
         {
             _bridge.SetPrimarySuspended(false);
             UpdateBridgeWindowVisibility();
+            UpdateMiniDashboard(_lastStatusSnapshot);
             _ = EnsureWebViewMountedAsync();
         }
     }
@@ -1429,6 +1567,7 @@ public partial class MainWindow : Window
         Hide();
         ShowInTaskbar = false;
         UpdateBridgeWindowVisibility();
+        UpdateMiniDashboard(_lastStatusSnapshot);
 
         if (_orchestrator.CurrentSettings.ReleaseWebViewOnTray)
         {
@@ -1559,9 +1698,14 @@ public partial class MainWindow : Window
         _hotkeys?.Dispose();
         ClearDesktopPlanner();
         _trayService.Dispose();
+        _taskbarBigIcon?.Dispose();
+        _taskbarBigIcon = null;
+        _taskbarSmallIcon?.Dispose();
+        _taskbarSmallIcon = null;
         _toastWindow.Close();
         _automaticToastWindow.Close();
         _modePickerWindow.Close();
+        _miniDashboardWindow.Close();
         _tftAugmentReviewWindow?.Close();
         ReleaseWebView();
         await _mediaServer.DisposeAsync();
@@ -1592,6 +1736,9 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);

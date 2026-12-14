@@ -308,6 +308,8 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         PublishStatus();
     }
 
+    public IntPtr ActiveGameWindowHandle => _currentGame?.MainWindowHandle ?? IntPtr.Zero;
+
     public RecorderStatusSnapshot GetStatusSnapshot()
     {
         var state = _recorder.IsRunning
@@ -319,6 +321,10 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         var matchStart = _recorder.MatchStartUtc ?? _manualStartUtc;
         var matchElapsed = matchStart.HasValue && _recorder.IsRunning
             ? Math.Max(0, (DateTimeOffset.UtcNow - matchStart.Value).TotalSeconds)
+            : 0;
+        var elapsedStart = matchStart ?? _recorder.SessionStartUtc;
+        var recordingElapsed = elapsedStart.HasValue && _recorder.IsRunning
+            ? Math.Max(0, (DateTimeOffset.UtcNow - elapsedStart.Value).TotalSeconds)
             : 0;
 
         var configuredEncoder = ResolveConfiguredEncoder();
@@ -341,6 +347,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             PendingEncoder = activeEncoder == configuredEncoder ? null : configuredEncoder,
             BufferDurationSeconds = _recorder.CurrentBufferedSeconds,
             MatchElapsedSeconds = matchElapsed,
+            RecordingElapsedSeconds = recordingElapsed,
             IsManualRecording = _isManualRecording,
             IsSavingReplay = Volatile.Read(ref _replayOrBookmarkPending) != 0,
             LastError = _lastError,
@@ -601,6 +608,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                     current.StartWithWindows = defaults.StartWithWindows;
                     current.StartMinimizedToTray = defaults.StartMinimizedToTray;
                     current.ReleaseWebViewOnTray = defaults.ReleaseWebViewOnTray;
+                    current.AutoHideToTrayOnRecording = defaults.AutoHideToTrayOnRecording;
                     current.EnableSoundFeedback = defaults.EnableSoundFeedback;
                     current.SoundFeedbackVolume = defaults.SoundFeedbackVolume;
                     current.EnableManualToastOverlay = defaults.EnableManualToastOverlay;

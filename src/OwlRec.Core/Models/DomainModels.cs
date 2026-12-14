@@ -541,6 +541,7 @@ public sealed class AppSettings
     public bool StartWithWindows { get; set; } = false;
     public bool StartMinimizedToTray { get; set; } = true;
     public bool ReleaseWebViewOnTray { get; set; } = false;
+    public bool AutoHideToTrayOnRecording { get; set; } = false;
     public bool EnableSoundFeedback { get; set; } = true;
     public double SoundFeedbackVolume { get; set; } = 0.8;
     public bool EnableToastOverlay { get; set; } = true;
@@ -967,6 +968,7 @@ public sealed class RecorderStatusSnapshot
     public string? PendingEncoder { get; set; }
     public double BufferDurationSeconds { get; set; }
     public double MatchElapsedSeconds { get; set; }
+    public double RecordingElapsedSeconds { get; set; }
     public bool IsManualRecording { get; set; }
     public bool IsSavingReplay { get; set; }
     public string? LastError { get; set; }
