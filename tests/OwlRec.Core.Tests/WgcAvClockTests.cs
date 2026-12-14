@@ -11,6 +11,53 @@ namespace OwlRec.Core.Tests;
 
 public class WgcAvClockTests(ITestOutputHelper log)
 {
+    [Fact]
+    public void UnchangedWindowSendsHeartbeatButNewFramesGoThroughImmediately()
+    {
+        var sent = new List<long>();
+        for (var i = 0; i < 60; i++)
+        {
+            var ms = i * 1000 / 60;
+            if (WgcVideoPipe.ShouldSend(ms, sent.Count == 0 ? -1 : sent[^1], false))
+                sent.Add(ms);
+        }
+        Assert.Equal(15, sent.Count);
+        Assert.Equal(0, sent[0]);
+        Assert.False(WgcVideoPipe.ShouldSend(100, 100, true));
+        Assert.True(WgcVideoPipe.ShouldSend(101, 100, true));
+    }
+
+    [Fact]
+    public async Task TimestampedFramesPreserveTopDownBgraPixelsAcrossLongSessions()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = timeout.Token;
+        var dir = Directory.CreateTempSubdirectory("owlrec-bgra-").FullName;
+        try
+        {
+            var ffmpeg = new FfmpegProvisioner(new AppPaths(dir)).Resolve().FfmpegPath;
+            var input = Path.Combine(dir, "frames.mkv");
+            var frame = WgcVideoPipe.CreateFrame(320, 180);
+            var pixels = new byte[320 * 180 * 4];
+            new Random(21).NextBytes(pixels);
+            pixels.CopyTo(frame, WgcVideoPipe.PrefixSize);
+            using (var file = File.Create(input))
+            {
+                file.Write(WgcVideoPipe.Header(320, 180, 60));
+                WgcVideoPipe.Stamp(frame, 16 * 3600 * 1000);
+                file.Write(frame);
+                WgcVideoPipe.Stamp(frame, 16 * 3600 * 1000 + 17);
+                file.Write(frame);
+            }
+            var bgra = await PipeOutput(ffmpeg,
+                $"-nostdin -v error -f matroska -probesize 32 -analyzeduration 0 -i \"{input}\" -pix_fmt bgra -fps_mode passthrough -f rawvideo -", token);
+            Assert.Equal(2 * pixels.Length, bgra.Length);
+            Assert.True(bgra.AsSpan(0, pixels.Length).SequenceEqual(pixels));
+            Assert.True(bgra.AsSpan(pixels.Length).SequenceEqual(pixels));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
     [Theory]
     [InlineData(199, 0, 0)]
     [InlineData(240, 0, 0)]
@@ -64,9 +111,10 @@ public class WgcAvClockTests(ITestOutputHelper log)
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task WgcVideoAndAudioRecoverFromAudioBackpressure(bool recurringStalls)
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(false, 1640)]
+    public async Task WgcVideoAndAudioRecoverFromAudioBackpressure(bool recurringStalls, int clockStepMs)
     {
         // Our own two pipe sources. Nothing reads a live game, desktop, microphone or speaker.
         var dir = Directory.CreateTempSubdirectory("owlrec-clock-test-").FullName;
@@ -88,7 +136,7 @@ public class WgcAvClockTests(ITestOutputHelper log)
             // Use the same WGC input/encoder argument builder, real PCM producer and clip exporter as a saved game.
             // Also exercise the HEVC NVENC path on hosts with it; CI without a GPU still checks the clock.
             var encoder = "libx264";
-            if (recurringStalls && (await new EncoderProber().ProbeAvailableEncodersAsync(binaries.FfmpegPath, token)).Contains("hevc_nvenc"))
+            if ((recurringStalls || clockStepMs > 0) && (await new EncoderProber().ProbeAvailableEncodersAsync(binaries.FfmpegPath, token)).Contains("hevc_nvenc"))
                 encoder = "hevc_nvenc";
             var args = UnifiedSegmentRecorder.BuildFfmpegArguments(settings, encoder, 0, width, height,
                 new(width, height, 60, @"\\.\pipe\" + vname), false, false, @"\\.\pipe\" + aname, null, dir);
@@ -114,7 +162,7 @@ public class WgcAvClockTests(ITestOutputHelper log)
             var shades = gray.Where((_, i) => i % 4 == 0).ToArray();
             Assert.InRange(shades.Length, 118, 122);
             var changes = shades.Zip(shades.Skip(1), (a,b) => Math.Abs((int)a-b)).Count(d => d > 8);
-            log.WriteLine($"{encoder}, repeated={recurringStalls}: {changes}/{shades.Length - 1} distinct neighboring frames during the final sample.");
+            log.WriteLine($"{encoder}, repeated={recurringStalls}, wall step={clockStepMs}ms: {changes}/{shades.Length - 1} distinct neighboring frames during the final sample.");
             Assert.True(changes > 84, $"Only {changes}/{shades.Length - 1} visibly different frames after the audio pause.");
             foreach (var stream in new[] { "v:0", "a:0" })
             {
@@ -128,22 +176,33 @@ public class WgcAvClockTests(ITestOutputHelper log)
             Assert.True(Enumerable.Range(0, pcm.Length / 2).Count(i => Math.Abs((int)BitConverter.ToInt16(pcm, i * 2)) > 600) > 4000,
                 "Restoring the video cadence must not starve or mute the audio track.");
 
+            // Simulate a Windows time step without changing system time. Let FFmpeg's
+            // wall clock advance while the two producers' shared media clock is frozen.
+            long MediaMs(long start)
+            {
+                var elapsed = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                return elapsed - Math.Clamp(elapsed - 1200, 0, clockStepMs);
+            }
+
             async Task FeedVideo()
             {
                 await video.WaitForConnectionAsync(token);
-                videoEpoch.SetResult(Stopwatch.GetTimestamp());
-                var timer = Stopwatch.StartNew();
-                var frame = new byte[width * height * 4];
+                await video.WriteAsync(WgcVideoPipe.Header(width, height, 60), token);
+                var start = Stopwatch.GetTimestamp();
+                videoEpoch.SetResult(start);
+                var frame = WgcVideoPipe.CreateFrame(width, height);
                 long last = -1;
                 try
                 {
-                    while (timer.ElapsedMilliseconds < recordingMs)
+                    while (MediaMs(start) < recordingMs)
                     {
-                        var i = timer.ElapsedTicks * 60 / Stopwatch.Frequency;
+                        var pts = MediaMs(start);
+                        var i = pts * 60 / 1000;
                         if (i == last) { await Task.Delay(1, token); continue; }
                         last = i;
                         // A frame has an identity even when the timestamps are constant frame rate.
-                        Array.Fill(frame, (byte)(24 + (i * 53) % 200));
+                        frame.AsSpan(WgcVideoPipe.PrefixSize).Fill((byte)(24 + (i * 53) % 200));
+                        WgcVideoPipe.Stamp(frame, pts);
                         await video.WriteAsync(frame.AsMemory(), token);
                     }
                 }
@@ -154,10 +213,10 @@ public class WgcAvClockTests(ITestOutputHelper log)
             {
                 await audio.WaitForConnectionAsync(token);
                 var videoStart = await videoEpoch.Task.WaitAsync(token);
-                long Clock() => (long)Stopwatch.GetElapsedTime(videoStart).TotalMilliseconds;
+                long Clock() => MediaMs(videoStart);
                 if (recurringStalls) await Task.Delay(400, token); // late audio open/probe
                 using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
-                stop.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(1, recordingMs - Clock())));
+                stop.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(1, recordingMs + clockStepMs - Clock())));
                 var tone = new byte[3840]; // 20 ms, stereo signed 16-bit, 1 kHz square wave
                 for (var i = 0; i < tone.Length / 2; i++)
                 {
@@ -177,7 +236,7 @@ public class WgcAvClockTests(ITestOutputHelper log)
                             // source buffer covers each gap; reading it must not discard time.
                             if (reads is >= 76 and < 175 && reads % 8 == 0) Thread.Sleep(130);
                         }
-                        else if (reads == 76) Thread.Sleep(650);
+                        else if (clockStepMs == 0 && reads == 76) Thread.Sleep(650);
                         tone.CopyTo(frame, 0);
                     }, stop.Token);
                 }

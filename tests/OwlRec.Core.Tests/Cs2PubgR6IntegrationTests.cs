@@ -93,6 +93,22 @@ public class Cs2PubgR6IntegrationTests
         Assert.Contains(hudPlant.NewEvents, e => e.EventType == TimelineEventType.Objective && e.Label == "安裝 C4");
     }
 
+    [Theory]
+    [InlineData(true, 0, null, false)]
+    [InlineData(true, 5900, null, false)]
+    [InlineData(true, 6000, null, true)]
+    [InlineData(false, 0, null, true)]
+    [InlineData(true, 60000, 5000, false)]
+    [InlineData(true, 60000, 9999, false)]
+    [InlineData(true, 60000, 10000, true)]
+    public void Cs2HudOcrWaitsForGsiAndResumesWhenPacketsStop(
+        bool listenerReady, int monitoringMilliseconds, int? lastPacketAgeMilliseconds, bool expected)
+    {
+        var packetAge = lastPacketAgeMilliseconds is { } age ? TimeSpan.FromMilliseconds(age) : (TimeSpan?)null;
+        Assert.Equal(expected, Cs2Integration.ShouldScanHud(listenerReady,
+            TimeSpan.FromMilliseconds(monitoringMilliseconds), packetAge));
+    }
+
     [Fact]
     public void Cs2Integration_WritesOfficialGsiConfigInCsgoCfgDirectory()
     {

@@ -317,9 +317,9 @@ public sealed class WgcWindowCapture : IAsyncDisposable
             _stagingReadReady = false;
 
             var frameBytes = _width * _height * 4;
-            _frontFrame = new byte[frameBytes];
-            _backFrame = new byte[frameBytes];
-            _sendFrame = new byte[frameBytes];
+            _frontFrame = WgcVideoPipe.CreateFrame(_width, _height);
+            _backFrame = WgcVideoPipe.CreateFrame(_width, _height);
+            _sendFrame = WgcVideoPipe.CreateFrame(_width, _height);
 
             var pipeName = $"owlrec_wgc_{Guid.NewGuid():N}";
             PipePath = $@"\\.\pipe\{pipeName}";
@@ -359,11 +359,7 @@ public sealed class WgcWindowCapture : IAsyncDisposable
                 return false;
             }
 
-            _pumpTask = Task.Factory.StartNew(
-                () => PumpLoopAsync().GetAwaiter().GetResult(),
-                CancellationToken.None,
-                TaskCreationOptions.LongRunning,
-                TaskScheduler.Default);
+            _pumpTask = PumpLoopAsync();
             return true;
         }
         catch (Exception ex)
@@ -476,16 +472,16 @@ public sealed class WgcWindowCapture : IAsyncDisposable
 
                 if (drawW < _width || drawH < _height)
                 {
-                    Array.Clear(targetBuf, 0, targetBuf.Length);
+                    targetBuf.AsSpan(WgcVideoPipe.PrefixSize).Clear();
                 }
 
                 var srcBase = (byte*)mapped.DataPointer;
-                fixed (byte* dstBase = targetBuf)
+                fixed (byte* dstBase = &targetBuf[WgcVideoPipe.PrefixSize])
                 {
                     if (mapped.RowPitch == pipeStride && drawW == _width)
                     {
                         var totalBytes = (long)drawH * pipeStride;
-                        Buffer.MemoryCopy(srcBase, dstBase, targetBuf.Length, totalBytes);
+                        Buffer.MemoryCopy(srcBase, dstBase, targetBuf.Length - WgcVideoPipe.PrefixSize, totalBytes);
                     }
                     else
                     {
@@ -525,7 +521,8 @@ public sealed class WgcWindowCapture : IAsyncDisposable
 
         try
         {
-            await _pipeServer.WaitForConnectionAsync(token);
+            await _pipeServer.WaitForConnectionAsync(token).ConfigureAwait(false);
+            await _pipeServer.WriteAsync(WgcVideoPipe.Header(_width, _height, _fps), token).ConfigureAwait(false);
             Volatile.Write(ref _outputStartedTicks, Stopwatch.GetTimestamp());
         }
         catch
@@ -536,13 +533,16 @@ public sealed class WgcWindowCapture : IAsyncDisposable
         var intervalTicks = Stopwatch.Frequency / (double)_fps;
         var sw = Stopwatch.StartNew();
         long tick = 0;
+        long lastSentMs = -1;
 
         while (!token.IsCancellationRequested && _pipeServer.IsConnected)
         {
+            var elapsedMs = GetOutputElapsedMilliseconds();
             byte[]? frameToSend = null;
             lock (_frameGate)
             {
-                if (_frontFrame is not null)
+                if (_frontFrame is not null && WgcVideoPipe.ShouldSend(
+                        elapsedMs, lastSentMs, _frontVersion != _sentVersion))
                 {
                     if (_frontVersion != _sentVersion)
                     {
@@ -557,7 +557,9 @@ public sealed class WgcWindowCapture : IAsyncDisposable
             {
                 try
                 {
-                    await _pipeServer.WriteAsync(frameToSend.AsMemory(), token);
+                    WgcVideoPipe.Stamp(frameToSend, elapsedMs);
+                    await _pipeServer.WriteAsync(frameToSend.AsMemory(), token).ConfigureAwait(false);
+                    lastSentMs = elapsedMs;
                 }
                 catch
                 {
@@ -575,7 +577,7 @@ public sealed class WgcWindowCapture : IAsyncDisposable
                 {
                     try
                     {
-                        await Task.Delay(remainingMs - 1, token);
+                        await Task.Delay(remainingMs - 1, token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
                     {

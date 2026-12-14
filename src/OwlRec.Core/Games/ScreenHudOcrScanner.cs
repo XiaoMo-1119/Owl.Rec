@@ -35,16 +35,18 @@ internal sealed class ScreenHudOcrScanner : IDisposable
 
     private readonly ulong[] _lastRegionHashes;
     private readonly string[] _lastRegionTexts;
+    private readonly bool _preferNativeResolution;
     private readonly DxgiMonitorGrabber _dxgi = new();
     private bool _enginesInitialized;
     private OcrEngine? _primaryEngine;
     private OcrEngine? _englishEngine;
 
-    public ScreenHudOcrScanner(int regionCount = 4)
+    public ScreenHudOcrScanner(int regionCount = 4, bool preferNativeResolution = false)
     {
         var count = Math.Max(1, regionCount);
         _lastRegionHashes = new ulong[count];
         _lastRegionTexts = new string[count];
+        _preferNativeResolution = preferNativeResolution;
     }
 
     public void Reset()
@@ -245,6 +247,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
         var ocrW = width;
         var ocrH = height;
         var resScale = Math.Max(0.5, clientHeight / 1080.0);
+        var allowUpscale = !_preferNativeResolution || clientHeight < 1080;
 
         if (resScale >= 1.75)
         {
@@ -255,7 +258,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
                 ocrBgra = Downscale2xBgra(bgra, width, height, out ocrW, out ocrH);
             }
         }
-        else if (resScale >= 1.20)
+        else if (allowUpscale && resScale >= 1.20)
         {
             // 2K (1440p): upscale only compact HUD pills by 2x; larger regions already have ideal OCR pixel density.
             if (height < 130 && width < 720)
@@ -265,7 +268,7 @@ internal sealed class ScreenHudOcrScanner : IDisposable
                 ocrBgra = Upscale2xBgra(bgra, width, height);
             }
         }
-        else
+        else if (allowUpscale)
         {
             // 1080p & below: 3x upscale very compact HUD pills (e.g. 14px TFT stage/level tags); 2x upscale medium regions.
             if (height < 120 && width < 640)

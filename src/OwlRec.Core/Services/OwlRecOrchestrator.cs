@@ -272,6 +272,17 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
 
     public void SetWebhookPort(int port) => _webhookPort = port;
 
+    private static string? ConfiguredCs2Executable(AppSettings settings)
+    {
+        if (!settings.DisclaimerAccepted) return null;
+        var profile = settings.GameProfiles.Find(profile =>
+            string.Equals(profile.GameId, "cs2", StringComparison.OrdinalIgnoreCase) &&
+            profile.RecordingMode != RecordingMode.Disabled);
+        var path = profile?.ExecutablePath;
+        return string.Equals(Path.GetFileName(path), "cs2.exe", StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(path) ? path : null;
+    }
+
     public async Task InitializeAsync(CancellationToken ct = default)
     {
         _startupReviewToolModule = _tftReviewToolUpdater.SelectStartupModule(() => GetSignedTftUpdateBlocker() is null);
@@ -290,6 +301,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
             _availableEncoders = await _encoderProber.ProbeAvailableEncodersAsync(_ffmpegLocation.FfmpegPath, ct);
         }
 
+        Cs2Integration.TryEnsureGsiConfigFile(ConfiguredCs2Executable(_settings));
         _gameDetector.Start();
         _tickCts = new CancellationTokenSource();
         _tickTask = Task.Run(() => BackgroundTickLoopAsync(_tickCts.Token), CancellationToken.None);
@@ -410,7 +422,11 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
         }
         var encoderChanged = _settings.EncoderPreference != updated.EncoderPreference ||
             _settings.VideoCodec != updated.VideoCodec;
+        var previousCs2Path = ConfiguredCs2Executable(_settings);
         _settings = _settingsStore.Save(updated);
+        var cs2Path = ConfiguredCs2Executable(_settings);
+        if (!string.Equals(previousCs2Path, cs2Path, StringComparison.OrdinalIgnoreCase))
+            Cs2Integration.TryEnsureGsiConfigFile(cs2Path);
         if (!_settings.TftAugmentReviewEnabled)
         {
             _tftReviewCts?.Cancel();

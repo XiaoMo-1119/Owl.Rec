@@ -950,10 +950,9 @@ public sealed class UnifiedSegmentRecorder : IAsyncDisposable
         if (settings.CaptureSource == CaptureSourceMode.GameWindowWgc)
         {
             if (wgc is null) throw new InvalidOperationException(WindowUnavailable);
-            // The raw pipe has no frame timestamps. Use each arrival's time so a slow encoder or
-            // stalled pump does not compress elapsed gameplay into fewer ticks at the nominal FPS.
-            // Input -r would override those timestamps. CFR remains an output-only policy.
-            args.Add($"-f rawvideo -pix_fmt bgra -s {wgc.Width}x{wgc.Height} -framerate {wgc.Fps} -use_wallclock_as_timestamps 1 -i \"{wgc.PipePath}\"");
+            // WgcVideoPipe timestamps BGRA on the same monotonic clock as PCM. Preserve
+            // gaps through input, then convert to the requested CFR at the encoder.
+            args.Add($"-f matroska -probesize 32 -analyzeduration 0 -i \"{wgc.PipePath}\"");
             videoFilter = wgc.Width != targetW || wgc.Height != targetH
                 ? $"scale={targetW}:{targetH}:flags=fast_bilinear,format=nv12"
                 : "format=nv12";

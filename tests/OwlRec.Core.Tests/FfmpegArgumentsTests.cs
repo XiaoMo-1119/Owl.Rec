@@ -155,7 +155,7 @@ public sealed class FfmpegArgumentsTests : IDisposable
     }
 
     [Fact]
-    public async Task WgcRawvideoPipeArgumentsEncodeValidSegmentsWithRealFfmpeg()
+    public async Task WgcTimestampedPipeArgumentsEncodeValidSegmentsWithRealFfmpeg()
     {
         var loc = new FfmpegProvisioner(new AppPaths(_tempDir)).Resolve();
         Assert.True(loc.IsReady);
@@ -176,8 +176,8 @@ public sealed class FfmpegArgumentsTests : IDisposable
             useZeroCopyGpu: false, useGdigrabFallback: false,
             null, null, _tempDir);
 
-        Assert.Contains("-f rawvideo", rawArgs);
-        Assert.Contains("-framerate 60 -use_wallclock_as_timestamps 1 -i", rawArgs);
+        Assert.Contains("-f matroska", rawArgs);
+        Assert.DoesNotContain("use_wallclock_as_timestamps", rawArgs);
         Assert.Contains("-fps_mode cfr -r 60", rawArgs);
         Assert.DoesNotContain("ddagrab", rawArgs);
         Assert.DoesNotContain("gdigrab", rawArgs);
@@ -192,7 +192,8 @@ public sealed class FfmpegArgumentsTests : IDisposable
             CreateNoWindow = true
         })!;
 
-        var singleFrame = new byte[1280 * 720 * 4];
+        await proc.StandardInput.BaseStream.WriteAsync(WgcVideoPipe.Header(1280, 720, 60));
+        var singleFrame = WgcVideoPipe.CreateFrame(1280, 720);
         // Feed only ~30 frames/sec to a 60 FPS recording, like a saturated capture pipe.
         // Under the old input clock, 65 frames always represented ~1.08s, even with this pacing.
         await proc.StandardInput.BaseStream.WriteAsync(singleFrame);
@@ -201,6 +202,7 @@ public sealed class FfmpegArgumentsTests : IDisposable
         {
             var delay = TimeSpan.FromSeconds(i / 30d) - captureClock.Elapsed;
             if (delay > TimeSpan.Zero) await Task.Delay(delay);
+            WgcVideoPipe.Stamp(singleFrame, captureClock.ElapsedMilliseconds);
             await proc.StandardInput.BaseStream.WriteAsync(singleFrame);
         }
         var capturedSeconds = captureClock.Elapsed.TotalSeconds;
@@ -210,7 +212,7 @@ public sealed class FfmpegArgumentsTests : IDisposable
         var stderr = await proc.StandardError.ReadToEndAsync();
         await proc.WaitForExitAsync();
 
-        Assert.True(proc.ExitCode == 0, $"FFmpeg WGC rawvideo exited with {proc.ExitCode}: {stderr}");
+        Assert.True(proc.ExitCode == 0, $"FFmpeg WGC exited with {proc.ExitCode}: {stderr}");
         var segments = Directory.GetFiles(_tempDir, "seg_*.ts").OrderBy(x => x).ToList();
         Assert.NotEmpty(segments);
 

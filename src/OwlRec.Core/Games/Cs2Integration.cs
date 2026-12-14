@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -50,8 +51,18 @@ public sealed class Cs2EventParser
         try
         {
             using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
+            return ParseGsiSnapshot(doc.RootElement, timestampUtc);
+        }
+        catch (JsonException)
+        {
+            return new Cs2ParsedFrame(null, [], null);
+        }
+    }
 
+    internal Cs2ParsedFrame ParseGsiSnapshot(JsonElement root, DateTimeOffset timestampUtc)
+    {
+        try
+        {
             var provider = RiotLocalClient.Property(root, "provider");
             var map = RiotLocalClient.Property(root, "map");
             var round = RiotLocalClient.Property(root, "round");
@@ -432,6 +443,9 @@ public sealed class Cs2Integration : IGameIntegration
 {
     internal const int GsiPort = 41928;
     internal const string GsiToken = "owlrec-cs2-gsi";
+    private static readonly TimeSpan GsiStartupGrace = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan GsiTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan HudPollInterval = TimeSpan.FromMilliseconds(950);
 
     private static readonly IReadOnlyList<NormalizedRect> HudRegions =
     [
@@ -441,12 +455,12 @@ public sealed class Cs2Integration : IGameIntegration
 
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly RiotMonitoringTask _ocrMonitor = new();
-    private readonly ScreenHudOcrScanner _ocr = new(regionCount: 2);
+    private readonly ScreenHudOcrScanner _ocr = new(regionCount: HudRegions.Count, preferNativeResolution: true);
     private Cs2EventParser _parser = new();
     private HttpListener? _listener;
     private CancellationTokenSource? _httpCts;
     private Task? _httpTask;
-    private long _lastGsiPacketTicks;
+    private long _lastGsiPacketTimestamp;
     private bool _disposed;
 
     public string GameId => Cs2EventParser.Id;
@@ -469,10 +483,11 @@ public sealed class Cs2Integration : IGameIntegration
 
             _parser = new Cs2EventParser();
             _ocr.Reset();
-            _lastGsiPacketTicks = 0;
+            Volatile.Write(ref _lastGsiPacketTimestamp, 0);
 
             StartGsiListener();
-            _ocrMonitor.Start(token => PollOcrFallbackAsync(processId, token), ct);
+            var listening = _listener is not null;
+            _ocrMonitor.Start(token => PollOcrFallbackAsync(processId, listening, token), ct);
         }
         finally
         {
@@ -593,9 +608,9 @@ public sealed class Cs2Integration : IGameIntegration
 
     private void StartGsiListener()
     {
+        var listener = new HttpListener();
         try
         {
-            var listener = new HttpListener();
             listener.Prefixes.Add($"http://127.0.0.1:{GsiPort}/");
             listener.Start();
             _listener = listener;
@@ -605,7 +620,7 @@ public sealed class Cs2Integration : IGameIntegration
         }
         catch
         {
-            try { _listener?.Close(); } catch { }
+            try { listener.Close(); } catch { }
             _listener = null;
         }
     }
@@ -639,18 +654,26 @@ public sealed class Cs2Integration : IGameIntegration
     {
         try
         {
-            if (ctx.Request.HttpMethod == "POST")
+            using var packet = await ReadGsiPacketAsync(ctx.Request, ct);
+            var receivedUtc = DateTimeOffset.UtcNow;
+            if (packet is not null) Volatile.Write(ref _lastGsiPacketTimestamp, Stopwatch.GetTimestamp());
+
+            // Acknowledge receipt before event subscribers can start recording or saving clips.
+            try
             {
-                using var reader = new StreamReader(ctx.Request.InputStream, ctx.Request.ContentEncoding ?? Encoding.UTF8);
-                var body = await reader.ReadToEndAsync(ct);
-                if (!string.IsNullOrWhiteSpace(body) && HasValidToken(body))
+                ctx.Response.StatusCode = 200;
+                ctx.Response.Close();
+            }
+            catch (HttpListenerException) { }
+            catch (ObjectDisposedException) { }
+            if (packet is not null)
+            {
+                lock (_emitGate)
                 {
-                    Volatile.Write(ref _lastGsiPacketTicks, DateTimeOffset.UtcNow.UtcTicks);
-                    lock (_emitGate) EmitFrame(_parser.ParseGsiJson(body, DateTimeOffset.UtcNow));
+                    if (!ct.IsCancellationRequested)
+                        EmitFrame(_parser.ParseGsiSnapshot(packet.RootElement, receivedUtc));
                 }
             }
-            ctx.Response.StatusCode = 200;
-            ctx.Response.Close();
         }
         catch
         {
@@ -658,45 +681,74 @@ public sealed class Cs2Integration : IGameIntegration
         }
     }
 
-    private static bool HasValidToken(string json)
+    private static async Task<JsonDocument?> ReadGsiPacketAsync(HttpListenerRequest request, CancellationToken ct)
     {
+        if (request.HttpMethod != "POST") return null;
+        using var reader = new StreamReader(request.InputStream, request.ContentEncoding ?? Encoding.UTF8);
+        var body = await reader.ReadToEndAsync(ct);
+        if (string.IsNullOrWhiteSpace(body)) return null;
         try
         {
-            using var doc = JsonDocument.Parse(json);
-            var auth = RiotLocalClient.Property(doc.RootElement, "auth");
+            var packet = JsonDocument.Parse(body);
+            var auth = RiotLocalClient.Property(packet.RootElement, "auth");
             var token = RiotLocalClient.Text(auth, "token");
-            return string.IsNullOrWhiteSpace(token) || string.Equals(token, GsiToken, StringComparison.Ordinal);
+            if (string.IsNullOrWhiteSpace(token) || string.Equals(token, GsiToken, StringComparison.Ordinal))
+                return packet;
+            packet.Dispose();
         }
-        catch
-        {
-            return false;
-        }
+        catch (JsonException) { }
+        return null;
     }
 
-    private async Task PollOcrFallbackAsync(int processId, CancellationToken ct)
+    internal static bool ShouldScanHud(bool listening, TimeSpan sinceMonitoringStarted, TimeSpan? sinceLastPacket) =>
+        sinceLastPacket is { } age ? age >= GsiTimeout : !listening || sinceMonitoringStarted >= GsiStartupGrace;
+
+    private async Task PollOcrFallbackAsync(int processId, bool listening, CancellationToken ct)
     {
+        var started = Stopwatch.GetTimestamp();
+        var ocrInUse = false;
+
+        bool HudNeeded()
+        {
+            var lastPacket = Volatile.Read(ref _lastGsiPacketTimestamp);
+            var now = Stopwatch.GetTimestamp();
+            return ShouldScanHud(listening, Stopwatch.GetElapsedTime(started, now),
+                lastPacket != 0 ? Stopwatch.GetElapsedTime(lastPacket, now) : null);
+        }
+
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                var lastTicks = Volatile.Read(ref _lastGsiPacketTicks);
-                var gsiActive = lastTicks > 0 &&
-                    (DateTimeOffset.UtcNow.UtcTicks - lastTicks) < TimeSpan.FromSeconds(10).Ticks;
-
-                if (!gsiActive)
+                if (HudNeeded())
                 {
+                    ocrInUse = true;
                     var hudTexts = await _ocr.ScanProcessRegionsAsync(processId, HudRegions, ct);
-                    foreach (var hudText in hudTexts)
+                    if (hudTexts.Count > 0)
                     {
-                        lock (_emitGate) EmitFrame(_parser.ParseHudText(hudText, DateTimeOffset.UtcNow));
+                        lock (_emitGate)
+                        {
+                            // A GSI packet may arrive while Windows OCR is awaiting recognition.
+                            if (HudNeeded())
+                            {
+                                var capturedUtc = DateTimeOffset.UtcNow;
+                                foreach (var hudText in hudTexts)
+                                    EmitFrame(_parser.ParseHudText(hudText, capturedUtc));
+                            }
+                        }
                     }
+                }
+                else if (ocrInUse)
+                {
+                    _ocr.ReleaseCaptureResources();
+                    ocrInUse = false;
                 }
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
 
             try
             {
-                await Task.Delay(600, ct);
+                await Task.Delay(HudPollInterval, ct);
             }
             catch (OperationCanceledException)
             {
