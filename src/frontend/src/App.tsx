@@ -787,6 +787,21 @@ function MainApp() {
     setActiveWorkspaceTabId(id);
   };
 
+  const handleOpenClipInNewTab = (clip: ClipRecord) => {
+    pauseAllMedia();
+    const existing = workspaceTabs.find((item) => item.nav === 'library' && item.selectedClip?.id === clip.id);
+    if (existing) {
+      setActiveWorkspaceTabId(existing.id);
+      return;
+    }
+    const id = `tab-${nextWorkspaceTabSeq.current++}`;
+    setWorkspaceTabs((prev) => [
+      ...prev,
+      { id, nav: 'library', selectedClip: clip, selectedSessionKey: undefined },
+    ]);
+    setActiveWorkspaceTabId(id);
+  };
+
   const handleSelectWorkspaceTab = (id: string) => {
     if (id === activeWorkspaceTabId) return;
     pauseAllMedia();
@@ -990,6 +1005,7 @@ function MainApp() {
                   mediaServerBaseUrl={mediaBaseUrl}
                   onBack={() => selectedClip ? setSelectedClip(null) : setSelectedSessionKey(undefined)}
                   onOpenClip={setSelectedClip}
+                  onOpenClipInNewTab={handleOpenClipInNewTab}
                   onClipUpdated={(updated) => {
                     setSelectedClip((prev) => (prev && prev.id === updated.id ? updated : prev));
                     setAllKnownClips((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));

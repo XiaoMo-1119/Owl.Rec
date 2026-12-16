@@ -49,6 +49,7 @@ interface ClipDetailPageProps {
   mediaServerBaseUrl: string;
   onBack: () => void;
   onOpenClip: (clip: ClipRecord) => void;
+  onOpenClipInNewTab?: (clip: ClipRecord) => void;
   onClipUpdated: (clip: ClipRecord) => void;
   onDeleteClip: (target: ClipRecord) => Promise<void>;
   onDeleteClipsBatch: (clipIds: string[]) => Promise<void>;
@@ -66,6 +67,7 @@ export function ClipDetailPage({
   mediaServerBaseUrl,
   onBack,
   onOpenClip,
+  onOpenClipInNewTab,
   onClipUpdated,
   onDeleteClip,
   onDeleteClipsBatch,
@@ -641,7 +643,7 @@ export function ClipDetailPage({
         <button type="button" onClick={() => {
           setRecentPosition(null);
           setInlineRecent(false);
-          onOpenClip(item);
+          (onOpenClipInNewTab ?? onOpenClip)(item);
         }} data-owl-tip={itemTitle} aria-label={t('clip.openNamed', { title: itemTitle })}
           disabled={deletingId === item.id}
           className="flex flex-1 min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 hover:bg-white/[0.08] text-left cursor-pointer">

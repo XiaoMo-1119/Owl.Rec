@@ -92,8 +92,8 @@ function formatDateHeading(
 
 const typeTextColor = {
   AutoHighlight: 'text-[#FFD47D]',
-  TrimmedExport: 'text-emerald-300',
-  FullMatch: 'text-[#82DBF7]',
+  TrimmedExport: 'text-[#4ADE80]',
+  FullMatch: 'text-[#60A5FA]',
   ManualReplay: 'text-violet-300',
 };
 
@@ -224,7 +224,7 @@ function MatchRow({
       : t('library.daysAgo', { n: Math.floor(diffMin / 1440) });
   const resultBadge = !isTft && result && (
     <span className={`mt-0.5 max-w-full shrink-0 truncate rounded px-1.5 py-px text-[10px] leading-3 font-bold uppercase tracking-wider ${
-      isWin ? 'bg-[#82DBF7]/15 text-[#82DBF7]' : 'bg-[#F03A38]/15 text-[#F03A38]'
+      isWin ? 'bg-[#3B82F6]/20 text-[#60A5FA]' : 'bg-[#F03A38]/15 text-[#F03A38]'
     }`}>{resultText}</span>
   );
 

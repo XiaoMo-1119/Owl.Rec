@@ -186,4 +186,53 @@ public sealed class DarktideLogParserTests
         Assert.Equal("Win", endLine.Outcome);
         Assert.False(parser.InMission);
     }
+
+    [Theory]
+    [InlineData("veteran_combat_ability_shout", "combat_ability", "veteran")]
+    [InlineData("zealot_relic", "combat_ability", "zealot")]
+    [InlineData("psyker_force_field_dome", "combat_ability", "psyker")]
+    [InlineData("ogryn_taunt_shout", "combat_ability", "ogryn")]
+    [InlineData("adamant_area_buff_drone", "combat_ability", "adamant")]
+    [InlineData("broker_ability_focus", "combat_ability", "broker")]
+    [InlineData("cryptic_discharge_base", "combat_ability", "cryptic")]
+    [InlineData("dauntless_prayer", "grenade_ability", "dauntless")]
+    public void VanillaAbilityEquipDetectsAllEightClassesAfterMissionLoad(string ability, string abilityType, string expectedClass)
+    {
+        var integration = new DarktideIntegration("missing-patterns.json");
+        var endedClasses = new List<string?>();
+        integration.MatchEnded += match => endedClasses.Add(match.Metadata?.CharacterName);
+
+        // Vanilla player has no user_settings.config mod roster; StateMainMenu logs only the character GUID.
+        const string unmoddedCharacterId = "99999999-1111-2222-3333-444444444444";
+        integration.ProcessObservedLine($"14:00:49.455 [Lua] INFO [StateMainMenu] Starting the game with selected character {unmoddedCharacterId}");
+        integration.ProcessObservedLine("14:02:55.151 [Lua] INFO [PresenceManager] Activity changed loading -> mission");
+        // Mod hook registration lines must be ignored, while vanilla PlayerUnitAbilityExtension backfill resolves the class.
+        integration.ProcessObservedLine("14:02:56.000 [Lua] [MOD][DMF][INFO] Hooking PlayerUnitAbilityExtension.psyker");
+        integration.ProcessObservedLine($"14:03:59.897 [Lua] INFO [PlayerUnitAbilityExtension] Equipping ability \"{ability}\" of type \"{abilityType}\" from server correction");
+        Assert.Equal(expectedClass, integration.CurrentArchetype);
+
+        integration.ProcessObservedLine("14:10:41.725 [Lua] INFO [PresenceManager] Activity changed mission -> end_of_round");
+        integration.ProcessObservedLine("14:10:41.726 [Lua] INFO [StateGameScore] _present_end_of_round_view, view_context: {");
+        integration.ProcessObservedLine("    round_won = true,");
+        Assert.Equal(new[] { expectedClass }, endedClasses);
+    }
+
+    [Fact]
+    public void LearnsCharacterArchetypeFromVanillaStorefrontRequests()
+    {
+        var integration = new DarktideIntegration("missing-patterns.json");
+        var startedClasses = new List<string?>();
+        var endedClasses = new List<string?>();
+        integration.MatchStarted += match => startedClasses.Add(match.Metadata?.CharacterName);
+        integration.MatchEnded += match => endedClasses.Add(match.Metadata?.CharacterName);
+
+        const string charId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        integration.ProcessObservedLine($"14:00:49.455 [Lua] INFO [StateMainMenu] Starting the game with selected character {charId}");
+        integration.ProcessObservedLine($"14:01:34.804 [Lua] INFO [BackendManager] title_request: GET /store/storefront/credits_store_cryptic?accountId=11111111-1111-1111-1111-111111111111&personal=true&characterId={charId}");
+        integration.ProcessObservedLine("14:02:55.151 [Lua] INFO [PresenceManager] Activity changed loading -> mission");
+        integration.ProcessObservedLine("14:10:41.725 [Lua] INFO [MechanismManager] Change mechanism <none>->\"left_session\"");
+
+        Assert.Equal(new[] { "cryptic" }, startedClasses);
+        Assert.Equal(new[] { "cryptic" }, endedClasses);
+    }
 }

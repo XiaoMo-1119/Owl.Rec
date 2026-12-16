@@ -114,7 +114,7 @@
   }
 
   .clip-card[data-result="Win"] {
-    --clip-accent: var(--dpm-cyan);
+    --clip-accent: #3b82f6;
   }
 
   .clip-card[data-result="Lose"] {
@@ -123,7 +123,7 @@
 
   /* Exports keep their own color even when they inherit a match result. */
   .clip-card[data-clip-type="TrimmedExport"] {
-    --clip-accent: var(--color-emerald-300);
+    --clip-accent: #4ade80;
   }
 
 }

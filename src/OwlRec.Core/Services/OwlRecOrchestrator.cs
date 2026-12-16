@@ -3516,8 +3516,7 @@ public sealed partial class OwlRecOrchestrator : IAsyncDisposable
                     "apex_legends" => _apexIntegration.CharacterName,
                     "riot_lor" when clip.ClipType == ClipType.ManualReplay && metadata.RecordedAtUtc is { } recordedAtUtc
                         => _lorIntegration.GetCharacterNameForRecording(recordedAtUtc),
-                    "darktide" when clip.ClipType == ClipType.ManualReplay || metadata.RecordingMode == RecordingMode.ManualOnly
-                        => _darktideIntegration.CurrentArchetype,
+                    "darktide" => _darktideIntegration.CurrentArchetype,
                     _ => null,
                 };
             }

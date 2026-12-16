@@ -212,8 +212,8 @@ public sealed class DarktideIntegration : IGameIntegration
     private static string CharacterSettingsPath =>
         Path.Combine(Path.GetDirectoryName(GetDefaultConsoleLogsDirectory())!, "user_settings.config");
 
-    private static string? ResolveMissionArchetype(DarktideLocalCharacter.CharacterSelection? mission) =>
-        mission?.Archetype ?? DarktideLocalCharacter.ReadArchetype(CharacterSettingsPath, mission?.Id);
+    private string? ResolveMissionArchetype(DarktideLocalCharacter.CharacterSelection? mission) =>
+        _character.ResolveArchetype(CharacterSettingsPath, mission);
 
     public event Action<MatchInfo>? MatchStarted;
     public event Action<MatchResultInfo>? MatchEnded;
@@ -372,9 +372,28 @@ public sealed class DarktideIntegration : IGameIntegration
 
     internal void ProcessObservedLine(string line, bool bootstrap = false)
     {
-        _character.ObserveLogLine(line);
+        var obs = _character.ObserveLogLine(line);
         var outcome = _parser.ProcessLine(line);
         if (outcome.IsMissionStart) _missionCharacter = _character.Current;
+        else if (_parser.InMission && !outcome.IsMissionEnd)
+        {
+            if (obs == DarktideLocalCharacter.ObservationKind.LocalAbility &&
+                _character.Current.Archetype is { } abilityRole &&
+                ResolveMissionArchetype(_missionCharacter) is null)
+            {
+                _missionCharacter = (_missionCharacter ?? _character.Current) with { Archetype = abilityRole };
+            }
+            else if (obs is DarktideLocalCharacter.ObservationKind.StorefrontMapping or DarktideLocalCharacter.ObservationKind.EorCharacterId &&
+                     _missionCharacter is { Archetype: null } missionChar &&
+                     ResolveMissionArchetype(_character.Current) is { } resolvedRole)
+            {
+                _missionCharacter = missionChar with
+                {
+                    Id = missionChar.Id ?? _character.Current.Id,
+                    Archetype = resolvedRole
+                };
+            }
+        }
         if (!bootstrap) HandleParsedLine(line, outcome);
         if (outcome.IsMissionEnd) _missionCharacter = null;
     }
