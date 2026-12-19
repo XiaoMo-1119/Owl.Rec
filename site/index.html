@@ -8,7 +8,7 @@
 <meta name="description" content="Owl.Rec：本機運作、零廣告、永久免費的 Windows 遊戲錄影軟體。自動抓精華，一鍵複製就能貼到 Discord。">
 <meta property="og:title" content="Owl.Rec · 打完那波，直接貼上 Discord">
 <meta property="og:description" content="本機運作、零廣告、永久免費的 Windows 遊戲錄影軟體。自動抓精華，一鍵複製就能貼到 Discord。">
-<meta property="og:image" content="assets/player.webp">
+<meta property="og:image" content="assets/library-v1125.webp">
 <meta name="theme-color" content="#0a0f1f">
 <link rel="icon" type="image/png" href="assets/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -20,7 +20,7 @@
 html{scroll-behavior:smooth;scroll-padding-top:72px}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;overflow-x:clip}
 a{color:var(--cyan)}
-img{max-width:100%;display:block}
+img{max-width:100%;height:auto;display:block}
 html[data-lang=en] body{font-family:system-ui,"Segoe UI",Roboto,sans-serif}
 h1,h2,h3{line-height:1.12;margin:0;font-weight:900}
 h1{font-size:clamp(34px,5.4vw,56px)}
@@ -149,7 +149,7 @@ footer p{margin:0;max-width:640px}
       <a href="#faq">FAQ</a>
     </div>
     <button class="lang" id="lang" type="button" aria-label="Switch language"><span lang="zh-Hant">English</span><span lang="en">中文</span></button>
-    <a class="btn main sm" href="https://github.com/XiaoMo-1119/Owl.Rec/releases/latest"><span lang="zh-Hant">免費下載</span><span lang="en">Download</span></a>
+    <a class="btn main sm" href="https://github.com/XiaoMo-1119/Owl.Rec/releases/download/v1.1.25/Owl.Rec-v1.1.25-Setup.exe" data-dl><span lang="zh-Hant">免費下載</span><span lang="en">Download</span></a>
   </nav></div>
 </header>
 
@@ -161,17 +161,16 @@ footer p{margin:0;max-width:640px}
       <h1><span lang="zh-Hant">打完那波，<br>直接貼上 Discord。</span><span lang="en">Clutch the round.<br>Paste it in Discord.</span></h1>
       <p class="lead"><span lang="zh-Hant">Owl.Rec 是只在你電腦上運作的遊戲錄影軟體。沒有廣告、不用登入、不上傳雲端。它會自動標出擊殺和精華，按一下「複製片段」，回 Discord 按 Ctrl+V 就分享出去。</span><span lang="en">Owl.Rec is a game recorder that runs entirely on your PC. No ads, no account, no cloud upload. It marks your kills and highlights automatically. Click “Copy clip”, hit Ctrl+V in Discord, done.</span></p>
       <div class="cta">
-        <a class="btn main" href="https://github.com/XiaoMo-1119/Owl.Rec/releases/latest">
+        <a class="btn main" href="https://github.com/XiaoMo-1119/Owl.Rec/releases/download/v1.1.25/Owl.Rec-v1.1.25-Setup.exe" data-dl>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M6 11l6 6 6-6M4 21h16"/></svg>
           <span lang="zh-Hant">下載 Windows 版</span><span lang="en">Download for Windows</span></a>
         <a class="btn ghost" href="https://github.com/XiaoMo-1119/Owl.Rec">GitHub</a>
       </div>
-      <p class="small"><span lang="zh-Hant">x64 安裝程式 · 已內含 .NET 8 與 FFmpeg</span><span lang="en">x64 installer · .NET 8 and FFmpeg included</span></p>
+      <p class="small"><b class="ver" style="color:var(--ink)">v1.1.25</b> · <span lang="zh-Hant">x64 安裝程式 <span class="size">107 MB</span> · 已內含 .NET 8 與 FFmpeg · <a href="https://github.com/XiaoMo-1119/Owl.Rec/releases/latest">版本說明</a></span><span lang="en">x64 installer, <span class="size">107 MB</span> · .NET 8 and FFmpeg included · <a href="https://github.com/XiaoMo-1119/Owl.Rec/releases/latest">Release notes</a></span></p>
     </div>
     <div class="shot">
-      <img src="assets/player.webp" width="1440" height="915" alt="Owl.Rec 播放器：對局時間軸、擊殺事件與「複製片段」「壓縮為 Discord 10MB」按鈕">
-      <div class="pin"><span lang="zh-Hant">一鍵複製 → Discord</span><span lang="en">One click → Discord</span></div>
-      <p class="small cap"><span lang="zh-Hant">Owl.Rec 播放器 · 示範資料</span><span lang="en">Owl.Rec player · demo data</span></p>
+      <img src="assets/library-v1125.webp" width="1715" height="1093" alt="Owl.Rec v1.1.25 影片庫：聯盟戰棋對局依日期排列，顯示名次、羈絆與棋子">
+      <p class="small cap"><span lang="zh-Hant">Owl.Rec v1.1.25 影片庫</span><span lang="en">Owl.Rec v1.1.25 library</span></p>
     </div>
   </div>
   <div class="wrap chips">
@@ -242,8 +241,8 @@ footer p{margin:0;max-width:640px}
     </div>
     <div class="grid" id="feat"></div>
     <figure class="lib" style="margin:36px 0 0">
-      <img src="assets/library.webp" width="1440" height="640" alt="Owl.Rec 影片庫：依遊戲分組的片段、KDA 與事件標籤" loading="lazy">
-      <figcaption class="small cap"><span lang="zh-Hant">影片庫 · 示範資料</span><span lang="en">Library · demo data</span></figcaption>
+      <img src="assets/player.webp" width="1440" height="915" alt="Owl.Rec 播放器：對局時間軸、擊殺事件與「複製片段」「壓縮為 Discord 10MB」按鈕" loading="lazy">
+      <figcaption class="small cap"><span lang="zh-Hant">播放器與事件時間軸 · 示範資料</span><span lang="en">Player and event timeline · demo data</span></figcaption>
     </figure>
   </div>
 </section>
@@ -298,7 +297,7 @@ footer p{margin:0;max-width:640px}
     <h2><span lang="zh-Hant">下一波精華，別再錯過</span><span lang="en">Never miss the next highlight</span></h2>
     <p><span lang="zh-Hant">永久免費。只從官方 GitHub 下載，如果有人跟你收錢，那是詐騙。</span><span lang="en">Free forever. Only download from the official GitHub; if someone charged you, it’s a scam.</span></p>
     <div class="cta">
-      <a class="btn main" href="https://github.com/XiaoMo-1119/Owl.Rec/releases/latest"><span lang="zh-Hant">下載 Windows 版</span><span lang="en">Download for Windows</span></a>
+      <a class="btn main" href="https://github.com/XiaoMo-1119/Owl.Rec/releases/download/v1.1.25/Owl.Rec-v1.1.25-Setup.exe" data-dl><span lang="zh-Hant">下載 Windows 版</span><span lang="en">Download for Windows</span></a>
       <a class="btn ghost" href="https://ko-fi.com/xiaomo1119"><span lang="zh-Hant">在 Ko-fi 支持開發</span><span lang="en">Support on Ko-fi</span></a>
     </div>
   </div>
@@ -355,6 +354,13 @@ const set=l=>{root.dataset.lang=l;root.lang=l==='en'?'en':'zh-Hant';try{localSto
 let saved=null;try{saved=localStorage.getItem('owlrec-lang')}catch(e){}
 set(saved||(/^zh/i.test(navigator.language||'zh')?'zh':'en'));
 document.getElementById('lang').addEventListener('click',()=>set(root.dataset.lang==='en'?'zh':'en'));
+fetch('https://api.github.com/repos/XiaoMo-1119/Owl.Rec/releases/latest').then(r=>r.ok?r.json():null).then(r=>{
+  const a=r&&(r.assets||[]).find(x=>/-Setup\.exe$/i.test(x.name));
+  if(!a||!/^https:\/\/github\.com\//.test(a.browser_download_url))return;
+  document.querySelectorAll('[data-dl]').forEach(e=>e.href=a.browser_download_url);
+  document.querySelectorAll('.ver').forEach(e=>e.textContent=String(r.tag_name));
+  document.querySelectorAll('.size').forEach(e=>e.textContent=Math.round(a.size/1048576)+' MB');
+}).catch(()=>{});
 }
 </script>
 </body>
