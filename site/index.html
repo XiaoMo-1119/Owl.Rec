@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Owl.Rec</title>
+<meta name="claude:search" content="Owl.Rec 官方網站：一款本機運作、零廣告、永久免費的 Windows 遊戲錄影與精華剪輯軟體的產品介紹頁。頁面說明三步驟用法、功能、支援遊戲、隱私與防作弊原則、系統需求與常見問題，並提供下載按鈕。深藍夜色背景搭配青色與黃色重點，可切換繁體中文與英文。類似遊戲錄影軟體的落地頁。">
+<meta name="description" content="Owl.Rec：本機運作、零廣告、永久免費的 Windows 遊戲錄影軟體。自動抓精華，一鍵複製就能貼到 Discord。">
+<meta property="og:title" content="Owl.Rec · 打完那波，直接貼上 Discord">
+<meta property="og:description" content="本機運作、零廣告、永久免費的 Windows 遊戲錄影軟體。自動抓精華，一鍵複製就能貼到 Discord。">
+<meta property="og:image" content="assets/player.webp">
+<meta name="theme-color" content="#0a0f1f">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0a0f1f;--bg2:#0f1730;--card:#131c38;--line:#233058;--ink:#e9eefc;--mute:#9aa6c8;--cyan:#5fe3f2;--yel:#ffd34d;--sky:#82dbf7;--red:#ff4d61;--vio:#8b7bff}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;overflow-x:clip}
+a{color:var(--cyan)}
+img{max-width:100%;display:block}
+html[data-lang=en] body{font-family:system-ui,"Segoe UI",Roboto,sans-serif}
+h1,h2,h3{line-height:1.12;margin:0;font-weight:900}
+h1{font-size:clamp(34px,5.4vw,56px)}
+h2{font-size:clamp(28px,3.6vw,40px)}
+h3{font-size:19px;font-weight:700}
+.wrap{max-width:1240px;margin:0 auto;padding:0 clamp(16px,4vw,40px)}
+.latin,.brand b{font-family:"Chakra Petch","Noto Sans TC",sans-serif}
+kbd{font:600 13px/1 "Chakra Petch",monospace;background:#1b2648;border:1px solid #33437a;border-bottom-width:3px;border-radius:6px;padding:4px 7px;color:#fff;white-space:nowrap}
+/* language */
+html[data-lang=zh] [lang=en],html[data-lang=en] [lang=zh-Hant]{display:none!important}
+/* nav */
+header{position:sticky;top:0;z-index:10;background:rgba(10,15,31,.86);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+nav{display:flex;align-items:center;gap:20px;height:64px}
+.brand{display:flex;align-items:center;gap:10px;color:#fff;text-decoration:none;font-size:20px}
+.brand img{width:34px;height:34px;border-radius:9px}
+.links{display:flex;gap:22px;margin-left:auto}
+.links a{color:var(--mute);text-decoration:none;font-size:15px}
+.links a:hover{color:#fff}
+.lang{background:none;border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:0 14px;height:40px;font:500 14px inherit;font-family:inherit;cursor:pointer}
+.btn{display:inline-flex;align-items:center;gap:10px;min-height:48px;padding:0 22px;border-radius:12px;font-weight:700;text-decoration:none;font-size:16px;white-space:nowrap}
+.btn.main{background:var(--sky);color:#0d101a;box-shadow:0 8px 30px -8px rgba(130,219,247,.55)}
+.btn.main:hover{filter:brightness(1.07)}
+.btn.ghost{border:1px solid #33437a;color:#fff}
+.btn.sm{min-height:40px;padding:0 16px;font-size:15px;border-radius:10px}
+a:focus-visible,button:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
+@media(max-width:860px){.links{display:none}nav .btn.sm{margin-left:auto}}
+@media(max-width:420px){nav .btn.sm{display:none}.lang{margin-left:auto}}
+/* hero */
+.hero{position:relative;padding:64px 0 0;background:radial-gradient(900px 500px at 78% 30%,rgba(95,227,242,.16),transparent 70%),radial-gradient(700px 500px at 10% 0%,rgba(139,123,255,.14),transparent 70%)}
+.hero>.wrap:first-child{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:48px;align-items:center}
+.rec{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--mute);border:1px solid var(--line);border-radius:999px;padding:5px 14px;margin-bottom:22px}
+.rec i{width:9px;height:9px;border-radius:50%;background:var(--red);box-shadow:0 0 12px var(--red);animation:blink 1.6s infinite}
+@keyframes blink{50%{opacity:.35}}
+.hero p.lead{font-size:18px;color:#c4cde6;margin:20px 0 30px;max-width:34em}
+.hero .cta{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.small{font-size:13px;color:var(--mute)}
+.hero .small{margin-top:14px}
+.shot{position:relative}
+.shot img{border-radius:14px;border:1px solid #2b3a6a;box-shadow:0 40px 90px -30px rgba(0,0,0,.9),0 0 0 6px rgba(95,227,242,.05)}
+.pin{position:absolute;right:-8px;top:13%;background:var(--sky);color:#0d101a;font-weight:700;font-size:14px;padding:8px 14px;border-radius:10px;box-shadow:0 10px 30px -6px rgba(0,0,0,.7)}
+.pin::before{content:"";position:absolute;left:-7px;top:50%;margin-top:-7px;border:7px solid transparent;border-right-color:var(--sky);border-left:0}
+.cap{margin-top:10px;text-align:right}
+@media(max-width:900px){.hero>.wrap:first-child{grid-template-columns:1fr}.pin{right:8px;top:-14px}.pin::before{display:none}}
+.chips{display:flex;flex-wrap:wrap;gap:10px 28px;padding:44px 0 56px;color:#c4cde6;font-weight:500}
+.chips span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--cyan);margin-right:10px;vertical-align:2px}
+/* sections */
+section{padding:88px 0}
+.alt{background:var(--bg2);border-block:1px solid var(--line)}
+.head{max-width:760px;margin-bottom:44px}
+.head p{color:var(--mute);font-size:17px;margin:14px 0 0}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;counter-reset:s}
+.step{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:26px}
+.step .n{font:700 40px/1 "Chakra Petch",sans-serif;color:var(--cyan);opacity:.9}
+.step h3{margin:16px 0 10px}
+.step p{margin:0;color:#c4cde6}
+.step .keys{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:16px;color:var(--mute);font-size:14px}
+@media(max-width:860px){.steps{grid-template-columns:1fr}}
+.discord{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:48px;align-items:center}
+.discord ul{list-style:none;padding:0;margin:26px 0 0;display:grid;gap:16px}
+.discord li{display:grid;grid-template-columns:44px 1fr;gap:14px;align-items:start}
+.ico{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:#1b2648;color:var(--cyan)}
+.ico svg{width:22px;height:22px}
+.discord li b{display:block;color:#fff}
+.discord li span{color:var(--mute);font-size:15px}
+.mock{background:#313338;border-radius:14px;padding:18px;font-family:"gg sans","Noto Sans TC",sans-serif;box-shadow:0 30px 70px -30px #000}
+.msg{display:grid;grid-template-columns:40px 1fr;gap:12px}
+.av{width:40px;height:40px;border-radius:50%;background:#5865f2;display:grid;place-items:center;font-weight:700;color:#fff}
+.who{font-weight:600;color:#fff}.who small{color:#949ba4;font-weight:400;margin-left:6px;font-size:12px}
+.vid{margin-top:8px;border-radius:8px;overflow:hidden;position:relative;aspect-ratio:16/9;background:linear-gradient(135deg,#0c2a3a,#0b1530 60%,#251a4a)}
+.vid .pl{position:absolute;inset:0;margin:auto;width:56px;height:56px;border-radius:50%;background:rgba(0,0,0,.55);display:grid;place-items:center}
+.vid .pl::after{content:"";border:11px solid transparent;border-left:18px solid #fff;border-right:0;margin-left:5px}
+.vid .meta{position:absolute;left:10px;bottom:8px;font-size:12px;color:#dbdee1;background:rgba(0,0,0,.5);padding:2px 8px;border-radius:4px}
+.box{margin-top:14px;background:#383a40;color:#949ba4;border-radius:8px;padding:11px 14px;font-size:14px}
+@media(max-width:860px){.discord{grid-template-columns:1fr}}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.f{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px}
+.f h3{margin:16px 0 8px}
+.f p{margin:0;color:var(--mute);font-size:15px}
+@media(max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.grid{grid-template-columns:1fr}}
+.lib{margin-top:36px}
+.lib img{border-radius:14px;border:1px solid #2b3a6a}
+.games{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.g{display:grid;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.g b{color:#fff;font-weight:700}
+.g>span{color:var(--mute);font-size:14px}
+.games+p{margin-top:18px}
+.trust{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:48px}
+.zero{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.z{border-left:3px solid var(--cyan);background:rgba(95,227,242,.06);padding:16px 18px;border-radius:0 12px 12px 0}
+.z b{display:block;color:#fff;font-size:17px}
+.z span{color:var(--mute);font-size:15px}
+@media(max-width:900px){.trust{grid-template-columns:1fr}.zero{grid-template-columns:1fr}}
+.spec{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.spec div{border-top:1px solid var(--line);padding-top:16px}
+.spec b{display:block;color:#fff;margin-bottom:6px}
+.spec span{color:var(--mute);font-size:15px}
+@media(max-width:760px){.spec{grid-template-columns:1fr}}
+.faq{max-width:860px}
+details{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;list-style:none;padding:20px 36px 20px 0;font-weight:700;font-size:17px;position:relative}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";position:absolute;right:4px;top:16px;font-size:24px;color:var(--cyan)}
+details[open] summary::after{content:"–"}
+details p{margin:0 0 20px;color:#c4cde6}
+.final{text-align:center;padding:100px 0;background:radial-gradient(700px 320px at 50% 0,rgba(130,219,247,.14),transparent 70%)}
+.final img{width:84px;height:84px;margin:0 auto 22px;border-radius:20px}
+.final p{color:var(--mute);margin:16px auto 30px;max-width:36em}
+.final .cta{display:flex;justify-content:center;flex-wrap:wrap;gap:12px}
+footer{border-top:1px solid var(--line);padding:36px 0 48px;color:var(--mute);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;justify-content:space-between}
+footer nav{height:auto;gap:18px;flex-wrap:wrap}
+footer a{color:var(--mute)}
+footer p{margin:0;max-width:640px}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.rec i{animation:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap"><nav>
+    <a class="brand" href="#top"><img src="assets/logo.png" alt=""><b>Owl.Rec</b></a>
+    <div class="links">
+      <a href="#how"><span lang="zh-Hant">怎麼用</span><span lang="en">How it works</span></a>
+      <a href="#features"><span lang="zh-Hant">功能</span><span lang="en">Features</span></a>
+      <a href="#games"><span lang="zh-Hant">支援遊戲</span><span lang="en">Games</span></a>
+      <a href="#faq">FAQ</a>
+    </div>
+    <button class="lang" id="lang" type="button" aria-label="Switch language"><span lang="zh-Hant">English</span><span lang="en">中文</span></button>
+    <a class="btn main sm" href="https://github.com/XiaoMo-1119/Owl.Rec/releases/latest"><span lang="zh-Hant">免費下載</span><span lang="en">Download</span></a>
+  </nav></div>
+</header>
+
+<main id="top">
+<div class="hero">
+  <div class="wrap">
+    <div>
+      <div class="rec"><i></i><span lang="zh-Hant">Windows 10 / 11 · 永久免費</span><span lang="en">Windows 10 / 11 · Free forever</span></div>
+      <h1><span lang="zh-Hant">打完那波，<br>直接貼上 Discord。</span><span lang="en">Clutch the round.<br>Paste it in Discord.</span></h1>
+      <p class="lead"><span lang="zh-Hant">Owl.Rec 是只在你電腦上運作的遊戲錄影軟體。沒有廣告、不用登入、不上傳雲端。它會自動標出擊殺和精華，按一下「複製片段」，回 Discord 按 Ctrl+V 就分享出去。</span><span lang="en">Owl.Rec is a game recorder that runs entirely on your PC. No ads, no account, no cloud upload. It marks your kills and highlights automatically. Click “Copy clip”, hit Ctrl+V in Discord, done.</span></p>
+      <div class="cta">
+        <a class="btn main" href="https://github.com/XiaoMo-1119/Owl.Rec/releases/latest">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M6 11l6 6 6-6M4 21h16"/></svg>
+          <span lang="zh-Hant">下載 Windows 版</span><span lang="en">Download for Windows</span></a>
+        <a class="btn ghost" href="https://github.com/XiaoMo-1119/Owl.Rec">GitHub</a>
+      </div>
+      <p class="small"><span lang="zh-Hant">x64 安裝程式 · 已內含 .NET 8 與 FFmpeg</span><span lang="en">x64 installer · .NET 8 and FFmpeg included</span></p>
+    </div>
+    <div class="shot">
+      <img src="assets/player.webp" width="1440" height="915" alt="Owl.Rec 播放器：對局時間軸、擊殺事件與「複製片段」「壓縮為 Discord 10MB」按鈕">
+      <div class="pin"><span lang="zh-Hant">一鍵複製 → Discord</span><span lang="en">One click → Discord</span></div>
+      <p class="small cap"><span lang="zh-Hant">Owl.Rec 播放器 · 示範資料</span><span lang="en">Owl.Rec player · demo data</span></p>
+    </div>
+  </div>
+  <div class="wrap chips">
+    <span lang="zh-Hant">100% 本機運作</span><span lang="en">100% local</span>
+    <span lang="zh-Hant">零廣告、不用帳號</span><span lang="en">No ads, no account</span>
+    <span lang="zh-Hant">不注入、不讀記憶體</span><span lang="en">No injection, no memory reads</span>
+    <span lang="zh-Hant">NVENC / AMF / QSV 硬體編碼</span><span lang="en">NVENC / AMF / QSV encoding</span>
+  </div>
+</div>
+
+<section id="how" class="alt">
+  <div class="wrap">
+    <div class="head">
+      <h2><span lang="zh-Hant">三步，從對局到群組</span><span lang="en">Three steps from match to chat</span></h2>
+      <p><span lang="zh-Hant">開著就好。Owl.Rec 會自動掃描你的 Steam 與 Riot 遊戲庫，進遊戲時才出來問你要怎麼錄。</span><span lang="en">Leave it running. Owl.Rec scans your Steam and Riot libraries and only asks how to record once you launch a game.</span></p>
+    </div>
+    <div class="steps">
+      <div class="step"><div class="n">1</div>
+        <h3><span lang="zh-Hant">進遊戲，選模式</span><span lang="en">Pick a mode in-game</span></h3>
+        <p><span lang="zh-Hant">右上角跳出不搶焦點的小視窗：精華模式、完整對局、完整遊戲、僅手動或停用。</span><span lang="en">A small overlay that never steals focus: Highlights, Full match, Full session, Manual only or Off.</span></p>
+        <div class="keys"><kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>5</kbd> <span lang="zh-Hant">選擇</span><span lang="en">pick</span> · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> <span lang="zh-Hant">確認</span><span lang="en">confirm</span></div>
+      </div>
+      <div class="step"><div class="n">2</div>
+        <h3><span lang="zh-Hant">照常打，精華自動標</span><span lang="en">Play. Highlights mark themselves</span></h3>
+        <p><span lang="zh-Hant">擊殺、多殺、回合勝利會自動成為時間軸事件。剛剛那波太帥？按一下存重播。</span><span lang="en">Kills, multikills and round wins land on the timeline on their own. Just did something great? Save the replay.</span></p>
+        <div class="keys"><kbd>F8</kbd> <span lang="zh-Hant">存重播／加書籤</span><span lang="en">save replay / bookmark</span></div>
+      </div>
+      <div class="step"><div class="n">3</div>
+        <h3><span lang="zh-Hant">複製，貼上 Discord</span><span lang="en">Copy, paste into Discord</span></h3>
+        <p><span lang="zh-Hant">在影片庫裁好片段，按「複製片段」，回到 Discord 直接貼上。檔案太大就先壓到 10MB。</span><span lang="en">Trim in the Library, click “Copy clip” and paste straight into Discord. Too big? Squeeze it to 10 MB first.</span></p>
+        <div class="keys"><kbd>Ctrl</kbd>+<kbd>V</kbd> <span lang="zh-Hant">在 Discord 貼上</span><span lang="en">in Discord</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap discord">
+    <div>
+      <h2><span lang="zh-Hant">為 Discord 分享而做</span><span lang="en">Made for sharing on Discord</span></h2>
+      <ul>
+        <li><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg></div>
+          <div><b lang="zh-Hant">複製的是影片檔本身</b><b lang="en">It copies the actual video file</b><span lang="zh-Hant">不是連結、不用先上傳到哪裡。朋友在聊天室裡就能直接播放。</span><span lang="en">Not a link, no upload step. Friends watch it right in the chat.</span></div></li>
+        <li><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg></div>
+          <div><b lang="zh-Hant">一鍵壓到 10MB 或 25MB</b><b lang="en">One-click 10 MB or 25 MB</b><span lang="zh-Hant">配合 Discord 的上傳上限，不用另外開轉檔軟體。</span><span lang="en">Sized for Discord’s upload limits, no separate converter needed.</span></div></li>
+        <li><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10v4M7 6v12M11 9v6M15 4v16M19 8v8"/></svg></div>
+          <div><b lang="zh-Hant">只錄遊戲，或遊戲＋Discord 語音</b><b lang="en">Game only, or game + Discord voice</b><span lang="zh-Hant">音訊分開擷取，不會錄到你的音樂或其他通知聲。</span><span lang="en">Audio is captured per app, so your music and notifications stay out.</span></div></li>
+      </ul>
+    </div>
+    <div class="mock" aria-hidden="true">
+      <div class="msg">
+        <div class="av">K</div>
+        <div>
+          <div class="who"><span lang="zh-Hant">你</span><span lang="en">You</span><small><span lang="zh-Hant">今天 22:41</span><span lang="en">Today at 10:41 PM</span></small></div>
+          <div style="color:#dbdee1"><span lang="zh-Hant">剛剛那波四殺 👀</span><span lang="en">that quadra just now 👀</span></div>
+          <div class="vid"><div class="pl"></div><div class="meta">quadra-0735.mp4 · 9.6 MB</div></div>
+        </div>
+      </div>
+      <div class="box"><span lang="zh-Hant">傳訊息到 #精華區</span><span lang="en">Message #highlights</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="features" class="alt">
+  <div class="wrap">
+    <div class="head">
+      <h2><span lang="zh-Hant">錄影、剪輯、整理，一個軟體</span><span lang="en">Record, trim and organise in one app</span></h2>
+    </div>
+    <div class="grid" id="feat"></div>
+    <figure class="lib" style="margin:36px 0 0">
+      <img src="assets/library.webp" width="1440" height="640" alt="Owl.Rec 影片庫：依遊戲分組的片段、KDA 與事件標籤" loading="lazy">
+      <figcaption class="small cap"><span lang="zh-Hant">影片庫 · 示範資料</span><span lang="en">Library · demo data</span></figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="games">
+  <div class="wrap">
+    <div class="head">
+      <h2><span lang="zh-Hant">10 款遊戲自動抓精華</span><span lang="en">Auto highlights in 10 games</span></h2>
+      <p><span lang="zh-Hant">這些遊戲會自動辨識對局開始、結束與事件。其他遊戲一樣能手動錄影和存即時重播。</span><span lang="en">These games get automatic match boundaries and events. Every other game still works with manual recording and instant replay.</span></p>
+    </div>
+    <div class="games" id="gl"></div>
+  </div>
+</section>
+
+<section class="alt">
+  <div class="wrap trust">
+    <div>
+      <h2><span lang="zh-Hant">不碰遊戲，也不碰你的資料</span><span lang="en">Hands off your games and your data</span></h2>
+      <p style="color:#c4cde6;margin:18px 0 0"><span lang="zh-Hant">Owl.Rec 只用 Windows 標準的畫面與音訊擷取，對局資訊來自遊戲官方公開的本機介面、遊戲自己寫的紀錄檔，以及針對遊戲畫面的 Windows 文字辨識。錄影檔、影片庫和剪輯全部留在你的電腦。</span><span lang="en">Owl.Rec uses only standard Windows screen and audio capture. Match info comes from the games’ public local APIs, their own log files and Windows OCR on the game window. Recordings, library and edits all stay on your PC.</span></p>
+      <p class="small" style="margin-top:14px"><span lang="zh-Hant">仍請遵守各遊戲的服務條款，反作弊政策可能隨時調整。</span><span lang="en">Please still follow each game’s terms of service; anti-cheat policies can change.</span></p>
+    </div>
+    <div class="zero">
+      <div class="z"><b lang="zh-Hant">零 DLL 注入</b><b lang="en">Zero DLL injection</b><span lang="zh-Hant">不把任何程式碼塞進遊戲處理程序。</span><span lang="en">Nothing is loaded into the game process.</span></div>
+      <div class="z"><b lang="zh-Hant">零記憶體讀取</b><b lang="en">Zero memory reading</b><span lang="zh-Hant">不呼叫 ReadProcessMemory，不解析遊戲內部資料。</span><span lang="en">No ReadProcessMemory, no game internals.</span></div>
+      <div class="z"><b lang="zh-Hant">零 API 掛鉤</b><b lang="en">Zero API hooking</b><span lang="zh-Hant">不掛鉤 DirectX、DXGI 或任何 Win32 API。</span><span lang="en">No DirectX, DXGI or Win32 hooks.</span></div>
+      <div class="z"><b lang="zh-Hant">零上傳</b><b lang="en">Zero uploads</b><span lang="zh-Hant">只在檢查更新、讀公開英雄資料時連到 GitHub／Riot。</span><span lang="en">Only reaches GitHub / Riot to check updates and public champion data.</span></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="head"><h2><span lang="zh-Hant">系統需求</span><span lang="en">Requirements</span></h2></div>
+    <div class="spec">
+      <div><b lang="zh-Hant">作業系統</b><b lang="en">OS</b><span lang="zh-Hant">Windows 10（1903 以上）或 Windows 11，64 位元</span><span lang="en">Windows 10 (1903+) or Windows 11, 64-bit</span></div>
+      <div><b lang="zh-Hant">顯示卡</b><b lang="en">Graphics</b><span lang="zh-Hant">建議 NVIDIA GTX 10 系列、AMD RX 5000 或 Intel Quick Sync 以上；也能純 CPU 編碼</span><span lang="en">NVIDIA GTX 10-series, AMD RX 5000 or Intel Quick Sync recommended; CPU encoding also works</span></div>
+      <div><b lang="zh-Hant">其他</b><b lang="en">Also</b><span lang="zh-Hant">Microsoft Edge WebView2（缺少時安裝程式會引導安裝）</span><span lang="en">Microsoft Edge WebView2 (the installer helps if it’s missing)</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="faq" class="alt">
+  <div class="wrap faq">
+    <div class="head"><h2><span lang="zh-Hant">常見問題</span><span lang="en">FAQ</span></h2></div>
+    <div id="fq"></div>
+  </div>
+</section>
+
+<div class="final">
+  <div class="wrap">
+    <img src="assets/logo.png" alt="">
+    <h2><span lang="zh-Hant">下一波精華，別再錯過</span><span lang="en">Never miss the next highlight</span></h2>
+    <p><span lang="zh-Hant">永久免費。只從官方 GitHub 下載，如果有人跟你收錢，那是詐騙。</span><span lang="en">Free forever. Only download from the official GitHub; if someone charged you, it’s a scam.</span></p>
+    <div class="cta">
+      <a class="btn main" href="https://github.com/XiaoMo-1119/Owl.Rec/releases/latest"><span lang="zh-Hant">下載 Windows 版</span><span lang="en">Download for Windows</span></a>
+      <a class="btn ghost" href="https://ko-fi.com/xiaomo1119"><span lang="zh-Hant">在 Ko-fi 支持開發</span><span lang="en">Support on Ko-fi</span></a>
+    </div>
+  </div>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><b style="color:#fff">Owl.Rec</b> · <span lang="zh-Hant">輕量、本機優先的 Windows 遊戲錄影與精華剪輯軟體。依「現狀」提供，請定期備份重要影片。感謝 <a href="https://github.com/stevennnccc">@stevennnccc</a> 製作聯盟戰棋插件，以及 FFmpeg、.NET、React、WebView2 等開源專案。</span><span lang="en">A lightweight, local-first game recorder and highlight editor for Windows. Provided as is; back up clips you care about. Thanks to <a href="https://github.com/stevennnccc">@stevennnccc</a> for the TFT plugin, and to FFmpeg, .NET, React, WebView2 and other open-source projects.</span></p>
+    <nav>
+      <a href="https://github.com/XiaoMo-1119/Owl.Rec">GitHub</a>
+      <a href="https://github.com/XiaoMo-1119/Owl.Rec/releases"><span lang="zh-Hant">版本說明</span><span lang="en">Releases</span></a>
+      <a href="https://github.com/XiaoMo-1119/Owl.Rec/issues"><span lang="zh-Hant">回報問題</span><span lang="en">Issues</span></a>
+      <a href="https://ko-fi.com/xiaomo1119">Ko-fi</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+{
+const feats=[
+ ['M4 4h16v16H4zM4 9h16M9 4v16','事件時間軸播放器','Event timeline player','擊殺、多殺、巴龍、回合勝利都在時間軸上，點一下就跳到那一刻。','Kills, multikills, Baron and round wins sit on the timeline. Click to jump there.'],
+ ['M6 3v12a3 3 0 1 0 3 3V7l11-2v10a3 3 0 1 0 3 3','無損裁切','Lossless trimming','用 I / O 設起點終點，裁切不重新編碼，畫質不掉。','Set in/out with I and O. No re-encode, no quality loss.'],
+ ['M3 6h18M3 12h18M3 18h12','跨對局剪輯器','Multi-match editor','把不同遊戲、不同對局的片段拖到同一條時間軸，做成一支精華集錦。','Drag clips from different games and matches onto one timeline for a montage.'],
+ ['M12 2 3 7v10l9 5 9-5V7zM12 22V12M3 7l9 5 9-5','GPU 硬體編碼','GPU encoding','支援 NVENC、AMF、Quick Sync，錄影時幾乎不吃遊戲效能。','NVENC, AMF and Quick Sync keep the hit on your frame rate small.'],
+ ['M12 8v4l3 2M21 12a9 9 0 1 1-9-9','即時重播','Instant replay','待機時持續緩衝，按 F8 就把剛剛發生的事存下來。','Buffers in standby. Press F8 to keep what just happened.'],
+ ['M4 7h16M4 12h16M4 17h10M18 15v6M15 18h6','依遊戲整理的影片庫','Library sorted by game','自動分組、顯示 KDA 與勝負，可以搜尋英雄、收藏、批次刪除，還有容量上限自動清理。','Grouped by game with KDA and result. Search, star, bulk delete and an auto-cleanup storage cap.']
+];
+const games=[
+ ['英雄聯盟','League of Legends','擊殺、多殺、巨龍／巴龍、KDA','Kills, multikills, objectives, KDA'],
+ ['聯盟戰棋','Teamfight Tactics','回合勝負、二／三星、階段','Rounds, 2★/3★, stages'],
+ ['特戰英豪','VALORANT','開局、回合、對戰邊界','Match and round boundaries'],
+ ['CS2','CS2','擊殺、爆頭、炸彈、回合','Kills, headshots, bomb, rounds'],
+ ['PUBG','PUBG','個人擊殺、名次結算','Your kills, final placement'],
+ ['虹彩六號：圍攻行動','Rainbow Six Siege','分數、連殺、回合勝利','Score, streaks, round wins'],
+ ['Apex 英雄','Apex Legends','擊殺、擊倒、小隊殲滅','Kills, knocks, squad wipes'],
+ ['鬥陣特攻 2','Overwatch 2','消滅、連續消滅、對局邊界','Eliminations, streaks, matches'],
+ ['符文大地傳說','Legends of Runeterra','PvP / PvE 對局開始與結束','PvP / PvE match start and end'],
+ ['戰鎚 40K：黑潮','Warhammer 40K: Darktide','任務開局與結算','Mission start and end']
+];
+const faqs=[
+ ['真的免費嗎？有沒有廣告？','Is it really free? Any ads?','永久免費、沒有廣告、不用註冊帳號。如果你是付費買到的，那是被騙了，請只從官方 GitHub 下載。','Free forever, no ads, no account. If you paid for it, you were scammed. Only download from the official GitHub.'],
+ ['會不會被反作弊系統抓？','Will anti-cheat flag it?','Owl.Rec 不注入 DLL、不讀遊戲記憶體、不掛鉤任何 API，只用 Windows 標準擷取介面和遊戲公開的資料來源。不過各遊戲政策可能變動，請自行遵守服務條款。','Owl.Rec injects no DLLs, reads no game memory and hooks no APIs. It only uses standard Windows capture and the games’ public data sources. Policies can change, so follow each game’s terms.'],
+ ['影片會上傳到哪裡？','Where do my videos go?','哪裡都不去。錄影、影片庫和剪輯都存在你的電腦，預設在安裝資料夾的 Videos 底下，可以在「設定 → 儲存空間」改位置。','Nowhere. Recordings, library and edits stay on your PC, by default in the Videos folder of the install directory. Change it in Settings → Storage.'],
+ ['不在支援清單的遊戲可以錄嗎？','Can I record games that aren’t listed?','可以。任何遊戲都能用 Ctrl+F4 手動錄影，或用 F8 存即時重播，只是不會自動標出事件。','Yes. Any game works with Ctrl+F4 manual recording or F8 instant replay; you just don’t get automatic events.'],
+ ['怎麼更新？','How do I update?','在軟體裡打開「系統與更新 → 檢查更新」，照提示操作就好，不用先解除安裝。','Open System & Updates → Check for updates in the app and follow the prompt. No need to uninstall first.']
+];
+const ic=d=>`<div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg></div>`;
+document.getElementById('feat').innerHTML=feats.map(([d,zt,et,zp,ep])=>`<div class="f">${ic(d)}<h3><span lang="zh-Hant">${zt}</span><span lang="en">${et}</span></h3><p><span lang="zh-Hant">${zp}</span><span lang="en">${ep}</span></p></div>`).join('');
+document.getElementById('gl').innerHTML=games.map(([zn,en,ze,ee])=>`<div class="g"><b><span lang="zh-Hant">${zn}</span><span lang="en">${en}</span></b><span><span lang="zh-Hant">${ze}</span><span lang="en">${ee}</span></span></div>`).join('');
+document.getElementById('fq').innerHTML=faqs.map(([zq,eq,za,ea])=>`<details><summary><span lang="zh-Hant">${zq}</span><span lang="en">${eq}</span></summary><p><span lang="zh-Hant">${za}</span><span lang="en">${ea}</span></p></details>`).join('');
+const root=document.documentElement;
+const set=l=>{root.dataset.lang=l;root.lang=l==='en'?'en':'zh-Hant';try{localStorage.setItem('owlrec-lang',l)}catch(e){}};
+let saved=null;try{saved=localStorage.getItem('owlrec-lang')}catch(e){}
+set(saved||(/^zh/i.test(navigator.language||'zh')?'zh':'en'));
+document.getElementById('lang').addEventListener('click',()=>set(root.dataset.lang==='en'?'zh':'en'));
+}
+</script>
+</body>
+</html>
